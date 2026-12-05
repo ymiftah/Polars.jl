@@ -54,11 +54,21 @@ end
 Execute all the lazy operations and collect them into a [`DataFrame`](@ref). The query is
 optimized prior to execution.
 
-Note: `engine` selects `:default` (the in-memory engine) or `:streaming` explicitly; upstream's
-own default additionally auto-selects between engines, which this wrapper does not expose.
+Note: `engine` is `:default` (let polars choose, as upstream's own `collect` does), `:in_memory`
+or `:streaming`. At the moment polars chooses the in-memory engine. Setting the environment variable
+`POLARS_FORCE_STREAMING` to `1` makes every query use the streaming engine, including the eager
+`DataFrame` operations and those that ask for `:in_memory`.
 """
 function Base.collect(df::LazyFrame; engine = :default)
-    engine = engine === :default ? API.PolarsEngineInMemory : engine === :streaming ? API.PolarsEngineStreaming : error("unknown engine $engine, expected one of (:default, :streaming)")
+    engine = if engine === :default
+        API.PolarsEngineAuto
+    elseif engine === :in_memory
+        API.PolarsEngineInMemory
+    elseif engine === :streaming
+        API.PolarsEngineStreaming
+    else
+        error("unknown engine $engine, expected one of (:default, :in_memory, :streaming)")
+    end
     out = Ref{Ptr{polars_dataframe_t}}()
     err = polars_lazy_frame_collect(df, engine, out)
     polars_error(err)

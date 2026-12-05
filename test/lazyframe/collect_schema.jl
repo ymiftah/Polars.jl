@@ -35,11 +35,15 @@ end
     lf = lazy(df) |> x -> filter(x, col("x") > 2) |> x -> with_columns(x, (col("x") * 2) |> alias("y"))
 
     default_result = collect(lf; engine = :default)
+    in_memory_result = collect(lf; engine = :in_memory)
     streaming_result = collect(lf; engine = :streaming)
+    implicit_result = collect(lf)
 
-    @test default_result[:x] == streaming_result[:x]
-    @test default_result[:y] == streaming_result[:y]
-    @test default_result[:g] == streaming_result[:g]
+    for r in (in_memory_result, streaming_result, implicit_result)
+        @test default_result[:x] == r[:x]
+        @test default_result[:y] == r[:y]
+        @test default_result[:g] == r[:g]
+    end
 
     @test_throws Exception collect(lf; engine = :bogus)
 end

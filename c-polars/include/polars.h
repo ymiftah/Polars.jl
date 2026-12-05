@@ -66,8 +66,9 @@ typedef enum polars_dtype_selector_kind_t {
 } polars_dtype_selector_kind_t;
 
 typedef enum polars_engine_t {
-  PolarsEngineInMemory,
+  PolarsEngineAuto,
   PolarsEngineStreaming,
+  PolarsEngineInMemory,
 } polars_engine_t;
 
 typedef enum polars_fill_null_strategy_t {
