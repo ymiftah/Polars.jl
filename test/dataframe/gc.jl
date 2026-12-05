@@ -62,25 +62,16 @@ end
     @test isempty(Polars.LIVE_SCHEMAS)
 end
 
-# Builds and checks the frame in its own frame, handing back only a `Ref`: the caller must never
-# dereference it, or the frame could linger in one of the caller's stack slots and survive GC.
-@noinline function _df_ref_for_gc_test()
-    df = DataFrame((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)]))
-    size(df) == (100, 2) || error("unexpected frame size $(size(df))")
-    return Ref{Any}(df)
-end
-
 @testset "release callbacks never take the registry locks (finalizer-safe)" begin
     # The release callbacks are usually reached from a GC finalizer (`DataFrame` finalizer -> Rust
-    # drop -> callback). Waiting on a lock another task holds throws inside a finalizer, and that
-    # throw would unwind through Rust's drop frames. Hold both registry locks from another task
-    # while the DataFrame is collected: the callbacks must still complete, only flagging the
-    # objects, and reaping afterwards must unroot them.
-    # Build the frame *before* taking the locks: `DataFrame(table)` itself roots its export under
-    # them, so building it while they are held would just wait for the holder. It lives only in
-    # `holder_ref`, built in a `@noinline` helper and never dereferenced here, so no stale stack
-    # slot in this frame can keep it alive.
-    holder_ref = _df_ref_for_gc_test()
+    # drop -> callback), where waiting on a lock another task holds throws, and that throw would
+    # unwind through Rust's drop frames. Invoke the callbacks directly, as a consumer would, while
+    # another task holds both registry locks: they must return without waiting (a version that
+    # locked would block until the timeout), only flagging the objects, and reaping afterwards
+    # must unroot exactly those objects.
+    array, schema = Polars.arrowtable((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)]), "t")
+    @test haskey(Polars.LIVE_ARRAYS, array)
+    @test haskey(Polars.LIVE_SCHEMAS, schema)
 
     held = Channel{Nothing}(1)
     done = Channel{Nothing}(1)
@@ -91,18 +82,26 @@ end
         end
     end
     take!(held)
-    holder_ref[] = nothing
-    GC.gc(true)
-    GC.gc(true)
+
+    releaser = @async GC.@preserve array schema begin
+        aptr = Base.unsafe_convert(Ptr{Polars.API.ArrowArray}, array)
+        sptr = Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, schema)
+        arel = unsafe_load(aptr).release
+        srel = unsafe_load(sptr).release
+        @ccall $arel(aptr::Ptr{Polars.API.ArrowArray})::Cvoid
+        @ccall $srel(sptr::Ptr{Polars.API.ArrowSchema})::Cvoid
+    end
+    status = timedwait(() -> istaskdone(releaser), 10.0)
     put!(done, nothing)
     wait(holder)
-
-    # A callback that had waited on a lock would have thrown before unrooting anything, leaving
-    # its array rooted for good; reaping must now find every export released.
+    wait(releaser)
+    @test status === :ok
+    @test @atomic array.released
+    @test @atomic schema.released
 
     Polars._reap_released!()
-    @test isempty(Polars.LIVE_ARRAYS)
-    @test isempty(Polars.LIVE_SCHEMAS)
+    @test !haskey(Polars.LIVE_ARRAYS, array)
+    @test !haskey(Polars.LIVE_SCHEMAS, schema)
 end
 
 @testset "resizing a source column after DataFrame(table) is memory-safe" begin
