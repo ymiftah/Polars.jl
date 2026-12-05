@@ -104,6 +104,19 @@ end
     @test names(sort(df, col("g"), col("v"); rev = true)) == ["g", "v"]
 end
 
+@testset "sort: a non-Bool `rev` vector is converted, not reinterpreted" begin
+    # `rev` reaches Rust as a `Ptr{Bool}`; an `Int` or `Any` vector used to be handed over as its
+    # raw bytes, so `[0, 1]` read as all-ascending.
+    df = DataFrame((; g = [1, 1, 2, 2], v = [1, 2, 3, 4]))
+    expected = [2, 1, 4, 3]
+    for rev in ([0, 1], Any[false, true], (false, true))
+        @test collect(sort(df, col("g"), col("v"); rev)[:v]) == expected
+        @test collect(top_k(df, 4, col("g"), col("v"); rev)[:v]) ==
+            collect(top_k(df, 4, col("g"), col("v"); rev = [false, true])[:v])
+    end
+    @test_throws InexactError sort(df, col("g"), col("v"); rev = [0, 2])
+end
+
 @testset "top_k / bottom_k (frame-level)" begin
     df = DataFrame((; g = ["a", "b", "a", "b", "a"], v = [3, 1, 5, 2, 4]))
 

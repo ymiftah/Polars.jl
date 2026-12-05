@@ -68,14 +68,13 @@ end
 @testset "Selectors.by_index: 1-based, negative, cross-checked against nth" begin
     df = DataFrame((; a = [1, 2, 3], b = [4, 5, 6], c = [7, 8, 9]))
 
-    # `0` is included deliberately: `by_index` mirrors `nth`'s exact conversion formula
-    # (`n < 0 ? n : n - 1`), including its edge-case quirk that `0` silently converts to `-1`
-    # (the *last* column) rather than erroring -- verified live against `nth` itself below, not
-    # assumed, since this is exactly the kind of off-by-one corner a hand rederivation could get
-    # wrong in only one of the two places.
-    for i in (1, 2, 3, 0, -1, -2, -3)
+    for i in (1, 2, 3, -1, -2, -3)
         @test names(select(df, S.by_index(i))) == names(select(df, nth(i)))
     end
+    # there is no column 0 in 1-based indexing; it used to silently select the *last* column
+    @test_throws ArgumentError nth(0)
+    @test_throws ArgumentError S.by_index(0)
+    @test_throws ArgumentError S.by_index(1, 0; strict = false)
 
     @test names(select(df, S.by_index(1, 3))) == ["a", "c"]
     # `ByIndex` (like `ByName`) returns columns in call order, not schema order -- verified live,

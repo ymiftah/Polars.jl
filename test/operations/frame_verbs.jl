@@ -377,6 +377,21 @@ end
     # distinct from the `Expr`-level `fill_null`, which only touches the column it's called on
     r_expr = select(df, alias(fill_null(col("a"), lit(0)), "a"))
     @test collect(r_expr[:a]) == [1, 0, 3]
+
+    # the LazyFrame form returns a new frame and leaves its input untouched
+    lf = lazy(df)
+    lf2 = fill_null(lf, lit(0))
+    @test lf2 !== lf
+    @test isequal(collect(collect(lf)[:a]), [1, missing, 3])
+    @test collect(collect(lf2)[:a]) == [1, 0, 3]
+
+    # a plain scalar is a literal, as the docstring says -- including a string, which is not read
+    # as a column name
+    @test collect(fill_null(df, 0)[:a]) == [1, 0, 3]
+    @test collect(fill_null(DataFrame((; b = [missing, "y"])), "unknown")[:b]) == ["unknown", "y"]
+    # a `Symbol` still names a column to fill from
+    df2 = DataFrame((; a = [1, missing, 3], c = [10, 20, 30]))
+    @test collect(fill_null(df2, :c)[:a]) == [1, 20, 3]
 end
 
 @testset "cast (frame-level)" begin

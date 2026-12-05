@@ -1,6 +1,7 @@
 @testset "GC C Data interface" begin
     GC.gc(true)
 
+    Polars._reap_released!() # release callbacks only flag; reaping unroots
     @test isempty(Polars.LIVE_ARRAYS)
     @test isempty(Polars.LIVE_SCHEMAS)
 end
@@ -21,6 +22,7 @@ end
     GC.gc(true)
     GC.gc(true)
 
+    Polars._reap_released!() # release callbacks only flag; reaping unroots
     @test isempty(Polars.LIVE_ARRAYS)
     @test isempty(Polars.LIVE_SCHEMAS)
 end
@@ -55,6 +57,90 @@ end
     GC.gc(true)
     GC.gc(true)
 
+    Polars._reap_released!() # release callbacks only flag; reaping unroots
     @test isempty(Polars.LIVE_ARRAYS)
     @test isempty(Polars.LIVE_SCHEMAS)
+end
+
+@testset "release callbacks never take the registry locks (finalizer-safe)" begin
+    # The release callbacks are usually reached from a GC finalizer (`DataFrame` finalizer -> Rust
+    # drop -> callback), where waiting on a lock another task holds throws, and that throw would
+    # unwind through Rust's drop frames. Invoke the callbacks directly, as a consumer would, while
+    # another task holds both registry locks: they must return without waiting (a version that
+    # locked would block until the timeout), only flagging the objects, and reaping afterwards
+    # must unroot exactly those objects.
+    array, schema = Polars.arrowtable((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)]), "t")
+    @test haskey(Polars.LIVE_ARRAYS, array)
+    @test haskey(Polars.LIVE_SCHEMAS, schema)
+
+    held = Channel{Nothing}(1)
+    done = Channel{Nothing}(1)
+    holder = @async lock(Polars.LIVE_ARRAYS_LOCK) do
+        lock(Polars.LIVE_SCHEMAS_LOCK) do
+            put!(held, nothing)
+            take!(done)
+        end
+    end
+    take!(held)
+
+    releaser = @async GC.@preserve array schema begin
+        aptr = Base.unsafe_convert(Ptr{Polars.API.ArrowArray}, array)
+        sptr = Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, schema)
+        arel = unsafe_load(aptr).release
+        srel = unsafe_load(sptr).release
+        @ccall $arel(aptr::Ptr{Polars.API.ArrowArray})::Cvoid
+        @ccall $srel(sptr::Ptr{Polars.API.ArrowSchema})::Cvoid
+    end
+    status = timedwait(() -> istaskdone(releaser), 10.0)
+    put!(done, nothing)
+    wait(holder)
+    wait(releaser)
+    @test status === :ok
+    @test @atomic array.released
+    @test @atomic schema.released
+
+    Polars._reap_released!()
+    @test !haskey(Polars.LIVE_ARRAYS, array)
+    @test !haskey(Polars.LIVE_SCHEMAS, schema)
+end
+
+@testset "resizing a source column after DataFrame(table) is memory-safe" begin
+    # Numeric columns cross to polars without a copy. The export keeps the
+    # column's backing `Memory` alive, so growing the caller's `Vector` afterwards moves *it* to
+    # new storage and leaves polars reading the old, intact one. The columns are 8 MiB so the
+    # storage a resize frees is returned to the OS rather than recycled quietly: reading it after
+    # a free then faults instead of happening to see the old bytes.
+    n = 2^20
+    expected_y = Union{Int64, Missing}[i % 7 == 0 ? missing : i for i in 1:n]
+    for op! in (v -> append!(v, 1:(4n)), v -> (sizehint!(v, length(v)); push!(v, v[1])))
+        x = collect(Int64, 1:n)
+        y = copy(expected_y)
+        df = DataFrame((; x, y))
+        op!(x)
+        op!(y)
+        GC.gc(true)
+        junk = [rand(Int64, 1024) for _ in 1:2_000]
+        GC.gc(true)
+        @test collect(df[:x]) == 1:n
+        @test isequal(collect(df[:y]), expected_y)
+    end
+end
+
+# A `Vector` whose storage is freed by a finalizer on the `Array` object itself: the export must
+# keep the `Vector` alive, not just its `Memory`, or the finalizer frees the storage under polars.
+@noinline function _df_over_finalized_vector(n)
+    p = Ptr{Int64}(Libc.malloc(n * sizeof(Int64)))
+    x = unsafe_wrap(Array, p, n; own = false)
+    x .= 1:n
+    finalizer(a -> Libc.free(pointer(a)), x)
+    return DataFrame((; x))
+end
+
+@testset "a column whose Array finalizer frees its storage stays valid" begin
+    n = 2^20
+    df = _df_over_finalized_vector(n)
+    GC.gc(true)
+    junk = [rand(Int64, 1024) for _ in 1:2_000]
+    GC.gc(true)
+    @test collect(df[:x]) == 1:n
 end

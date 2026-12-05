@@ -122,8 +122,9 @@ See [Developer](@ref) for the full API-design rationale behind these choices.
   that's a concern.
 
 - **`DataFrame(table)` aliases fixed-width numeric column `Vector`s rather than copying them** —
-  mutating the source `Vector` afterwards mutates the `DataFrame` too; see [Developer](@ref) for
-  exactly which column types this applies to.
+  writing to an element of the source `Vector` afterwards changes the `DataFrame` too. Resizing it
+  is memory-safe but can change the `DataFrame` as well, so treat the source as read-only while the
+  `DataFrame` lives; see [Developer](@ref) for exactly which column types this applies to.
 
 See [Developer](@ref) for the implementation detail behind these gaps, plus notes on memory
 management, error handling, and internal Cargo feature configuration.

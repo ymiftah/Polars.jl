@@ -90,14 +90,20 @@ responsible for treating the result as read-only, since mutating it would corrup
 `Series`. Outside that precondition, `zerocopy` is silently not honored and a normal copy is
 returned instead.
 
-The write direction has its own, unconditional aliasing: `DataFrame(table)` hands polars raw
-pointers into the caller's own column `Vector`s rather than copying them, for any column whose
+The write direction has its own aliasing: `DataFrame(table)` hands polars
+raw pointers into the caller's own column `Vector`s rather than copying them, for any column whose
 `arrowvector` method reuses the input buffer directly — in practice, any fixed-width numeric
-column (`Int64`, `Float64`, ..., including their `Union{T,Missing}` form). Mutating the source
-`Vector` after constructing the `DataFrame` mutates the `DataFrame` too. `Bool`, `String`, `Date`,
-`Time`, `DateTime`, `Duration`, and `List` columns are unaffected — their `arrowvector` methods
-build a fresh buffer (bit-packing, offset encoding, or an epoch-relative transform), so those
-always copy.
+column (`Int64`, `Float64`, ..., including their `Union{T,Missing}` form). Writing to an element of
+the source `Vector` after constructing the `DataFrame` changes the `DataFrame` too, and so does an
+in-place shift such as `popfirst!` or `deleteat!`. Resizing it (`push!`, `append!`, `resize!`,
+`empty!`) is memory-safe: the export keeps the `Vector`'s backing `Memory` alive, so a resize that
+moves the `Vector` to new storage leaves polars reading the old storage. It is not guaranteed to
+leave the `DataFrame` unchanged, though: a resize that stays within the `Vector`'s current storage
+(shrinking and then growing again, say `empty!` followed by `push!`) writes into the very memory
+polars reads. Treat the source `Vector` as read-only while the `DataFrame` lives. `Bool`,
+`String`, `Date`, `Time`, `DateTime`, `Duration`, and `List` columns are always copied — their
+`arrowvector` methods build a fresh buffer (bit-packing, offset encoding, or an epoch-relative
+transform).
 
 ## I/O internals
 

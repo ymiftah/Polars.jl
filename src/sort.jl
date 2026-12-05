@@ -64,7 +64,9 @@ function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
     # by a prefix of the keys.
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
-    descending = rev isa Bool ? fill(rev, nexprs) : rev
+    # Always a fresh `Vector{Bool}`: it crosses the ccall as a `Ptr{Bool}`, and any other element
+    # type (a `Vector{Int}`, a `Vector{Any}`) would hand Rust its raw bytes instead of the flags.
+    descending = rev isa Bool ? fill(rev, nexprs) : collect(Bool, rev)
     # A real exception, not an `@assert`: this validates a user-supplied argument, which the Julia
     # manual explicitly says assertions (removable, and semantically "this cannot happen") must
     # not be used for.
@@ -126,7 +128,9 @@ function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable
     # the pre-flattening argument count, since it is also the ccall's array length.
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
-    descending = rev isa Bool ? fill(rev, nexprs) : rev
+    # Always a fresh `Vector{Bool}`: it crosses the ccall as a `Ptr{Bool}`, and any other element
+    # type (a `Vector{Int}`, a `Vector{Any}`) would hand Rust its raw bytes instead of the flags.
+    descending = rev isa Bool ? fill(rev, nexprs) : collect(Bool, rev)
     length(descending) == nexprs || throw(
         ArgumentError(
             "rev must have one entry per key expression (got $nexprs expressions and " *
