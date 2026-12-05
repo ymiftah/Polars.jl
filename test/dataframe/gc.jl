@@ -62,8 +62,13 @@ end
     @test isempty(Polars.LIVE_SCHEMAS)
 end
 
-@noinline _df_ref_for_gc_test() =
-    Ref{Any}(DataFrame((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)])))
+# Builds and checks the frame in its own frame, handing back only a `Ref`: the caller must never
+# dereference it, or the frame could linger in one of the caller's stack slots and survive GC.
+@noinline function _df_ref_for_gc_test()
+    df = DataFrame((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)]))
+    size(df) == (100, 2) || error("unexpected frame size $(size(df))")
+    return Ref{Any}(df)
+end
 
 @testset "release callbacks never take the registry locks (finalizer-safe)" begin
     # The release callbacks are usually reached from a GC finalizer (`DataFrame` finalizer -> Rust
@@ -73,9 +78,9 @@ end
     # objects, and reaping afterwards must unroot them.
     # Build the frame *before* taking the locks: `DataFrame(table)` itself roots its export under
     # them, so building it while they are held would just wait for the holder. It lives only in
-    # `holder_ref`, built in a `@noinline` helper, so no stale stack slot can keep it alive.
+    # `holder_ref`, built in a `@noinline` helper and never dereferenced here, so no stale stack
+    # slot in this frame can keep it alive.
     holder_ref = _df_ref_for_gc_test()
-    @test size(holder_ref[]) == (100, 2)
 
     held = Channel{Nothing}(1)
     done = Channel{Nothing}(1)
