@@ -121,9 +121,10 @@ See [Developer](@ref) for the full API-design rationale behind these choices.
   from several Julia tasks can oversubscribe the machine — set `POLARS_MAX_THREADS` explicitly if
   that's a concern.
 
-- **`DataFrame(table)` aliases fixed-width numeric column `Vector`s rather than copying them** —
-  mutating the source `Vector` afterwards mutates the `DataFrame` too; see [Developer](@ref) for
-  exactly which column types this applies to.
+- **On Julia 1.11+, `DataFrame(table)` aliases fixed-width numeric column `Vector`s rather than
+  copying them** — writing to an element of the source `Vector` afterwards changes the `DataFrame`
+  too (resizing it is safe and leaves the `DataFrame` as it was); see [Developer](@ref) for exactly
+  which column types this applies to. Julia 1.10 copies these columns.
 
 See [Developer](@ref) for the implementation detail behind these gaps, plus notes on memory
 management, error handling, and internal Cargo feature configuration.

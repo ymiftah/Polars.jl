@@ -164,16 +164,56 @@ format(::Type{P}) where {P <: Dates.Period} = error(
         "`Dates.Millisecond.(column)` for a Day/Hour/Minute/Second column."
 )
 
+"""
+    PinnedBuffer(v::Vector)
+
+A zero-copy data buffer for an `ArrowArray`: the address of `v`'s first element plus the object
+whose lifetime actually backs that address. Polars keeps reading the buffer for as long as the
+imported column lives, long after `DataFrame(table)` returns, while the caller still holds `v` and
+may resize it -- so rooting `v` itself is not enough: `push!`/`append!`/`resize!` can move `v` onto
+new storage and free the old one under polars.
+
+On Julia 1.11+ a `Vector` is a view onto a `Memory`, and resizing swaps in a *new* `Memory` rather
+than freeing the old one while something references it, so rooting `v`'s `Memory` keeps the
+buffer valid whatever the caller later does to `v`. Julia 1.10 has no such handle (its growth path
+`realloc`s the buffer in place), so there the column is copied instead.
+"""
+struct PinnedBuffer
+    ptr::Ptr{UInt8}
+    owner::Any
+end
+
+@static if VERSION >= v"1.11"
+    PinnedBuffer(v::Vector) =
+        PinnedBuffer(Ptr{UInt8}(pointer(v)), getfield(getfield(v, :ref), :mem))
+else
+    function PinnedBuffer(v::Vector)
+        c = copy(v)
+        return PinnedBuffer(Ptr{UInt8}(pointer(c)), c)
+    end
+end
+
+_buffer_ptr(b::Ptr) = Ptr{UInt8}(b)
+_buffer_ptr(b::PinnedBuffer) = b.ptr
+_buffer_ptr(b::Vector) = Ptr{UInt8}(pointer(b))
+
 mutable struct ArrowArray
     vm::ValidityMap
 
-    buffers::Vector{Union{Ptr, Vector}}
+    # Each entry is what keeps the matching `buffer_ptrs` address alive: a `Vector` this package
+    # built itself, a `PinnedBuffer` over a caller's column, or a raw `Ptr`.
+    buffers::Vector{Any}
     buffer_ptrs::Vector{Ptr{UInt8}}
 
     children::Vector{ArrowArray}
     children_ptrs::Vector{Ptr{CArrowArray}}
 
     carrow_array::CArrowArray
+
+    # Set by `base_release_array` once the consumer has released this array; `_reap_released!`
+    # later unroots it from `LIVE_ARRAYS`. Atomic because the release callback can run on any
+    # thread, and it must not take a lock (see `base_release_array`).
+    @atomic released::Bool
 end
 
 """
@@ -181,8 +221,8 @@ end
 
 Unroots `array` from `LIVE_ARRAYS` (a no-op if `array` was never rooted -- i.e. it is a child,
 kept alive only transitively through its parent's `children` field; see `root!`). Guarded by
-`LIVE_ARRAYS_LOCK` since the release callback (`base_release_array`) can be invoked by Rust on
-whatever thread drops the array, racing a concurrent Julia-side release.
+`LIVE_ARRAYS_LOCK`, so it must only be called from ordinary task context -- never from the release
+callback `base_release_array`, which can run inside a GC finalizer (see there).
 """
 function release_array!(array)
     lock(LIVE_ARRAYS_LOCK) do
@@ -204,7 +244,7 @@ the Julia side.
 """
 function base_release_array(carray_ptr::Ptr{CArrowArray})
     carray = unsafe_load(carray_ptr)
-    array = unsafe_pointer_to_objref(Ptr{ArrowArray}(carray.private_data))
+    array = unsafe_pointer_to_objref(Ptr{ArrowArray}(carray.private_data))::ArrowArray
 
     for child in array.children
         child_ptr = Base.unsafe_convert(Ptr{CArrowArray}, child)
@@ -215,7 +255,10 @@ function base_release_array(carray_ptr::Ptr{CArrowArray})
     _mark_released!(carray_ptr)
     _mark_released!(Base.unsafe_convert(Ptr{CArrowArray}, array))
 
-    release_array!(array)
+    # No lock and no `LIVE_ARRAYS` access here, for the same reason as in `base_release_schema`:
+    # this is usually reached from a GC finalizer, where a contended `lock` throws and the throw
+    # would unwind through Rust's drop frames. `_reap_released!` unroots the array later.
+    @atomic array.released = true
     return nothing
 end
 
@@ -255,7 +298,9 @@ kept alive transitively through their parent's `children::Vector{ArrowArray}` fi
 every nesting level independently would be redundant.
 """
 function root!(array::ArrowArray)
+    _arm_reap_hook!()
     lock(LIVE_ARRAYS_LOCK) do
+        _reap_released_locked!(LIVE_ARRAYS)
         @assert !haskey(LIVE_ARRAYS, array)
         LIVE_ARRAYS[array] = nothing
     end
@@ -263,13 +308,7 @@ function root!(array::ArrowArray)
 end
 
 function ArrowArray(vm::ValidityMap, buffers, children = [])
-    buffer_ptrs = [
-        validitybuffer(vm),
-        (
-            buffer isa Ptr ? Ptr{UInt8}(buffer) : Ptr{UInt8}(pointer(buffer))
-                for buffer in buffers
-        )...,
-    ]
+    buffer_ptrs = Ptr{UInt8}[validitybuffer(vm), (_buffer_ptr(buffer) for buffer in buffers)...]
     children_ptrs = [Base.unsafe_convert(Ptr{CArrowArray}, children) for children in children]
 
     array = ArrowArray(
@@ -289,7 +328,8 @@ function ArrowArray(vm::ValidityMap, buffers, children = [])
             C_NULL,
             C_NULL,
             C_NULL,
-        )
+        ),
+        false,
     )
     set_private_data!(array)
     return array
@@ -314,10 +354,52 @@ const LIVE_ARRAYS = IdDict{ArrowArray, Nothing}()
 whatever thread drops the array, racing a concurrent Julia-side insert/release."""
 const LIVE_ARRAYS_LOCK = ReentrantLock()
 
+"""
+    _reap_released!()
+
+Unroots every `LIVE_ARRAYS`/`LIVE_SCHEMAS` entry whose release callback has already run. Called
+from `root!` on every export and, through the GC hook (`_ReapHook`), after garbage collections;
+call it directly (from ordinary task context) to settle both registries, e.g. before asserting
+they are empty.
+"""
+function _reap_released!()
+    lock(() -> _reap_released_locked!(LIVE_ARRAYS), LIVE_ARRAYS_LOCK)
+    lock(() -> _reap_released_locked!(LIVE_SCHEMAS), LIVE_SCHEMAS_LOCK)
+    return nothing
+end
+
+# An object whose finalizer reaps both registries and then registers itself again, so memory a
+# consumer released is unrooted at a later garbage collection even if nothing is exported again.
+# It runs inside a GC finalizer, so it only ever `trylock`s: a registry that is busy right now is
+# simply left for the next collection (or the next `root!`).
+mutable struct _ReapHook end
+const _REAP_HOOK_ARMED = Threads.Atomic{Bool}(false)
+
+function _reaphook(h::_ReapHook)
+    finalizer(_reaphook, h)
+    for (live, l) in ((LIVE_ARRAYS, LIVE_ARRAYS_LOCK), (LIVE_SCHEMAS, LIVE_SCHEMAS_LOCK))
+        trylock(l) || continue
+        try
+            _reap_released_locked!(live)
+        finally
+            unlock(l)
+        end
+    end
+    return nothing
+end
+
+# Armed lazily by the first export rather than at load time: a finalizer registered while
+# precompiling is not saved in the package image.
+function _arm_reap_hook!()
+    _REAP_HOOK_ARMED[] && return nothing
+    Threads.atomic_cas!(_REAP_HOOK_ARMED, false, true) || finalizer(_reaphook, _ReapHook())
+    return nothing
+end
+
 arrowvector(v::Vector{T}) where {T <: PhysicalDType} =
-    ArrowArray(ValidityMap(v), [v], [])
+    ArrowArray(ValidityMap(v), Any[PinnedBuffer(v)], [])
 arrowvector(v::Vector{MaybeMissing{T}}) where {T <: PhysicalDType} =
-    ArrowArray(ValidityMap(v), [v], [])
+    ArrowArray(ValidityMap(v), Any[PinnedBuffer(v)], [])
 
 # Bool is bit-packed in Arrow's "b" format, unlike the other PhysicalDType's fixed-width
 # buffers, so it needs its own data-buffer construction (see boolbitmap).

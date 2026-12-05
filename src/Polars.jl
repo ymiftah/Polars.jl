@@ -158,6 +158,16 @@ export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
     drop, rename, drop_nulls, with_row_index, explode, unpivot, unnest, nth,
     describe, pivot, upsample, hstack, vstack, transpose, get_column
 
+function __init__()
+    # Nothing exported to Rust outlives the process that exported it: drop whatever the precompile
+    # workload below left rooted, and let the first export of this session arm the GC reap hook
+    # again (a finalizer registered while precompiling is not saved in the package image).
+    empty!(LIVE_ARRAYS)
+    empty!(LIVE_SCHEMAS)
+    _REAP_HOOK_ARMED[] = false
+    return nothing
+end
+
 # Precompilation to reduce TTFX.
 PrecompileTools.@compile_workload begin
     df = DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"]))

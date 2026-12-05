@@ -157,13 +157,27 @@ at construction time so `read_series` doesn't need to re-fetch and re-parse the 
     The schema should not be used afterwards.
 """
 function load_series_schema(schema::CArrowSchema)
-    fmt = schema.dictionary != C_NULL ? "" : unsafe_string(schema.format)
-    res = (unsafe_string(schema.name), parse_format(schema), fmt)
+    # `finally`, not a release after the parse: `parse_format` throws for a column type this
+    # package cannot represent (Int128, a fixed-size array, a tz-aware Datetime without
+    # TimeZones.jl, ...), and the Rust-allocated schema must be released on that path too.
+    try
+        fmt = schema.dictionary != C_NULL ? "" : unsafe_string(schema.format)
+        return (unsafe_string(schema.name), parse_format(schema), fmt)
+    finally
+        _release_imported_schema(schema)
+    end
+end
 
+"""
+    _release_imported_schema(schema::CArrowSchema)
+
+Releases a schema Rust exported to us (`polars_*_schema`), by its own release callback. Every
+reader of such a schema calls this from a `finally`, so a throw while parsing it cannot leak it.
+"""
+function _release_imported_schema(schema::CArrowSchema)
     schema_ref = Ref(schema)
     GC.@preserve schema_ref _release_or_throw(schema.release, Base.unsafe_convert(Ptr{CArrowSchema}, schema_ref))
-
-    return res
+    return nothing
 end
 
 """
@@ -177,23 +191,23 @@ function load_dataframe_schema(schema::CArrowSchema)
     # Real errors rather than `@assert`s: these validate data that just crossed the FFI boundary
     # (the one place a silently-disabled check would turn a malformed schema into a segfault),
     # not an invariant this package establishes itself.
-    fmt = unsafe_string(schema.format)
-    fmt == "+s" || error("invalid polars schema: expected a struct format \"+s\", got \"$fmt\"")
+    # Released in `finally` so that every error below (including `parse_format`'s) releases it too.
+    try
+        fmt = unsafe_string(schema.format)
+        fmt == "+s" || error("invalid polars schema: expected a struct format \"+s\", got \"$fmt\"")
 
-    name = unsafe_string(schema.name)
-    name == "polars.dataframe" ||
-        error("invalid polars schema: expected the name \"polars.dataframe\", got \"$name\"")
+        name = unsafe_string(schema.name)
+        name == "polars.dataframe" ||
+            error("invalid polars schema: expected the name \"polars.dataframe\", got \"$name\"")
 
-    NT = parse_format(schema)
-    NT = nomissing(NT)
-    NT <: NamedTuple || error("invalid polars schema: expected a NamedTuple type, got $NT")
-    names, types = NT.parameters
-
-    # Explicitely release after reading the schema names and types
-    schema_ref = Ref(schema)
-    GC.@preserve schema_ref _release_or_throw(schema.release, Base.unsafe_convert(Ptr{CArrowSchema}, schema_ref))
-
-    return Tables.Schema(names, types)
+        NT = parse_format(schema)
+        NT = nomissing(NT)
+        NT <: NamedTuple || error("invalid polars schema: expected a NamedTuple type, got $NT")
+        names, types = NT.parameters
+        return Tables.Schema(names, types)
+    finally
+        _release_imported_schema(schema)
+    end
 end
 
 """
@@ -214,6 +228,11 @@ mutable struct ArrowSchema
 
     children_pointers::Vector{Ptr{CArrowSchema}}
     carrow_schema::CArrowSchema
+
+    # Set by `base_release_schema` once the consumer has released this schema; `_reap_released!`
+    # later unroots it from `LIVE_SCHEMAS`. Atomic because the release callback can run on any
+    # thread, and it must not take a lock (see `base_release_schema`).
+    @atomic released::Bool
 end
 
 """
@@ -271,9 +290,9 @@ end
     release_schema!(schema::ArrowSchema)
 
 Unroots `schema` from `LIVE_SCHEMAS` (a no-op if `schema` was never rooted -- i.e. it is a child,
-kept alive only transitively through its parent's `children` field; see `root!`). Guarded by
-`LIVE_SCHEMAS_LOCK` since `release_schema!` can run from `base_release_schema`, invoked by Rust's
-own release callback on whatever thread drops the schema, racing a concurrent Julia-side release.
+kept alive only transitively through its parent's `children` field; see `root!`). Takes
+`LIVE_SCHEMAS_LOCK`, so it must only be called from ordinary task context -- never from the release
+callback `base_release_schema`, which can run inside a GC finalizer (see there).
 """
 function release_schema!(schema)
     lock(LIVE_SCHEMAS_LOCK) do
@@ -295,7 +314,7 @@ the Julia side.
 """
 function base_release_schema(schema_ptr::Ptr{CArrowSchema})
     cschema = unsafe_load(schema_ptr)
-    schema = unsafe_pointer_to_objref(Ptr{ArrowSchema}(cschema.private_data))
+    schema = unsafe_pointer_to_objref(Ptr{ArrowSchema}(cschema.private_data))::ArrowSchema
 
     for child in schema.children
         child_ptr = Base.unsafe_convert(Ptr{CArrowSchema}, child)
@@ -306,7 +325,12 @@ function base_release_schema(schema_ptr::Ptr{CArrowSchema})
     _mark_released!(schema_ptr)
     _mark_released!(Base.unsafe_convert(Ptr{CArrowSchema}, schema))
 
-    release_schema!(schema)
+    # No lock and no `LIVE_SCHEMAS` access here: this callback is usually reached from a GC
+    # finalizer (a `DataFrame`/`Series` finalizer -> Rust drop -> here), where waiting on a
+    # contended lock throws "task switch not allowed from inside gc finalizer" -- and that throw
+    # would unwind through Rust's drop frames. Only flag the schema; `_reap_released!` unroots it
+    # later from ordinary task context (or from the GC hook, which only ever `trylock`s).
+    @atomic schema.released = true
     return nothing
 end
 
@@ -345,6 +369,7 @@ every nesting level independently would be redundant.
 """
 function root!(schema::ArrowSchema)
     lock(LIVE_SCHEMAS_LOCK) do
+        _reap_released_locked!(LIVE_SCHEMAS)
         @assert !haskey(LIVE_SCHEMAS, schema)
         LIVE_SCHEMAS[schema] = nothing
     end
@@ -382,7 +407,8 @@ function ArrowSchema(; format, name, metadata = nothing, flags = 0, children = A
             isnothing(dictionary) ? C_NULL : error("unsupported dictionary"),
             C_NULL,
             C_NULL,
-        )
+        ),
+        false,
     )
     set_private_data!(schema)
     return schema
@@ -402,3 +428,20 @@ const LIVE_SCHEMAS = IdDict{ArrowSchema, Nothing}()
 """Guards `LIVE_SCHEMAS`: the release callback (`base_release_schema`) can be invoked by Rust on
 whatever thread drops the schema, racing a concurrent Julia-side insert/release."""
 const LIVE_SCHEMAS_LOCK = ReentrantLock()
+
+"""
+    _reap_released_locked!(live::IdDict)
+
+Unroots every entry of `live` (`LIVE_SCHEMAS` or `LIVE_ARRAYS`) whose release callback has run.
+The caller must hold the registry's lock. Release callbacks only set the object's atomic
+`released` flag (they must not take a lock -- see `base_release_schema`), so this is where a
+released object actually leaves its registry.
+"""
+function _reap_released_locked!(live::IdDict)
+    isempty(live) && return nothing
+    done = [x for x in keys(live) if @atomic x.released]
+    for x in done
+        delete!(live, x)
+    end
+    return nothing
+end

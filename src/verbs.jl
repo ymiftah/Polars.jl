@@ -236,9 +236,9 @@ Note: distinct from the `Expr`-level [`fill_null`](@ref) (fills nulls within one
 use inside [`select`](@ref)/[`with_columns`](@ref)) and from
 [`forward_fill`](@ref)/[`backward_fill`](@ref) (strategy-based, not a fixed replacement value).
 """
-fill_null(df::DataFrame, value) = fill_null(lazy(df), value) |> collect
-function fill_null(df::LazyFrame, value)
-    value = _as_expr(value)
+fill_null(df::LazyFrame, value) = _frame_fill_null!(clone(df), convert(Expr, value))
+fill_null(df::DataFrame, value) = _frame_fill_null!(lazy(df), convert(Expr, value)) |> collect
+function _frame_fill_null!(df::LazyFrame, value::Expr)
     API.polars_lazy_frame_fill_null(df, value)
     return df
 end

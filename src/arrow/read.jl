@@ -54,6 +54,46 @@ const LIVE_BORROWED_ARRAYS = IdDict{ExportedArray, Nothing}()
 "Guards `LIVE_BORROWED_ARRAYS` against concurrent root/unroot from separate Julia tasks."
 const LIVE_BORROWED_ARRAYS_LOCK = ReentrantLock()
 
+"""
+    _borrow_owner(arr::Array)
+
+The object whose collection means nothing aliases a zero-copy array's foreign buffer any more. On
+Julia 1.11+ that is `arr`'s `Memory`, not `arr`: `reshape`, `vec` and friends build a new `Array`
+over the same `Memory` without referencing `arr`, so a finalizer on `arr` could release the buffer
+while such an alias is still alive. Julia 1.10 has no separate memory object to attach to.
+"""
+@static if VERSION >= v"1.11"
+    _borrow_owner(arr::Array) = getfield(getfield(arr, :ref), :mem)
+else
+    _borrow_owner(arr::Array) = arr
+end
+
+"""
+    _Unborrow(keepalive)
+
+Finalizer for a zero-copy array's owner (see `_borrow_owner`): unroots `keepalive` from
+`LIVE_BORROWED_ARRAYS` and releases its Rust buffers. It runs inside a GC finalizer, where waiting
+on a contended lock throws ("task switch not allowed from inside gc finalizer"), so it only
+`trylock`s and, if the registry is busy, re-registers itself to retry at a later collection.
+"""
+struct _Unborrow
+    keepalive::ExportedArray
+end
+
+function (u::_Unborrow)(owner)
+    if !trylock(LIVE_BORROWED_ARRAYS_LOCK)
+        finalizer(u, owner)
+        return nothing
+    end
+    try
+        delete!(LIVE_BORROWED_ARRAYS, u.keepalive)
+    finally
+        unlock(LIVE_BORROWED_ARRAYS_LOCK)
+    end
+    release!(u.keepalive)
+    return nothing
+end
+
 function _buffers(h::ExportedArray)
     return _buffers(h.carray)
 end
@@ -210,19 +250,9 @@ function _read_numeric(
             lock(LIVE_BORROWED_ARRAYS_LOCK) do
                 LIVE_BORROWED_ARRAYS[keepalive] = nothing
             end
-            # Unroots (see `LIVE_BORROWED_ARRAYS`'s docstring for why a plain closure capture isn't
-            # a reliable keepalive on its own) and releases `keepalive` once `arr` itself is
-            # collected -- not before, since `arr` aliases `keepalive`'s buffers until then.
-            # NB this takes a lock from a finalizer, which Julia runs at arbitrary safepoints: safe
-            # here only because the critical section is a single `delete!` that never yields and
-            # never calls back into anything that could re-enter the GC. Keep it that way -- the
-            # `release!` ccall deliberately sits *outside* the lock.
-            finalizer(arr) do _
-                lock(LIVE_BORROWED_ARRAYS_LOCK) do
-                    delete!(LIVE_BORROWED_ARRAYS, keepalive)
-                end
-                release!(keepalive)
-            end
+            # Unroot and release `keepalive` once the memory `arr` aliases is unreachable -- not
+            # before. See `_borrow_owner` for which object that is.
+            finalizer(_Unborrow(keepalive), _borrow_owner(arr))
             return arr
         end
         out = Vector{T}(undef, n)
@@ -453,16 +483,17 @@ function _read_list(series::Series, fmt::String)
     err = polars_series_schema(series, schema_out)
     polars_error(err)
     schema = schema_out[]
-    child_schema = unsafe_load(unsafe_load(schema.children, 1))
-    is_dict_child = child_schema.dictionary != C_NULL
-    child_fmt = is_dict_child ? "" : unsafe_string(child_schema.format)
-    unsupported = is_dict_child || startswith(child_fmt, "+l") || startswith(child_fmt, "+L") || child_fmt == "+s"
-    # `parse_format` only touches `child_schema.format`/`.dictionary` for a leaf format (no
-    # recursion into `.children`), so calling it here is safe even though the parent `schema`
-    # (and thus `child_schema`, which borrows from it) is released right after.
-    ElemT = unsupported ? Missing : parse_format(child_schema)
-    schema_ref = Ref(schema)
-    GC.@preserve schema_ref _release_or_throw(schema.release, Base.unsafe_convert(Ptr{CArrowSchema}, schema_ref))
+    # `child_schema` borrows from `schema`, so everything read from it happens before the release
+    # in `finally` -- which also covers a `parse_format` throw.
+    child_fmt, unsupported, ElemT = try
+        child_schema = unsafe_load(unsafe_load(schema.children, 1))
+        is_dict_child = child_schema.dictionary != C_NULL
+        child_fmt = is_dict_child ? "" : unsafe_string(child_schema.format)
+        unsupported = is_dict_child || startswith(child_fmt, "+l") || startswith(child_fmt, "+L") || child_fmt == "+s"
+        (child_fmt, unsupported, unsupported ? Missing : parse_format(child_schema))
+    finally
+        _release_imported_schema(schema)
+    end
     unsupported && return nothing
 
     h = _export_carray(series)

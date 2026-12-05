@@ -365,8 +365,14 @@ module Selectors
     Selects columns by position. **1-based**, matching this package's own [`Polars.nth`](@ref). Negative
     indices count from the end (`by_index(-1)` is the last column, same as `nth(-1)`). If `strict`
     (default), an out-of-range index raises a `PolarsError`; if not, it is silently skipped.
+
+    Note: an index of `0` is an `ArgumentError` whatever `strict` is, since there is no column 0 in
+    one-based indexing.
     """
     function by_index(indices::Vector{<:Integer}; strict::Bool = true)
+        any(iszero, indices) && throw(
+            ArgumentError("by_index is 1-based: indices must be ≥ 1 (or negative to count from the end), got 0")
+        )
         zero_based = Int64[i < 0 ? Int64(i) : Int64(i) - 1 for i in indices]
         out = API.polars_expr_selector_by_index(zero_based, length(zero_based), strict)
         return _wrap(out)

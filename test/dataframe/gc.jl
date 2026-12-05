@@ -1,6 +1,7 @@
 @testset "GC C Data interface" begin
     GC.gc(true)
 
+    Polars._reap_released!() # release callbacks only flag; reaping unroots
     @test isempty(Polars.LIVE_ARRAYS)
     @test isempty(Polars.LIVE_SCHEMAS)
 end
@@ -21,6 +22,7 @@ end
     GC.gc(true)
     GC.gc(true)
 
+    Polars._reap_released!() # release callbacks only flag; reaping unroots
     @test isempty(Polars.LIVE_ARRAYS)
     @test isempty(Polars.LIVE_SCHEMAS)
 end
@@ -55,6 +57,60 @@ end
     GC.gc(true)
     GC.gc(true)
 
+    Polars._reap_released!() # release callbacks only flag; reaping unroots
     @test isempty(Polars.LIVE_ARRAYS)
     @test isempty(Polars.LIVE_SCHEMAS)
+end
+
+@testset "release callbacks never take the registry locks (finalizer-safe)" begin
+    # The release callbacks are usually reached from a GC finalizer (`DataFrame` finalizer -> Rust
+    # drop -> callback). Waiting on a lock another task holds throws inside a finalizer, and that
+    # throw would unwind through Rust's drop frames. Hold both registry locks from another task
+    # while the DataFrame is collected: the callbacks must still complete, only flagging the
+    # objects, and reaping afterwards must unroot them.
+    # Build the frame *before* taking the locks: `DataFrame(table)` itself roots its export under
+    # them, so building it while they are held would just wait for the holder.
+    df = DataFrame((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)]))
+    @test size(df) == (100, 2)
+
+    held = Channel{Nothing}(1)
+    done = Channel{Nothing}(1)
+    holder = @async lock(Polars.LIVE_ARRAYS_LOCK) do
+        lock(Polars.LIVE_SCHEMAS_LOCK) do
+            put!(held, nothing)
+            take!(done)
+        end
+    end
+    take!(held)
+    df = nothing
+    GC.gc(true)
+    GC.gc(true)
+    put!(done, nothing)
+    wait(holder)
+
+    # A callback that had waited on a lock would have thrown before unrooting anything, leaving
+    # its array rooted for good; reaping must now find every export released.
+
+    Polars._reap_released!()
+    @test isempty(Polars.LIVE_ARRAYS)
+    @test isempty(Polars.LIVE_SCHEMAS)
+end
+
+@testset "resizing a source column after DataFrame(table) is memory-safe" begin
+    # Numeric columns cross to polars without a copy on Julia 1.11+. The export keeps the
+    # column's backing `Memory` alive, so growing or emptying the caller's `Vector` afterwards
+    # moves *it* to new storage and leaves polars reading the old, intact one.
+    for op! in (v -> append!(v, 1:1_000_000), empty!, v -> resize!(v, 0), v -> push!(v, -1))
+        x = collect(Int64, 1:1000)
+        y = Union{Int64, Missing}[i % 7 == 0 ? missing : i for i in 1:1000]
+        df = DataFrame((; x, y))
+        op!(x)
+        op!(y)
+        GC.gc(true)
+        junk = [rand(Int64, 64) for _ in 1:20_000]
+        GC.gc(true)
+        @test collect(df[:x]) == 1:1000
+        @test isequal(collect(df[:y]), Union{Int64, Missing}[i % 7 == 0 ? missing : i for i in 1:1000])
+        @test sum(collect(df[:x])) == 500500
+    end
 end

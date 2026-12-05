@@ -200,6 +200,20 @@ end
         @test arr == [10, 20, 30, 40, 50]
     end
 
+    @testset "zero-copy read: an alias keeps the buffer alive" begin
+        # `reshape` builds a new Array over the same memory without referencing `arr`, so the
+        # release must wait until the memory itself is unreachable, not just `arr`.
+        s = Series(:x, Int64[1, 2, 3, 4, 5, 6])
+        arr = Polars.read_series(s; zerocopy = true)
+        m = reshape(arr, 3, 2)
+        arr = nothing
+        s = nothing
+        GC.gc(true)
+        junk = [rand(Int64, 64) for _ in 1:20_000]
+        GC.gc(true)
+        @test m == [1 4; 2 5; 3 6]
+    end
+
     @testset "double-release is idempotent (no double-free)" begin
         s = Series(:x, Union{Int64, Missing}[1, missing, 3])
         h = Polars._export_carray(s)

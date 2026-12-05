@@ -221,8 +221,11 @@ _closed_window_enum(closed::Symbol) = _enum_lookup(
 Returns an expression referencing the nth column in a dataframe.
 The `n` argument is *one indexing based*, meaning that columns start at 1.
 Negative numbers reference columns starting from the end.
+
+Note: `n = 0` is an `ArgumentError`, since there is no column 0 in one-based indexing.
 """
 function nth(n)
+    iszero(n) && throw(ArgumentError("nth is 1-based: n must be ≥ 1 (or negative to count from the end), got 0"))
     n_zero = n < 0 ? n : n - 1
     expr = Ref{Ptr{polars_expr_t}}()
     err = polars_expr_nth(n_zero, expr)

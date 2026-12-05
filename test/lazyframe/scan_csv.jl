@@ -129,3 +129,20 @@ end
         @test size(df) == (4, 2)
     end
 end
+
+@testset "CSV separator / quote_char must be ASCII" begin
+    # polars takes these as one byte. A character from U+0080 to U+00FF used to pass as its
+    # Latin-1 code, a byte that never appears alone in UTF-8: a scan silently found no separator
+    # and a write produced invalid UTF-8.
+    dir = mktempdir()
+    path = joinpath(dir, "x.csv")
+    df = DataFrame((; a = [1, 2], b = ["x", "y"]))
+    write_csv(path, df)
+    @test_throws ArgumentError scan_csv(path; separator = '§')
+    @test_throws ArgumentError scan_csv(path; quote_char = 'é')
+    @test_throws ArgumentError write_csv(joinpath(dir, "y.csv"), df; separator = '¦')
+    @test_throws ArgumentError write_csv(joinpath(dir, "y.csv"), df; quote_char = '¦')
+    @test_throws ArgumentError sink_csv(lazy(df), joinpath(dir, "z.csv"); separator = '§')
+    # ASCII still works
+    @test size(collect(scan_csv(path; separator = ','))) == (2, 2)
+end
