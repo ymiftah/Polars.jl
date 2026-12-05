@@ -57,16 +57,12 @@ const LIVE_BORROWED_ARRAYS_LOCK = ReentrantLock()
 """
     _borrow_owner(arr::Array)
 
-The object whose collection means nothing aliases a zero-copy array's foreign buffer any more. On
-Julia 1.11+ that is `arr`'s `Memory`, not `arr`: `reshape`, `vec` and friends build a new `Array`
-over the same `Memory` without referencing `arr`, so a finalizer on `arr` could release the buffer
-while such an alias is still alive. Julia 1.10 has no separate memory object to attach to.
+The object whose collection means nothing aliases a zero-copy array's foreign buffer any more:
+`arr`'s `Memory`, not `arr`. `reshape`, `vec` and friends build a new `Array` over the same
+`Memory` without referencing `arr`, so a finalizer on `arr` could release the buffer while such an
+alias is still alive.
 """
-@static if VERSION >= v"1.11"
-    _borrow_owner(arr::Array) = getfield(getfield(arr, :ref), :mem)
-else
-    _borrow_owner(arr::Array) = arr
-end
+_borrow_owner(arr::Array) = getfield(getfield(arr, :ref), :mem)
 
 """
     _Unborrow(keepalive)

@@ -105,7 +105,7 @@ end
 end
 
 @testset "resizing a source column after DataFrame(table) is memory-safe" begin
-    # Numeric columns cross to polars without a copy on Julia 1.11+. The export keeps the
+    # Numeric columns cross to polars without a copy. The export keeps the
     # column's backing `Memory` alive, so growing the caller's `Vector` afterwards moves *it* to
     # new storage and leaves polars reading the old, intact one. The columns are 8 MiB so the
     # storage a resize frees is returned to the OS rather than recycled quietly: reading it after

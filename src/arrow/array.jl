@@ -173,28 +173,19 @@ imported column lives, long after `DataFrame(table)` returns, while the caller s
 may resize it -- so rooting `v` itself is not enough: `push!`/`append!`/`resize!` can move `v` onto
 new storage and free the old one under polars.
 
-On Julia 1.11+ a `Vector` is a view onto a `Memory`, and resizing swaps in a *new* `Memory` rather
-than freeing the old one while something references it, so rooting `v`'s `Memory` keeps the
-buffer valid whatever the caller later does to `v`. `v` itself is rooted too: a `Vector` whose
-storage is released by a finalizer on the `Array` object (`Mmap.mmap`, `unsafe_wrap` plus
-`finalizer(free, ...)`) must not be collected while polars still reads that storage. Julia 1.10
-has no `Memory` handle (its growth path `realloc`s the buffer in place), so there the column is
-copied instead.
+A `Vector` is a view onto a `Memory`, and resizing swaps in a *new* `Memory` rather than freeing
+the old one while something references it, so rooting `v`'s `Memory` keeps the buffer valid
+whatever the caller later does to `v`. `v` itself is rooted too: a `Vector` whose storage is
+released by a finalizer on the `Array` object (`Mmap.mmap`, `unsafe_wrap` plus
+`finalizer(free, ...)`) must not be collected while polars still reads that storage.
 """
 struct PinnedBuffer
     ptr::Ptr{UInt8}
     owner::Any
 end
 
-@static if VERSION >= v"1.11"
-    PinnedBuffer(v::Vector) =
-        PinnedBuffer(Ptr{UInt8}(pointer(v)), (v, getfield(getfield(v, :ref), :mem)))
-else
-    function PinnedBuffer(v::Vector)
-        c = copy(v)
-        return PinnedBuffer(Ptr{UInt8}(pointer(c)), c)
-    end
-end
+PinnedBuffer(v::Vector) =
+    PinnedBuffer(Ptr{UInt8}(pointer(v)), (v, getfield(getfield(v, :ref), :mem)))
 
 _buffer_ptr(b::Ptr) = Ptr{UInt8}(b)
 _buffer_ptr(b::PinnedBuffer) = b.ptr
