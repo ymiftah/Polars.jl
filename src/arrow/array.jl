@@ -175,8 +175,11 @@ new storage and free the old one under polars.
 
 On Julia 1.11+ a `Vector` is a view onto a `Memory`, and resizing swaps in a *new* `Memory` rather
 than freeing the old one while something references it, so rooting `v`'s `Memory` keeps the
-buffer valid whatever the caller later does to `v`. Julia 1.10 has no such handle (its growth path
-`realloc`s the buffer in place), so there the column is copied instead.
+buffer valid whatever the caller later does to `v`. `v` itself is rooted too: a `Vector` whose
+storage is released by a finalizer on the `Array` object (`Mmap.mmap`, `unsafe_wrap` plus
+`finalizer(free, ...)`) must not be collected while polars still reads that storage. Julia 1.10
+has no `Memory` handle (its growth path `realloc`s the buffer in place), so there the column is
+copied instead.
 """
 struct PinnedBuffer
     ptr::Ptr{UInt8}
@@ -185,7 +188,7 @@ end
 
 @static if VERSION >= v"1.11"
     PinnedBuffer(v::Vector) =
-        PinnedBuffer(Ptr{UInt8}(pointer(v)), getfield(getfield(v, :ref), :mem))
+        PinnedBuffer(Ptr{UInt8}(pointer(v)), (v, getfield(getfield(v, :ref), :mem)))
 else
     function PinnedBuffer(v::Vector)
         c = copy(v)
@@ -370,8 +373,10 @@ end
 
 # An object whose finalizer reaps both registries and then registers itself again, so memory a
 # consumer released is unrooted at a later garbage collection even if nothing is exported again.
-# It runs inside a GC finalizer, so it only ever `trylock`s: a registry that is busy right now is
-# simply left for the next collection (or the next `root!`).
+# Once the hook has survived a collection it lives in the old generation, so in practice it fires
+# on full collections only; until then (or the next `root!`), released buffers stay rooted. It runs
+# inside a GC finalizer, so it only ever `trylock`s: a registry that is busy right now is simply
+# left for a later collection.
 mutable struct _ReapHook end
 const _REAP_HOOK_ARMED = Threads.Atomic{Bool}(false)
 

@@ -368,6 +368,7 @@ kept alive transitively through their parent's `children::Vector{ArrowSchema}` f
 every nesting level independently would be redundant.
 """
 function root!(schema::ArrowSchema)
+    _arm_reap_hook!()
     lock(LIVE_SCHEMAS_LOCK) do
         _reap_released_locked!(LIVE_SCHEMAS)
         @assert !haskey(LIVE_SCHEMAS, schema)

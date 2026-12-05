@@ -62,6 +62,9 @@ end
     @test isempty(Polars.LIVE_SCHEMAS)
 end
 
+@noinline _df_ref_for_gc_test() =
+    Ref{Any}(DataFrame((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)])))
+
 @testset "release callbacks never take the registry locks (finalizer-safe)" begin
     # The release callbacks are usually reached from a GC finalizer (`DataFrame` finalizer -> Rust
     # drop -> callback). Waiting on a lock another task holds throws inside a finalizer, and that
@@ -69,9 +72,10 @@ end
     # while the DataFrame is collected: the callbacks must still complete, only flagging the
     # objects, and reaping afterwards must unroot them.
     # Build the frame *before* taking the locks: `DataFrame(table)` itself roots its export under
-    # them, so building it while they are held would just wait for the holder.
-    df = DataFrame((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)]))
-    @test size(df) == (100, 2)
+    # them, so building it while they are held would just wait for the holder. It lives only in
+    # `holder_ref`, built in a `@noinline` helper, so no stale stack slot can keep it alive.
+    holder_ref = _df_ref_for_gc_test()
+    @test size(holder_ref[]) == (100, 2)
 
     held = Channel{Nothing}(1)
     done = Channel{Nothing}(1)
@@ -82,7 +86,7 @@ end
         end
     end
     take!(held)
-    df = nothing
+    holder_ref[] = nothing
     GC.gc(true)
     GC.gc(true)
     put!(done, nothing)
@@ -98,19 +102,41 @@ end
 
 @testset "resizing a source column after DataFrame(table) is memory-safe" begin
     # Numeric columns cross to polars without a copy on Julia 1.11+. The export keeps the
-    # column's backing `Memory` alive, so growing or emptying the caller's `Vector` afterwards
-    # moves *it* to new storage and leaves polars reading the old, intact one.
-    for op! in (v -> append!(v, 1:1_000_000), empty!, v -> resize!(v, 0), v -> push!(v, -1))
-        x = collect(Int64, 1:1000)
-        y = Union{Int64, Missing}[i % 7 == 0 ? missing : i for i in 1:1000]
+    # column's backing `Memory` alive, so growing the caller's `Vector` afterwards moves *it* to
+    # new storage and leaves polars reading the old, intact one. The columns are 8 MiB so the
+    # storage a resize frees is returned to the OS rather than recycled quietly: reading it after
+    # a free then faults instead of happening to see the old bytes.
+    n = 2^20
+    expected_y = Union{Int64, Missing}[i % 7 == 0 ? missing : i for i in 1:n]
+    for op! in (v -> append!(v, 1:(4n)), v -> (sizehint!(v, length(v)); push!(v, v[1])))
+        x = collect(Int64, 1:n)
+        y = copy(expected_y)
         df = DataFrame((; x, y))
         op!(x)
         op!(y)
         GC.gc(true)
-        junk = [rand(Int64, 64) for _ in 1:20_000]
+        junk = [rand(Int64, 1024) for _ in 1:2_000]
         GC.gc(true)
-        @test collect(df[:x]) == 1:1000
-        @test isequal(collect(df[:y]), Union{Int64, Missing}[i % 7 == 0 ? missing : i for i in 1:1000])
-        @test sum(collect(df[:x])) == 500500
+        @test collect(df[:x]) == 1:n
+        @test isequal(collect(df[:y]), expected_y)
     end
+end
+
+# A `Vector` whose storage is freed by a finalizer on the `Array` object itself: the export must
+# keep the `Vector` alive, not just its `Memory`, or the finalizer frees the storage under polars.
+@noinline function _df_over_finalized_vector(n)
+    p = Ptr{Int64}(Libc.malloc(n * sizeof(Int64)))
+    x = unsafe_wrap(Array, p, n; own = false)
+    x .= 1:n
+    finalizer(a -> Libc.free(pointer(a)), x)
+    return DataFrame((; x))
+end
+
+@testset "a column whose Array finalizer frees its storage stays valid" begin
+    n = 2^20
+    df = _df_over_finalized_vector(n)
+    GC.gc(true)
+    junk = [rand(Int64, 1024) for _ in 1:2_000]
+    GC.gc(true)
+    @test collect(df[:x]) == 1:n
 end

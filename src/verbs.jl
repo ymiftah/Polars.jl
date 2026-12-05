@@ -235,9 +235,17 @@ Fill `null` values in `df` with `value` (an `Expr`, or a literal promoted via [`
 Note: distinct from the `Expr`-level [`fill_null`](@ref) (fills nulls within one expression, for
 use inside [`select`](@ref)/[`with_columns`](@ref)) and from
 [`forward_fill`](@ref)/[`backward_fill`](@ref) (strategy-based, not a fixed replacement value).
+
+Note: a string `value` is a literal, not a column name -- pass `col(name)` or a `Symbol` to fill
+from another column.
 """
-fill_null(df::LazyFrame, value) = _frame_fill_null!(clone(df), convert(Expr, value))
-fill_null(df::DataFrame, value) = _frame_fill_null!(lazy(df), convert(Expr, value)) |> collect
+fill_null(df::LazyFrame, value) = _frame_fill_null!(clone(df), _fill_value(value))
+fill_null(df::DataFrame, value) = _frame_fill_null!(lazy(df), _fill_value(value)) |> collect
+# A `Symbol` (or a `Selector`, see expr/selectors.jl) names a column to fill from; anything else,
+# strings included, is a literal.
+_fill_value(x::Symbol) = _as_expr(x)
+_fill_value(x::AbstractString) = convert(Expr, String(x))
+_fill_value(x) = convert(Expr, x)
 function _frame_fill_null!(df::LazyFrame, value::Expr)
     API.polars_lazy_frame_fill_null(df, value)
     return df

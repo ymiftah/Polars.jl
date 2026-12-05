@@ -32,6 +32,7 @@ struct Selector
 end
 
 _as_expr(s::Selector) = s.expr
+_fill_value(s::Selector) = _as_expr(s)
 
 """Builds the `Selector` produced by combining `a`/`b` through the raw `f`
 (`polars_expr_selector_union`/`_intersect`/`_difference`/`_exclusive_or`), which fail with a

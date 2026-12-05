@@ -123,8 +123,9 @@ See [Developer](@ref) for the full API-design rationale behind these choices.
 
 - **On Julia 1.11+, `DataFrame(table)` aliases fixed-width numeric column `Vector`s rather than
   copying them** — writing to an element of the source `Vector` afterwards changes the `DataFrame`
-  too (resizing it is safe and leaves the `DataFrame` as it was); see [Developer](@ref) for exactly
-  which column types this applies to. Julia 1.10 copies these columns.
+  too. Resizing it is memory-safe but can change the `DataFrame` as well, so treat the source as
+  read-only while the `DataFrame` lives; see [Developer](@ref) for exactly which column types this
+  applies to. Julia 1.10 copies these columns.
 
 See [Developer](@ref) for the implementation detail behind these gaps, plus notes on memory
 management, error handling, and internal Cargo feature configuration.

@@ -97,7 +97,10 @@ column (`Int64`, `Float64`, ..., including their `Union{T,Missing}` form). Writi
 the source `Vector` after constructing the `DataFrame` changes the `DataFrame` too, and so does an
 in-place shift such as `popfirst!` or `deleteat!`. Resizing it (`push!`, `append!`, `resize!`,
 `empty!`) is memory-safe: the export keeps the `Vector`'s backing `Memory` alive, so a resize that
-moves the `Vector` to new storage leaves polars reading the old storage, unchanged. On Julia 1.10,
+moves the `Vector` to new storage leaves polars reading the old storage. It is not guaranteed to
+leave the `DataFrame` unchanged, though: a resize that stays within the `Vector`'s current storage
+(shrinking and then growing again, say `empty!` followed by `push!`) writes into the very memory
+polars reads. Treat the source `Vector` as read-only while the `DataFrame` lives. On Julia 1.10,
 which has no separate `Memory` object to keep alive, these columns are copied instead. `Bool`,
 `String`, `Date`, `Time`, `DateTime`, `Duration`, and `List` columns are always copied — their
 `arrowvector` methods build a fresh buffer (bit-packing, offset encoding, or an epoch-relative

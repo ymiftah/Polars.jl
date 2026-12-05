@@ -389,6 +389,9 @@ end
     # as a column name
     @test collect(fill_null(df, 0)[:a]) == [1, 0, 3]
     @test collect(fill_null(DataFrame((; b = [missing, "y"])), "unknown")[:b]) == ["unknown", "y"]
+    # a `Symbol` still names a column to fill from
+    df2 = DataFrame((; a = [1, missing, 3], c = [10, 20, 30]))
+    @test collect(fill_null(df2, :c)[:a]) == [1, 20, 3]
 end
 
 @testset "cast (frame-level)" begin
