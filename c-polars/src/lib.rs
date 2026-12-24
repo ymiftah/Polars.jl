@@ -18,11 +18,10 @@
 //! Note that argument handles are always borrowed, never consumed: `polars_lazy_frame_filter`
 //! clones the `Expr` it is given, and the caller still owns (and must destroy) that `Expr`.
 //!
-//! One further category takes `&mut (*handle).inner` without being an in-place mutator in the
-//! sense above: `polars_dataframe_write_parquet`/`write_csv`/`write_ipc`. Upstream's writers take
-//! `&mut DataFrame` and align/rechunk it as they serialize, so writing a frame can change its
-//! *representation* (chunk layout) even though its value is untouched. No caller observes a
-//! different result, but the handle is genuinely mutated -- it is not a read-only borrow.
+//! `polars_dataframe_write_*` clone `(*handle).inner` before writing (a refcount bump per column).
+//! Upstream's writers take `&mut DataFrame` and rechunk it in place when its columns' chunks don't
+//! line up, so handing them the caller's own frame made a write mutate it -- and two threads
+//! writing, or one writing and one reading, the same frame freed columns under each other.
 //!
 //! # C ABI trust boundary
 //!
