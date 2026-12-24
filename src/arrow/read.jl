@@ -151,7 +151,7 @@ end
 
 """Dispatches on a raw Arrow format string (`series.fmt`, cached at `Series` construction time --
 see `load_series_schema`) to the matching bulk reader, or `nothing` if unsupported. Exports the
-carray once (except for List, which does its own export -- see `_read_list`) and releases it
+carray once (except for List/Struct, which do their own export -- see `_read_nested`) and releases it
 exactly once after the leaf reader (`_read_view_dispatch`) returns -- *unless* that reader handed
 back a `Vector` that still aliases `h`'s buffers (`h.borrowed`, set by `_read_numeric`'s zero-copy
 branch), in which case releasing here would free the buffers out from under the very array being
@@ -159,7 +159,7 @@ returned; release is deferred to `h`'s own finalizer instead, once the returned 
 reachable."""
 function _dispatch_read(fmt::String, series::Series, zerocopy::Bool)
     isempty(fmt) && return nothing # dictionary-encoded -- see `load_series_schema`'s sentinel
-    fmt in ("+l", "+L") && return _read_list(series, fmt)
+    fmt in ("+l", "+L", "+s") && return _read_nested(series)
 
     h = _export_carray(series)
     ca, bufs = _buffers(h)
@@ -168,17 +168,16 @@ function _dispatch_read(fmt::String, series::Series, zerocopy::Bool)
     return out
 end
 
-"""Format-string branch dispatch shared by the top-level `_dispatch_read` and `_read_list`'s
-child materialization: reads a bulk value straight from an already-exported `(ca, bufs)` view, or
+"""Format-string branch dispatch shared by the top-level `_dispatch_read` and the leaves of
+`_read_tree`: reads a bulk value straight from an already-exported `(ca, bufs)` view, or
 returns `nothing` if `fmt` isn't (yet) bulk-readable. Never called with a List/Struct/dictionary
-`fmt` -- callers screen those out first (`_dispatch_read` handles List separately; `_read_list`
-pre-checks its child's format before ever reaching this function). A function barrier: `fmt` is
+`fmt` -- callers screen those out first. A function barrier: `fmt` is
 dynamic (a runtime `String`), so keeping the big format-string comparison chain in its own small
 function lets each branch's body still compile fully type-stable once inlined. `keepalive` is only
 consulted by the zerocopy numeric fast path, which roots it in `LIVE_BORROWED_ARRAYS` for as long
 as the returned array aliases its buffers (a finalizer on that array does the *unrooting*; the
 table, not the closure, is what keeps it alive -- see `LIVE_BORROWED_ARRAYS`'s docstring). Pass
-`nothing` for any call that never requests `zerocopy=true` (every `_read_list` child read) -- with
+`nothing` for any call that never requests `zerocopy=true` (every `_read_tree` leaf) -- with
 no owner to root, `zerocopy` is simply not honored and the safe copy is returned instead."""
 function _read_view_dispatch(
         fmt::String, ca::CArrowArray, bufs::Vector, zerocopy::Bool,
@@ -207,19 +206,24 @@ function _read_view_dispatch(
         NsPer = fmt == "ttn" ? 1 : 1000
         return _read_transformed(Dates.Time, Int64, ca, bufs, v -> Dates.Time(Dates.Nanosecond(v * NsPer)))
     elseif fmt in ("tDn", "tDu", "tDm")
-        PeriodT = fmt == "tDn" ? Dates.Nanosecond :
-            fmt == "tDu" ? Dates.Microsecond : Dates.Millisecond
-        return _read_transformed(PeriodT, Int64, ca, bufs, PeriodT)
+        return _read_periods(_unit(fmt), ca, bufs)
     elseif startswith(fmt, "tsn:") || startswith(fmt, "tsu:") || startswith(fmt, "tsm:")
         tz = fmt[5:end]
         isempty(tz) || return nothing # tz-aware: needs the TimeZones extension, fall back for now
-        PeriodT = fmt[3] == 'n' ? Dates.Nanosecond :
-            fmt[3] == 'u' ? Dates.Microsecond : Dates.Millisecond
-        return _read_transformed(DateTime, Int64, ca, bufs, v -> DateTime(1970, 1, 1) + PeriodT(v))
+        return _read_datetimes(_unit(fmt), ca, bufs)
     else
         return nothing
     end
 end
+
+"""The `Period` that a "tDX" or "tsX:" format counts in."""
+_unit(fmt::String) = fmt[3] == 'n' ? Dates.Nanosecond : fmt[3] == 'u' ? Dates.Microsecond : Dates.Millisecond
+
+# The unit is only known at run time, so it is passed as a type parameter: a closure capturing it as
+# a variable would dispatch dynamically, and allocate, for every single row.
+_read_periods(::Type{P}, ca, bufs) where {P} = _read_transformed(P, Int64, ca, bufs, v -> P(v))
+_read_datetimes(::Type{P}, ca, bufs) where {P} =
+    _read_transformed(DateTime, Int64, ca, bufs, v -> DateTime(1970, 1, 1) + P(v))
 
 function _read_numeric(
         ::Type{T}, ca::CArrowArray, bufs::Vector, zerocopy::Bool,
@@ -233,7 +237,7 @@ function _read_numeric(
 
     if ca.null_count == 0
         # `keepalive === nothing` means nobody owns the exported buffers on this path (the
-        # `_read_list` child read), so there is nothing to root and no way to defer the release --
+        # `_read_tree` leaf read), so there is nothing to root and no way to defer the release --
         # treat it like any other unmet zero-copy precondition and fall through to the copy below,
         # rather than borrowing buffers that would be freed out from under the result.
         if zerocopy && keepalive !== nothing
@@ -445,103 +449,121 @@ function _read_offset(::Type{T}, ::Type{OffT}, ca::CArrowArray, bufs::Vector) wh
 end
 
 """
-    _read_list(series::Series, fmt::String)
+    _read_nested(series::Series)
 
-Bulk reader for Arrow's List/LargeList formats (`"+l"` Int32 offsets / `"+L"` Int64 offsets).
-`buffers[0]` = validity, `buffers[1]` = `length+1` cumulative offsets into the single child array
-at `ca.children[1]`. Materializes the *entire* child column once via `_read_view_dispatch`, then
-slices per-row sub-vectors out of it by copying -- each row must be its own independently-owned
-`Vector` (never a `SubArray`/view), so this is never truly zero-copy even when the child
-materialization itself is (zerocopy is never requested here).
+Bulk reader for List and Struct columns, nested to any depth, or `nothing` if a leaf has no bulk
+reader (see `_bulk_readable`), in which case the whole column goes through per-element `getindex`.
 
-Deliberately scoped to a *leaf* child format (numeric/bool/string/binary/temporal): a nested
-List-of-List, List-of-Struct, or a dictionary-encoded (Categorical) child falls back to `nothing`
-(the caller's per-element `getindex` path) rather than attempting a recursive dual-tree (schema +
-array) walk -- a real capability gap, not an oversight, and one that a rarer nested-list case
-doesn't currently justify the added complexity/risk for.
-
-Row element type: `parse_format` (the schema-only, no-actual-data-read source of truth behind
-`Series{T}`'s own declared type) always wraps a leaf child in `MaybeMissing`, since it cannot know
-the child's *actual* null count from the schema alone -- only `Series`'s own null_count-based
-narrowing (which only ever looks at the outermost/row-level null count) is safe to do without
-reading data. So `ElemT` is taken from `parse_format(child_schema)` (called while the schema is
-still alive, before release) rather than from the materialized child data's own `eltype`, and the
-materialized child is widened to match if the child *happens* to have zero actual nulls (`convert`
-Vector{ChildT} -> `Vector{Union{ChildT,Missing}}` is a real copy, not a reinterpret -- paid once
-per column, not per row) -- otherwise a column whose child happens to have no nulls would return
-`Vector{Vector{ChildT}}` at runtime while `Series{T}` declared `Vector{Union{ChildT,Missing}}`,
-violating `AbstractArray`'s `eltype`/`collect` contract (Julia `Vector` is invariant: `Vector{ChildT}`
-is not a subtype of `Vector{Union{ChildT,Missing}}`).
+Always copies: each list row must be its own `Vector`, and a struct row is assembled from its
+separate child columns.
 """
-function _read_list(series::Series, fmt::String)
+function _read_nested(series::Series)
     schema_out = Ref{CArrowSchema}()
     err = polars_series_schema(series, schema_out)
     polars_error(err)
     schema = schema_out[]
-    # `child_schema` borrows from `schema`, so everything read from it happens before the release
-    # in `finally` -- which also covers a `parse_format` throw.
-    child_fmt, unsupported, ElemT = try
-        child_schema = unsafe_load(unsafe_load(schema.children, 1))
-        is_dict_child = child_schema.dictionary != C_NULL
-        child_fmt = is_dict_child ? "" : unsafe_string(child_schema.format)
-        unsupported = is_dict_child || startswith(child_fmt, "+l") || startswith(child_fmt, "+L") || child_fmt == "+s"
-        (child_fmt, unsupported, unsupported ? Missing : parse_format(child_schema))
+    # Everything below borrows from both structures, hence the releases in `finally`.
+    return try
+        _bulk_readable(schema) || return nothing
+        h = _export_carray(series)
+        try
+            return _read_tree(schema, h.carray)
+        finally
+            release!(h)
+        end
     finally
         _release_imported_schema(schema)
     end
-    unsupported && return nothing
+end
 
-    h = _export_carray(series)
-    ca, bufs = _buffers(h)
+"""
+Whether `_read_tree` can read a column of this schema. It cannot read a dictionary-encoded leaf
+(polars' Categorical: the exported array holds the bare indices, without the categories) nor a
+timezone-aware one (which needs the TimeZones extension).
+"""
+function _bulk_readable(schema::CArrowSchema)
+    schema.dictionary == C_NULL || return false
+    fmt = unsafe_string(schema.format)
+    fmt in ("+l", "+L", "+s") && return all(_bulk_readable, _children(schema))
+    startswith(fmt, "ts") && return length(fmt) == 4 # "tsX:", nothing after the colon
+    return fmt == "b" || fmt == "n" || haskey(_NUMERIC_FORMATS, fmt) ||
+        fmt in ("vu", "vz", "u", "U", "z", "Z", "tdD", "ttu", "ttn", "tDn", "tDu", "tDm")
+end
 
-    child_ca, child_bufs = _buffers(unsafe_load(unsafe_load(ca.children, 1)))
-    child_data_raw = _read_view_dispatch(child_fmt, child_ca, child_bufs, false, nothing)
-    if child_data_raw === nothing # defensive: shouldn't happen given the pre-check above
-        release!(h)
-        return nothing
+"""
+    _read_tree(schema::CArrowSchema, ca::CArrowArray)::Vector
+
+Reads an exported array of any `_bulk_readable` schema, recursively. As everywhere in this file, the
+element type of the result allows `missing` only if this level has nulls.
+"""
+function _read_tree(schema::CArrowSchema, ca::CArrowArray)
+    fmt = unsafe_string(schema.format)
+    if fmt == "+l"
+        return _read_list(Int32, only(_read_children(schema, ca)), ca)
+    elseif fmt == "+L"
+        return _read_list(Int64, only(_read_children(schema, ca)), ca)
+    elseif fmt == "+s"
+        NT = nomissing(parse_format(schema))
+        return _read_struct(NT, Tuple(_read_children(schema, ca)), ca)
+    elseif fmt == "n" # has no buffers at all, not even a validity bitmap
+        return Vector{Union{Missing, Nothing}}(missing, Int(ca.length))
     end
-    child_data = eltype(child_data_raw) === ElemT ? child_data_raw : convert(Vector{ElemT}, child_data_raw)
+    ca, bufs = _buffers(ca)
+    return _read_view_dispatch(fmt, ca, bufs, false, nothing)
+end
 
-    n = Int(ca.length)
-    if n == 0
-        release!(h)
-        return Vector{ElemT}[]
+"""
+Every child column of a List or Struct array, each with exactly the element type `parse_format`
+declares for it. That type always allows `missing`, since the schema alone cannot say whether there
+are nulls, while the data as read may not have any; `Vector` being invariant, a row built from the
+narrower data would not be an instance of the `Series`' own element type.
+"""
+function _read_children(schema::CArrowSchema, ca::CArrowArray)
+    return map(enumerate(_children(schema))) do (i, child_schema)
+        data = _read_tree(child_schema, unsafe_load(unsafe_load(ca.children, i)))
+        convert(Vector{parse_format(child_schema)}, data)
     end
+end
 
-    OffT = fmt == "+l" ? Int32 : Int64
-    offsets_ptr = Ptr{OffT}(bufs[2]) + Int(ca.offset) * sizeof(OffT)
+"""The validity bitmap of a List or Struct array, null if every row is valid."""
+_validity(ca::CArrowArray) =
+    ca.null_count == 0 ? Ptr{UInt8}(C_NULL) : Ptr{UInt8}(unsafe_load(ca.buffers, 1))
 
-    if ca.null_count == 0
-        out = Vector{Vector{ElemT}}(undef, n)
-        for i in 1:n
-            lo = unsafe_load(offsets_ptr, i)
-            hi = unsafe_load(offsets_ptr, i + 1)
-            out[i] = child_data[(Int(lo) + 1):Int(hi)]
-        end
-        release!(h)
-        return out
-    end
+"""
+    _read_rows(row, ::Type{T}, ca::CArrowArray)
 
-    validity_ptr = Ptr{UInt8}(bufs[1])
-    offset = Int(ca.offset)
-    out = Vector{Union{Vector{ElemT}, Missing}}(undef, n)
+One `row(i)::T` for each logical row of `ca`, `i` being its 0-based position counted from the start
+of the buffers, i.e. including `ca.offset`. `missing` for null rows, for which `row` isn't called.
+"""
+function _read_rows(row::F, ::Type{T}, ca::CArrowArray) where {F, T}
+    n, offset, validity = Int(ca.length), Int(ca.offset), _validity(ca)
+    validity == C_NULL && return T[row(offset + i) for i in 0:(n - 1)]
+    out = Vector{Union{T, Missing}}(undef, n)
     for i in 0:(n - 1)
-        if isvalid(validity_ptr, offset + i)
-            lo = unsafe_load(offsets_ptr, i + 1)
-            hi = unsafe_load(offsets_ptr, i + 2)
-            out[i + 1] = child_data[(Int(lo) + 1):Int(hi)]
-        else
-            out[i + 1] = missing
-        end
+        out[i + 1] = isvalid(validity, offset + i) ? row(offset + i) : missing
     end
-    release!(h)
     return out
 end
+
+"""Arrow's List/LargeList: row `i` is `data[offsets[i]:offsets[i + 1]]`, end excluded, 0-based."""
+function _read_list(::Type{OffT}, data::Vector{T}, ca::CArrowArray) where {OffT, T}
+    # An empty array may come without any offsets.
+    ca.length == 0 && return Vector{T}[]
+    offsets = Ptr{OffT}(unsafe_load(ca.buffers, 2))
+    return _read_rows(Vector{T}, ca) do i
+        data[(Int(unsafe_load(offsets, i + 1)) + 1):Int(unsafe_load(offsets, i + 2))]
+    end
+end
+
+"""Arrow's Struct: row `i` is made of row `i` of each child. The struct array's own offset applies to
+its children, on top of theirs, which `_read_children` has already accounted for."""
+_read_struct(::Type{NT}, columns::Tuple, ca::CArrowArray) where {NT <: NamedTuple} =
+    _read_rows(i -> NT(map(column -> column[i + 1], columns)), NT, ca)
 
 function Base.collect(series::Series)
     out = read_series(series)
     out !== nothing && return out
-    return [series[i] for i in eachindex(series)]
+    return eltype(series)[series[i] for i in eachindex(series)]
 end
 
 Base.Vector(series::Series) = collect(series)

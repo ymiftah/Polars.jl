@@ -103,9 +103,10 @@ end
     rebuilt = DataFrame(Tables.columntable(dur))
     @test collect(rebuilt[:d]) == collect(dur[:d])
 
-    # Arrow has seconds and polars doesn't: they are stored as milliseconds.
+    # Polars has no coarser unit than the millisecond.
     @test collect(DataFrame((; d = [Second(2)]))[:d]) == [Millisecond(2000)]
+    @test collect(DataFrame((; d = [Day(1)]))[:d]) == [Millisecond(86_400_000)]
 
-    # A Period with no Arrow Duration unit is an error that names it, not a struct column.
-    @test_throws "Dates.Day" DataFrame((; d = [Day(1)]))
+    # A Period without a fixed length is an error that names it, not a struct column.
+    @test_throws "Dates.Month" DataFrame((; d = [Month(1)]))
 end

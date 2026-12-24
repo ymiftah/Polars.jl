@@ -214,22 +214,20 @@ function write_csv(
     float_precision_ref = float_precision === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(float_precision))
     quote_style_enum = _quote_style_enum(quote_style)
 
-    callback = _io_callback()
-    ref = Ref(io)
-    err = GC.@preserve float_precision_ref begin
-        polars_dataframe_write_csv(
-            df, ref, callback, include_header, include_bom, _csv_byte(separator, :separator), _csv_byte(quote_char, :quote_char),
-            null_value_arg, null_value_len, line_terminator_arg, line_terminator_len,
-            quote_style_enum, date_format_arg, date_format_len, time_format_arg, time_format_len,
-            datetime_format_arg, datetime_format_len, float_precision_ref, decimal_comma
-        )
+    return _write_through(io) do user, callback
+        GC.@preserve float_precision_ref begin
+            polars_dataframe_write_csv(
+                df, user, callback, include_header, include_bom, _csv_byte(separator, :separator), _csv_byte(quote_char, :quote_char),
+                null_value_arg, null_value_len, line_terminator_arg, line_terminator_len,
+                quote_style_enum, date_format_arg, date_format_len, time_format_arg, time_format_len,
+                datetime_format_arg, datetime_format_len, float_precision_ref, decimal_comma
+            )
+        end
     end
-    polars_error(err)
-    return nothing
 end
 function write_csv(p::String, df::DataFrame; kwargs...)
     occursin("://", p) && error("write_csv writes local files; use sink_csv for cloud URIs")
-    return open(io -> write_csv(io, df; kwargs...), p, "w")
+    return _overwriting(p -> open(io -> write_csv(io, df; kwargs...), p, "w"), p)
 end
 
 """
@@ -250,6 +248,9 @@ Accepts the same formatting keywords as [`write_csv`](@ref), plus:
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
+
+Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
+also be one that the query reads.
 """
 sink_csv(df::DataFrame, path::String; kwargs...) = sink_csv(lazy(df), path; kwargs...)
 function sink_csv(
@@ -287,20 +288,21 @@ function sink_csv(
     compression_enum = _csv_compression_enum(compression)
     compression_level_ref = compression_level === nothing ? Ptr{UInt32}(C_NULL) : Ref(UInt32(compression_level))
 
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve float_precision_ref compression_level_ref begin
-            polars_lazy_frame_sink_csv(
-                lf, path, ncodeunits(path), include_header, include_bom, _csv_byte(separator, :separator),
-                _csv_byte(quote_char, :quote_char), null_value_arg, null_value_len, line_terminator_arg,
-                line_terminator_len, quote_style_enum, date_format_arg, date_format_len,
-                time_format_arg, time_format_len, datetime_format_arg, datetime_format_len,
-                float_precision_ref, decimal_comma, compression_enum, compression_level_ref, mkdir,
-                maintain_order, cloud_options, out
-            )
+    return _overwriting(path) do path
+        out = Ref{Ptr{polars_lazy_frame_t}}()
+        err = _with_cloud_options(storage_options) do cloud_options
+            GC.@preserve float_precision_ref compression_level_ref begin
+                polars_lazy_frame_sink_csv(
+                    lf, path, ncodeunits(path), include_header, include_bom, _csv_byte(separator, :separator),
+                    _csv_byte(quote_char, :quote_char), null_value_arg, null_value_len, line_terminator_arg,
+                    line_terminator_len, quote_style_enum, date_format_arg, date_format_len,
+                    time_format_arg, time_format_len, datetime_format_arg, datetime_format_len,
+                    float_precision_ref, decimal_comma, compression_enum, compression_level_ref, mkdir,
+                    maintain_order, cloud_options, out
+                )
+            end
         end
+        polars_error(err)
+        collect(LazyFrame(out[]); engine = :streaming)
     end
-    polars_error(err)
-    collect(LazyFrame(out[]); engine = :streaming)
-    return nothing
 end

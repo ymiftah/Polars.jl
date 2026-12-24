@@ -111,6 +111,12 @@ could free that memory while polars still reads it.
 
 ## I/O internals
 
+A `write_*`/`sink_*` call onto an existing file writes a new file next to it and moves that over the
+old one once the query has succeeded (`src/io/overwrite.jl`). polars itself truncates the file at the
+start, which loses it if the query then fails. Worse, polars maps its input files into memory, so a
+sink onto a file that the same query scans gave an empty file, or killed the process with a `SIGBUS`.
+A partitioned `sink_parquet` does the same for the directory it writes to.
+
 CSV scanning has no `hive_partitioning` option, unlike parquet/IPC — not a scope choice but a real
 upstream gap: the builder `scan_csv` uses (`polars_lazy::frame::LazyCsvReader`) hardcodes
 hive-partitioning off internally with no way to override it.

@@ -137,3 +137,78 @@ end
     # negative row index also raises (no negative-index support -- errors, doesn't wrap around)
     @test_throws Exception df[-1, :a]
 end
+
+const WRITERS = (write_parquet, write_csv, write_ipc, write_json, write_ndjson)
+
+"""An `IO` whose writes fail with `exception`."""
+struct FailingIO{E <: Exception} <: IO
+    exception::E
+end
+Base.unsafe_write(io::FailingIO, ::Ptr{UInt8}, ::UInt) = throw(io.exception)
+Base.write(io::FailingIO, ::UInt8) = throw(io.exception)
+
+@testset "writing to any kind of IO" begin
+    df = DataFrame((; x = 1:1000, s = string.(1:1000)))
+    for write_ in WRITERS
+        # `devnull` is an immutable without fields: there is no object to pass a pointer to
+        @test write_(devnull, df) === nothing
+        # The IO's own exception is what comes out, whatever type it has.
+        @test_throws InterruptException write_(FailingIO(InterruptException()), df)
+        @test_throws "disk on fire" write_(FailingIO(ErrorException("disk on fire")), df)
+    end
+end
+
+@testset "a file is replaced only once writing it has succeeded" begin
+    dir = mktempdir()
+    path = joinpath(dir, "f")
+    write(path, "old contents")
+    # a CSV can't hold a list
+    @test_throws PolarsError write_csv(path, DataFrame((; l = [[1, 2], [3]])))
+    @test read(path, String) == "old contents"
+    @test readdir(dir) == ["f"]
+
+    df = DataFrame((; x = [1, 2]))
+    chmod(path, 0o640)
+    write_csv(path, df)
+    @test read(path, String) == "x\n1\n2\n"
+    @test readdir(dir) == ["f"]
+    @test filemode(path) & 0o777 == 0o640
+
+    # through a symbolic link, the file it points to is replaced
+    link = joinpath(dir, "link")
+    symlink(path, link)
+    write_csv(link, select(df, col("x") * 2))
+    @test islink(link)
+    @test read(path, String) == "x\n2\n4\n"
+end
+
+@testset "a sink can replace a file its own query reads" begin
+    n = 50_000
+    df = DataFrame((; x = 1:n, s = "s" .* string.(1:n)))
+    for (write_, scan, sink) in (
+            (write_parquet, scan_parquet, sink_parquet), (write_csv, scan_csv, sink_csv),
+            (write_ipc, scan_ipc, sink_ipc), (write_ndjson, scan_ndjson, sink_ndjson),
+        )
+        path = joinpath(mktempdir(), "f")
+        write_(path, df)
+        sink(filter(scan(path), col("x") > 10), path)
+        @test collect(collect(scan(path))[:x]) == 11:n
+        @test readdir(dirname(path)) == ["f"]
+
+        # and a query that fails half-way leaves it as it was
+        before = read(path)
+        @test_throws PolarsError sink(select(scan(path), cast(col("s"), Int64; strict = true)), path)
+        @test read(path) == before
+        @test readdir(dirname(path)) == ["f"]
+    end
+end
+
+@testset "a partitioned sink can write into the directory its own query reads" begin
+    dir = mktempdir()
+    df = DataFrame((; g = repeat(["a", "b"], 5000), x = 1:10_000))
+    sink_parquet(df, PartitionByKey(dir; by = "g"))
+    scan() = scan_parquet(joinpath(dir, "**", "*.parquet"); hive_partitioning = true)
+    sink_parquet(select(scan(), col("g"), col("x") + 1), PartitionByKey(dir; by = "g"))
+    @test sort(collect(collect(scan())[:x])) == 2:10_001
+    @test sort(readdir(dir)) == ["g=a", "g=b"]
+end

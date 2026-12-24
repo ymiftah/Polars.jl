@@ -35,3 +35,11 @@ end
     both = DataFrame((; c = categorical(["b", "a", "b"]), pooled.p))
     @test names(select(both, Selectors.categorical())) == ["c"]
 end
+
+@testset "a categorical value inside a list, a struct or an untyped column is its value" begin
+    c = categorical(["b", "a"])
+    @test DataFrame((; x = [c]))[:x][1] == ["b", "a"]
+    @test DataFrame((; x = [(v = c[1], n = 1)]))[:x][1] == (v = "b", n = 1)
+    @test collect(DataFrame((; x = Any[c[1], c[2]]))[:x]) == ["b", "a"]
+    @test isequal(collect(DataFrame((; x = Any[c[1], missing]))[:x]), ["b", missing])
+end

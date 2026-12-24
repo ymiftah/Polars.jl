@@ -387,8 +387,8 @@ end
         @test filesize(path) > 0
     end
 
-    # both collect_schema and column materialization raise a clean error, not a process abort
-    @test_throws ErrorException collect_schema(lf)
+    # the schema has no Julia type for it, and reading it raises a clean error, not a process abort
+    @test collect_schema(lf).types == (Any,)
     @test_throws ErrorException dfr[:arr]
 end
 

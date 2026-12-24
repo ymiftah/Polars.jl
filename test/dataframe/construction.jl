@@ -295,3 +295,76 @@ end
     df_empty = DataFrame((; x = Int[]))
     @test size(filter(df_empty, lit(true))) == (0, 1)
 end
+
+@testset "a column backed by something other than a Vector" begin
+    m = [1 2; 3 4]
+    @test collect(DataFrame(Tables.table(m))[2]) == [2, 4]
+    @test collect(DataFrame((; x = view(m, :, 1)))[:x]) == [1, 3]
+    @test collect(DataFrame((; x = view(m, 2, :)))[:x]) == [3, 4]
+    @test collect(DataFrame((; x = view(reshape(1:4, 2, 2), :, 2)))[:x]) == [3, 4]
+    @test collect(DataFrame((; x = vec(m)))[:x]) == [1, 3, 2, 4]
+    @test collect(DataFrame((; x = reinterpret(Int64, [1.0])))[:x]) == [reinterpret(Int64, 1.0)]
+
+    # memory that is only valid for as long as the array that wraps it
+    function wrapped()
+        ptr = Ptr{Int64}(Libc.malloc(800))
+        a = unsafe_wrap(Array, ptr, (50, 2))
+        a .= 7
+        finalizer(_ -> (unsafe_store!.(ptr .+ 8 .* (0:99), -1); Libc.free(ptr)), a)
+        return DataFrame((; x = view(a, :, 2)))
+    end
+    df = wrapped()
+    GC.gc(); GC.gc()
+    @test collect(df[:x]) == fill(7, 50)
+end
+
+@testset "columns that are Series keep the dtype polars has them in" begin
+    df = DataFrame((; i = [1_234_567, missing], s = ["a", "b"]))
+    df = select(
+        df, cast_datetime(col("i"); time_unit = :ns) |> alias("t"), cast_categorical(col("s")) |> alias("c"),
+        cast_decimal(col("i"), 12, 2) |> alias("d"), col("s"),
+    )
+    @test Polars.native_repr(DataFrame(df)) == Polars.native_repr(df)
+
+    # with columns of Julia values in between, and under other names
+    mixed = DataFrame((; x = [1, 2], t = df[:t], c2 = df[:c], y = ["p", "q"], again = df[:t]))
+    @test names(mixed) == ["x", "t", "c2", "y", "again"]
+    @test names(df) == ["t", "c", "d", "s"]
+    @test Polars.native_repr(select(mixed, col("t"), col("c2") |> alias("c"))) ==
+        Polars.native_repr(select(df, "t", "c"))
+    @test isequal(collect(mixed[:again]), collect(df[:t]))
+    @test collect(mixed[:y]) == ["p", "q"]
+    @test names(DataFrame((; b = df[:s], s = df[:c]))) == ["b", "s"]
+
+    @test_throws PolarsError DataFrame((; t = df[:t], z = [1, 2, 3]))
+end
+
+@testset "Julia types without an Arrow type of the same name" begin
+    days = Date(2024, 1, 3) .- [Date(2024, 1, 1), Date(2024, 1, 2)]
+    @test eltype(days) == Day
+    @test collect(DataFrame((; days))[:days]) == [Millisecond(Day(2)), Millisecond(Day(1))]
+    @test isequal(collect(DataFrame((; x = [Hour(1), missing]))[:x]), [Millisecond(Hour(1)), missing])
+    @test DataFrame((; x = [(w = Week(1), m = [Minute(1)])]))[:x][1] ==
+        (w = Millisecond(Week(1)), m = [Millisecond(Minute(1))])
+    @test collect(DataFrame((; x = [pi, pi]))[:x]) == [Float64(pi), Float64(pi)]
+end
+
+@testset "a column of a dtype without a Julia type doesn't hide the others" begin
+    df = select(
+        DataFrame((; x = [1, missing], l = [[1, 2], [3, 4]])), col("x"),
+        cast_decimal(col("x"), 10, 2) |> alias("dec"), Lists.to_array(col("l"), 2) |> alias("arr"),
+    )
+    @test names(df) == ["x", "dec", "arr"]
+    @test Polars.schema(df).types == (Union{Missing, Int64}, Any, Any)
+    @test collect_schema(lazy(df)).types == (Union{Missing, Int64}, Any, Any)
+    @test Tables.schema(df).names == (:x, :dec, :arr)
+    @test isequal(collect(df[:x]), [1, missing])
+    # reading the column itself still says what is wrong
+    @test_throws ErrorException df[:dec]
+    @test_throws "Array dtype" df[:arr]
+
+    shown = sprint(show, MIME("text/plain"), df)
+    @test occursin("2×3 DataFrame", shown)
+    @test occursin("1.00", shown) # polars' own text for a Decimal
+    @test occursin("(not readable)", shown) # polars can't cast an Array to a String
+end

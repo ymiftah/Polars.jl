@@ -205,22 +205,21 @@ end
     @test collect(r_lazy[:f]) == r[:f]
 end
 
-@testset "concat_arr: builds an Array-dtype plan; materializing/introspecting it is not yet supported (py-polars functions/as_datatype/test_concat_arr.py)" begin
+@testset "concat_arr: builds an Array-dtype plan; materializing it is not yet supported (py-polars functions/as_datatype/test_concat_arr.py)" begin
     df = DataFrame((; age = [1, 2]))
     lf = select(lazy(df), alias(concat_arr(col("age"), col("age")), "arr"))
 
     # building the plan and running `explain` on it both succeed
     @test occursin("arr.concat", explain(lf))
 
-    # collect() itself succeeds -- the failure is in resolving the Array dtype afterward
+    # collect() itself succeeds -- the failure is in reading the Array column afterward
     d = collect(lf)
 
-    # neither collect_schema nor indexing into the Array column can materialize/introspect it yet
-    # (src/arrow/schema.jl:136, per CLAUDE.md's Array-dtype caveat) -- so upstream's own
+    # the schema has no Julia type for the Array column, and indexing into it fails -- so upstream's own
     # `test_concat_arr`/`test_concat_arr_broadcast`/`test_concat_arr_logical_types_20917` value
     # assertions cannot be ported: there is no way from this package's public API to read the
     # resulting Array-typed values back out. Only plan-construction/collect-success is checked.
-    @test_throws ErrorException collect_schema(lf)
+    @test collect_schema(lf).types == (Any,)
     @test_throws ErrorException d[:arr]
 
     @test_throws PolarsError concat_arr()

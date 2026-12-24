@@ -13,11 +13,15 @@ const WireDateTime = Durations.Timestamp{Dates.Microsecond}
 """
     _wiretype(T::Type)::Type
 
-The element type a column of `T` is handed to Arrow.jl as. That is `T` itself unless a `DateTime` or a
-`Tuple` occurs in it at some depth, or `Any` if an abstract type does, so that `T` doesn't settle it.
-A `DateTime` becomes a `WireDateTime`. A `Tuple` becomes a `NamedTuple` with fields `"1"`, `"2"`, ...,
-because Arrow.jl maps one to a fixed-size list or to an extension type, and this package can read back
-neither.
+The element type a column of `T` is handed to Arrow.jl as: `T` itself, unless one of these occurs in
+it at some depth.
+
+- An abstract type, so that `T` doesn't settle it: `Any`.
+- `DateTime`: `WireDateTime`.
+- A `Tuple`: a `NamedTuple` with fields `"1"`, `"2"`, ..., because Arrow.jl maps one to a fixed-size
+  list or to an extension type, and this package can read back neither.
+- `Day` (the difference of two `Date`s), `Week`, `Hour` or `Minute`, for which Arrow has no unit: `Second`.
+- An irrational number such as `pi`: `Float64`.
 
 `outer` holds the struct types `T` was reached through. A type that contains itself has no Arrow
 equivalent, so the walk stops there and leaves it to Arrow.jl to say so.
@@ -27,6 +31,8 @@ _wiretype(::Type{Missing}, outer::Tuple = ()) = Missing
 function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     Missing <: T && T !== Any && return Union{Missing, _wiretype(nonmissingtype(T), outer)}
     T === DateTime && return WireDateTime
+    T <: Union{Week, Day, Hour, Minute} && return Second
+    T <: AbstractIrrational && return Float64
     isconcretetype(T) || return Any
     if T <: AbstractVector
         W = _wiretype(eltype(T), outer)
@@ -59,6 +65,8 @@ Converts one value to `W`, the `_wiretype` of a type `x` belongs to.
 _wirevalue(::Type{W}, x::W) where {W} = x
 _wirevalue(::Type{W}, x) where {W} = _wirenonmissing(nonmissingtype(W), x)
 _wirenonmissing(::Type{WireDateTime}, x::DateTime) = WireDateTime(x)
+_wirenonmissing(::Type{Second}, x::Period) = Second(x)
+_wirenonmissing(::Type{Float64}, x::AbstractIrrational) = Float64(x)
 _wirenonmissing(::Type{Vector{W}}, x::AbstractVector) where {W} = W[_wirevalue(W, e) for e in x]
 _wirenonmissing(::Type{Vector{W}}, x::AbstractDict) where {W} =
     W[W((k, _wirevalue(fieldtype(W, 2), v))) for (k, v) in x]
@@ -94,17 +102,16 @@ end
 """
     _borrows_memory(v::AbstractVector)::Bool
 
-Whether `v` is a `Vector` (or a view of one) over memory Julia's GC does not own, as made by
-`unsafe_wrap(Array, ptr, n)` or `Mmap`. Whoever made it commonly frees that memory in a finalizer on
-the `Vector`. Arrow.jl keeps the backing `Memory` of a `Vector` it shares alive but not the `Vector`
+Whether `v` is an `Array` (or a view, a reshape, ... of one) over memory Julia's GC does not own, as
+made by `unsafe_wrap(Array, ptr, n)` or `Mmap`. Whoever made it commonly frees that memory in a finalizer on
+the `Array`. Arrow.jl keeps the backing `Memory` of an `Array` it shares alive but not the `Array`
 itself, so the finalizer would run, and free the data, while polars still reads it.
 
 There is no public query for this. A non-empty `Memory` whose data is not inline stores the object
 that owns the data right after its two fields, and null when nothing does.
 """
-_borrows_memory(::AbstractVector) = false
-_borrows_memory(v::SubArray) = _borrows_memory(parent(v))
-function _borrows_memory(v::Vector)
+_borrows_memory(v::AbstractArray) = parent(v) !== v && _borrows_memory(parent(v))
+function _borrows_memory(v::Array)
     isempty(v) && return false
     mem = v.ref.mem
     GC.@preserve mem begin
@@ -130,7 +137,8 @@ end
 _keeps_categories(::AbstractVector) = false
 
 """The columns of a table, each through `_wirecolumn`. Untyped on purpose: a `NamedTuple` of them
-would compile the whole export anew for every distinct set of column names and types."""
+would compile the whole export anew for every distinct set of column names and types. A `Series` is
+kept as it is, see `DataFrame(table)`."""
 struct WireTable <: Tables.AbstractColumns
     names::Vector{Symbol}
     columns::Vector{AbstractVector}
@@ -145,8 +153,14 @@ function WireTable(table)
     # only happens to work for a `NamedTuple`.
     columns = Tables.columns(table)
     names = collect(Symbol, Tables.columnnames(columns))
-    return WireTable(names, AbstractVector[_wirecolumn(Tables.getcolumn(columns, n)) for n in names])
+    return WireTable(
+        names, AbstractVector[
+            column isa Series ? column : _wirecolumn(column)
+                for column in (Tables.getcolumn(columns, n) for n in names)
+        ]
+    )
 end
+WireTable(table::WireTable) = table
 
 """
     _export_table!(schema::Ptr{CArrowSchema}, array::Ptr{CArrowArray}, table)

@@ -39,6 +39,8 @@ end
 """Zero-method extension point -- see `_tz_aware_datetime_type`'s docstring."""
 function _resolve_tz_aware_datetime_type end
 
+_children(schema::CArrowSchema) = [unsafe_load(unsafe_load(schema.children, i)) for i in 1:schema.n_children]
+
 function parse_format(schema)
     # Dictionary-encoded fields (e.g. low-cardinality strings) carry their
     # logical type in the referenced dictionary schema, not in `format`
@@ -99,13 +101,7 @@ function parse_format(schema)
     fmt == "tDn" && return MaybeMissing{Dates.Nanosecond}
 
     if fmt == "+s" # Struct type
-        children = unsafe_wrap(
-            Array,
-            schema.children,
-            schema.n_children,
-        )
-        names_types = map(children) do schema
-            schema = unsafe_load(schema)
+        names_types = map(_children(schema)) do schema
             (
                 Symbol(unsafe_string(schema.name)),
                 parse_format(schema),
@@ -116,7 +112,7 @@ function parse_format(schema)
         return MaybeMissing{NamedTuple{names, types}}
     end
 
-    # List columns materialize as plain nested `Vector`s (not `Series`) -- see `_read_list` in
+    # List columns materialize as plain nested `Vector`s (not `Series`) -- see `_read_nested` in
     # arrow/read.jl for the bulk reader and its docstring for why this is the right contract
     # (consistent with Struct materializing as a plain `NamedTuple` just above, not a `Series`).
     if fmt in ("+l", "+L")
@@ -135,8 +131,8 @@ function parse_format(schema)
         # `MethodError` from `getindex`) the moment anyone actually reads the column.
         error(
             "Array dtype (fixed-size list, arrow format \"$fmt\") is not supported -- " *
-                "Polars.jl cannot materialize it into a Julia value yet. Cast to a List " *
-                "column (e.g. `Lists.explode`/an ordinary variable-length list) instead."
+                "Polars.jl cannot materialize it into a Julia value yet. `explode` the column to " *
+                "get its elements as rows, or keep the data in a List column instead."
         )
     end
 
@@ -181,6 +177,20 @@ function _release_imported_schema(schema::CArrowSchema)
 end
 
 """
+The Julia element type of a column, `Any` for one whose values cannot be read into Julia, such as a
+Decimal: such a column must not get in the way of the others, nor of its own name. Reading it still
+throws `parse_format`'s explanation.
+"""
+function _column_type(schema::CArrowSchema)
+    return try
+        parse_format(schema)
+    catch e
+        e isa ErrorException || rethrow()
+        Any
+    end
+end
+
+"""
     Internal API
 
 !!! warning
@@ -200,11 +210,8 @@ function load_dataframe_schema(schema::CArrowSchema)
         name == "polars.dataframe" ||
             error("invalid polars schema: expected the name \"polars.dataframe\", got \"$name\"")
 
-        NT = parse_format(schema)
-        NT = nomissing(NT)
-        NT <: NamedTuple || error("invalid polars schema: expected a NamedTuple type, got $NT")
-        names, types = NT.parameters
-        return Tables.Schema(names, types)
+        columns = _children(schema)
+        return Tables.Schema([unsafe_string(c.name) for c in columns], [_column_type(c) for c in columns])
     finally
         _release_imported_schema(schema)
     end

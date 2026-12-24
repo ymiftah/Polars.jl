@@ -226,16 +226,16 @@ end
         GC.gc()
     end
 
-    @testset "List: bulk read (leaf child) vs per-element agreement" begin
-        # A List<Int64> column IS a read_series bulk-read target (leaf child format) -- elements
-        # materialize as plain Vectors, not nested Series (see arrow/read.jl's _read_list).
+    @testset "List: bulk read vs per-element agreement" begin
+        # A List<Int64> column IS a read_series bulk-read target -- elements
+        # materialize as plain Vectors, not nested Series.
         df = DataFrame((; x = [[1, 2, 3], [4, 5]]))
         s = df[:x]
         @test Polars.read_series(s) !== nothing
         bulk = collect(s)
         # eltype conservatively includes Missing at the element level even though this column's
         # elements happen to have none -- parse_format can't know actual child nullability from
-        # the schema alone (see _read_list's docstring); matches Series{T}'s declared eltype.
+        # the schema alone (see _read_children's docstring); matches Series{T}'s declared eltype.
         @test bulk isa Vector{Vector{Union{Int64, Missing}}}
         @test bulk == [[1, 2, 3], [4, 5]]
         @test bulk == [s[i] for i in eachindex(s)] # bulk vs per-element agreement
@@ -245,22 +245,50 @@ end
         @test s[1] isa Vector{Union{Int64, Missing}}
     end
 
-    @testset "List: per-element fallback for nested/struct/categorical children" begin
-        # Deliberately out of the bulk-read scope (see _read_list's docstring) -- these still
-        # fall back to the per-element path, and must still produce correct results there.
-        df_nested = DataFrame((; x = [[[1, 2], [3]], [[4, 5, 6]]]))
-        s_nested = df_nested[:x]
-        @test Polars.read_series(s_nested) === nothing
-        bulk_nested = collect(s_nested)
-        @test bulk_nested == [[[1, 2], [3]], [[4, 5, 6]]]
+    @testset "nested columns: bulk read vs the source and vs per-element reads" begin
+        # Each value differs from its neighbours, and nulls sit at every level, so that reading the
+        # wrong row, child or validity bit shows. The slices below give the arrays offsets.
+        n = 40
+        every(k, i, x) = i % k == 0 ? missing : x
+        t(i) = DateTime(2024) + Millisecond(i)
+        columns = (;
+            datetime = t.(1:n),
+            datetime_null = every.(5, 1:n, t.(1:n)),
+            duration = Microsecond.(1:n),
+            struct_ = [(a = i, b = every(3, i, "s$i"), c = t(i), d = isodd(i)) for i in 1:n],
+            struct_null = [every(4, i, (a = every(3, i, i), b = Date(2024) + Day(i))) for i in 1:n],
+            struct_in_struct = [(p = every(4, i, (q = i, r = "$i")), z = i) for i in 1:n],
+            list_of_lists = [[[i, every(3, i, -i)], Int[], [2i]][1:(i % 4)] for i in 1:n],
+            list_of_lists_null = [every(5, i, [every(3, i + j, collect(1:j)) for j in 1:(i % 4)]) for i in 1:n],
+            list_of_structs = [[(a = i, b = "$j") for j in 1:(i % 3)] for i in 1:n],
+            struct_of_lists = [(l = collect(1:(i % 4)), m = every(3, i, ["$i"])) for i in 1:n],
+            null_in_struct = [(a = missing, b = i) for i in 1:n],
+        )
+        df = with_row_index(DataFrame(columns), "row")
+        frames = (
+            df => (1:n), filter(df, col("row") >= 7) => (8:n), tail(df, 9) => ((n - 8):n),
+            concat([tail(df, 5), head(df, 3)]) => [(n - 4):n; 1:3], head(df, 0) => (1:0),
+        )
+        for (frame, rows) in frames, name in keys(columns)
+            s = frame[name]
+            bulk = Polars.read_series(s)
+            @test isequal(bulk, columns[name][rows])
+            @test isequal(bulk, [s[i] for i in eachindex(s)])
+            @test eltype(bulk) == eltype(s)
+        end
+        sliced = df[:list_of_lists][11:20]
+        @test isequal(Polars.read_series(sliced), columns.list_of_lists[11:20])
+    end
 
-        df_struct_list = DataFrame((; x = [[(a = 1, b = "x"), (a = 2, b = "y")], [(a = 3, b = "z")]]))
-        s_struct_list = df_struct_list[:x]
-        @test Polars.read_series(s_struct_list) === nothing
-        bulk_struct_list = collect(s_struct_list)
-        @test length(bulk_struct_list) == 2
-        @test bulk_struct_list[1][1].a == 1
-        @test bulk_struct_list[2][1].b == "z"
+    @testset "nested columns: a Categorical leaf falls back to per-element reads" begin
+        # The exported array has a Categorical's indices but not its categories.
+        cats = select(DataFrame((; c = ["x", "y", "x"], i = 1:3)), cast_categorical(col("c")), col("i"))
+        s = select(cats, as_struct(col("c"), col("i")) |> alias("s"))[:s]
+        @test Polars.read_series(s) === nothing
+        @test collect(s) == [(c = "x", i = 1), (c = "y", i = 2), (c = "x", i = 3)]
+        l = select(cats, implode(col("c")) |> alias("l"))[:l]
+        @test Polars.read_series(l) === nothing
+        @test collect(l) == [["x", "y", "x"]]
     end
 end
 
@@ -416,4 +444,32 @@ end
     s_empty = Series(:flags, Bool[])
     @test all(s_empty) == true
     @test any(s_empty) == false
+end
+
+@testset "Float16: elements and struct fields" begin
+    s = DataFrame((; x = Float16[1.5, 2], y = [Float16(1), missing]))
+    @test s[:x][2] === Float16(2)
+    @test isequal(s[:y][2], missing)
+    @test_throws BoundsError s[:x][3]
+
+    df = DataFrame((; n = [(a = Float16(1), b = 2), (a = missing, b = 3)]))
+    @test df[:n][1] == (a = Float16(1), b = 2)
+    @test isequal(df[:n][2], (a = missing, b = 3))
+    @test isequal(collect(df[:n]), [df[:n][1], df[:n][2]])
+
+    # A Categorical next to it is read value by value, where polars has no Float16.
+    mixed = select(
+        DataFrame((; a = Float16[1], c = ["x"])),
+        as_struct(col("a"), cast_categorical(col("c"))) |> alias("n"),
+    )
+    @test_throws "Float16" mixed[:n][1]
+end
+
+@testset "an empty column has the element type its series says" begin
+    for x in (@NamedTuple{a::Int64}[], Vector{Int64}[], Float16[], DateTime[])
+        s = DataFrame((; x))[:x]
+        @test eltype(collect(s)) == eltype(s)
+    end
+    s = select(DataFrame((; x = String[])), as_struct(cast_categorical(col("x"))) |> alias("x"))[:x]
+    @test collect(s) isa Vector{eltype(s)}
 end

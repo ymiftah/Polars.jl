@@ -44,11 +44,12 @@ Tables.schema(df)
 |---|---|
 | `DateTime` | `Datetime` at microsecond resolution |
 | `ZonedDateTime` (one zone per column) | `Datetime` in that zone |
-| `Dates.Second` | `Duration` in milliseconds |
+| `Dates.Second`, `Minute`, `Hour`, `Day`, `Week` | `Duration` in milliseconds |
 | `Tuple` | `Struct` with fields `"1"`, `"2"`, ... |
 | a plain `struct` | `Struct` with its fields |
 | `AbstractDict` | `List` of `Struct`s with fields `key` and `value` |
-| `CategoricalArray` of strings | `Categorical` |
+| `CategoricalArray` of strings | `Categorical` (a categorical value inside a list or a struct is stored as its string) |
+| a `Series` | that same column, dtype included |
 | any other pooled column | its values, not a `Categorical` |
 
 A column of an abstract element type such as `Any` gets its dtype from its values, and raises an

@@ -86,6 +86,8 @@ Note: unlike upstream, whose schema carries no nullability, this wrapper must ch
 and `Union{T,Missing}` per column; since the query hasn't run, actual null counts are unknown and
 every column is conservatively reported as nullable. See [`schema`](@ref) for a `DataFrame`'s
 schema refined by actual null counts.
+
+Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
 """
 function collect_schema(df::LazyFrame)
     out = Ref{CArrowSchema}()
@@ -102,11 +104,7 @@ the optimized plan — after predicate/projection pushdown and the other optimiz
 `optimized` is `false`, explains the naive, un-optimized plan.
 """
 function explain(df::LazyFrame; optimized::Bool = true)
-    io = Ref(IOBuffer())
-    callback = _io_callback()
-    err = API.polars_lazy_frame_explain(df, optimized, io, callback)
-    polars_error(err)
-    return String(take!(io[]))
+    return String(_written_bytes((user, callback) -> API.polars_lazy_frame_explain(df, optimized, user, callback)))
 end
 
 """

@@ -18,13 +18,20 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   materialized back into Julia.** Reading its values (`df[:col]`) raises an error — there's no
   Julia-side decimal type this package maps it to yet, unlike every other dtype in
   [Data types](@ref). Keep decimal columns on the lazy/query side (cast to `Float64`/`String`
-  before collecting if you need the values in Julia).
+  before collecting if you need the values in Julia). The rest of the frame is unaffected:
+  `schema`/`collect_schema` give `Any` as the type of such a column, and `show` prints it.
 
 - **An `Array` (fixed-size list)-typed column can be selected/built from an existing List column
   (`Selectors.array()`, `Lists.to_array`) but not materialized back into Julia**, same shape of gap
   as `Decimal` above — the Arrow schema decoder recognizes the format but has no read path for it
-  yet. Select/pass the column onward instead of collecting its values directly (e.g. write straight
-  to parquet, or cast to a `String`/scalar column first).
+  yet, and `show` prints its values as `(not readable)`. Select/pass the column onward instead of
+  collecting its values directly (e.g. write straight to parquet), or `explode(df, ["col"])` it to
+  get its elements as rows.
+
+- **Scan a file again after replacing it.** A `LazyFrame` made by `scan_parquet` remembers the layout
+  of its file once it has been looked at (by `collect_schema`, or by collecting a query built on it).
+  Collecting it after the file has been replaced fails with an error from inside polars, because the
+  layout no longer fits. polars itself has this limitation, py-polars included.
 
 ## Date/time limitations
 
@@ -44,6 +51,10 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   matches — cast one side to the other's resolution first (`cast_datetime(expr; time_unit)`).
 
 ## Expression/function limitations
+
+- **`/` and `%` on integer columns follow polars' rules, not Julia's.** `col("a") / 2` rounds down to
+  an integer (`7 / 2` is `3`, `-7 / 2` is `-4`), and `col("a") % 4` has the sign of the divisor, like
+  Julia's `mod`. Cast one side to `Float64` first for the exact quotient.
 
 - **`Strings.titlecase` is broken.** The binding exists but errors at runtime. See
   [Developer](@ref) for why.

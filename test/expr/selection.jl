@@ -186,18 +186,17 @@ end
     @test isequal(sort(collect(r_null[:s])), sort(collect(dfm[:a])))
 end
 
-@testset "Base.reshape: builds an Array-dtype plan; materializing/introspecting it is not yet supported" begin
+@testset "Base.reshape: builds an Array-dtype plan; materializing it is not yet supported" begin
     df = DataFrame((; x = [1.0, 2.0, 3.0, 4.0]))
     lf = select(lazy(df), alias(Base.reshape(col("x"), 2, 2), "r"))
 
     # building the plan and running `explain` on it both succeed
     @test occursin("reshape()", explain(lf))
 
-    # collect() itself succeeds -- the failure is in resolving the Array dtype afterward
+    # collect() itself succeeds -- the failure is in reading the Array column afterward
     d = collect(lf)
 
-    # neither collect_schema nor indexing into the Array column can materialize/introspect it yet
-    @test_throws ErrorException collect_schema(lf)
+    @test collect_schema(lf).types == (Any,) # no Julia type for it
     @test_throws ErrorException d[:r]
 
     # operations/test_reshape.py::test_reshape -- upstream's `(-1, 2)` and `(2, 2)` both produce

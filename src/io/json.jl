@@ -96,15 +96,11 @@ rejected with an error -- there is no cloud-sink counterpart for plain JSON (mat
 only NDJSON has a streaming sink, see [`sink_ndjson`](@ref)).
 """
 function write_json(io::IO, df::DataFrame)
-    callback = _io_callback()
-    ref = Ref(io)
-    err = polars_dataframe_write_json(df, ref, callback)
-    polars_error(err)
-    return nothing
+    return _write_through((user, callback) -> polars_dataframe_write_json(df, user, callback), io)
 end
 function write_json(p::String, df::DataFrame)
     occursin("://", p) && error("write_json writes local files only; there is no cloud sink for plain JSON")
-    return open(io -> write_json(io, df), p, "w")
+    return _overwriting(p -> open(io -> write_json(io, df), p, "w"), p)
 end
 
 """
@@ -117,15 +113,11 @@ For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out
 rejected with an error pointing at [`sink_ndjson`](@ref) instead of silently writing a local file.
 """
 function write_ndjson(io::IO, df::DataFrame)
-    callback = _io_callback()
-    ref = Ref(io)
-    err = polars_dataframe_write_ndjson(df, ref, callback)
-    polars_error(err)
-    return nothing
+    return _write_through((user, callback) -> polars_dataframe_write_ndjson(df, user, callback), io)
 end
 function write_ndjson(p::String, df::DataFrame)
     occursin("://", p) && error("write_ndjson writes local files; use sink_ndjson for cloud URIs")
-    return open(io -> write_ndjson(io, df), p, "w")
+    return _overwriting(p -> open(io -> write_ndjson(io, df), p, "w"), p)
 end
 
 """
@@ -141,6 +133,9 @@ the streaming engine, without materializing the full result in memory.
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
+
+Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
+also be one that the query reads.
 """
 sink_ndjson(df::DataFrame, path::String; kwargs...) = sink_ndjson(lazy(df), path; kwargs...)
 function sink_ndjson(
@@ -149,11 +144,12 @@ function sink_ndjson(
         maintain_order::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        polars_lazy_frame_sink_ndjson(lf, path, ncodeunits(path), mkdir, maintain_order, cloud_options, out)
+    return _overwriting(path) do path
+        out = Ref{Ptr{polars_lazy_frame_t}}()
+        err = _with_cloud_options(storage_options) do cloud_options
+            polars_lazy_frame_sink_ndjson(lf, path, ncodeunits(path), mkdir, maintain_order, cloud_options, out)
+        end
+        polars_error(err)
+        collect(LazyFrame(out[]); engine = :streaming)
     end
-    polars_error(err)
-    collect(LazyFrame(out[]); engine = :streaming)
-    return nothing
 end

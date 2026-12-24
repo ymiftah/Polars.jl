@@ -13,25 +13,55 @@ const ColId = Union{String, Symbol}
 nomissing(::Type{MaybeMissing{T}}) where {T} = T
 nomissing(::Type{T}) where {T} = T
 
-"Internal function to write back to an IO from rustland"
-function _write_callback(user, data, len)
+"""Where [`_write_callback`](@ref) writes to, and the exception that stopped it, if any."""
+mutable struct _WriteTarget
+    const io::IO
+    exception::Any
+end
+
+"""Called by Rust with every chunk of bytes to write. `user` is the address of a `Ref{Any}` holding a
+`_WriteTarget`. Must not throw, since that would unwind through Rust: -1 reports an error."""
+function _write_callback(user::Ptr{Cvoid}, data::Ptr{Cchar}, len::Csize_t)
+    target = unsafe_load(Ptr{Any}(user))::_WriteTarget
+    target.exception === nothing || return Cssize_t(-1)
     return try
-        n = unsafe_write(user isa IO ? user : user[], data, len)
-        Int(n)
-    catch
-        -1
+        Cssize_t(unsafe_write(target.io, data, len))
+    catch e
+        target.exception = e
+        Cssize_t(-1)
     end
 end
 
 """
-    _io_callback()
+    _write_through(f, io::IO)
 
-Builds the `@cfunction` pointer for `_write_callback`, shared by every FFI site that
-streams bytes back into a Julia `IO` (parquet/CSV/IPC writers, `Value` string/binary getters).
-Defined once here, rather than re-typed at each call site, so the argument types can't drift
-from the C `IOCallback`.
+Runs `err = f(user, callback)`, a ccall that writes to `io` through the C ABI's `IOCallback`, and
+throws whatever went wrong: the exception that writing to `io` raised, if any, else `err`.
 """
-_io_callback() = @cfunction(_write_callback, Cssize_t, (Any, Ptr{Cchar}, Csize_t))
+function _write_through(f::F, io::IO) where {F}
+    target = _WriteTarget(io, nothing)
+    # The callback gets the address of a reference to `target`. The address of `target` itself
+    # wouldn't do: the compiler may keep an object that it sees being created on the stack, without
+    # the type tag by which the callback recognizes it.
+    ref = Ref{Any}(target)
+    err = GC.@preserve ref f(
+        Ptr{Cvoid}(Base.unsafe_convert(Ptr{Any}, ref)),
+        @cfunction(_write_callback, Cssize_t, (Ptr{Cvoid}, Ptr{Cchar}, Csize_t)),
+    )
+    if target.exception !== nothing
+        err == C_NULL || polars_error_destroy(err)
+        throw(target.exception)
+    end
+    polars_error(err)
+    return nothing
+end
+
+"""Like [`_write_through`](@ref), returning the written bytes."""
+function _written_bytes(f::F) where {F}
+    io = IOBuffer()
+    _write_through(f, io)
+    return take!(io)
+end
 
 include("./api/API.jl")
 
@@ -136,6 +166,7 @@ include("./join.jl")
 include("./reshape.jl")
 include("./sort.jl")
 include("./describe.jl")
+include("./io/overwrite.jl")
 include("./io/partition.jl")
 include("./io/cast_policy.jl")
 include("./io/parquet.jl")

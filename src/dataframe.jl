@@ -24,6 +24,32 @@ Note: a `Vector` of plain numbers is shared with the `DataFrame` rather than cop
 modify it afterwards. Pass a `copy` of it if you need to.
 """
 function DataFrame(table)
+    table = WireTable(table)
+    names, columns = getfield(table, :names), getfield(table, :columns)
+    own = findall(column -> column isa Series, columns)
+    isempty(own) && return _import_table(table)
+    # A `Series` is polars data already. Sending its values through Julia would be slow, and lose what
+    # Julia has no type for: the unit of a Datetime, a Categorical.
+    rest = setdiff(eachindex(columns), own)
+    if !isempty(rest)
+        columns = copy(columns)
+        others = _import_table(WireTable(names[rest], columns[rest]))
+        columns[rest] = [others[i] for i in eachindex(rest)]
+    end
+    return _from_series(String.(names), Series[column for column in columns])
+end
+DataFrame(df::DataFrame) = collect(lazy(df))
+
+"""A frame of these columns under these names, whatever the names of the `Series` themselves."""
+function _from_series(names::Vector{String}, columns::Vector{Series})
+    if !allunique(map(name, columns))
+        columns = Series[_from_series([string(i)], Series[column])[1] for (i, column) in enumerate(columns)]
+    end
+    df = DataFrame(columns)
+    return Base.names(df) == names ? df : rename(df, Base.names(df), names)
+end
+
+function _import_table(table::WireTable)
     schema = Ref{API.ArrowSchema}()
     array = Ref{API.ArrowArray}()
     out = Ref{Ptr{polars_dataframe_t}}()
@@ -153,11 +179,7 @@ for comparing against upstream output or when you specifically want the canonica
 form.
 """
 function native_repr(df::DataFrame)
-    io = Ref(IOBuffer())
-    callback = _io_callback()
-    err = API.polars_dataframe_show(df, io, callback)
-    polars_error(err)
-    return String(take!(io[]))
+    return String(_written_bytes((user, callback) -> API.polars_dataframe_show(df, user, callback)))
 end
 
 function _pretty_tables_highlighter_func(data, i::Integer, j::Integer)
@@ -181,6 +203,43 @@ end
 # top-level display), matching Julia's own two-tier convention for `AbstractArray`.
 Base.show(io::IO, df::DataFrame) = print(io, Base.summary(df))
 
+"""Stands in for a column that cannot be read into Julia (see `_column_type`) when `df` is shown: the
+text polars casts each value to, if it can."""
+struct _TextColumn <: AbstractVector{Any}
+    df::DataFrame
+    name::Symbol
+end
+Base.size(column::_TextColumn) = (size(column.df, 1),)
+function Base.getindex(column::_TextColumn, i::Int)
+    checkbounds(column, i)
+    text = cast(_as_expr(Selectors.by_name(String(column.name))), String)
+    return try
+        select(slice(column.df, i - 1, 1), text)[1][1]
+    catch e
+        e isa PolarsError || rethrow()
+        "(not readable)"
+    end
+end
+
+"""`df` with `_TextColumn`s in it, for PrettyTables."""
+struct _TextTable <: Tables.AbstractColumns
+    schema::Tables.Schema
+    columns::Vector{AbstractVector}
+end
+Tables.schema(table::_TextTable) = getfield(table, :schema)
+Tables.columnnames(table::_TextTable) = getfield(table, :schema).names
+Tables.getcolumn(table::_TextTable, i::Int) = getfield(table, :columns)[i]
+Tables.getcolumn(table::_TextTable, name::Symbol) =
+    Tables.getcolumn(table, findfirst(==(name), Tables.columnnames(table))::Int)
+Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolumn(table, Int(column))[row]
+
+function _showable(df::DataFrame)
+    sch = schema(df)
+    Any in sch.types || return df
+    columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(sch.names, sch.types)]
+    return _TextTable(sch, columns)
+end
+
 function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
     # Copied from the nice PrettyTables setup in DataFrames.jl
     # https://github.com/JuliaData/DataFrames.jl/blob/e341cc7873a08977cc8e4d56f28303883582c920/src/abstractdataframe/show.jl#L253-L279
@@ -197,7 +256,7 @@ function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
     )
 
     return PrettyTables.pretty_table(
-        io, df;
+        io, _showable(df);
         alignment_anchor_fallback = :r,
         title = Base.summary(df),
         title_alignment = :l,
@@ -275,6 +334,8 @@ Base.names(df::DataFrame) = String[String(name) for name in _column_names(df)]
 Implements the Tables.jl interface method: returns a `Tables.Schema` with column names and types,
 refined by each column's actual null count (unlike [`collect_schema`](@ref) on a `LazyFrame`, which
 hasn't executed the query and so must conservatively report every column as nullable).
+
+Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
 """
 function schema(df::DataFrame)
     schema_out = Ref{CArrowSchema}()
@@ -287,7 +348,7 @@ function schema(df::DataFrame)
     # `polars_series_null_count` (a validity-bitmap count, no query engine), so this is a plain
     # per-column metadata read rather than a `select` query over the whole frame.
     types = map(zip(names, types)) do (name, T)
-        iszero(df[name].null_count) ? nomissing(T) : T
+        T !== Any && iszero(df[name].null_count) ? nomissing(T) : T
     end
 
     return Tables.Schema(names, types)

@@ -57,32 +57,22 @@ function load_value(value::Value{T}) where {T <: PhysicalDType}
     return out[]
 end
 
+load_value(::Value{Nothing}) = missing # the Null dtype, e.g. of a struct field
+
 function load_value(value::Value{String})
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    io = Ref(IOBuffer())
-    callback = _io_callback()
-
-    err = polars_value_string_get(value, io, callback)
-    polars_error(err)
-
-    return String(take!(io[]))
+    return String(_written_bytes((user, callback) -> polars_value_string_get(value, user, callback)))
 end
 
 function load_value(value::Value{Vector{UInt8}})
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    io = Ref(IOBuffer())
-    callback = _io_callback()
-
-    err = polars_value_binary_get(value, io, callback)
-    polars_error(err)
-
-    return take!(io[])
+    return _written_bytes((user, callback) -> polars_value_binary_get(value, user, callback))
 end
 
 """List elements materialize as a plain `Vector` (see `parse_format`'s `+l`/`+L` arm in
-arrow/schema.jl and `_read_list` in arrow/read.jl for why -- consistent with Struct elements
+arrow/schema.jl for why -- consistent with Struct elements
 materializing as a plain `NamedTuple`, not a `Series`, just below). `polars_value_list_get`
 still returns a genuine one-off `polars_series_t` per element (this is the per-row fallback
 path -- the bulk `collect` path never reaches here), immediately `collect`ed into the `Vector`
@@ -118,6 +108,11 @@ function load_value(value::Value{NT}) where {NT <: NamedTuple}
             # but this one returns before any wrapper exists -- so it has to be destroyed by hand,
             # or a null-typed struct field leaks one `polars_value_t` per element read.
             API.polars_value_destroy(field_value)
+            # `Unknown` is also what a dtype without a code gets, and that is no reason to drop a value.
+            nomissing(T) === Float16 && error(
+                "cannot read a Float16 field of a struct that also has a Categorical or timezone-aware " *
+                    "field -- select the struct's fields as columns of their own instead (`unnest`)"
+            )
             return missing
         end
 
