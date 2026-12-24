@@ -102,11 +102,12 @@ fn read_bool_mask_normalizes_non_0_1_bytes() {
 }
 
 #[test]
-fn read_opt_str_null_or_zero_len_is_none() {
+fn read_opt_str_only_null_is_none() {
     unsafe {
         assert_eq!(read_opt_str(std::ptr::null(), 0).unwrap(), None);
         let s = b"hi";
-        assert_eq!(read_opt_str(s.as_ptr(), 0).unwrap(), None);
+        assert_eq!(read_opt_str(s.as_ptr(), 0).unwrap().as_deref(), Some(""));
+        assert_eq!(read_opt_str(s.as_ptr(), 2).unwrap().as_deref(), Some("hi"));
     }
 }
 

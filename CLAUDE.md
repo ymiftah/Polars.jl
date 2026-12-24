@@ -40,7 +40,8 @@ operation that can panic through one of those.
 mirror plus match-based conversion, passed **by value**. Strings → `(ptr, len)` pairs, i.e.
 `(s, ncodeunits(s))` — **always `ncodeunits`, never `length`**, a *character* count that cuts
 non-ASCII args mid-codepoint and surfaces as `incomplete utf-8 byte sequence`; this was wrong at all
-24 sites once, and ASCII-only tests never catch it. Optional strings: null ptr or len 0 = `None`.
+24 sites once, and ASCII-only tests never catch it. Optional strings: null ptr = `None`
+(`_optional_string`); an empty string is a value.
 Lists of column names go through `_name_ptrs` (`src/verbs.jl`), which returns `(owned, ptrs, lens)`
 — **`GC.@preserve` the returned `owned`, never the argument you passed in**: for anything but a
 `Vector{String}` (a `Vector{Symbol}`, say) `owned` is a freshly converted copy that nothing else

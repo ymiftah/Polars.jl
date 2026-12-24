@@ -39,6 +39,10 @@ function Base.convert(::Type{Expr}, v::UInt64)
     out = polars_expr_literal_u64(v)
     return Expr(out)
 end
+# These have no literal of their own, hence the cast, as for a `Date` below.
+Base.convert(::Type{Expr}, v::T) where {T <: Union{Int8, Int16, UInt8, UInt16}} =
+    cast(convert(Expr, Int32(v)), T)
+Base.convert(::Type{Expr}, v::AbstractIrrational) = convert(Expr, Float64(v))
 function Base.convert(::Type{Expr}, v::Bool)
     out = polars_expr_literal_bool(v)
     return Expr(out)
@@ -61,6 +65,7 @@ function Base.convert(::Type{Expr}, s::String)
     polars_error(err)
     return Expr(out[])
 end
+Base.convert(::Type{Expr}, s::AbstractString) = convert(Expr, String(s))
 function Base.convert(::Type{Expr}, v::AbstractVector)
     df = DataFrame((; literal = collect(v)))
     series = df[:literal]
@@ -131,6 +136,9 @@ for (op, dsl) in (
     end
 end
 
+# Julia rewrites a literal negative exponent, `x^-1`, to a call of `inv`, which an `Expr` hasn't got.
+Base.literal_pow(::typeof(^), x::Expr, ::Val{p}) where {p} = x^p
+
 """
     -(expr::Polars.Expr)::Polars.Expr
 
@@ -156,6 +164,9 @@ floor_div(a::Expr, b) = floor_div(a, convert(Expr, b))
 # types this package doesn't own -- see the curried-forms note near `is_in`/`fill_null` above for
 # the same piracy concern applied to operators)
 export floor_div
+
+# `rem(::Expr, b)` comes with the `Expr::rem` entry of `@wrap_simple_ops`.
+Base.rem(a, b::Expr) = rem(convert(Expr, a), b)
 
 """
     col(name::Union{String,Symbol})::Polars.Expr
@@ -392,9 +403,8 @@ function cast_datetime(
         expr::Expr; time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing
     )
     unit_enum = _time_unit_enum(time_unit)
-    tz = time_zone === nothing ? "" : String(time_zone)
     out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_cast_datetime(expr, unit_enum, tz, ncodeunits(tz), out)
+    err = API.polars_expr_cast_datetime(expr, unit_enum, _optional_string(time_zone)..., out)
     polars_error(err)
     return Expr(out[])
 end
@@ -426,9 +436,9 @@ end
 Casts `expr` to `Decimal(precision, scale)` (`1 <= precision <= 38`; `scale` is the number of
 digits after the decimal point).
 
-Decimal columns have no dedicated Julia read path yet -- materializing one via `collect`/`getindex`
-is not supported -- so this is mainly useful for writing out decimal-typed columns (e.g. to
-parquet) rather than reading them back in Julia.
+Note: a `Decimal` column cannot be read into Julia yet, only shown, so this is mainly useful for
+writing out decimal-typed columns, e.g. to parquet. [`schema`](@ref) gives `Any` as its type. Cast it
+to `Float64` or `String` to read its values.
 """
 function cast_decimal(expr::Expr, precision::Integer, scale::Integer)
     out = API.polars_expr_cast_decimal(expr, Csize_t(precision), Csize_t(scale))
@@ -565,19 +575,19 @@ end
     gen_impl_expr_binary!(polars_expr_add, Expr::add, "Elementwise `a + b` -- the named-function form of the `+` operator.")
     gen_impl_expr_binary!(polars_expr_sub, Expr::sub, "Elementwise `a - b` -- the named-function form of the `-` operator.")
     gen_impl_expr_binary!(polars_expr_mul, Expr::mul, "Elementwise `a * b` -- the named-function form of the `*` operator.")
-    gen_impl_expr_binary!(polars_expr_div, Expr::div, "Elementwise `a / b` -- the named-function form of the `/` operator.")
+    gen_impl_expr_binary!(polars_expr_div, Expr::div, "Elementwise `a / b` -- the named-function form of the `/` operator.\n\nNote: dividing an integer by an integer rounds the result down to an integer, unlike Julia's own `/`, and gives `missing` for a zero divisor. Cast one side to `Float64` for the exact quotient.")
     # `floor_div` is hand-written below (near the operator overload loop), not generated here --
     # it needs literal-argument `convert` overloads the macro's plain `(Expr, Expr)` shape can't
     # express (mirroring `is_in`/`fill_null`'s own curried forms further down).
 
-    gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null, "Replaces every `null` value in `a` with the corresponding value of `b` (a literal via `lit`, or another expression).\n\n!!! note \"Has a curried form\"\n    `fill_null(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
+    gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null, "Replaces every `null` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_null(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan, "Replaces every `NaN` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_nan(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
-    gen_impl_expr_binary!(polars_expr_is_in, Expr::is_in, "Row-wise boolean flag: `true` where the value of `a` appears in `b` (typically `implode(lit(values))`, or another column); see the `lit(::Vector)` section below for how to build `b`.\n\n!!! note \"Has a curried form\"\n    `is_in(values)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
+    gen_impl_expr_binary!(polars_expr_is_in, Expr::is_in, "Row-wise boolean flag: `true` where the value of `a` appears in `b`, a `Vector` of values or a `List` expression.\n\n!!! note \"Has a curried form\"\n    `is_in(values)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
 
     gen_impl_expr_binary!(polars_expr_shift, Expr::shift, "Shifts `a`'s values down by `b` rows (negative `b` shifts up), filling the vacated positions with `null`.\n\n!!! note \"Has a curried form\"\n    `shift(n)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_pct_change, Expr::pct_change, "Percent change between each value of `a` and the value `b` rows earlier: `(a[i] - a[i-b]) / a[i-b]`.\n\n!!! note \"Has a curried form\"\n    `pct_change(n)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
 
-    gen_impl_expr_binary!(polars_expr_rem, Expr::rem, "Remainder of `a / b` (elementwise), matching the sign of `a` -- the named-function form of `Base.rem` extended to `Expr` arguments.")
+    gen_impl_expr_binary!(polars_expr_rem, Expr::rem, "Remainder of `a / b` (elementwise) -- the named-function form of the `%` operator.\n\nNote: the quotient is rounded down, so the result has the sign of `b`. That is what Julia calls `mod`, and differs from Julia's own `rem` when the signs of `a` and `b` do.")
 
     gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2, "Two-argument inverse tangent: `arctan2(y, x)` is the angle in radians between the positive x-axis and the point `(x, y)`, using both signs to pick the correct quadrant. Note the `y`-then-`x` argument order, matching upstream polars and C's `atan2`.")
     gen_impl_expr_binary!(polars_expr_dot, Expr::dot, "The dot product of two columns: the sum of their elementwise product, as a single row.")
@@ -627,13 +637,11 @@ end
 
 Reshapes `expr` into an `Array`-dtype column of the given dimensions. A `-1` as the *first*
 dimension is inferred from the length (only that position; a `-1` elsewhere raises a
-`PolarsError`). **Building the plan and `collect`ing it both succeed, but nothing that
-needs to resolve the `Array` dtype does**: `collect_schema`, `schema`, and indexing into a
-collected `DataFrame`'s `Array` column all raise an `ErrorException` from the Arrow schema parser,
-which does not yet recognize the fixed-size-list format (`"+w:N"`) -- this is a package
-limitation, not a query error. Use [`explain`](@ref) to confirm the plan was built, or cast the
-result away from `Array` before inspecting it. Extends `Base.reshape` rather than shadowing it,
-the same way `Base.get`/`Base.sort`/`Base.tail` are extended elsewhere in this file.
+`PolarsError`).
+
+Note: an `Array` column cannot be read into Julia yet. Building and collecting the query works, but
+indexing the resulting `DataFrame` with the column raises an error, and [`schema`](@ref) gives `Any`
+as its type. [`explode`](@ref) the column to get its elements as rows.
 """
 function Base.reshape(expr::Expr, dims::Integer...)
     dims_vec = Int64[Int64(d) for d in dims]
@@ -727,6 +735,7 @@ export has_nulls
 # first: the plain `convert(Expr, ::AbstractVector)` above builds a per-row *Series* literal
 # instead, the wrong shape for `is_in`'s membership check against `b`.
 is_in(other::AbstractVector) = Base.Fix2(is_in, implode(convert(Expr, other)))
+is_in(expr::Expr, other::AbstractVector) = is_in(expr, implode(convert(Expr, other)))
 
 # `log`/`rem` (and, elsewhere, `replace`/`diff`/`round`) deliberately get no curry at all. It isn't
 # a dispatch-ambiguity concern, Julia always prefers Base's own concrete-type methods (e.g.
@@ -957,15 +966,15 @@ function over(
 end
 
 """
-    over(partition_by::Union{String,Symbol}...; kwargs...)::Base.Callable
+    over(partition_by...; kwargs...)::Base.Callable
 
 Curried form of [`over`](@ref) for use with `|>`, mirroring Python polars' `.over("g")` — e.g.
-`sum(col("x")) |> over("g")`. Only accepts column-name strings/symbols, not `Expr` partition keys
+`sum(col("x")) |> over("g")`. Only accepts column names (`String`s, `Symbol`s, or `Vector`s of them), not `Expr` partition keys
 (an `Expr` argument is ambiguous with `over`'s own `expr` argument and always resolves to that
 instead); for expression-valued partition keys, call `over(expr, partition_by...)` directly.
 `kwargs` (`mapping_strategy`/`order_by`/`descending`/`nulls_last`) forward to `over` unchanged.
 """
-over(partition_by::Vararg{ColId}; kwargs...) =
+over(partition_by::Vararg{Union{ColId, AbstractVector{<:ColId}}}; kwargs...) =
     expr -> over(expr, partition_by...; kwargs...)
 
 export over
@@ -997,14 +1006,14 @@ function sort_by(expr::Expr, by...; rev = false, nulls_last::Bool = false, maint
 end
 
 """
-    sort_by(by::Union{String,Symbol}...; rev=false, nulls_last::Bool=false, maintain_order::Bool=false)::Base.Callable
+    sort_by(by...; rev=false, nulls_last::Bool=false, maintain_order::Bool=false)::Base.Callable
 
 Curried form of [`sort_by`](@ref) for use with `|>` — e.g. `col("x") |> sort_by("y"; rev=true)`.
-Only accepts column-name strings/symbols, not `Expr` by-keys (an `Expr` argument is ambiguous
+Only accepts column names (`String`s, `Symbol`s, or `Vector`s of them), not `Expr` by-keys (an `Expr` argument is ambiguous
 with `sort_by`'s own `expr` argument and always resolves to that instead); for expression-valued
 by-keys, call `sort_by(expr, by...; kwargs...)` directly.
 """
-function sort_by(by::Vararg{ColId}; rev = false, nulls_last::Bool = false, maintain_order::Bool = false)
+function sort_by(by::Vararg{Union{ColId, AbstractVector{<:ColId}}}; rev = false, nulls_last::Bool = false, maintain_order::Bool = false)
     return expr -> sort_by(expr, by...; rev, nulls_last, maintain_order)
 end
 
@@ -1218,12 +1227,18 @@ pointers marshalled."""
 _expr_vector(args) = Expr[e for arg in args for e in _expr_flatten(arg)]
 
 """
-    coalesce(exprs::Expr...)::Polars.Expr
+    coalesce(first::Polars.Expr, rest...)::Polars.Expr
 
-Returns the first non-null value among `exprs`, evaluated left to right.
+Returns the first non-null value among the arguments, evaluated left to right. Each of `rest` is an
+expression, a column name (`String` or `Symbol`), or a plain value to fall back to.
+
+Note: a string is a column name here. Wrap it in [`lit`](@ref) to fall back to the string itself.
 """
-function Base.coalesce(first::Expr, rest::Expr...)
-    exprs = _expr_vector((first, rest...))
+function Base.coalesce(first::Expr, rest...)
+    exprs = Expr[first]
+    for x in rest
+        push!(exprs, x isa Union{Expr, Selector, AbstractString, Symbol} ? _as_expr(x) : convert(Expr, x))
+    end
     GC.@preserve exprs begin
         ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
         out = Ref{Ptr{polars_expr_t}}()
@@ -1294,7 +1309,7 @@ end
 
 export format
 
-@wrap_multi_expr_function concat_arr polars_expr_concat_arr false "Horizontally concatenates `exprs` into a single fixed-size `Array` column, one element per input expression -- the `Array`-dtype counterpart of [`concat_list`](@ref). All inputs must share a dtype. **Building the plan and `collect`ing it both succeed, but nothing that needs to resolve the `Array` dtype does**: `collect_schema`, `schema`, and indexing into a collected `DataFrame`'s `Array` column all raise an `ErrorException` from the Arrow schema parser, which does not yet recognize the fixed-size-list format -- this is a package limitation, not a query error. Use [`explain`](@ref) to confirm the plan was built, or cast the result away from `Array` before inspecting it."
+@wrap_multi_expr_function concat_arr polars_expr_concat_arr false "Horizontally concatenates `exprs` into a single fixed-size `Array` column, one element per input expression -- the `Array`-dtype counterpart of [`concat_list`](@ref). All inputs must share a dtype. \n\nNote: an `Array` column cannot be read into Julia yet. Building and collecting the query works, but indexing the resulting `DataFrame` with the column raises an error, and [`schema`](@ref) gives `Any` as its type. [`explode`](@ref) the column to get its elements as rows."
 
 export concat_arr
 

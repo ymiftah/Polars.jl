@@ -188,12 +188,11 @@ end
     dfc = select(dfc, cast_categorical(col("c")) |> alias("c"), col("n"))
     @test names(select(dfc, S.categorical())) == ["c"]
 
-    # Decimal -- `names()` itself can't introspect a Decimal column's schema (a pre-existing,
-    # unrelated gap -- see `cast_decimal`'s own docstring), so check via `size` instead.
+    # Decimal
     dfd = DataFrame((; x = [1, 2, 3]))
     dfd = select(dfd, cast_decimal(col("x"), 10, 2) |> alias("d"), col("x"))
-    @test size(select(dfd, S.decimal())) == (3, 1)
-    @test size(select(dfd, S.numeric())) == (3, 2) # Decimal counts as numeric upstream too
+    @test names(select(dfd, S.decimal())) == ["d"]
+    @test names(select(dfd, S.numeric())) == ["d", "x"] # Decimal counts as numeric upstream too
 
     # Struct/List/nested
     dfs = DataFrame((; st = [(a = 1, b = "x"), (a = 2, b = "y")], n = [1, 2]))
@@ -208,13 +207,11 @@ end
     # feature's own upstream matcher silently compiles to an unconditional `false` when
     # `dtype-array` is off, so a selector that merely fails to error could still be matching zero
     # columns. Uniform-width lists so `Lists.to_array` succeeds (it requires every row to already
-    # be exactly `width` long). Like Decimal above, `names()` itself can't introspect an Array
-    # column's schema (a separate, pre-existing gap -- see `Lists.to_array`'s own docstring), so
-    # check via `size` instead.
+    # be exactly `width` long).
     dfa = DataFrame((; a = [[1, 2], [3, 4]], n = [1, 2]))
     dfa = select(dfa, Lists.to_array(col("a"), 2) |> alias("a"), col("n"))
-    @test size(select(dfa, S.array())) == (2, 1)
-    @test size(select(dfa, S.nested())) == (2, 1)
+    @test names(select(dfa, S.array())) == ["a"]
+    @test names(select(dfa, S.nested())) == ["a"]
     # and that it's not accidentally matching everything -- `list()` must not also see the Array
     # column. A zero-column selection collapses to (0, 0), not (2, 0) -- same convention already
     # established above by `S.by_name()`'s own zero-match case.
@@ -344,4 +341,13 @@ end
 
     # the vector form keeps working for any Integer element type
     @test names(select(df, S.by_index(Int32[1, 2]))) == ["a", "b"]
+end
+
+@testset "Selectors.as_expr: compute with the selected columns" begin
+    df = DataFrame((; i = [1, 2], f = [0.5, 1.5], s = ["a", "b"]))
+    r = select(df, S.as_expr(S.numeric()) * 2)
+    @test names(r) == ["i", "f"]
+    @test collect(r[:i]) == [2, 4]
+    @test collect(r[:f]) == [1.0, 3.0]
+    @test names(select(df, cast(S.as_expr(S.numeric() - S.integer()), String))) == ["f"]
 end

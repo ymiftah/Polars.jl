@@ -108,6 +108,15 @@ function _enum_lookup(sym::Symbol, label::AbstractString, mapping::Pair{Symbol}.
     error("unknown $label $sym, expected one of ($valid)")
 end
 
+"""
+    _optional_string(s::Union{Nothing, AbstractString})
+
+The two C arguments, pointer and length, that an optional string is passed as. A null pointer stands
+for `nothing`; an empty string is a value like any other.
+"""
+_optional_string(::Nothing) = (Ptr{UInt8}(C_NULL), 0)
+_optional_string(s::AbstractString) = (String(s), ncodeunits(s))
+
 """Processes one argument node from a `@curry` target signature, returning
 `(decl_node, name, forward_expr)`:
 - `decl_node` is what goes in the *curry's own* signature (same node, except an `::Expr`
@@ -635,6 +644,7 @@ macro wrap_simple_ops(ex)
             end
         end
         push!(out.args, Base.Expr(:function, sig, body))
+        is_binary && push!(out.args, :($fname(a::Expr, b) = $fname(a, convert(Expr, b))))
         # Attach a docstring regardless of Base collision -- documented under the plain,
         # unqualified name (`orig_fname`), not `Base.fname`: that's how `fname` resolves inside
         # this module anyway (every module sees Base unqualified), and it's what `?fname` in the

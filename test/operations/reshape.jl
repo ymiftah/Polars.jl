@@ -366,3 +366,21 @@ end
     end
     @test length(orders_unordered) == 1
 end
+
+@testset "an empty string is a value, not an option left out" begin
+    df = DataFrame((; i = [1], a = [2], b = [3]))
+    @test names(unpivot(df, ["i"]; variable_name = "")) == ["i", "", "value"]
+    @test names(unpivot(df, ["i"]; value_name = "")) == ["i", "variable", ""]
+    @test names(transpose(df; keep_names_as = ""))[1] == ""
+
+    nested = DataFrame((; s = [(a = 1, b = 2)]))
+    @test names(unnest(nested, ["s"])) == ["a", "b"]
+    @test names(unnest(nested, ["s"]; separator = "")) == ["sa", "sb"]
+
+    # used to give "v_right"
+    @test_throws PolarsError innerjoin(DataFrame((; k = [1], v = [1])), DataFrame((; k = [1], v = [2])), "k"; suffix = "")
+
+    @test sprint(io -> write_csv(io, df; line_terminator = "")) == "i,a,b1,2,3"
+    path = write_temp_parquet(df)
+    @test names(read_parquet(path; row_index_name = "")) == ["", "i", "a", "b"]
+end

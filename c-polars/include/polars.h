@@ -950,7 +950,7 @@ const struct polars_error_t *polars_expr_strict_cast(const struct polars_expr_t 
                                                      const struct polars_expr_t **out);
 
 /**
- * Casts to `Datetime(unit, tz)`. `tz_len == 0` casts to a naive (timezone-less) Datetime.
+ * Casts to `Datetime(unit, tz)`. A null `tz` casts to a naive (timezone-less) Datetime.
  */
 const struct polars_error_t *polars_expr_cast_datetime(const struct polars_expr_t *expr,
                                                        enum polars_time_unit_t unit,
@@ -1989,7 +1989,7 @@ const struct polars_error_t *polars_expr_dt_convert_time_zone(const struct polar
 /**
  * `replace_time_zone`: attaches/strips/re-attaches a time zone label to the *same* local
  * wall-clock values (unlike `convert_time_zone`, which preserves the instant).
- * `tz_len == 0` means "strip the time zone back to naive" (`time_zone = None`).
+ * A null `tz` means "strip the time zone back to naive" (`time_zone = None`).
  */
 const struct polars_error_t *polars_expr_dt_replace_time_zone(
     const struct polars_expr_t *expr,

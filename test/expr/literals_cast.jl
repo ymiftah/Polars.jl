@@ -219,3 +219,30 @@ end
     @test !isempty(show_str)
     @test contains(show_str, "missing")
 end
+
+@testset "literals of the less common Julia types" begin
+    df = DataFrame((; f = [2.0], u8 = UInt8[1], i16 = Int16[1], s = ["ab"]))
+    one(e) = only(collect(select(df, alias(e, "r"))[:r]))
+    @test one(col("f") * pi) === 2.0 * pi
+    @test one(lit(ℯ)) === Float64(ℯ)
+    @test one(log(lit(ℯ), col("f"))) ≈ log(2)
+    # the column's own type is kept, as with any other literal of that type
+    @test one(col("u8") + UInt8(1)) === UInt8(2)
+    @test one(col("i16") + Int16(1)) === Int16(2)
+    for x in (Int8(-1), Int16(-1), UInt8(200), UInt16(60_000))
+        @test one(lit(x)) === x
+    end
+    @test one(lit(SubString("éab", 1, 3))) == "éa"
+    @test one(col("s") == split("ab cd")[1])
+end
+
+@testset "`^` with a literal negative exponent, `%` with a plain number" begin
+    df = DataFrame((; f = [2.0, 4.0], i = [7, -7]))
+    vals(e) = collect(select(df, alias(e, "r"))[:r])
+    @test vals(col("f")^-1) == [0.5, 0.25]
+    @test vals(col("f")^2) == [4.0, 16.0]
+    # upstream's `%` takes the sign of the divisor, like Julia's `mod`
+    @test vals(col("i") % 4) == [3, 1]
+    @test vals(rem(col("i"), 4)) == vals(col("i") % lit(4)) == mod.([7, -7], 4)
+    @test vals(10 % col("i")) == mod.(10, [7, -7])
+end

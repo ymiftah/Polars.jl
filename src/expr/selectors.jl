@@ -85,8 +85,10 @@ Column selectors, used qualified -- `Selectors.numeric()` -- matching `Structs`/
 and avoiding clobbering `Base.all`/`string`/`float`/`time`/`contains`, which several selector names
 would otherwise collide with.
 
-Every function here returns a [`Selector`](@ref), which can be passed anywhere an `Expr` is
-accepted (`select`, `with_columns`, `filter`, `sort`, ...) and combined with `|`/`&`/`-`/`⊻`.
+Every function here (except [`as_expr`](@ref Selectors.as_expr)) returns a [`Selector`](@ref), which
+can be passed to any function on frames that takes columns (`select`, `with_columns`, `sort`, ...) and
+combined with `|`/`&`/`-`/`⊻`. To compute with the selected columns, turn it into an expression first:
+`as_expr(numeric()) * 2`.
 
 | Function | Selects |
 |---|---|
@@ -101,6 +103,7 @@ accepted (`select`, `with_columns`, `filter`, `sort`, ...) and combined with `|`
 | `by_name(names...; strict=true)` | explicit column names |
 | `by_index(indices...; strict=true)` | explicit column positions (1-based, see below) |
 | `matches(pattern)` | column names matching a regex |
+| `as_expr(selector)` | not a selector: the expression for the columns `selector` selects |
 | `starts_with(prefixes...)`, `ends_with(suffixes...)`, `contains(substrings...)` | column names by literal substring (regex-escaped internally, not user-facing regex) |
 
 !!! note "`by_index` is 1-based"
@@ -115,6 +118,15 @@ module Selectors
     using Dates: DateTime, Nanosecond, Microsecond, Millisecond
 
     _wrap(ptr) = Selector(Expr(ptr))
+
+    """
+        as_expr(selector::Polars.Selector)::Polars.Expr
+
+    Turns `selector` into an expression, to use it where only an expression will do: with an operator,
+    or as the argument of a function on expressions. What is computed from it is computed for every
+    selected column, e.g. `select(df, Polars.sum(Selectors.as_expr(Selectors.numeric())))`.
+    """
+    as_expr(selector::Selector) = selector.expr
 
     """
         all()::Selector

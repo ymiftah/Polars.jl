@@ -44,7 +44,7 @@
 //! Individual arguments *may* be nullable where a function's own doc says so -- optional scalars
 //! (`sample_n`'s `seed`, `fill_null_with_strategy`'s `limit`, every `*const usize`/`*const i32`
 //! knob in `io.rs`), optional handles (`replace_strict`'s `default`, `over`'s `order_by`,
-//! `cloud_options`), and optional strings (null pointer or zero length; see
+//! `cloud_options`), and optional strings (null pointer; see
 //! `ffi_util::read_opt_str`). That set is large and grows with the API, so each function documents
 //! its own rather than this list trying to stay exhaustive: if a pointer's own doc does not call it
 //! optional, it must be non-null.

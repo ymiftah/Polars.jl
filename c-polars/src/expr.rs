@@ -446,7 +446,7 @@ pub unsafe extern "C" fn polars_expr_strict_cast(
     })
 }
 
-/// Casts to `Datetime(unit, tz)`. `tz_len == 0` casts to a naive (timezone-less) Datetime.
+/// Casts to `Datetime(unit, tz)`. A null `tz` casts to a naive (timezone-less) Datetime.
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_cast_datetime(
     expr: *const polars_expr_t,
@@ -2550,7 +2550,7 @@ pub unsafe extern "C" fn polars_expr_dt_convert_time_zone(
 
 /// `replace_time_zone`: attaches/strips/re-attaches a time zone label to the *same* local
 /// wall-clock values (unlike `convert_time_zone`, which preserves the instant).
-/// `tz_len == 0` means "strip the time zone back to naive" (`time_zone = None`).
+/// A null `tz` means "strip the time zone back to naive" (`time_zone = None`).
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_dt_replace_time_zone(
     expr: *const polars_expr_t,

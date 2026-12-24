@@ -24,7 +24,18 @@
         x -> agg(x, Polars.sum(col("value"))) |>
         collect
     @test size(r3) == (24, 2)
-    @test r3[:value][1] == sum(2:4)
+    @test r3[:value] == [sum(max(1, i - 2):i) for i in 1:24]
+end
+
+@testset "rolling: the default window ends at the row" begin
+    # upstream's own default; "0ns" is a window that starts at the row instead
+    lf = lazy(hourly_store_df())
+    values(; kwargs...) = collect(collect(agg(rolling(lf, "time"; kwargs...), col("value")))[:value])
+    @test values(; period = "2h") == [i == 1 ? [1] : [i - 1, i] for i in 1:24]
+    @test values(; period = "2h") == values(; period = "2h", offset = "-2h")
+    @test values(; period = "1d2h") == values(; period = "1d2h", offset = "-1d2h")
+    @test values(; period = "2h", closed = :both)[3] == [1, 2, 3]
+    @test values(; period = "2h", offset = "0ns") == [collect((i + 1):min(i + 2, 24)) for i in 1:24]
 end
 
 @testset "rolling with offset and closed variants" begin

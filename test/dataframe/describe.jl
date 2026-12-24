@@ -76,3 +76,13 @@ end
         end
     )
 end
+
+@testset "describe: Duration columns, and a column of the frame's own named \"statistic\"" begin
+    r = describe(DataFrame((; d = [Second(1), Second(3)], t = [Time(1), Time(2)])))
+    row(name) = findfirst(==(name), r[:statistic])
+    @test r[:d][row("min")] == "1s"
+    @test r[:d][row("max")] == "3s"
+    @test r[:t][row("max")] == "02:00:00"
+
+    @test_throws "a column named \"statistic\"" describe(DataFrame((; statistic = [1, 2], x = [1, 2])))
+end

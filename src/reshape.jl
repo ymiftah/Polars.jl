@@ -44,15 +44,13 @@ function unpivot(
         on::Vector{<:ColId} = String[], variable_name::Union{Nothing, String} = nothing,
         value_name::Union{Nothing, String} = nothing
     )
-    variable_name = something(variable_name, "")
-    value_name = something(value_name, "")
     index_names, index_ptrs, index_lens = _name_ptrs(index)
     on_names, on_ptrs, on_lens = _name_ptrs(on)
     GC.@preserve index_names on_names begin
         out = Ref{Ptr{polars_lazy_frame_t}}()
         err = polars_lazy_frame_unpivot(
             lf, index_ptrs, index_lens, length(index_ptrs), on_ptrs, on_lens, length(on_ptrs),
-            variable_name, ncodeunits(variable_name), value_name, ncodeunits(value_name), out
+            _optional_string(variable_name)..., _optional_string(value_name)..., out
         )
         polars_error(err)
     end

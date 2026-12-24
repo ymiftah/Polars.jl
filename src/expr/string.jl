@@ -1,6 +1,6 @@
 module Strings
     using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry,
-        API, polars_expr_t, Expr, polars_error, _time_unit_enum
+        API, polars_expr_t, Expr, polars_error, _time_unit_enum, _optional_string
 
     @wrap_simple_ops begin
         gen_impl_expr_str!(polars_expr_str_to_uppercase, StringNameSpace::uppercase, "Converts each string of `expr` to uppercase.")
@@ -30,7 +30,7 @@ module Strings
     # names, so the macro's own Base-collision check can't catch them, and they must never be exported:
     # designed for qualified use (`Strings.head`), matching `contains`/`replace` below.
     """
-        head(expr::Polars.Expr, n::Polars.Expr)::Polars.Expr
+        head(expr::Polars.Expr, n)::Polars.Expr
 
     First `n` characters of each string in `expr` (negative `n` keeps all but the last `|n|`
     characters; fewer than `n` characters if the string is shorter).
@@ -39,9 +39,10 @@ module Strings
         out = API.polars_expr_str_head(a, b)
         return Expr(out)
     end
+    head(a::Expr, b) = head(a, convert(Expr, b))
 
     """
-        tail(expr::Polars.Expr, n::Polars.Expr)::Polars.Expr
+        tail(expr::Polars.Expr, n)::Polars.Expr
 
     Last `n` characters of each string in `expr` (negative `n` skips the first `|n|` characters
     instead; fewer than `n` characters if the string is shorter).
@@ -50,6 +51,7 @@ module Strings
         out = API.polars_expr_str_tail(a, b)
         return Expr(out)
     end
+    tail(a::Expr, b) = tail(a, convert(Expr, b))
 
     """
         titlecase(expr::Polars.Expr)
@@ -101,9 +103,8 @@ module Strings
 
     # Everything below stays hand-written: each needs marshalling `@wrap_expr_method`'s annotation-driven
     # table (see `_marshal_arg`) deliberately does not cover.
-    #   - `to_date`/`to_datetime`: `format` is `Union{Nothing,String}`, collapsed to `""` via
-    #     `something(format, "")` before the `(ptr, len)` pair is taken -- the length must come from
-    #     the collapsed value, not the original `nothing`. `to_datetime` also resolves an enum.
+    #   - `to_date`/`to_datetime`: `format` is optional, see `_optional_string`. `to_datetime` also
+    #     resolves an enum.
     #   - `replace_n`: the C parameter order (`pat, value, literal, n`) differs from the Julia one
     #     (`pat, value, n; literal`), and `n` needs `Int64`.
     #   - `splitn`/`split_exact`: `n` needs `Csize_t`.
@@ -117,9 +118,8 @@ module Strings
     `true` (default), the entire string must match `format`.
     """
     function to_date(expr::Expr; format::Union{Nothing, String} = nothing, strict::Bool = true, exact::Bool = true)
-        format_str = something(format, "")
         out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_str_to_date(expr, format_str, ncodeunits(format_str), strict, exact, out)
+        err = API.polars_expr_str_to_date(expr, _optional_string(format)..., strict, exact, out)
         polars_error(err)
         return Expr(out[])
     end
@@ -145,10 +145,9 @@ module Strings
             strict::Bool = true, exact::Bool = true
         )
         time_unit_enum = _time_unit_enum(time_unit)
-        format_str = something(format, "")
         out = Ref{Ptr{polars_expr_t}}()
         err = API.polars_expr_str_to_datetime(
-            expr, format_str, ncodeunits(format_str), time_unit_enum, strict, exact, out
+            expr, _optional_string(format)..., time_unit_enum, strict, exact, out
         )
         polars_error(err)
         return Expr(out[])
@@ -168,14 +167,14 @@ module Strings
     end
 
     """
-        replace_n(expr::Polars.Expr, pat::Polars.Expr, value::Polars.Expr, n::Integer; literal::Bool=false)::Polars.Expr
+        replace_n(expr::Polars.Expr, pat, value, n::Integer; literal::Bool=false)::Polars.Expr
 
     Replaces the first `n` matches of `pat` with `value` (a negative `n` behaves like
     [`replace_all`](@ref)). If `literal` is `true`, `pat` is treated as a plain substring rather than
     a regex.
     """
-    function replace_n(expr::Expr, pat::Expr, value::Expr, n::Integer; literal::Bool = false)
-        out = API.polars_expr_str_replace_n(expr, pat, value, literal, Int64(n))
+    function replace_n(expr::Expr, pat, value, n::Integer; literal::Bool = false)
+        out = API.polars_expr_str_replace_n(expr, convert(Expr, pat), convert(Expr, value), literal, Int64(n))
         return Expr(out)
     end
 
@@ -189,15 +188,15 @@ module Strings
     end
 
     """
-        splitn(expr::Polars.Expr, by::Polars.Expr, n::Integer)::Polars.Expr
+        splitn(expr::Polars.Expr, by, n::Integer)::Polars.Expr
 
     Splits each string of `expr` on the literal substring `by` into a `Struct` (see
     [Struct](@ref expr-struct)) of exactly `n` fields -- if more than `n-1` splits are possible, the
     remainder of the string is kept intact in the final field. Distinct from the `List`-returning
     [`split`](@ref), which returns a variable number of pieces.
     """
-    function splitn(expr::Expr, by::Expr, n::Integer)
-        out = API.polars_expr_str_splitn(expr, by, Csize_t(n))
+    function splitn(expr::Expr, by, n::Integer)
+        out = API.polars_expr_str_splitn(expr, convert(Expr, by), Csize_t(n))
         return Expr(out)
     end
 
@@ -209,7 +208,7 @@ module Strings
     splitn(by, n::Integer) = expr -> splitn(expr, convert(Expr, by), n)
 
     """
-        split_exact(expr::Polars.Expr, by::Polars.Expr, n::Integer)::Polars.Expr
+        split_exact(expr::Polars.Expr, by, n::Integer)::Polars.Expr
 
     Splits each string of `expr` on the literal substring `by` into a `Struct` (see
     [Struct](@ref expr-struct)) of exactly `n + 1` fields, from exactly `n` split points -- if fewer
@@ -217,8 +216,8 @@ module Strings
     which instead keeps the remainder intact in its final field and produces `n` fields total, not
     `n + 1`).
     """
-    function split_exact(expr::Expr, by::Expr, n::Integer)
-        out = API.polars_expr_str_split_exact(expr, by, Csize_t(n))
+    function split_exact(expr::Expr, by, n::Integer)
+        out = API.polars_expr_str_split_exact(expr, convert(Expr, by), Csize_t(n))
         return Expr(out)
     end
 

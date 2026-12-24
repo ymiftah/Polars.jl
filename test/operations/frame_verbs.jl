@@ -732,3 +732,12 @@ end
     @test length(cache_ids) == 2
     @test cache_ids[1] == cache_ids[2] # both branches share the same cache id
 end
+
+@testset "rename: pairs of mixed name types, and a column renamed twice" begin
+    df = DataFrame((; a = [1], b = [2]))
+    @test names(rename(df, "a" => "A", :b => :B)) == ["A", "B"]
+    @test names(rename(df, "a" => :A, :b => "B")) == ["A", "B"]
+    # upstream panics on this one
+    @test_throws "cannot rename a column twice" rename(df, ["a", "a"], ["x", "y"])
+    @test_throws "cannot rename a column twice" rename(lazy(df), "a" => "x", :a => "y")
+end

@@ -8,15 +8,25 @@ column.
 
 Every value is returned as a string. `mean`/`std`/percentile rows are `missing` for non-numeric
 columns (only `count`/`null_count`/`min`/`max` apply there); `min`/`max` are themselves `missing`
-for columns whose dtype has no natural ordering (e.g. `List`/`Struct`).
+for columns whose dtype has no natural ordering (e.g. `List`/`Struct`). A `df` that has a column
+named `"statistic"` itself is an error.
 """
 function describe(df::DataFrame; percentiles::AbstractVector{<:Real} = [0.25, 0.5, 0.75])
     sch = schema(df)
     names_ = string.(sch.names)
+    "statistic" in names_ && throw(
+        ArgumentError("cannot describe a frame that has a column named \"statistic\", rename it first")
+    )
     types_ = map(nomissing, sch.types)
 
     is_numeric(T) = T <: Real && T != Bool
-    is_orderable(T) = T <: Real || T <: AbstractString || T <: Dates.TimeType
+    is_orderable(T) = T <: Real || T <: AbstractString || T <: Dates.AbstractTime
+
+    function extremum(f, name, T)
+        is_orderable(T) || return nothing
+        # polars can't cast a Duration to a String
+        return T <: Dates.Period ? Dt.strftime(f(col(name)), "polars") : f(col(name))
+    end
 
     function stat_row(stat_name, statfn)
         exprs = map(names_, types_) do name, T
@@ -42,7 +52,7 @@ function describe(df::DataFrame; percentiles::AbstractVector{<:Real} = [0.25, 0.
     push!(rows, stat_row("std", (name, T) -> is_numeric(T) ? Polars.std(col(name)) : nothing))
 
     push!(stat_names, "min")
-    push!(rows, stat_row("min", (name, T) -> is_orderable(T) ? Polars.min(col(name)) : nothing))
+    push!(rows, stat_row("min", (name, T) -> extremum(Polars.min, name, T)))
 
     for q in percentiles
         pct = round(q * 100, digits = 10)  # clear float noise (e.g. 0.999*100 != 99.9 exactly)
@@ -52,7 +62,7 @@ function describe(df::DataFrame; percentiles::AbstractVector{<:Real} = [0.25, 0.
     end
 
     push!(stat_names, "max")
-    push!(rows, stat_row("max", (name, T) -> is_orderable(T) ? Polars.max(col(name)) : nothing))
+    push!(rows, stat_row("max", (name, T) -> extremum(Polars.max, name, T)))
 
     stats_df = concat(rows)
     table = merge((; statistic = stat_names), map(collect, Tables.columntable(stats_df)))

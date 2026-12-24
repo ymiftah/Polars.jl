@@ -143,7 +143,7 @@ end
 
 """
     rolling(df::LazyFrame, index_column, group_by::Vector=[];
-            period, offset="0ns", closed::Symbol=:right)::LazyGroupBy
+            period, offset=nothing, closed::Symbol=:right)::LazyGroupBy
 
 Create rolling groups based on a time column (also works for integer index columns). Unlike
 [`group_by_dynamic`](@ref), the windows are determined by the individual values and are not of
@@ -153,7 +153,9 @@ object for aggregation with [`agg`](@ref).
 - `index_column`: time-indexed column (as `String` or `Expr`), e.g. `"timestamp"`
 - `group_by`: optional extra grouping keys (as `String`s or `Expr`s), e.g. `["store"]`
 - `period`: rolling window size (string, e.g. `"7d"`, `"1h"`)
-- `offset`: time offset for window boundaries; string like `"0ns"` or `"-1d"`
+- `offset`: where each window starts, relative to the row's own value; string like `"0ns"` or
+  `"-1d"`. The default is minus `period`: the window ends at the row, i.e. it is `(t - period, t]` for
+  a row at `t`. With `"0ns"` it is `(t, t + period]` instead, which leaves the row itself out.
 - `closed`: window closure `:left`, `:right` (default), `:both`, or `:none`
 """
 function rolling(
@@ -161,11 +163,12 @@ function rolling(
         index_column,
         group_by::Vector = [];
         period,
-        offset = "0ns",
+        offset = nothing,
         closed::Symbol = :right,
     )
     index_expr = _as_expr(index_column)
     group_by = _expr_vector(group_by)
+    offset = something(offset, startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period")
 
     closed_cenum = _closed_window_enum(closed)
 

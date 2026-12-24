@@ -34,12 +34,11 @@ function datetime(
     second = convert(Expr, second)
     microsecond = convert(Expr, microsecond)
     unit_enum = _time_unit_enum(time_unit)
-    tz = time_zone === nothing ? "" : String(time_zone)
     ambiguous = String(ambiguous)
     out = Ref{Ptr{polars_expr_t}}()
     err = API.polars_expr_datetime(
         year, month, day, hour, minute, second, microsecond, unit_enum,
-        tz, ncodeunits(tz), ambiguous, ncodeunits(ambiguous), out
+        _optional_string(time_zone)..., ambiguous, ncodeunits(ambiguous), out
     )
     polars_error(err)
     return Expr(out[])
@@ -210,10 +209,9 @@ function datetime_range(
     stop = convert(Expr, stop)
     closed_enum = _closed_window_enum(closed)
     unit_enum = _time_unit_enum(time_unit)
-    tz = time_zone === nothing ? "" : String(time_zone)
     out = Ref{Ptr{polars_expr_t}}()
     err = API.polars_expr_datetime_range(
-        start, stop, interval, ncodeunits(interval), closed_enum, unit_enum, tz, ncodeunits(tz), out
+        start, stop, interval, ncodeunits(interval), closed_enum, unit_enum, _optional_string(time_zone)..., out
     )
     polars_error(err)
     return Expr(out[])
@@ -222,7 +220,7 @@ end
 export datetime_range
 
 """
-    time_range(start, stop; interval::AbstractString="1d", closed::Symbol=:both)::Polars.Expr
+    time_range(start, stop; interval::AbstractString="1h", closed::Symbol=:both)::Polars.Expr
 
 Create a column of type `Time` with a sequential range of time values from `start` to `stop`
 (inclusive or exclusive per `closed`), separated by `interval`. `start`/`stop` may be expressions or
@@ -232,7 +230,7 @@ Julia.
 Note: only the singular, row-independent range is wrapped -- the per-row `time_ranges`
 (list-valued) variant is not exposed by this package.
 """
-function time_range(start, stop; interval::AbstractString = "1d", closed::Symbol = :both)
+function time_range(start, stop; interval::AbstractString = "1h", closed::Symbol = :both)
     start = convert(Expr, start)
     stop = convert(Expr, stop)
     closed_enum = _closed_window_enum(closed)

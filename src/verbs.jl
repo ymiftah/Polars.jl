@@ -99,6 +99,7 @@ Base.rename(df::DataFrame, existing::Vector{<:ColId}, new::Vector{<:ColId}; stri
 function Base.rename(lf::LazyFrame, existing::Vector{<:ColId}, new::Vector{<:ColId}; strict::Bool = true)
     length(existing) == length(new) || error("existing and new must have the same length")
     existing_names, existing_ptrs, existing_lens = _name_ptrs(existing)
+    allunique(existing_names) || throw(ArgumentError("cannot rename a column twice, got $existing_names"))
     new_names, new_ptrs, new_lens = _name_ptrs(new)
     GC.@preserve existing_names new_names begin
         out = Ref{Ptr{polars_lazy_frame_t}}()
@@ -113,8 +114,8 @@ end
 Base.rename(df::DataFrame, pairs::Vararg{Pair{<:ColId, <:ColId}}; strict::Bool = true) =
     Base.rename(lazy(df), pairs...; strict) |> collect
 function Base.rename(lf::LazyFrame, pairs::Vararg{Pair{<:ColId, <:ColId}}; strict::Bool = true)
-    existing = [k for (k, v) in pairs]
-    new = [v for (k, v) in pairs]
+    existing = ColId[k for (k, v) in pairs]
+    new = ColId[v for (k, v) in pairs]
     return Base.rename(lf, existing, new; strict = strict)
 end
 

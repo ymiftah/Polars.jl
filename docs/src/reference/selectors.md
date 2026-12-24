@@ -1,6 +1,6 @@
 # Selectors
 
-The `Selectors` namespace (py-polars' `polars.selectors`, conventionally imported there as `cs`) selects columns by dtype, name, position, or name pattern, instead of writing out `col(...)` calls by hand. Every function returns a `Selector`, which can be passed anywhere an `Expr` is accepted (`select`, `with_columns`, `filter`, `sort`, ...) and combined with set algebra (`|`, `&`, `-`, `xor`).
+The `Selectors` namespace (py-polars' `polars.selectors`, conventionally imported there as `cs`) selects columns by dtype, name, position, or name pattern, instead of writing out `col(...)` calls by hand. Every function except `as_expr` returns a `Selector`, which can be passed to any function on frames that takes columns (`select`, `with_columns`, `sort`, ...) and combined with set algebra (`|`, `&`, `-`, `xor`). To compute with the selected columns, turn it into an expression with `Selectors.as_expr`.
 
 ```@setup selectors
 using Polars
@@ -9,6 +9,7 @@ using Polars
 ```@docs
 Polars.Selector
 Selectors
+Selectors.as_expr
 ```
 
 ## Basic usage

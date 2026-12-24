@@ -324,12 +324,14 @@ end
 Apply a rolling quantile. See [`rolling_mean`](@ref) for the meaning of `window_size`,
 `min_samples`, and `center`. `method` controls how a quantile that falls between two values is
 resolved -- one of `:nearest` (default), `:lower`, `:higher`, `:midpoint`, `:linear`,
-`:equiprobable` (see [`quantile`](@ref) for details).
+`:equiprobable` (see [`quantile`](@ref) for details). A `quantile` outside 0 to 1 is an
+`ArgumentError`.
 """
 function rolling_quantile(
         expr::Expr, window_size::Integer, quantile::Real;
         min_samples::Integer = window_size, center::Bool = false, method::Symbol = :nearest
     )
+    0 <= quantile <= 1 || throw(ArgumentError("quantile should be between 0.0 and 1.0, got $quantile"))
     method_enum = _quantile_method_enum(method)
     out = API.polars_expr_rolling_quantile(
         expr, Csize_t(window_size), Csize_t(min_samples), center, Float64(quantile), method_enum
