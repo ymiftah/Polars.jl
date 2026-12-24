@@ -49,8 +49,8 @@ function _join(
     suffix_arg = suffix === nothing ? Ptr{UInt8}(C_NULL) : suffix
     suffix_len = suffix === nothing ? 0 : ncodeunits(suffix)
     GC.@preserve exprs_a exprs_b begin
-        exprs_a_ptr = Ptr{polars_expr_t}[expr.ptr for expr in exprs_a]
-        exprs_b_ptr = Ptr{polars_expr_t}[expr.ptr for expr in exprs_b]
+        exprs_a_ptr = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs_a]
+        exprs_b_ptr = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs_b]
         out = Ref{Ptr{polars_lazy_frame_t}}()
         err = polars_lazy_frame_join(
             a, b,

@@ -191,7 +191,7 @@ function concat(frames::Vector{LazyFrame}; how::Symbol = :vertical)
         error("unknown concat how=$how, expected one of (:vertical, :vertical_relaxed, :diagonal, :diagonal_relaxed, :horizontal)")
     end
     GC.@preserve frames begin
-        frame_ptrs = Ptr{polars_lazy_frame_t}[frame.ptr for frame in frames]
+        frame_ptrs = Ptr{polars_lazy_frame_t}[_handle_ptr(frame) for frame in frames]
         out = Ref{Ptr{polars_lazy_frame_t}}()
         err = polars_lazy_frame_concat(frame_ptrs, length(frame_ptrs), how_enum, out)
         polars_error(err)
@@ -206,7 +206,7 @@ Add multiple [`Series`](@ref) to `df`. The added series are required to have the
 """
 function hstack(df::DataFrame, columns::Vector{<:Series})
     GC.@preserve columns begin
-        ptrs = Ptr{polars_series_t}[s.ptr for s in columns]
+        ptrs = Ptr{polars_series_t}[_handle_ptr(s) for s in columns]
         out = Ref{Ptr{polars_dataframe_t}}()
         err = polars_dataframe_hstack(df, ptrs, length(ptrs), out)
         polars_error(err)

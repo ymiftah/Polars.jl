@@ -80,7 +80,7 @@ function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
     maintain_order = stable
 
     GC.@preserve exprs begin
-        exprs_ptrs = Ptr{polars_expr_t}[expr.ptr for expr in exprs]
+        exprs_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
         API.polars_lazy_frame_sort(
             df, exprs_ptrs,
             nexprs, descending,
@@ -141,7 +141,7 @@ function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable
     maintain_order = stable
 
     GC.@preserve exprs begin
-        exprs_ptrs = Ptr{polars_expr_t}[expr.ptr for expr in exprs]
+        exprs_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
         f = bottom ? API.polars_lazy_frame_bottom_k : API.polars_lazy_frame_top_k
         f(df, k, exprs_ptrs, nexprs, descending, maintain_order)
     end

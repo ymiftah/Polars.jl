@@ -126,5 +126,20 @@ See [Developer](@ref) for the full API-design rationale behind these choices.
   is memory-safe but can change the `DataFrame` as well, so treat the source as read-only while the
   `DataFrame` lives; see [Developer](@ref) for exactly which column types this applies to.
 
+## Storing polars objects
+
+- **A `DataFrame`, `LazyFrame`, `Series` or `Expr` cannot be saved in a precompiled package or
+  serialized.** The data lives on the Rust side, and neither mechanism can carry it over. A
+  module-level `const ADULT = col("age") > 18` in a package therefore raises an error when it is
+  used after loading. Build it at run time instead: in a function, or in the module's `__init__`.
+  To move data between processes, write it to a file (e.g. [`write_parquet`](@ref)) or `collect`
+  it into Julia `Vector`s.
+
+- **`deepcopy` returns the same object.** None of these types can be modified through this
+  package, so a separate copy would behave identically.
+
+- **`finalize(x)` releases `x`'s hold on its data without waiting for the garbage collector.** Using
+  `x` afterwards raises an error.
+
 See [Developer](@ref) for the implementation detail behind these gaps, plus notes on memory
 management, error handling, and internal Cargo feature configuration.

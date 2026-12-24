@@ -13,10 +13,11 @@ mutable struct Value{T}
     parent::Union{Series, Value}
 
     Value{T}(ptr, parent) where {T} =
-        finalizer(polars_value_destroy, new{T}(ptr, parent))
+        _own_handle!(polars_value_destroy, new{T}(ptr, parent))
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_value_t}}, value::Value) = value.ptr
+Base.unsafe_convert(::Type{Ptr{polars_value_t}}, value::Value) = _handle_ptr(value)
+Base.deepcopy_internal(value::Value, ::IdDict) = value # see handles.jl
 
 """
     _value_getter(::Type{T})

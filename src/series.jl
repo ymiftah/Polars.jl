@@ -32,7 +32,7 @@ mutable struct Series{T} <: AbstractVector{T}
 
             series = new{T}(ptr, null_count, len, fmt)
 
-            return finalizer(polars_series_destroy, series)
+            return _own_handle!(polars_series_destroy, series)
         catch
             API.polars_series_destroy(ptr)
             rethrow()
@@ -47,7 +47,8 @@ function Series(name, values)
     return df[name]
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_series_t}}, series::Series) = series.ptr
+Base.unsafe_convert(::Type{Ptr{polars_series_t}}, series::Series) = _handle_ptr(series)
+Base.deepcopy_internal(series::Series, ::IdDict) = series # see handles.jl
 
 Base.size(series::Series) = (series.length,)
 

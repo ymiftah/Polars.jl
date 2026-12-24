@@ -319,7 +319,7 @@ function sink_parquet(
     out = Ref{Ptr{polars_lazy_frame_t}}()
     err = _with_cloud_options(storage_options) do cloud_options
         GC.@preserve keys compression_level_ref row_group_size_ref data_page_size_ref max_rows_ref approx_bytes_ref begin
-            key_ptrs = Ptr{polars_expr_t}[expr.ptr for expr in keys]
+            key_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in keys]
             polars_lazy_frame_sink_parquet_partitioned(
                 lf, target.base_path, ncodeunits(target.base_path), key_ptrs, length(key_ptrs),
                 target.include_key, max_rows_ref, approx_bytes_ref, compression_enum,

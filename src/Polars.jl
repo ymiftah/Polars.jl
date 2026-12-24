@@ -39,6 +39,8 @@ using .API
 using Dates
 using Statistics
 
+include("./handles.jl")
+
 # The wrapper-generating macros, and the argument-marshalling rules they share. Included before
 # anything that wraps a `polars_*` symbol, since Julia resolves a macro at parse time and every
 # later file expands these. See the file header for which shape each macro covers, and prefer

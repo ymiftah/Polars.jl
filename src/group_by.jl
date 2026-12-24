@@ -8,10 +8,11 @@ mutable struct LazyGroupBy
     ptr::Ptr{polars_lazy_group_by_t}
 
     LazyGroupBy(ptr) =
-        finalizer(polars_lazy_group_by_destroy, new(ptr))
+        _own_handle!(polars_lazy_group_by_destroy, new(ptr))
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_lazy_group_by_t}}, gb::LazyGroupBy) = gb.ptr
+Base.unsafe_convert(::Type{Ptr{polars_lazy_group_by_t}}, gb::LazyGroupBy) = _handle_ptr(gb)
+Base.deepcopy_internal(gb::LazyGroupBy, ::IdDict) = gb # see handles.jl
 
 """
     Base.show(io::IO, gb::LazyGroupBy)
@@ -35,7 +36,7 @@ group_by(df::LazyFrame, exprs...; maintain_order::Bool = false) =
 function groupby(df::LazyFrame, exprs::Vector; maintain_order::Bool = false)
     exprs = _expr_vector(exprs)
     GC.@preserve exprs begin
-        exprs_ptrs = Ptr{polars_expr_t}[expr.ptr for expr in exprs]
+        exprs_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
         out = polars_lazy_frame_group_by(df, exprs_ptrs, length(exprs_ptrs), maintain_order)
     end
     return LazyGroupBy(out)
@@ -51,7 +52,7 @@ agg(gb::LazyGroupBy, exprs...) = agg(gb, collect(exprs)::Vector)
 function agg(gb::LazyGroupBy, exprs::Vector)
     exprs = _expr_vector(exprs)
     GC.@preserve exprs begin
-        exprs_ptrs = Ptr{polars_expr_t}[expr.ptr for expr in exprs]
+        exprs_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
         out = polars_lazy_group_by_agg(gb, exprs_ptrs, length(exprs_ptrs))
     end
     return LazyFrame(out)
@@ -116,7 +117,7 @@ function group_by_dynamic(
     # here too -- otherwise nothing roots them past their last "normal" use and the GC is free to
     # collect them before the ccall actually runs.
     GC.@preserve index_expr group_by every period offset begin
-        group_by_ptrs = Ptr{polars_expr_t}[expr.ptr for expr in group_by]
+        group_by_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in group_by]
         out = Ref{Ptr{polars_lazy_group_by_t}}()
         err = polars_lazy_frame_group_by_dynamic(
             df,
@@ -171,7 +172,7 @@ function rolling(
     # See the matching comment in `group_by_dynamic` above: `period`/`offset` are passed as raw
     # (pointer, len) pairs, so they must be preserved through the ccall explicitly.
     GC.@preserve index_expr group_by period offset begin
-        group_by_ptrs = Ptr{polars_expr_t}[expr.ptr for expr in group_by]
+        group_by_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in group_by]
         out = Ref{Ptr{polars_lazy_group_by_t}}()
         err = polars_lazy_frame_rolling(
             df,

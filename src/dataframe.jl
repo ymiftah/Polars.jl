@@ -7,7 +7,7 @@ mutable struct DataFrame
     column_names::Union{Nothing, Tuple{Vararg{Symbol}}}
 
     DataFrame(ptr::Ptr{polars_dataframe_t}) =
-        finalizer(polars_dataframe_destroy, new(ptr, nothing))
+        _own_handle!(polars_dataframe_destroy, new(ptr, nothing))
 end
 
 """
@@ -54,7 +54,7 @@ assigned `"column_i"` (0-based) instead. Duplicate resulting names raise an erro
 """
 function DataFrame(series::AbstractVector{<:Series})
     GC.@preserve series begin
-        ptrs = Ptr{polars_series_t}[s.ptr for s in series]
+        ptrs = Ptr{polars_series_t}[_handle_ptr(s) for s in series]
         out = Ref{Ptr{polars_dataframe_t}}()
         err = API.polars_dataframe_new_from_series(ptrs, length(ptrs), out)
         polars_error(err)
@@ -124,7 +124,8 @@ function get_column(df::DataFrame, name::Union{AbstractString, Symbol}; default 
     end
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_dataframe_t}}, df::DataFrame) = df.ptr
+Base.unsafe_convert(::Type{Ptr{polars_dataframe_t}}, df::DataFrame) = _handle_ptr(df)
+Base.deepcopy_internal(df::DataFrame, ::IdDict) = df # see handles.jl
 Base.summary(df::DataFrame) = join(size(df), '×') * " DataFrame"
 
 """

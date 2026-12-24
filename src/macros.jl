@@ -492,7 +492,7 @@ macro wrap_multi_expr_function(fname, cname, has_ignore_nulls, desc)
             function $fname(exprs...; ignore_nulls::Bool = true)
                 exprs = _expr_vector(exprs)
                 GC.@preserve exprs begin
-                    ptrs = Ptr{polars_expr_t}[e.ptr for e in exprs]
+                    ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
                     out = Ref{Ptr{polars_expr_t}}()
                     err = $ccall_expr
                     polars_error(err)
@@ -505,7 +505,7 @@ macro wrap_multi_expr_function(fname, cname, has_ignore_nulls, desc)
             function $fname(exprs...)
                 exprs = _expr_vector(exprs)
                 GC.@preserve exprs begin
-                    ptrs = Ptr{polars_expr_t}[e.ptr for e in exprs]
+                    ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
                     out = Ref{Ptr{polars_expr_t}}()
                     err = $ccall_expr
                     polars_error(err)

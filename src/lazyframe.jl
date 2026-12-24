@@ -10,10 +10,11 @@ mutable struct LazyFrame
     ptr::Ptr{polars_lazy_frame_t}
 
     LazyFrame(ptr) =
-        finalizer(polars_lazy_frame_destroy, new(ptr))
+        _own_handle!(polars_lazy_frame_destroy, new(ptr))
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_lazy_frame_t}}, df::LazyFrame) = df.ptr
+Base.unsafe_convert(::Type{Ptr{polars_lazy_frame_t}}, df::LazyFrame) = _handle_ptr(df)
+Base.deepcopy_internal(df::LazyFrame, ::IdDict) = df # see handles.jl
 
 # lazy is a no-op on a LazyFrame, same as in py-polars
 lazy(df::LazyFrame) = identity(df)

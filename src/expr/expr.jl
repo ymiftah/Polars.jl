@@ -8,10 +8,11 @@ such as [`col`](@ref).
 mutable struct Expr
     ptr::Ptr{polars_expr_t}
 
-    Expr(ptr) = finalizer(polars_expr_destroy, new(ptr))
+    Expr(ptr) = _own_handle!(polars_expr_destroy, new(ptr))
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_expr_t}}, expr::Expr) = expr.ptr
+Base.unsafe_convert(::Type{Ptr{polars_expr_t}}, expr::Expr) = _handle_ptr(expr)
+Base.deepcopy_internal(expr::Expr, ::IdDict) = expr # see handles.jl
 
 # `Expr` has no iteration protocol, so without this method it would hit Base's generic
 # `broadcastable(x) = collect(x)` fallback and fail with a confusing `MethodError: no method
@@ -477,8 +478,8 @@ function when(pairs::Pair...; otherwise)
     vals = Expr[convert(Expr, last(p)) for p in pairs]
     otherwise = convert(Expr, otherwise)
     GC.@preserve conds vals begin
-        cond_ptrs = Ptr{polars_expr_t}[c.ptr for c in conds]
-        val_ptrs = Ptr{polars_expr_t}[v.ptr for v in vals]
+        cond_ptrs = Ptr{polars_expr_t}[_handle_ptr(c) for c in conds]
+        val_ptrs = Ptr{polars_expr_t}[_handle_ptr(v) for v in vals]
         out = API.polars_expr_when_then(cond_ptrs, val_ptrs, length(cond_ptrs), otherwise)
     end
     return Expr(out)
@@ -892,7 +893,7 @@ function replace_strict(expr::Expr, old, new; default = nothing)
     old = convert(Expr, old)
     new = convert(Expr, new)
     default_expr = default === nothing ? nothing : convert(Expr, default)
-    default_ptr = default_expr === nothing ? C_NULL : default_expr.ptr
+    default_ptr = default_expr === nothing ? C_NULL : _handle_ptr(default_expr)
     out = GC.@preserve default_expr API.polars_expr_replace_strict(expr, old, new, default_ptr)
     return Expr(out)
 end
@@ -943,8 +944,8 @@ function over(
     )
     order_by_expr = order_by === nothing ? nothing : _as_expr(order_by)
     GC.@preserve partition_by order_by_expr begin
-        partition_ptrs = Ptr{polars_expr_t}[p.ptr for p in partition_by]
-        order_by_ptr = order_by_expr === nothing ? Ptr{polars_expr_t}(C_NULL) : order_by_expr.ptr
+        partition_ptrs = Ptr{polars_expr_t}[_handle_ptr(p) for p in partition_by]
+        order_by_ptr = order_by_expr === nothing ? Ptr{polars_expr_t}(C_NULL) : _handle_ptr(order_by_expr)
         out = Ref{Ptr{polars_expr_t}}()
         err = API.polars_expr_over(
             expr, partition_ptrs, length(partition_ptrs), order_by_ptr,
@@ -989,7 +990,7 @@ function sort_by(expr::Expr, by...; rev = false, nulls_last::Bool = false, maint
         )
     )
     GC.@preserve by begin
-        by_ptrs = Ptr{polars_expr_t}[e.ptr for e in by]
+        by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
         out = API.polars_expr_sort_by(expr, by_ptrs, n_by, descending, nulls_last, maintain_order)
     end
     return Expr(out)
@@ -1166,7 +1167,7 @@ function top_k_by(expr::Expr, k, by...; rev = false)
         )
     )
     GC.@preserve by begin
-        by_ptrs = Ptr{polars_expr_t}[e.ptr for e in by]
+        by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
         out = API.polars_expr_top_k_by(expr, k, by_ptrs, n_by, descending)
     end
     return Expr(out)
@@ -1192,7 +1193,7 @@ function bottom_k_by(expr::Expr, k, by...; rev = false)
         )
     )
     GC.@preserve by begin
-        by_ptrs = Ptr{polars_expr_t}[e.ptr for e in by]
+        by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
         out = API.polars_expr_bottom_k_by(expr, k, by_ptrs, n_by, descending)
     end
     return Expr(out)
@@ -1224,7 +1225,7 @@ Returns the first non-null value among `exprs`, evaluated left to right.
 function Base.coalesce(first::Expr, rest::Expr...)
     exprs = _expr_vector((first, rest...))
     GC.@preserve exprs begin
-        ptrs = Ptr{polars_expr_t}[e.ptr for e in exprs]
+        ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
         out = Ref{Ptr{polars_expr_t}}()
         err = API.polars_expr_coalesce(ptrs, length(ptrs), out)
         polars_error(err)
@@ -1254,7 +1255,7 @@ function concat_str(exprs...; separator::AbstractString = "", ignore_nulls::Bool
     exprs = _expr_vector(exprs)
     separator = String(separator)
     GC.@preserve exprs begin
-        ptrs = Ptr{polars_expr_t}[e.ptr for e in exprs]
+        ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
         out = Ref{Ptr{polars_expr_t}}()
         err = API.polars_expr_concat_str(
             ptrs, length(ptrs), separator, ncodeunits(separator), ignore_nulls, out
@@ -1283,7 +1284,7 @@ function format(fmt::AbstractString, args...)
     exprs = _expr_vector(args)
     fmt = String(fmt)
     GC.@preserve exprs begin
-        ptrs = Ptr{polars_expr_t}[e.ptr for e in exprs]
+        ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
         out = Ref{Ptr{polars_expr_t}}()
         err = API.polars_expr_format(fmt, ncodeunits(fmt), ptrs, length(ptrs), out)
         polars_error(err)
