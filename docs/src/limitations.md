@@ -52,9 +52,12 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
 
 ## Expression/function limitations
 
-- **`/` and `%` on integer columns follow polars' rules, not Julia's.** `col("a") / 2` rounds down to
-  an integer (`7 / 2` is `3`, `-7 / 2` is `-4`), and `col("a") % 4` has the sign of the divisor, like
-  Julia's `mod`. Cast one side to `Float64` first for the exact quotient.
+- **Dividing an integer column by zero with `÷`, `%`, `fld` or `mod` gives `missing`**, where Julia
+  throws a `DivideError`. `/` gives `Inf` or `NaN`, as in Julia.
+
+- **On `Float` columns, `÷`, `%`, `fld` and `mod` start from the rounded quotient**, where Julia computes
+  the exact remainder. They can differ where the quotient is within rounding error of a whole number:
+  `1.0 ÷ 0.1` is `10.0` on a column and `9.0` in Julia. `÷` and `fld` by `0.0` give `Inf`, not `NaN`.
 
 - **`Strings.titlecase` is broken.** The binding exists but errors at runtime. See
   [Developer](@ref) for why.

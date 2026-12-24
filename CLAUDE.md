@@ -128,6 +128,9 @@ this — their docstrings stay implementation notes for maintainers, as today.
   it under the exported name (`prod`), as `std`/`var`/`quantile`/`rank` already are. It also passes
   args in source order, so an op whose polars arg order differs from its Base binding must be
   hand-written — `log` silently computed the reverse of `log(base, x)`.
+- **Division follows Julia, not polars**: `/` is upstream's `true_div` (Rust's own `/` floors
+  integers), `fld`/`mod` are upstream's `floor_div`/`%`, and `÷`/`%` are composed from those two in
+  `src/expr/expr.jl`, because upstream has no division that rounds toward zero.
 - **A package extension hook must be a zero-method stub** (`ext/Polars*Ext.jl`) — Julia forbids an
   extension from *redefining* a method during precompilation, only adding one. Pattern in
   `src/arrow/schema.jl`: the public function holds the logic and catches `MethodError` from a second,

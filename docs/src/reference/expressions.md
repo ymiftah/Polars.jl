@@ -207,10 +207,13 @@ pow
 add
 sub
 mul
+Base.:/(::Polars.Expr, ::Polars.Expr)
 Base.div
+Base.rem
+Base.fld
+Base.mod
 Base.round
 clip
-Base.rem
 Base.log
 Base.diff
 pct_change
@@ -612,7 +615,9 @@ instead of hardcoding an infix operator.
 | `gt(a, b)` | `a .> b` |
 | `and(a, b)` | `a .& b` |
 | `or(a, b)` | `a .\| b` |
-| `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `div(a, b)`, `pow(a, b)` | `+`, `-`, `*`, `/`, `^` |
+| `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `pow(a, b)` | `+`, `-`, `*`, `^` |
+| `div(a, b)`, `rem(a, b)` | `÷`, `%` |
+| `/` *(pass the operator itself)* | `/` |
 | `xor(a, b)` | *(no operator equivalent)* |
 | `Base.lt(a, b)` | *(no infix operator; use `.>` and flip arguments)* |
 

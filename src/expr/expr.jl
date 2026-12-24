@@ -109,6 +109,8 @@ _le(a::Expr, b::Expr) = not(gt(a, b))
 _ge(a::Expr, b::Expr) = not(Base.lt(a, b))
 _neq(a::Expr, b::Expr) = not(eq(a, b))
 
+_true_div(a::Expr, b::Expr) = Expr(API.polars_expr_div(a, b))
+
 # For each `op`, this generates:
 #   - `(Expr, Expr)`      -- the plain case, dispatches straight to `dsl`
 #   - `(Expr, Any)` / `(Any, Expr)`  -- `convert`s the literal side to an `Expr` first
@@ -124,7 +126,7 @@ for (op, dsl) in (
         (:(==), :eq), (:!=, :_neq),
         (:<, :(Base.lt)), (:<=, :_le),
         (:>, :gt), (:>=, :_ge),
-        (:+, :add), (:-, :sub), (:*, :mul), (:/, :div), (:^, :pow),
+        (:+, :add), (:-, :sub), (:*, :mul), (:/, :_true_div), (:^, :pow),
         (:&, :and), (:|, :or),
     )
     @eval begin
@@ -150,23 +152,73 @@ Base.:-(expr::Expr) = Expr(API.polars_expr_neg(expr))
 # per-dtype overflow validation.
 
 """
-    floor_div(a::Polars.Expr, b::Polars.Expr)::Polars.Expr
-    floor_div(a, b::Polars.Expr)::Polars.Expr
-    floor_div(a::Polars.Expr, b)::Polars.Expr
+    /(a::Polars.Expr, b)::Polars.Expr
+    /(a, b::Polars.Expr)::Polars.Expr
 
-Elementwise floor division (`a` divided by `b`, rounded down).
+True divide `a` by `b`: the result is not rounded, so dividing two integer columns gives a `Float64`
+one.
+
+Note: a `Decimal` or a `Duration` divided by a number keeps its type.
 """
-floor_div(a::Expr, b::Expr) = Expr(API.polars_expr_floor_div(a, b))
-floor_div(a, b::Expr) = floor_div(convert(Expr, a), b)
-floor_div(a::Expr, b) = floor_div(a, convert(Expr, b))
-# the named-function form of
-# upstream's `//` operator (not spelled as a Julia operator here to avoid claiming `÷`/`div` for
-# types this package doesn't own -- see the curried-forms note near `is_in`/`fill_null` above for
-# the same piracy concern applied to operators)
-export floor_div
+Base.:/(::Expr, ::Expr)
 
-# `rem(::Expr, b)` comes with the `Expr::rem` entry of `@wrap_simple_ops`.
-Base.rem(a, b::Expr) = rem(convert(Expr, a), b)
+"""
+    fld(a::Polars.Expr, b)::Polars.Expr
+    fld(a, b::Polars.Expr)::Polars.Expr
+    floor_div(a, b)::Polars.Expr
+
+Floor divide `a` by `b`: the quotient, rounded down.
+
+Note: an integer divided by zero is `missing`, not an error.
+"""
+Base.fld(a::Expr, b::Expr) = Expr(API.polars_expr_floor_div(a, b))
+
+"""
+    mod(a::Polars.Expr, b)::Polars.Expr
+    mod(a, b::Polars.Expr)::Polars.Expr
+
+Remainder of `fld(a, b)`, see [`fld`](@ref): it has the sign of `b`.
+
+Note: an integer modulo zero is `missing`, not an error.
+"""
+Base.mod(a::Expr, b::Expr) = Expr(API.polars_expr_rem(a, b))
+
+"""
+    div(a::Polars.Expr, b)::Polars.Expr
+    div(a, b::Polars.Expr)::Polars.Expr
+
+The quotient of `a` and `b`, rounded toward zero. Also spelled `a ÷ b`.
+
+Note: polars itself only rounds down, so this takes a few steps more than [`fld`](@ref), which gives
+the same if no value is negative. An integer divided by zero is `missing`, not an error. A `Decimal`
+or a `Duration` can only be divided with `/`.
+"""
+Base.div(a::Expr, b::Expr) = fld(a, b) + _rounded_away(a, b) # a `Bool` leaves the type as it is, `1` doesn't
+
+"""
+    rem(a::Polars.Expr, b)::Polars.Expr
+    rem(a, b::Polars.Expr)::Polars.Expr
+
+Remainder of `div(a, b)`, see [`div`](@ref): it has the sign of `a`. Also spelled `a % b`.
+
+Note: polars itself only has [`mod`](@ref), which gives the same if no value is negative, so this
+takes a few steps more. The remainder of an integer and zero is `missing`, not an error.
+"""
+Base.rem(a::Expr, b::Expr) = when(_rounded_away(a, b), mod(a, b) - b, mod(a, b))
+
+"""Whether rounding `a / b` down took it further from zero: it is negative and not a whole number."""
+function _rounded_away(a::Expr, b::Expr)
+    m = mod(a, b) # has the sign of `b`
+    return (m != 0) & ((m < 0) != (a < 0))
+end
+
+for f in (:fld, :mod, :div, :rem)
+    @eval Base.$f(a::Expr, b) = $f(a, convert(Expr, b))
+    @eval Base.$f(a, b::Expr) = $f(convert(Expr, a), b)
+end
+
+const floor_div = fld
+export floor_div
 
 """
     col(name::Union{String,Symbol})::Polars.Expr
@@ -575,8 +627,7 @@ end
     gen_impl_expr_binary!(polars_expr_add, Expr::add, "Elementwise `a + b` -- the named-function form of the `+` operator.")
     gen_impl_expr_binary!(polars_expr_sub, Expr::sub, "Elementwise `a - b` -- the named-function form of the `-` operator.")
     gen_impl_expr_binary!(polars_expr_mul, Expr::mul, "Elementwise `a * b` -- the named-function form of the `*` operator.")
-    gen_impl_expr_binary!(polars_expr_div, Expr::div, "Elementwise `a / b` -- the named-function form of the `/` operator.\n\nNote: dividing an integer by an integer rounds the result down to an integer, unlike Julia's own `/`, and gives `missing` for a zero divisor. Cast one side to `Float64` for the exact quotient.")
-    # `floor_div` is hand-written below (near the operator overload loop), not generated here --
+    # The division operations are hand-written (near the operator overload loop), not generated here --
     # it needs literal-argument `convert` overloads the macro's plain `(Expr, Expr)` shape can't
     # express (mirroring `is_in`/`fill_null`'s own curried forms further down).
 
@@ -586,8 +637,6 @@ end
 
     gen_impl_expr_binary!(polars_expr_shift, Expr::shift, "Shifts `a`'s values down by `b` rows (negative `b` shifts up), filling the vacated positions with `null`.\n\n!!! note \"Has a curried form\"\n    `shift(n)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_pct_change, Expr::pct_change, "Percent change between each value of `a` and the value `b` rows earlier: `(a[i] - a[i-b]) / a[i-b]`.\n\n!!! note \"Has a curried form\"\n    `pct_change(n)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
-
-    gen_impl_expr_binary!(polars_expr_rem, Expr::rem, "Remainder of `a / b` (elementwise) -- the named-function form of the `%` operator.\n\nNote: the quotient is rounded down, so the result has the sign of `b`. That is what Julia calls `mod`, and differs from Julia's own `rem` when the signs of `a` and `b` do.")
 
     gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2, "Two-argument inverse tangent: `arctan2(y, x)` is the angle in radians between the positive x-axis and the point `(x, y)`, using both signs to pick the correct quadrant. Note the `y`-then-`x` argument order, matching upstream polars and C's `atan2`.")
     gen_impl_expr_binary!(polars_expr_dot, Expr::dot, "The dot product of two columns: the sum of their elementwise product, as a single row.")

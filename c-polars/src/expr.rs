@@ -1414,10 +1414,9 @@ gen_impl_expr_binary!(polars_expr_pow, Expr::pow);
 gen_impl_expr_binary!(polars_expr_add, core::ops::Add::add);
 gen_impl_expr_binary!(polars_expr_sub, core::ops::Sub::sub);
 gen_impl_expr_binary!(polars_expr_mul, core::ops::Mul::mul);
-gen_impl_expr_binary!(polars_expr_div, core::ops::Div::div);
-// Floors toward negative infinity; for float operands this differs from `polars_expr_div`'s
-// `RustDivide` (the exact quotient) -- needed by `Dt.epoch`'s `:s`/`:d` units, which must match
-// Python polars' `//` for pre-1970 (negative) timestamps.
+// Not `core::ops::Div::div`: that is `RustDivide`, which floors integers and divides floats exactly.
+// These two are Python polars' `/` and `//`, which do one or the other whatever the dtype.
+gen_impl_expr_binary!(polars_expr_div, Expr::true_div);
 gen_impl_expr_binary!(polars_expr_floor_div, Expr::floor_div);
 
 // Single-sided clip -- the existing `polars_expr_clip` above only wraps the two-sided form.

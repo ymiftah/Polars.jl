@@ -241,8 +241,7 @@ end
     vals(e) = collect(select(df, alias(e, "r"))[:r])
     @test vals(col("f")^-1) == [0.5, 0.25]
     @test vals(col("f")^2) == [4.0, 16.0]
-    # upstream's `%` takes the sign of the divisor, like Julia's `mod`
-    @test vals(col("i") % 4) == [3, 1]
-    @test vals(rem(col("i"), 4)) == vals(col("i") % lit(4)) == mod.([7, -7], 4)
-    @test vals(10 % col("i")) == mod.(10, [7, -7])
+    @test vals(col("i") % 4) == [3, -3]
+    @test vals(rem(col("i"), 4)) == vals(col("i") % lit(4)) == rem.([7, -7], 4)
+    @test vals(10 % col("i")) == rem.(10, [7, -7])
 end

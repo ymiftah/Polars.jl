@@ -129,7 +129,7 @@ end
     r_fn_mul = select(df, mul(col("x"), col("y")) |> alias("mul"))
     @test r_op_mul[:mul] == r_fn_mul[:mul]
 
-    r_op_div = select(df, (col("x") / col("y")) |> alias("div"))
+    r_op_div = select(df, (col("x") ÷ col("y")) |> alias("div"))
     r_fn_div = select(df, div(col("x"), col("y")) |> alias("div"))
     @test collect(r_op_div[:div]) == collect(r_fn_div[:div])
 
@@ -161,18 +161,81 @@ end
     @test collect(r_or[:or]) == [true, false, false]
 end
 
-@testset "floor_div" begin
-    # float operands: floor_div rounds down towards negative infinity, unlike div/`/` (the exact
-    # quotient) -- this is the behavior Dt.epoch relies on for pre-1970 (negative) timestamps.
-    df = DataFrame((; a = [-1.0, 7.5, -7.5], b = [2.0, 2.0, 2.0]))
-    r = select(df, alias(floor_div(col("a"), col("b")), "fd"), alias(div(col("a"), col("b")), "d"))
-    @test collect(r[:fd]) == [-1.0, 3.0, -4.0]
-    @test collect(r[:d]) == [-0.5, 3.75, -3.75]
+@testset "division follows Julia's rules" begin
+    # Every pair of integer types, against Julia's own results. A zero divisor gives `missing` where
+    # Julia throws.
+    checked(f) = (a, b) -> iszero(b) ? missing : f(a, b)
+    ints = (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32)
+    values(T) = T <: Signed ? T[-100, -8, -7, -1, 0, 1, 7, 8, 100] : T[0, 1, 7, 8, 100, 200]
+    for A in ints, B in ints
+        rows = vec([(a, b) for a in values(A), b in values(B)])
+        df = DataFrame((; a = first.(rows), b = last.(rows)))
+        # `UInt64` aside, polars computes in a type that holds the values of both
+        wide = [Int64.(row) for row in rows]
+        for f in (÷, %, fld, mod)
+            got = collect(select(df, f(col("a"), col("b")))[1])
+            @test isequal(got, [checked(f)(a, b) for (a, b) in wide])
+            A === B && @test nonmissingtype(eltype(got)) === A
+        end
+        @test isequal(Float64.(collect(select(df, col("a") / col("b"))[1])), [a / b for (a, b) in wide])
+    end
 
-    # integer operands: div/`/` already floors here, so floor_div agrees with it exactly
-    df_int = DataFrame((; a = Int64[-1, 1, -1, 1, 7, -7], b = Int64[2, 2, -2, -2, 2, 2]))
-    r_int = select(df_int, alias(floor_div(col("a"), col("b")), "fd"), alias(div(col("a"), col("b")), "d"))
-    @test collect(r_int[:fd]) == collect(r_int[:d]) == [-1, 0, 0, -1, 3, -4]
+    floats = vec([(a, b) for a in (-7.5, -7.0, -0.5, 0.0, 7.0, 7.25), b in (-2.0, -0.5, 1.0, 3.0)])
+    df = DataFrame((; a = first.(floats), b = last.(floats)))
+    for f in (/, ÷, %, fld, mod)
+        @test collect(select(df, f(col("a"), col("b")))[1]) ≈ [f(a, b) for (a, b) in floats]
+    end
+end
+
+@testset "division: literals, nulls, names and other dtypes" begin
+    df = DataFrame((; i = [7, -7, missing], u = UInt8[7, 8, 200], g = [1, 1, 2]))
+    vals(e) = collect(select(df, alias(e, "r"))[1])
+    @test isequal(vals(col("i") / 2), [3.5, -3.5, missing])
+    @test isequal(vals(col("i") ÷ 2), [3, -3, missing])
+    @test isequal(vals(col("i") % 4), [3, -3, missing])
+    @test isequal(vals(-9 ÷ col("i")), [-1, 1, missing])
+    @test isequal(vals(-9 % col("i")), [-2, -2, missing])
+    @test isequal(vals(fld(-9, col("i"))), [-2, 1, missing])
+    @test isequal(vals(mod(-9, col("i"))), [5, -2, missing])
+    for f in (/, ÷, %, fld, mod)
+        @test all(ismissing, vals(f(col("i"), missing)))
+        @test all(ismissing, vals(f(missing, col("i"))))
+        @test names(select(df, f(col("i"), col("u")))) == ["i"]
+    end
+    @test vals(col("u") ÷ UInt8(3)) == UInt8[2, 2, 66]
+    @test eltype(vals(col("u") % UInt8(3))) == UInt8
+    @test isequal(vals(col("i") / 0), [Inf, -Inf, missing])
+    @test floor_div(col("i"), 2) isa Polars.Expr
+    @test isequal(vals(floor_div(col("i"), 2)), [3, -4, missing])
+
+    # as a predicate, and on an aggregate per group
+    @test collect(filter(DataFrame((; x = -3:3)), col("x") % 2 == -1)[:x]) == [-3, -1]
+    r = collect(sort(agg(group_by(lazy(df), "g"), alias(Polars.min(col("i")) ÷ 2, "m")), "g"))
+    @test isequal(collect(r[:m]), [-3, missing])
+
+    # a Duration can be divided exactly, by a number or another Duration
+    dur = DataFrame((; d = [Second(7)]))
+    @test collect(select(dur, col("d") / 2)[1]) == [Millisecond(3500)]
+    @test collect(select(dur, col("d") / col("d"))[1]) == [1.0]
+
+    # Julia's own methods are untouched
+    @test (7 ÷ 2, -7 % 2, fld(-7, 2), mod(-7, 2)) == (3, -1, -4, 1)
+end
+
+@testset "small integer columns: operations that need polars-ops' own dtype features" begin
+    for T in (Int8, Int16)
+        df = DataFrame((; x = T[3, -1, 2]))
+        vals(e) = collect(select(df, alias(e, "r"))[1])
+        @test vals(-col("x")) == [-3, 1, -2]
+        @test vals(abs(col("x"))) == [3, 1, 2]
+        @test vals(clip(col("x"), lit(T(0)), lit(T(2)))) == [2, 0, 2]
+        @test vals(cum_max(col("x"))) == [3, 3, 3]
+        @test vals(exp(col("x"))) ≈ exp.([3, -1, 2])
+        @test vals(arg_min(col("x"))) == [1]
+        @test vals(is_in(col("x"), T[2, 3])) == [true, false, true]
+        @test vals(top_k(col("x"), 2)) == [3, 2]
+        @test isequal(vals(rolling_min(col("x"), 2)), [missing, -1, -1])
+    end
 end
 
 @testset "derived comparison operators: <=, >=, != (Julia-side P2.1)" begin
