@@ -1,6 +1,6 @@
 # Bulk / zero-copy Rust -> Julia materialization via the Arrow C Data Interface.
 #
-# Mirror image of arrow/array.jl (Julia -> Rust write path). Ownership flips here: Rust/Arrow
+# The opposite direction of arrow/write.jl. Ownership flips here: Rust/Arrow
 # owns the exported buffers, so `ExportedArray` defers/guards the `release` callback instead of
 # eagerly building one. See plans/zero_copy_rust_to_julia.md for the full design rationale.
 
@@ -47,8 +47,7 @@ the `Vector` returned to the caller still aliases its buffers. A finalizer closu
 observable effect on the closure's behavior, so the compiler is free to (and in practice does)
 elide it, letting `h` -- and the buffers it owns -- be collected and released while the returned
 `Vector` is still alive and aliasing them. An explicit strong-reference table sidesteps this
-entirely; it's the same pattern already used for `LIVE_ARRAYS`/`LIVE_SCHEMAS` in
-`arrow/array.jl`/`arrow/schema.jl`.
+entirely.
 """
 const LIVE_BORROWED_ARRAYS = IdDict{ExportedArray, Nothing}()
 "Guards `LIVE_BORROWED_ARRAYS` against concurrent root/unroot from separate Julia tasks."
@@ -106,7 +105,7 @@ end
     isvalid(ptr::Ptr{UInt8}, i::Integer)::Bool
 
 Bit-tests an Arrow validity/boolean bitmap (1 bit per value, 8 values per byte) at the *0-based*
-logical position `i` -- the inverse of `boolbitmap`/`ValidityMap`'s packing in `arrow/array.jl`.
+logical position `i` -- one bit per value, least significant bit first.
 """
 @inline function isvalid(ptr::Ptr{UInt8}, i::Integer)
     byte = unsafe_load(ptr, 1 + (i ÷ 8))

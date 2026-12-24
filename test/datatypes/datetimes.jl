@@ -272,8 +272,8 @@ end
     dfdtm = DataFrame((; dtm = [DateTime(1980, 8, 10, 0, 10, 20), DateTime(2010, 10, 20, 8, 25, 35)]))
     r_iso = select(dfdtm, alias(Dt.to_string(col("dtm"), "iso"), "s"))
     r_iso_strict = select(dfdtm, alias(Dt.to_string(col("dtm"), "iso:strict"), "s"))
-    @test r_iso[:s][1] == "1980-08-10 00:10:20.000000000" # this package's DateTime columns default to :ns precision
-    @test r_iso_strict[:s][1] == "1980-08-10T00:10:20.000000000" # only the date/time separator differs
+    @test r_iso[:s][1] == "1980-08-10 00:10:20.000000" # a DateTime column is :us
+    @test r_iso_strict[:s][1] == "1980-08-10T00:10:20.000000" # only the date/time separator differs
     @test occursin(" ", r_iso[:s][1]) && !occursin("T", r_iso[:s][1])
     @test occursin("T", r_iso_strict[:s][1])
 
@@ -372,9 +372,8 @@ end
 
 @testset "Dt.cast_time_unit / Dt.with_time_unit (Group 4 gap closure)" begin
     # `cast_time_unit` rescales the underlying integer; `with_time_unit` only relabels it. A
-    # `Vector{DateTime}`-built column is natively `:ns` (see CLAUDE.md's literal-construction
-    # note), so relabeling as `:ms` without rescaling reads the raw nanosecond count back out as
-    # if it were already a millisecond count -- 1000x too large.
+    # `Vector{DateTime}`-built column is `:us`, so relabeling as `:ms` without rescaling reads the
+    # raw microsecond count back out as if it were a millisecond count -- 1000x too large.
     df = DataFrame((; d = [DateTime(2024, 1, 15, 10, 0, 0, 123)]))
 
     r_ts_ms = select(df, alias(Dt.timestamp(col("d"); time_unit = :ms), "ts"))
@@ -386,8 +385,8 @@ end
     r_with = select(
         df, alias(Dt.timestamp(Dt.with_time_unit(col("d"); time_unit = :ms); time_unit = :ms), "ts")
     )
-    r_ts_ns = select(df, alias(Dt.timestamp(col("d"); time_unit = :ns), "ts"))
-    @test collect(r_with[:ts]) == collect(r_ts_ns[:ts]) # relabeled raw ns count read back as if ms
+    r_ts_us = select(df, alias(Dt.timestamp(col("d"); time_unit = :us), "ts"))
+    @test collect(r_with[:ts]) == collect(r_ts_us[:ts]) # relabeled raw us count read back as if ms
 
     @test_throws ErrorException Dt.cast_time_unit(col("d"); time_unit = :bogus)
     @test_throws ErrorException Dt.with_time_unit(col("d"); time_unit = :bogus)
@@ -529,12 +528,12 @@ end
 end
 
 @testset "Dt.replace: a replaced year outside the :ns range raises rather than crashing" begin
-    # Not in upstream (whose own equivalent fixture runs at `:us` resolution, well inside range):
-    # this package's `Vector{DateTime}`-built columns are always `:ns` (documented limitation, see
-    # Group 1 of plans/parity/group1_group4_closure.md). Replacing to a year far outside
-    # `:ns`'s ~1678-2262 window hits an internal `unwrap()` panic in polars-time's own `replace`
+    # Not in upstream, whose own equivalent fixture runs at `:us` resolution, well inside range.
+    # Replacing to a year far outside `:ns`'s ~1678-2262 window hits an internal `unwrap()` panic in polars-time's own `replace`
     # kernel -- caught by `guard_error`'s `catch_unwind` as a clean `PolarsError`, not a process
     # abort, which is the FFI panic-safety contract this test exists to pin down.
     df = DataFrame((; a = [DateTime(2001, 2, 2)]))
-    @test_throws PolarsError collect(select(df, alias(Dt.replace(col("a"); year = 9), "x")))
+    in_ns = Dt.cast_time_unit(col("a"); time_unit = :ns)
+    @test_throws PolarsError select(df, alias(Dt.replace(in_ns; year = 9), "x"))
+    @test select(df, alias(Dt.replace(col("a"); year = 9), "x"))[:x][1] == DateTime(9, 2, 2)
 end

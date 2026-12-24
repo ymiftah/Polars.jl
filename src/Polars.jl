@@ -1,6 +1,7 @@
 module Polars
 
-import PrecompileTools, PrettyTables, Tables
+import Arrow, DataAPI, Durations, PrecompileTools, PrettyTables, Tables
+using Arrow: ArrowTypes
 
 const MaybeMissing{T} = Union{T, Missing}
 const PhysicalDType = Union{
@@ -49,12 +50,11 @@ include("./handles.jl")
 # goes wrong silently.
 include("./macros.jl")
 
-# Arrow interface
-# TODO Monitor progress of https://github.com/apache/arrow-julia/issues/184
-# which should be considered the "Official" julia arrow implementation
+# Arrow C Data Interface. Julia -> polars goes through Arrow.jl (`write.jl`). polars -> Julia is read
+# directly (`read.jl`): it yields plain Julia values without going through Arrow.jl's own types.
 include("./arrow/schema.jl")
-include("./arrow/array.jl")
 include("./series.jl")
+include("./arrow/write.jl")
 include("./arrow/read.jl")
 include("./value.jl")
 
@@ -160,19 +160,14 @@ export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
     drop, rename, drop_nulls, with_row_index, explode, unpivot, unnest, nth,
     describe, pivot, upsample, hstack, vstack, transpose, get_column
 
-function __init__()
-    # Nothing exported to Rust outlives the process that exported it: drop whatever the precompile
-    # workload below left rooted, and let the first export of this session arm the GC reap hook
-    # again (a finalizer registered while precompiling is not saved in the package image).
-    empty!(LIVE_ARRAYS)
-    empty!(LIVE_SCHEMAS)
-    _REAP_HOOK_ARMED[] = false
-    return nothing
-end
-
 # Precompilation to reduce TTFX.
 PrecompileTools.@compile_workload begin
-    df = DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"]))
+    df = DataFrame(
+        (;
+            a = [1, 2, 3], b = ["x", "y", "z"], c = [1.5, missing, 2.5], d = [true, false, true],
+            t = [Dates.DateTime(2024), missing, Dates.DateTime(2025)], l = [[1], [2, 3], Int[]],
+        )
+    )
     lf = lazy(df)
     lf = select(lf, col("a"), col("b"))
     lf = filter(lf, col("a") > 1)

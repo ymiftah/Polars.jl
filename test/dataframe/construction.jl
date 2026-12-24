@@ -1,3 +1,5 @@
+import Arrow
+
 # Element types for the "unmappable column type" testset at the bottom of this file. Defined at
 # top level because a `struct` cannot be declared inside a `@testset` block.
 mutable struct MutableColumnElement
@@ -128,11 +130,7 @@ end
 end
 
 @testset "bare all-missing column (Vector{Missing}) builds a genuine Null-dtype column, not a crash (see plans/parity/gap_closure_scope.md A2)" begin
-    # `MaybeMissing{Missing}` == `Union{Missing,Missing}` collapses to the literal type `Missing`,
-    # the same hazard guarded for `Any` (src/arrow/array.jl) one level down: without the concrete
-    # `format(::Type{Missing})` method, `DataFrame((; x = [missing, missing]))` raises
-    # `UndefVarError: T not defined in static parameter matching` from deep inside Arrow-schema
-    # resolution. Exercised end-to-end -- not just that construction succeeds -- across schema,
+    # Exercised end-to-end -- not just that construction succeeds -- across schema,
     # group_by, filter, and a parquet round-trip.
     df = DataFrame((; x = Vector{Missing}(missing, 2)))
     @test size(df) == (2, 1)
@@ -173,10 +171,7 @@ end
 end
 
 @testset "columns that aren't `Vector`s (Tables.jl only promises AbstractVector)" begin
-    # `arrowvector`'s methods all require a concrete `Vector`, so `arrowtable` normalizes each
-    # column through `_as_vector` after fetching it by name via the Tables.jl `AbstractColumns`
-    # interface. Anything else -- a range, a `SubArray`, another package's column type -- must
-    # therefore still build.
+    # A range, a `SubArray`, another package's column type -- all must build.
 
     # a range
     df_range = DataFrame((; a = 1:3, b = ["x", "y", "z"]))
@@ -226,23 +221,60 @@ end
 end
 
 @testset "an unmappable column type raises a catchable error" begin
-    # An unmappable column type must raise a real `Exception`: `throw("...")` throws a bare
-    # `String`, which can't be caught as one and prints as a stray string rather than an error.
-    # A mutable struct column must go through the same path rather than an `@assert` -- the Julia
-    # manual is explicit that assertions must not validate arguments, since they may be disabled.
-    @test_throws ErrorException Polars.format(MutableColumnElement)
-    @test_throws ErrorException DataFrame((; x = [MutableColumnElement(1)]))
+    # No Arrow type at all, one polars has no dtype for, and two types in one column.
+    @test_throws ArgumentError DataFrame((; x = [big(1)]))
+    @test_throws PolarsError DataFrame((; x = [:symbol]))
+    @test_throws PolarsError DataFrame((; x = Any[1, "two"]))
+    @test_throws ArgumentError DataFrame((; x = Any[])) # nothing to infer a type from
 
-    err = try
-        Polars.format(MutableColumnElement)
-    catch e
-        e
-    end
-    @test err isa ErrorException
-    @test contains(err.msg, "MutableColumnElement")
+    # A struct is a struct column, mutable or not: its fields are copied at construction.
+    m = MutableColumnElement(1)
+    df = DataFrame((; m = [m], i = [ImmutableColumnElement(2)]))
+    m.x = 3
+    @test df[:m][1] == (x = 1,)
+    @test df[:i][1] == (x = 2,)
+end
 
-    # an immutable struct is still mapped to Arrow's Struct layout
-    @test Polars.format(ImmutableColumnElement) == "+s"
+@testset "columns of different lengths are an error, whichever is longer" begin
+    # A longer later column used to be cut to the length of the first without a word.
+    @test_throws "column z has 4 rows, but column x has 3" DataFrame((; x = [1, 2, 3], z = [1, 2, 3, 4]))
+    @test_throws "column z has 2 rows, but column x has 3" DataFrame((; x = [1, 2, 3], z = ["a", "b"]))
+    @test_throws "column z has 2 rows, but column x has 0" DataFrame((; x = Int[], z = [1, 2]))
+end
+
+@testset "column types beyond plain Vectors" begin
+    @test isequal(collect(DataFrame((; x = Any[1, missing]))[:x]), [1, missing])
+    @test collect(DataFrame((; x = Float16[1.5]))[:x]) == Float16[1.5]
+    @test collect(DataFrame((; x = split("a b")))[:x]) == ["a", "b"]
+    @test DataFrame((; x = [(1, "a"), (2, "b")]))[:x][2] == NamedTuple{(Symbol(1), Symbol(2))}((2, "b"))
+    @test DataFrame((; x = [Dict("k" => 1)]))[:x][1] == [(key = "k", value = 1)]
+    @test names(DataFrame((;))) == String[]
+
+    # Dates a nanosecond DateTime could not hold.
+    far = [DateTime(1600), DateTime(9999, 12, 31)]
+    @test collect(DataFrame((; far))[:far]) == far
+end
+
+@testset "an Arrow.jl table makes the same DataFrame as the columns it was written from" begin
+    source = (;
+        i = [1, 2, 3], f = [1.5, missing, 2.5], b = [true, false, true],
+        s = ["a", "é", "a string longer than twelve bytes"], d = Date(2024) .+ Day.(0:2),
+        t = DateTime(2024) .+ Hour.(0:2), l = [[1], [2, 3], Int[]], n = [(a = i, b = "x") for i in 1:3],
+    )
+    df = DataFrame(source)
+    @test DataFrame(Arrow.Table(take!(Arrow.tobuffer(source)))) == df
+    # and one written from a DataFrame comes back as it was
+    @test DataFrame(Arrow.Table(take!(Arrow.tobuffer(df)))) == df
+end
+
+@testset "a DateTime column joins and compares with one polars made" begin
+    t = [DateTime(2024, 1, d) for d in 1:3]
+    df = DataFrame((; t, v = 1:3))
+    made = select(df, cast_datetime(cast(col("t"), Int64)) |> alias("t"), col("v") |> alias("w"))
+    @test collect(sort(innerjoin(df, made, "t"), "v")[:w]) == 1:3
+    # `lit(::DateTime)` is a nanosecond value, so that comparing never truncates the column
+    fine = select(df, Dt.cast_time_unit(col("t"); time_unit = :ns) + cast(lit(1), Dates.Nanosecond) |> alias("t"))
+    @test size(filter(fine, col("t") > lit(t[1])), 1) == 3
 end
 
 @testset "shape/null edge cases (py-polars test_shape.py, test_null.py)" begin

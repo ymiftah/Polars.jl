@@ -1,4 +1,4 @@
-using CategoricalArrays
+using Arrow, CategoricalArrays
 
 @testset "CategoricalArrays extension" begin
     @test Base.get_extension(Polars, :PolarsCategoricalArraysExt) !== nothing
@@ -19,4 +19,19 @@ using CategoricalArrays
 
     # CategoricalArrays' own vector method is unaffected
     @test cut([-2.0, 0.0, 2.0], [-Inf, 0.0, Inf]) isa AbstractVector
+end
+
+@testset "a CategoricalArray column is Categorical, any other pooled column is its values" begin
+    df = DataFrame((; c = categorical(["b", "a", missing, "b"]), i = categorical([3, 1, 3, 1])))
+    @test isequal(collect(df[:c]), ["b", "a", missing, "b"])
+    # polars categories are strings, so other ones are stored plainly
+    @test collect(df[:i]) == [3, 1, 3, 1]
+    @test eltype(df[:i]) == Int64
+
+    # A dictionary-encoded column that isn't categorical by type, as CSV.jl's pooled ones aren't
+    pooled = Arrow.Table(take!(Arrow.tobuffer((; p = ["b", "a", "b"]); dictencode = true)))
+    dfp = DataFrame((; pooled.p))
+    @test collect(dfp[:p]) == ["b", "a", "b"]
+    both = DataFrame((; c = categorical(["b", "a", "b"]), pooled.p))
+    @test names(select(both, Selectors.categorical())) == ["c"]
 end

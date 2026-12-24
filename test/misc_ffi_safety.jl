@@ -130,17 +130,36 @@ end
     @test Tables.columnnames(rename(df, ["x"], ["y"])) == (:y,)
 end
 
+"""The Arrow format of every column of `table`, nested ones in parentheses, as sent to polars."""
+function exported_formats(table)
+    describe(s) = unsafe_string(s.format) * (
+        s.n_children == 0 ? "" :
+            "(" * join((describe(unsafe_load(unsafe_load(s.children, i))) for i in 1:s.n_children), ",") * ")"
+    )
+    schema, array = Ref{Polars.API.ArrowSchema}(), Ref{Polars.API.ArrowArray}()
+    return GC.@preserve schema array begin
+        schema_ptr = Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, schema)
+        array_ptr = Base.unsafe_convert(Ptr{Polars.API.ArrowArray}, array)
+        Polars._export_table!(schema_ptr, array_ptr, table)
+        columns = unsafe_load(schema_ptr)
+        formats = [describe(unsafe_load(unsafe_load(columns.children, i))) for i in 1:columns.n_children]
+        Polars._release_or_throw(columns.release, Ptr{Cvoid}(schema_ptr))
+        Polars._release_or_throw(unsafe_load(array_ptr).release, Ptr{Cvoid}(array_ptr))
+        # a released structure is marked as such, so a second release is an error, not a crash
+        @test_throws ErrorException Polars._release_or_throw(
+            unsafe_load(schema_ptr).release, Ptr{Cvoid}(schema_ptr)
+        )
+        formats
+    end
+end
+
 @testset "String/binary/list write path uses 64-bit offsets (Julia-side P0.7)" begin
-    # `format(String)`/`format(Vector{UInt8})`/list columns declare the large-offset Arrow formats
-    # ("U"/"Z"/"+L") and build `Int64` offset buffers to match. The 32-bit-offset formats
-    # ("u"/"z"/"+l") would cap a column's total byte length (or, for lists, total flattened element
-    # count) at 2^31/2^32, past which `cumsum!` silently wraps and corrupts every later offset.
-    # This doesn't fabricate multi-GB data (impractical for a test) -- it locks in the format
-    # constants themselves and exercises the actual round trip through polars.
-    @test Polars.format(String) == "U"
-    @test Polars.format(Vector{UInt8}) == "Z"
-    @test Polars.format(Vector{Int}) == "+L"
-    @test Polars.format(Vector{Vector{Int}}) == "+L"
+    # The 32-bit-offset formats ("u"/"z"/"+l") cap a column at 2 GiB of string data, or 2^31 list
+    # elements. This doesn't fabricate multi-GB data (impractical for a test) -- it checks the
+    # formats sent and exercises the actual round trip through polars.
+    @test exported_formats((; s = ["a"])) == ["U"]
+    @test exported_formats((; b = [UInt8[1]])) == ["Z"]
+    @test exported_formats((; l = [[1]], ll = [[[1]]])) == ["+L(l)", "+L(+L(l))"]
 
     df = DataFrame((; s = ["hello", "café", missing], x = [[1, 2, 3], [4], Int[]]))
     @test isequal(collect(df[:s]), ["hello", "café", missing])
@@ -155,21 +174,46 @@ end
     end
 end
 
+@testset "DateTime is sent as microseconds at every nesting level" begin
+    # Arrow.jl's own choice is milliseconds. polars compares at the coarser of two units, so one
+    # millisecond column would silently truncate whatever it is compared with.
+    t = DateTime(2024, 1, 2, 3, 4, 5, 678)
+    table = (;
+        plain = [t], nullable = [t, missing][1:1], list = [[t]], nested = [[[t]]],
+        named = [(a = t, b = 1)], tuple = [(t, 1)], dict = [Dict("k" => t)], any = Any[t],
+        any_list = Any[Any[t]], zoned = [ZonedDateTime(t, tz"UTC")],
+        # an abstract type inside a concrete one, as parsed JSON has
+        any_in_list = [Any[t]], any_in_dict = [Dict{String, Any}("k" => [t])], any_in_tuple = Any[(t, missing)],
+    )
+    @test exported_formats(table) == [
+        "tsu:", "tsu:", "+L(tsu:)", "+L(+L(tsu:))", "+s(tsu:,l)", "+s(tsu:,l)", "+L(+s(U,tsu:))",
+        "tsu:", "+L(tsu:)", "tsu:UTC", "+L(tsu:)", "+L(+s(U,+L(tsu:)))", "+s(tsu:,n)",
+    ]
+    df = DataFrame(table)
+    @test df[:plain][1] == t
+    @test only(df[:list][1]) == t
+    @test df[:named][1] == (a = t, b = 1)
+    @test df[:dict][1][1] == (key = "k", value = t)
+    @test df[:zoned][1] == ZonedDateTime(t, tz"UTC")
+end
+
 @testset "fixed-size-list schema raises a clear error, not a TypeError (Julia-side P0.2)" begin
     # An unsupported fixed-size-list schema must reach its "not supported" message rather than
     # dying earlier in a `TypeError` (asserting on a bare `Int64` `n_children` field, say, instead
-    # of a comparison against it). There's no way to construct an Array-dtype column through this
-    # package's own API (only reachable by scanning a file written by another Arrow
-    # implementation), so drive `parse_format` directly against a hand-built schema.
-    child = Polars.ArrowSchema(; format = "i", name = "item")
-    sch = Polars.ArrowSchema(; format = "+w4", name = "col", children = [child])
-    csch = unsafe_load(Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, sch))
-    @test_throws Exception Polars.parse_format(csch)
-    try
-        Polars.parse_format(csch)
+    # of a comparison against it). `DataFrame` never sends one, so drive `parse_format` directly
+    # against a hand-built schema.
+    format = "+w:4"
+    err = GC.@preserve format try
+        Polars.parse_format(
+            Polars.API.ArrowSchema(
+                Base.unsafe_convert(Cstring, format), C_NULL, C_NULL, 0, 1, C_NULL, C_NULL, C_NULL, C_NULL
+            )
+        )
     catch e
-        @test !(e isa TypeError)
+        e
     end
+    @test err isa ErrorException
+    @test contains(err.msg, "Array")
 end
 
 @testset "GC stress: Value accessors survive interleaved GC" begin
@@ -213,7 +257,7 @@ end
 
         v = dur[i]
         GC.gc()
-        @test v isa Dates.Nanosecond
+        @test v isa Dates.Microsecond
     end
 end
 
@@ -271,90 +315,6 @@ _noop_release_offset_carray(::Ptr{Polars.API.ArrowArray}) = nothing
             @test isequal(result, strs)
         end
     end
-end
-
-@testset "producer release callback marks release=NULL, recurses through children (Arrow C Data Interface conformance)" begin
-    # Per the spec, a producer's release callback MUST walk all children invoking their own
-    # release callback, and MUST mark the released structure's `release` member NULL. Build a
-    # 2-level ArrowSchema/ArrowArray tree directly (bypassing `arrowtable`, which would also root
-    # them -- irrelevant to what's being tested here), invoke the top-level release callback as
-    # Rust would, and confirm both effects on both levels.
-    child_schema = Polars.ArrowSchema(; format = "i", name = "child")
-    parent_schema = Polars.ArrowSchema(; format = "+s", name = "parent", children = [child_schema])
-    parent_schema_ptr = Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, parent_schema)
-    child_schema_ptr = Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, child_schema)
-    @test unsafe_load(parent_schema_ptr).release != C_NULL
-    @test unsafe_load(child_schema_ptr).release != C_NULL
-    release = unsafe_load(parent_schema_ptr).release
-    ccall(release, Cvoid, (Ptr{Polars.API.ArrowSchema},), parent_schema_ptr)
-    @test unsafe_load(parent_schema_ptr).release == C_NULL
-    @test unsafe_load(child_schema_ptr).release == C_NULL
-    # a consumer trying to release an already-released structure gets a catchable error, not a
-    # segfault from invoking a dangling function pointer (Arrow C Data Interface conformance: SHOULD
-    # check for a released structure).
-    @test_throws ErrorException Polars._release_or_throw(unsafe_load(parent_schema_ptr).release, parent_schema_ptr)
-
-    child_array = Polars.ArrowArray(Polars.ValidityMap(3, 0, UInt8[]), [Int64[1, 2, 3]])
-    parent_array = Polars.ArrowArray(Polars.ValidityMap(3, 0, UInt8[]), [], [child_array])
-    parent_array_ptr = Base.unsafe_convert(Ptr{Polars.API.ArrowArray}, parent_array)
-    child_array_ptr = Base.unsafe_convert(Ptr{Polars.API.ArrowArray}, child_array)
-    @test unsafe_load(parent_array_ptr).release != C_NULL
-    @test unsafe_load(child_array_ptr).release != C_NULL
-    release = unsafe_load(parent_array_ptr).release
-    ccall(release, Cvoid, (Ptr{Polars.API.ArrowArray},), parent_array_ptr)
-    @test unsafe_load(parent_array_ptr).release == C_NULL
-    @test unsafe_load(child_array_ptr).release == C_NULL
-    @test_throws ErrorException Polars._release_or_throw(unsafe_load(parent_array_ptr).release, parent_array_ptr)
-end
-
-@testset "ArrowSchema metadata: spec-conformant binary encoding, not a C string (D5 conformance)" begin
-    # the Arrow C Data Interface's metadata field is a length-prefixed binary blob (int32 pair
-    # count, then per-pair int32 key length + key bytes + int32 value length + value bytes) --
-    # not a NUL-terminated C string. A plain string is rejected outright rather than silently
-    # emitting the wrong encoding.
-    @test_throws ErrorException Polars.ArrowSchema(; format = "i", name = "x", metadata = "oops")
-
-    schema = Polars.ArrowSchema(; format = "i", name = "x", metadata = ["a" => "1", "bb" => "22"])
-    io = IOBuffer(schema.metadata)
-    n = read(io, Int32)
-    @test n == 2
-    decoded = Pair{String, String}[]
-    for _ in 1:n
-        klen = read(io, Int32)
-        k = String(read(io, klen))
-        vlen = read(io, Int32)
-        v = String(read(io, vlen))
-        push!(decoded, k => v)
-    end
-    @test decoded == ["a" => "1", "bb" => "22"]
-
-    # end-to-end: a top-level "+s" schema carrying non-empty metadata is accepted by
-    # `polars_dataframe_new_from_carrow` without erroring, and the resulting DataFrame is correct.
-    col_schema = Polars.column_schema(:x, Int64)
-    top_schema = Polars.ArrowSchema(;
-        format = "+s", name = "polars.dataframe", metadata = ["k" => "v"], children = [col_schema],
-    )
-    array = Polars.ArrowArray(
-        Polars.ValidityMap(3, 0, UInt8[]), [], [Polars.arrowvector(Int64[1, 2, 3])],
-    )
-    Polars.root!(top_schema)
-    Polars.root!(array)
-    out = Ref{Ptr{Polars.API.polars_dataframe_t}}()
-    df = try
-        err = Polars.API.polars_dataframe_new_from_carrow(top_schema, array, out)
-        Polars.polars_error(err)
-        Polars.DataFrame(out[])
-    catch
-        # Mirror `DataFrame(table)`'s own failure handling: without this, a throw here would
-        # strand `array` in `LIVE_ARRAYS` for the rest of the session and break the unrelated
-        # `isempty(LIVE_ARRAYS)` assertions in test/dataframe/gc.jl.
-        Polars.release_array!(array)
-        rethrow()
-    finally
-        Polars.release_schema!(top_schema)
-    end
-    @test size(df) == (3, 1)
-    @test collect(df[:x]) == [1, 2, 3]
 end
 
 @testset "_name_ptrs hands back the vector its pointers point into" begin

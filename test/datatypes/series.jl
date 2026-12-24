@@ -77,8 +77,7 @@ end
     @test isequal(collect(s_dt), [DateTime(2024, 1, 1, 1, 2, 3), missing])
     @test isequal(copy(s_dt), collect(s_dt))
 
-    # Duration columns can't be constructed directly (no write-side arrow support for
-    # Duration, unlike Date/DateTime), but arise naturally from datetime subtraction.
+    # Subtracting two datetimes gives a Duration at their resolution, microseconds.
     df_dt = DataFrame(
         (;
             a = [DateTime(2024, 1, 1, 10, 0, 0), DateTime(2024, 1, 2, 0, 0, 0)],
@@ -89,8 +88,8 @@ end
     @test diffs[1] == Dates.Nanosecond(2 * 3600 * 1_000_000_000)
     @test diffs[2] == Dates.Nanosecond(24 * 3600 * 1_000_000_000)
 
-    # eltype is the real, resolution-specific Dates.Nanosecond -- collect works here too
-    @test eltype(diffs) == Dates.Nanosecond
+    # eltype is the real, resolution-specific Dates.Microsecond -- collect works here too
+    @test eltype(diffs) == Dates.Microsecond
     @test collect(diffs) == [Dates.Nanosecond(2 * 3600 * 1_000_000_000), Dates.Nanosecond(24 * 3600 * 1_000_000_000)]
 end
 

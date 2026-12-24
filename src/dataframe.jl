@@ -13,36 +13,34 @@ end
 """
     DataFrame(table)
 
-A wrapper around an immutable polars dataframe object.
+A wrapper around an immutable polars dataframe object, built from any
+[Tables.jl](https://tables.juliadata.org) table. Columns of different lengths raise an error.
+
+A `DateTime` column is stored at microsecond resolution. A `Tuple` or plain struct column becomes a
+struct column, with fields `"1"`, `"2"`, ... for a `Tuple`. A `CategoricalArray` of strings becomes
+a Categorical column, whereas any other pooled column is stored as its values.
+
+Note: a `Vector` of plain numbers is shared with the `DataFrame` rather than copied, so do not
+modify it afterwards. Pass a `copy` of it if you need to.
 """
 function DataFrame(table)
-    array, schema = Polars.arrowtable(table, "polars.dataframe")
-    try
-        out = Ref{Ptr{polars_dataframe_t}}()
-        err = API.polars_dataframe_new_from_carrow(schema, array, out)
-        # `array` crosses the ccall boundary by value (see the Rust-side doc comment on
-        # `polars_dataframe_new_from_carrow`), so Rust receives its own independent copy and takes
-        # ownership unconditionally, on both the success and failure path -- `array`'s own copy is
-        # moved-from the instant the ccall returns, so mark it released here too (harmless if
-        # `base_release_array` already did this itself, e.g. on the synchronous failure path
-        # below).
-        _mark_released!(Base.unsafe_convert(Ptr{API.ArrowArray}, array))
-        # On failure, Rust's `ArrowArray: Drop` impl already released synchronously before
-        # returning (every early return in `polars_dataframe_new_from_carrow` drops its owned
-        # `carray` local) -- `array` is therefore already unrooted from `LIVE_ARRAYS` by the time
-        # we get here. On success, release is deferred until the imported buffers are eventually
-        # dropped (`array` stays rooted until then). Either way, `release_array!` below is a
-        # defensive, idempotent unroot, not a required one.
-        try
-            polars_error(err)
-        catch
-            release_array!(array)
-            rethrow()
-        end
-        return DataFrame(out[])
-    finally
-        release_schema!(schema)
+    schema = Ref{API.ArrowSchema}()
+    array = Ref{API.ArrowArray}()
+    out = Ref{Ptr{polars_dataframe_t}}()
+    err = GC.@preserve schema array begin
+        schema_ptr = Base.unsafe_convert(Ptr{API.ArrowSchema}, schema)
+        array_ptr = Base.unsafe_convert(Ptr{API.ArrowArray}, array)
+        # A throw in here leaves nothing to release: the structs are filled last.
+        _export_table!(schema_ptr, array_ptr, table)
+        # The array struct crosses by value, which moves it: Rust owns the copy it gets and releases
+        # that one whether or not the import succeeds, so this side must not touch `array` again.
+        # The schema is only borrowed, so releasing it stays this side's job.
+        e = API.polars_dataframe_new_from_carrow(schema_ptr, unsafe_load(array_ptr), out)
+        _release_or_throw(unsafe_load(schema_ptr).release, Ptr{Cvoid}(schema_ptr))
+        e
     end
+    polars_error(err)
+    return DataFrame(out[])
 end
 
 """

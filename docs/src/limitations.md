@@ -28,13 +28,12 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
 
 ## Date/time limitations
 
-- **A `lit(dt::DateTime)` literal is built at nanosecond resolution and inherits that
-  representation's ~1678–2262 range limit.** `lit(DateTime(2300, 1, 1))` raises `InexactError`
-  rather than silently producing a wrong value. The same limit applies to any nanosecond-precision
-  `DateTime` column built from a plain Julia `Vector{DateTime}`. `lit(d::Date)` has no equivalent
-  practical limit (`Int32` days-since-epoch covers a range of several million years);
-  `lit(t::Dates.Time)` is nanoseconds-since-midnight, bounded by a single day and never overflows
-  `Int64`.
+- **A `lit(dt::DateTime)` literal only covers the years 1678–2262.** It is built at nanosecond
+  resolution, so that comparing it with a column of any resolution is exact, and
+  `lit(DateTime(2300, 1, 1))` raises `InexactError` rather than silently producing a wrong value. A
+  `DateTime` *column* is stored at microsecond resolution and has no such limit in practice (it
+  covers about 290,000 years either side of 1970), nor does `lit(d::Date)`. `lit(t::Dates.Time)` is
+  nanoseconds since midnight and always fits.
 
 - **A `:ns`-resolution `DateTime` literal compares transparently against a column at a different
   native resolution (e.g. `:us`), but `join`ing on mismatched resolutions errors.** A `filter`/`==`

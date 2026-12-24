@@ -36,6 +36,24 @@ import Tables
 Tables.schema(df)
 ```
 
+## Building a column from Julia values
+
+`DataFrame(table)` accepts the Julia types above, plus these:
+
+| Julia element type | Becomes |
+|---|---|
+| `DateTime` | `Datetime` at microsecond resolution |
+| `ZonedDateTime` (one zone per column) | `Datetime` in that zone |
+| `Dates.Second` | `Duration` in milliseconds |
+| `Tuple` | `Struct` with fields `"1"`, `"2"`, ... |
+| a plain `struct` | `Struct` with its fields |
+| `AbstractDict` | `List` of `Struct`s with fields `key` and `value` |
+| `CategoricalArray` of strings | `Categorical` |
+| any other pooled column | its values, not a `Categorical` |
+
+A column of an abstract element type such as `Any` gets its dtype from its values, and raises an
+error if they have no type in common.
+
 ## Nullability
 
 A column with zero nulls reports a non-`Union` `eltype`; one with any nulls reports

@@ -1,107 +1,62 @@
-@testset "GC C Data interface" begin
-    GC.gc(true)
-
-    Polars._reap_released!() # release callbacks only flag; reaping unroots
-    @test isempty(Polars.LIVE_ARRAYS)
-    @test isempty(Polars.LIVE_SCHEMAS)
+# Builds a frame sharing the memory of a fresh `Vector`, and hands back a weak reference to that
+# memory. `@noinline`, so that no reference to the `Vector` lingers in the caller's frame.
+@noinline function _shared_frame(build, n = 1_000)
+    x = collect(1:n)
+    return build(x), WeakRef(x.ref.mem)
 end
 
-@testset "GC releases depth-≥2 nested schemas/arrays (P0.6)" begin
-    # Nesting deeper than one level must not leave anything rooted in
-    # `LIVE_SCHEMAS`/`LIVE_ARRAYS`: a list-of-list-of-list and a struct-with-a-struct-field both
-    # have grandchildren, which are reachable only transitively through their parents. Build both
-    # shapes, drop every reference, and force collection.
-    for _ in 1:20
-        df = DataFrame((; x = [[[1, 2], [3]], [[4]], Vector{Vector{Int}}()]))
-        df = nothing
-    end
-    for _ in 1:20
-        df = DataFrame((; s = [(a = (b = 1, c = 2),)]))
-        df = nothing
-    end
-    GC.gc(true)
-    GC.gc(true)
+# Likewise: a `Series` left over from reading the column shares the memory too.
+@noinline _reads_as(df, expected) = collect(df[:x]) == expected
 
-    Polars._reap_released!() # release callbacks only flag; reaping unroots
-    @test isempty(Polars.LIVE_ARRAYS)
-    @test isempty(Polars.LIVE_SCHEMAS)
-end
+_collected(ref::WeakRef) = (foreach(_ -> GC.gc(true), 1:4); ref.value === nothing)
 
-@testset "arrowtable does not leak LIVE_ARRAYS/LIVE_SCHEMAS on partial construction failure" begin
-    # `arrowtable` roots only the top-level array/schema, and only once every column has been
-    # built without error, so a throw partway through column construction (a column built before
-    # the failing one, or a partially built schema tree) leaves nothing rooted that no owner will
-    # ever release -- such an entry would leak permanently, since nothing else references it.
-    # Exercise several
-    # distinct failure shapes: an out-of-range `DateTime` (ms->ns `InexactError` in `arrowvector`),
-    # a bare-`Any` column (the deliberate `format(::Type{Any})` error), and a mutable struct column
-    # (the deliberate `format` rejection, which fails before any buffer is built). A nullable
-    # `NamedTuple` column used to be a fourth shape here -- a bare `MethodError` from the array
-    # builder, since `arrowvector` had no method for it -- but the generic struct fallback added
-    # for that column shape means every immutable struct type now either builds or raises a
-    # specific error from `format`, so a bare `MethodError` is no longer reachable at all.
-    for _ in 1:5
-        @test_throws InexactError DataFrame((; a = Int64[1], b = [DateTime(1600, 1, 1)]))
-    end
-    for _ in 1:5
-        @test_throws ErrorException DataFrame((; a = Int64[1], b = Any[1, "two"]))
-    end
-    for _ in 1:5
-        @test_throws ErrorException DataFrame(
-            (;
-                a = Int64[1],
-                b = [MutableColumnElement(1)],
-            )
+@testset "a frame keeps the memory it shares alive for exactly as long as it needs it" begin
+    # Numeric `Vector`s cross without a copy, so polars reads Julia's memory. Dropping it early is a
+    # use-after-free and never dropping it is a leak. Checked through a derived frame too, since
+    # polars' own reference counting is then what holds the export.
+    for build in (
+            x -> DataFrame((; x)),
+            x -> DataFrame((; x, nested = [[[i], [i, i]] for i in x], s = [(a = (b = i,),) for i in x])),
+            x -> collect(lazy(DataFrame((; x)))),
         )
+        df, ref = _shared_frame(build)
+        @test !_collected(ref)
+        @test _reads_as(df, 1:1_000)
+        finalize(df)
+        @test _collected(ref)
     end
-    GC.gc(true)
-    GC.gc(true)
-
-    Polars._reap_released!() # release callbacks only flag; reaping unroots
-    @test isempty(Polars.LIVE_ARRAYS)
-    @test isempty(Polars.LIVE_SCHEMAS)
 end
 
-@testset "release callbacks never take the registry locks (finalizer-safe)" begin
-    # The release callbacks are usually reached from a GC finalizer (`DataFrame` finalizer -> Rust
-    # drop -> callback), where waiting on a lock another task holds throws, and that throw would
-    # unwind through Rust's drop frames. Invoke the callbacks directly, as a consumer would, while
-    # another task holds both registry locks: they must return without waiting (a version that
-    # locked would block until the timeout), only flagging the objects, and reaping afterwards
-    # must unroot exactly those objects.
-    array, schema = Polars.arrowtable((; a = collect(1:100), b = [[1, 2], [3]][rand(1:2, 100)]), "t")
-    @test haskey(Polars.LIVE_ARRAYS, array)
-    @test haskey(Polars.LIVE_SCHEMAS, schema)
+@testset "a failed construction leaks nothing" begin
+    # Column `x` is fine, and shares its memory; the second column is what fails. The failures are
+    # at each stage in turn: while preparing the column, inside Arrow.jl, and inside polars, which
+    # by then owns the exported array.
+    failures = (
+        InexactError => [typemax(DateTime)],
+        ArgumentError => [big(1)],
+        ArgumentError => [1, 2],
+        PolarsError => [:symbol],
+    )
+    for (E, bad) in failures
+        ref = _shared_frame(1) do x
+            @test_throws E DataFrame((; x, bad))
+        end[2]
+        @test _collected(ref)
+    end
+end
 
-    held = Channel{Nothing}(1)
-    done = Channel{Nothing}(1)
-    holder = @async lock(Polars.LIVE_ARRAYS_LOCK) do
-        lock(Polars.LIVE_SCHEMAS_LOCK) do
-            put!(held, nothing)
-            take!(done)
+@testset "a frame can be released while another task is building one" begin
+    # A release usually happens in a GC finalizer, which must neither wait for a lock another task
+    # holds nor switch tasks. Build and drop frames from every thread with the GC running throughout.
+    ok = Threads.Atomic{Int}(0)
+    @sync for t in 1:4
+        Threads.@spawn for i in 1:50
+            df = DataFrame((; a = collect(1:(100t)), b = [[i, t], [i]][mod1.(1:(100t), 2)]))
+            sum(collect(df[:a])) == sum(1:(100t)) && Threads.atomic_add!(ok, 1)
+            i % 10 == 0 && GC.gc(false)
         end
     end
-    take!(held)
-
-    releaser = @async GC.@preserve array schema begin
-        aptr = Base.unsafe_convert(Ptr{Polars.API.ArrowArray}, array)
-        sptr = Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, schema)
-        arel = unsafe_load(aptr).release
-        srel = unsafe_load(sptr).release
-        @ccall $arel(aptr::Ptr{Polars.API.ArrowArray})::Cvoid
-        @ccall $srel(sptr::Ptr{Polars.API.ArrowSchema})::Cvoid
-    end
-    status = timedwait(() -> istaskdone(releaser), 10.0)
-    put!(done, nothing)
-    wait(holder)
-    wait(releaser)
-    @test status === :ok
-    @test @atomic array.released
-    @test @atomic schema.released
-
-    Polars._reap_released!()
-    @test !haskey(Polars.LIVE_ARRAYS, array)
-    @test !haskey(Polars.LIVE_SCHEMAS, schema)
+    @test ok[] == 200
 end
 
 @testset "resizing a source column after DataFrame(table) is memory-safe" begin
@@ -126,21 +81,43 @@ end
     end
 end
 
-# A `Vector` whose storage is freed by a finalizer on the `Array` object itself: the export must
-# keep the `Vector` alive, not just its `Memory`, or the finalizer frees the storage under polars.
-@noinline function _df_over_finalized_vector(n)
-    p = Ptr{Int64}(Libc.malloc(n * sizeof(Int64)))
+# A `Vector` over foreign memory which a finalizer on the `Vector` gives back. The finalizer wipes the
+# memory instead of freeing it, so that reading it too early gives a wrong answer every time rather
+# than depending on what the allocator does with freed pages.
+@noinline function _df_over_finalized_vector(p, n, column)
     x = unsafe_wrap(Array, p, n; own = false)
     x .= 1:n
-    finalizer(a -> Libc.free(pointer(a)), x)
-    return DataFrame((; x))
+    finalizer(a -> fill!(a, -1), x)
+    return DataFrame((; x = column(x)))
 end
 
-@testset "a column whose Array finalizer frees its storage stays valid" begin
-    n = 2^20
-    df = _df_over_finalized_vector(n)
-    GC.gc(true)
-    junk = [rand(Int64, 1024) for _ in 1:2_000]
-    GC.gc(true)
-    @test collect(df[:x]) == 1:n
+@testset "a column whose Array finalizer gives back its storage stays valid" begin
+    for n in (3, 2^20), column in (identity, x -> view(x, 1:(n - 1)))
+        p = Ptr{Int64}(Libc.malloc(n * sizeof(Int64)))
+        df = _df_over_finalized_vector(p, n, column)
+        GC.gc(true)
+        GC.gc(true)
+        @test unsafe_load(p) == -1 # the finalizer did run, so the check below means something
+        @test collect(df[:x]) == column(1:n)
+        Libc.free(p)
+    end
+end
+
+@testset "_borrows_memory tells foreign memory from Julia's own" begin
+    # It reads the layout of `Memory`, which a Julia release could change: this is what notices.
+    # Sizes on both sides of where a `Memory` stops storing its data inline.
+    for n in (1, 10, 255, 256, 257, 10_000, 10^6)
+        grown = Int64[]
+        append!(grown, 1:n)
+        for own in (zeros(Int64, n), collect(1:n), grown, vec(zeros(Int64, n, 1)), zeros(UInt8, n))
+            @test !Polars._borrows_memory(own)
+        end
+        p = Ptr{Int64}(Libc.malloc(n * sizeof(Int64)))
+        foreign = unsafe_wrap(Array, p, n; own = false)
+        @test Polars._borrows_memory(foreign)
+        @test Polars._borrows_memory(view(foreign, 1:n))
+        @test !Polars._borrows_memory(copy(foreign))
+        Libc.free(p)
+    end
+    @test !Polars._borrows_memory(Int64[])
 end

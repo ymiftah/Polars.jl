@@ -3,7 +3,7 @@
 # the non-curried form on the same fixture.
 
 @testset "curried top-level: is_in / fill_null / fill_nan / shift / pct_change" begin
-    df = DataFrame((; x = [1, missing, 4], y = [1.0, NaN, 3.0], z = [1, 2, 3, 4]))
+    df = DataFrame((; x = [1, missing, 4], y = [1.0, NaN, 3.0], z = [1, 2, 3]))
 
     r_direct = select(df, alias(is_in(col("x"), implode(lit([1, 4]))), "in"))
     r_curried = select(df, alias(col("x") |> is_in([1, 4]), "in"))

@@ -186,9 +186,7 @@ end
     @test twice[:a] == [1, 3]
     @test twice[:b] == [2, 4]
 
-    # whole-row-null struct entry: unnests to `missing` fields, not an error. There is no
-    # direct Julia-side constructor for a Vector{Union{Missing,<:NamedTuple}} struct column
-    # (see `arrowvector`), so build a valid struct column and null out a row via `when`.
+    # whole-row-null struct entry: unnests to `missing` fields, not an error.
     base = DataFrame((; id = [1, 2], s = [(a = 1, b = 2), (a = 3, b = 4)]))
     nulled = with_columns(base, alias(when(col("id") == 1, lit(missing), col("s")), "s"))
     @test isequal(nulled[:s], [missing, (a = 3, b = 4)])

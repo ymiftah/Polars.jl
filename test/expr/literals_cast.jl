@@ -50,9 +50,8 @@ end
     @test Tables.columnnames(r_colon) == (:a,)
 
     # Date/Time/DateTime literals (P7 of the gap-closure plan): no dedicated FFI primitive --
-    # composed from an integer literal + cast, reusing arrowvector's own epoch-math formulas
-    # (src/arrow/array.jl). Each case below round-trips a real VALUE through filter/comparison
-    # against a matching column, not just "doesn't error".
+    # composed from an integer literal + cast. Each case below round-trips a real VALUE through
+    # filter/comparison against a matching column, not just "doesn't error".
     dfd = DataFrame((; d = [Date(2024, 3, 15), Date(2024, 3, 16), Date(2024, 3, 17)]))
     r_date = filter(dfd, col("d") == lit(Date(2024, 3, 15)))
     @test collect(r_date[:d]) == [Date(2024, 3, 15)]

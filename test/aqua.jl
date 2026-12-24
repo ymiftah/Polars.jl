@@ -10,7 +10,7 @@ using Aqua
         # reachable through normal use of this package; `broken=true` keeps them visible
         # instead of silently disabling detection.
         ambiguities = (broken = true,),
-        # `nomissing`/`format`/`arrowvector` all dispatch on `::Type{Union{Missing,T}} where T`,
+        # `nomissing` dispatches on `::Type{Union{Missing,T}} where T`,
         # a standard idiom for handling the Missing-union pattern; Aqua's heuristic can't tell
         # T is bound by the passed type argument, so this is a known false-positive shape.
         unbound_args = (broken = true,),
