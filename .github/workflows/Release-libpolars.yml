@@ -30,8 +30,8 @@ jobs:
             # ubuntu runners are 4 vCPU / 16 GB.
             build-jobs: 4
           - target: aarch64-apple-darwin
-            runner: macos-14
-            # macos-14 is 3 vCPU / 7 GB -- the tightest box in the matrix, and the one most likely
+            runner: macos-26
+            # macos-26 is 3 vCPU / 7 GB -- the tightest box in the matrix, and the one most likely
             # to OOM under codegen-units = 1. Drop to 1 if this row gets killed.
             build-jobs: 2
 
