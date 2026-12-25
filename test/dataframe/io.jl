@@ -182,6 +182,73 @@ end
     @test read(path, String) == "x\n2\n4\n"
 end
 
+@testset "a write that fails leaves nothing behind" begin
+    n = 200_000
+    good = lazy(DataFrame((; x = 1:n)))
+    s = string.(1:n)
+    s[end - 1] = "not a number"
+    late = select(lazy(DataFrame((; s))), cast(col("s"), Int64; strict = true)) # fails near the end
+    dir = mktempdir()
+    @testset "$sink" for (scan, sink) in (
+            (scan_parquet, sink_parquet), (scan_csv, sink_csv), (scan_ipc, sink_ipc), (scan_ndjson, sink_ndjson),
+        )
+        @test_throws PolarsError sink(select(good, col("nope")), joinpath(dir, "f"))
+        @test isempty(readdir(dir))
+        # A sink that has failed must not go on writing to its file either, or creating it again.
+        for i in 1:(sink === sink_parquet ? 60 : 10)
+            @test_throws PolarsError sink(late, joinpath(dir, "f"))
+            @test isempty(readdir(dir))
+            sink(good, joinpath(dir, "f"))
+            sleep(0.005)
+            @test collect(collect(scan(joinpath(dir, "f")))[:x]) == 1:n
+            rm(joinpath(dir, "f"))
+        end
+    end
+    @testset "partitioned" begin
+        keyed = with_columns(late, alias(col("s") % 3, "g"))
+        for path in (joinpath(dir, "p"), joinpath(dir, "a", "b", "c"))
+            @test_throws PolarsError sink_parquet(keyed, PartitionByKey(path; by = "g"))
+            sleep(0.01)
+            @test isempty(readdir(dir))
+        end
+        sink_parquet(with_columns(good, alias(col("x") % 3, "g")), PartitionByKey(joinpath(dir, "a", "b"); by = "g"))
+        @test sort(readdir(joinpath(dir, "a", "b"))) == ["g=0", "g=1", "g=2"]
+        @test readdir(dir) == ["a"]
+        rm(joinpath(dir, "a"); recursive = true)
+    end
+    @test_throws PolarsError write_csv(joinpath(dir, "f"), DataFrame((; l = [[1, 2], [3]])))
+    @test isempty(readdir(dir))
+end
+
+# polars 0.55 ignored that the last part of a CSV or NDJSON file couldn't be written.
+ispath("/dev/full") && @testset "a full disk is an error" begin
+    for sink in (sink_parquet, sink_csv, sink_ipc, sink_ndjson), n in (1, 100_000)
+        @test_throws "os error 28" sink(DataFrame((; x = 1:n)), "/dev/full")
+    end
+    for write_ in (write_parquet, write_csv, write_ipc, write_json, write_ndjson)
+        @test_throws Union{PolarsError, SystemError} write_("/dev/full", DataFrame((; x = 1:100_000)))
+    end
+end
+
+@testset "a partition can't be written outside of the target" begin
+    dir = mktempdir()
+    df = DataFrame([Symbol("../../up") => [1, 2], :x => [1, 2]])
+    @test_throws PolarsError sink_parquet(df, PartitionByKey(joinpath(dir, "a", "b"); by = "../../up"))
+    @test isempty(readdir(dir))
+end
+
+@testset "write_ipc of categoricals in several chunks" begin
+    path = joinpath(mktempdir(), "f")
+    s = string.("s", (1:3_000) .% 700)
+    df = select(DataFrame((; s, i = 1:3_000)), cast_categorical(col("s")), col("i"))
+    write_parquet(path, df; row_group_size = 1_000)
+    parts = read_parquet(path)
+    write_ipc(path, parts)
+    back = collect(scan_ipc(path))
+    @test collect(back[:s]) == s
+    @test collect(back[:i]) == 1:3_000
+end
+
 @testset "a sink can replace a file its own query reads" begin
     n = 50_000
     df = DataFrame((; x = 1:n, s = "s" .* string.(1:n)))

@@ -1206,8 +1206,26 @@ gen_impl_expr!(polars_expr_sign, Expr::sign);
 gen_impl_expr!(polars_expr_exp, Expr::exp);
 gen_impl_expr!(polars_expr_log1p, Expr::log1p);
 
-gen_impl_expr!(polars_expr_rle, Expr::rle);
+gen_impl_expr!(polars_expr_rle, rle);
 gen_impl_expr!(polars_expr_rle_id, Expr::rle_id);
+
+/// `Expr::rle`, but the same code for both engines. The streaming one of polars 0.55 declares its
+/// struct as `value, len` and fills it as `len, value`, so that what follows takes the one for the
+/// other, such as numbers for strings.
+fn rle(expr: Expr) -> Expr {
+    expr.apply_with_fmt_str(
+        |column| polars_ops::series::rle(&column),
+        |_, field| {
+            let len = Field::new("len".into(), IDX_DTYPE);
+            let value = Field::new("value".into(), field.dtype().clone());
+            Ok(Field::new(
+                field.name().clone(),
+                DataType::Struct(vec![len, value]),
+            ))
+        },
+        "rle",
+    )
+}
 
 #[repr(C)]
 #[allow(dead_code)]
@@ -1463,7 +1481,31 @@ pub unsafe extern "C" fn polars_expr_fill_null_with_strategy(
 }
 // The trailing `false` is `nulls_equal`: a null in `a` is not considered "in" a set containing
 // null (matching Polars' default `is_in`). Exposing this flag is a possible future extension.
-gen_impl_expr_binary!(polars_expr_is_in, |a, b| Expr::is_in(a, b, false));
+gen_impl_expr_binary!(polars_expr_is_in, |a, b| Expr::is_in(
+    a,
+    trimmed_lists(b),
+    false
+));
+
+/// `expr`, laid out so that `is_in` and `list.contains` of polars 0.55 look at the right elements if
+/// it is a column of lists. They don't if the lists begin further on in their buffer, as after a
+/// `filter` or in all but the first part of a streamed column.
+fn trimmed_lists(expr: Expr) -> Expr {
+    if matches!(expr, Expr::Literal(_) | Expr::Agg(_)) {
+        return expr; // a single list, which polars has faster ways for
+    }
+    expr.map_with_fmt_str(
+        |column| {
+            if !column.dtype().is_list() {
+                return Ok(column);
+            }
+            let column = column.rechunk();
+            Ok(column.trim_lists_to_normalized_offsets().unwrap_or(column))
+        },
+        |_, field| Ok(field.clone()),
+        "trim_lists",
+    )
+}
 
 gen_impl_expr_binary!(polars_expr_shift, Expr::shift);
 gen_impl_expr_binary!(polars_expr_pct_change, Expr::pct_change);
@@ -2114,9 +2156,7 @@ pub unsafe extern "C" fn polars_expr_list_contains(
     other: *const polars_expr_t,
     nulls_equal: bool,
 ) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
+    let expr = trimmed_lists((*a).inner.clone())
         .list()
         .contains((*other).inner.clone(), nulls_equal);
     make_expr(expr)

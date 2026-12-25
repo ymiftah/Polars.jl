@@ -136,6 +136,11 @@ this — their docstrings stay implementation notes for maintainers, as today.
   `src/arrow/schema.jl`: the public function holds the logic and catches `MethodError` from a second,
   empty function (`function _resolve_tz_aware_datetime_type end`) the extension supplies the first
   method for. Everything not needing the optional type ships unconditionally.
+- **Several wrappers work around bugs of polars 0.55** rather than call the plain method: `is_in` and
+  `list.contains`, `rle`, a `slice` that ends before the last row, `write_json`/`write_ndjson`,
+  `write_ipc` of categoricals, `head(typemax(Int))`, and every sink (`c-polars/src/sink_file.rs`).
+  `grep -rn "polars 0.55" c-polars/src test` finds them. When upgrading, check which can go; the tests
+  named there fail without them.
 - **No `hive_partitioning` for CSV scans** — upstream `LazyCsvReader` hardcodes it disabled.
 - **`allow_missing_columns` covers missing columns only, not extra ones** — `scan_parquet` also
   takes `allow_extra_columns` for the converse (`ExtraColumnsPolicy`) now. `scan_csv` has no

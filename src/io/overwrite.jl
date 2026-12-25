@@ -1,7 +1,7 @@
-# How the `write_*`/`sink_*` functions replace a file, or a partitioned directory, that already
-# exists. Writing straight over it would lose the old contents whenever the write fails, and would
-# truncate the input of a query that writes to a file it also reads: polars maps its input files into
-# memory, so that means no rows at best, and a crash of the whole process at worst.
+# How the `write_*`/`sink_*` functions put their files in place. A write that fails leaves everything
+# as it was: neither part of a new file, nor an old one that is gone. Writing straight over an old file
+# would also truncate the input of a query that writes to a file it reads: polars maps its input files
+# into memory, so that means no rows at best, and a crash of the whole process at worst.
 
 """The file system path that polars writes to for `path`, or `nothing` if it isn't a local one."""
 function _local_path(path::String)
@@ -14,10 +14,20 @@ end
     _overwriting(write, path::String)
 
 Runs `write(p)`, which must create the file `p`. `p` is `path` itself, unless `path` is an existing
-file: `p` is then a new file next to it, moved over it once `write` has succeeded.
+file: `p` is then a new file next to it, moved over it once `write` has succeeded. Either way, what a
+failed `write` has created is removed.
 """
 function _overwriting(write::F, path::String) where {F}
     target = _local_path(path)
+    if target !== nothing && !ispath(target) && !islink(target)
+        try
+            write(path)
+        catch
+            rm(target; force = true)
+            rethrow()
+        end
+        return nothing
+    end
     # A device, a pipe or a read-only file is left to `write` (and its error messages).
     if target === nothing || !isfile(target) || !iswritable(target)
         write(path)
@@ -39,17 +49,24 @@ end
 """
     _overwriting_directory(write, path::String)
 
-The same for a `write(p)` that adds files to the directory `p`: files of the same name are replaced
-once `write` has succeeded, any others in `path` stay.
+The same for a `write(p)` that adds files to the directory `p`: they are moved to `path` once `write`
+has succeeded, over those of the same name. Any others in `path` stay.
 """
 function _overwriting_directory(write::F, path::String) where {F}
     target = _local_path(path)
-    if target === nothing || !isdir(target) || isempty(readdir(target)) || !iswritable(target)
+    if target !== nothing
+        target = ispath(target) ? realpath(target) : abspath(target)
+        parent = dirname(target)
+        while !ispath(parent) && dirname(parent) != parent
+            parent = dirname(parent)
+        end
+    end
+    # What can't become a directory to write to is left to `write` (and its error messages).
+    if target === nothing || !isdir(parent) || (ispath(target) && !(isdir(target) && iswritable(target)))
         write(path)
         return nothing
     end
-    target = realpath(target)
-    new = mktempdir(iswritable(dirname(target)) ? dirname(target) : tempdir(); cleanup = false)
+    new = mktempdir(iswritable(parent) ? parent : tempdir(); cleanup = false)
     try
         write(new)
         for (dir, _, files) in walkdir(new), file in files

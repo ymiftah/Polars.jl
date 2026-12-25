@@ -5,7 +5,7 @@ use polars::io::cloud::CloudOptions;
 use polars::io::ipc::IpcScanOptions;
 use polars::io::parquet::read::ParquetOptions;
 use polars::prelude::*;
-use polars_plan::dsl::sink::{PartitionStrategy, SinkDestination, SinkTarget, UnifiedSinkArgs};
+use polars_plan::dsl::sink::{PartitionStrategy, SinkDestination, UnifiedSinkArgs};
 use polars_plan::dsl::{
     DslBuilder, ExtraColumnsPolicy, FileWriteFormat, MissingColumnsPolicy, ScanSources,
     UnifiedScanArgs,
@@ -14,7 +14,9 @@ use polars_utils::compression::{BrotliLevel, GzipLevel, ZstdLevel};
 use polars_utils::pl_path::CloudScheme;
 use polars_utils::slice_enum::Slice;
 
+use crate::dataframe::for_json;
 use crate::ffi_util::*;
+use crate::sink_file::{file_provider, sink_target, SinkState};
 use crate::types::*;
 use crate::{guard_error, make_error, polars_error_t};
 
@@ -433,6 +435,32 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_ndjson(
     })
 }
 
+/// A query that writes the rows of `lf` to the file at `path`. The file is created right away.
+fn sink_to_file(
+    mut lf: LazyFrame,
+    path: &str,
+    file_format: FileWriteFormat,
+    mkdir: bool,
+    maintain_order: bool,
+    cloud_options: Option<CloudOptions>,
+) -> PolarsResult<*mut polars_lazy_frame_t> {
+    lf.collect_schema()?; // no file for a query that is wrong anyway
+    let state = SinkState::default();
+    let sink_type = SinkDestination::File {
+        target: sink_target(path, mkdir, &state)?,
+    };
+    let sink_args = UnifiedSinkArgs {
+        mkdir,
+        maintain_order,
+        cloud_options: cloud_options.map(Arc::new),
+        ..Default::default()
+    };
+    Ok(make_sink(
+        lf.sink(sink_type, file_format, sink_args)?,
+        state,
+    ))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_sink_parquet(
     lf: *mut polars_lazy_frame_t,
@@ -458,19 +486,15 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet(
             data_page_size,
         ));
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
-        let lf = (*lf).inner.clone();
-        let sink_type = SinkDestination::File {
-            target: SinkTarget::Path(PlRefPath::new(path)),
-        };
         let file_format = FileWriteFormat::Parquet(Arc::new(options));
-        let sink_args = UnifiedSinkArgs {
+        *out = tri!(sink_to_file(
+            (*lf).inner.clone(),
+            path,
+            file_format,
             mkdir,
             maintain_order,
-            cloud_options: cloud_options.map(Arc::new),
-            ..Default::default()
-        };
-        let sunk = tri!(lf.sink(sink_type, file_format, sink_args));
-        *out = make_lazy_frame(sunk);
+            cloud_options
+        ));
         std::ptr::null()
     })
 }
@@ -523,10 +547,12 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet_partitioned(
         };
         let approximate_bytes_per_file = approximate_bytes_per_file.as_ref().copied().unwrap_or(0);
 
-        let lf = (*lf).inner.clone();
+        let mut lf = (*lf).inner.clone();
+        tri!(lf.collect_schema()); // see `sink_to_file`
+        let state = SinkState::default();
         let sink_type = SinkDestination::Partitioned {
             base_path: PlRefPath::new(base_path),
-            file_path_provider: None,
+            file_path_provider: file_provider(base_path, "parquet", &state),
             partition_strategy: PartitionStrategy::Keyed {
                 keys,
                 include_keys,
@@ -547,7 +573,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet_partitioned(
             ..Default::default()
         };
         let sunk = tri!(lf.sink(sink_type, file_format, sink_args));
-        *out = make_lazy_frame(sunk);
+        *out = make_sink(sunk, state);
         std::ptr::null()
     })
 }
@@ -677,19 +703,15 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_csv(
             compression_level,
         ));
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
-        let lf = (*lf).inner.clone();
-        let sink_type = SinkDestination::File {
-            target: SinkTarget::Path(PlRefPath::new(path)),
-        };
         let file_format = FileWriteFormat::Csv(options);
-        let sink_args = UnifiedSinkArgs {
+        *out = tri!(sink_to_file(
+            (*lf).inner.clone(),
+            path,
+            file_format,
             mkdir,
             maintain_order,
-            cloud_options: cloud_options.map(Arc::new),
-            ..Default::default()
-        };
-        let sunk = tri!(lf.sink(sink_type, file_format, sink_args));
-        *out = make_lazy_frame(sunk);
+            cloud_options
+        ));
         std::ptr::null()
     })
 }
@@ -715,21 +737,40 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ipc(
             record_batch_size
         ));
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
-        let lf = (*lf).inner.clone();
-        let sink_type = SinkDestination::File {
-            target: SinkTarget::Path(PlRefPath::new(path)),
-        };
         let file_format = FileWriteFormat::Ipc(options);
-        let sink_args = UnifiedSinkArgs {
+        *out = tri!(sink_to_file(
+            (*lf).inner.clone(),
+            path,
+            file_format,
             mkdir,
             maintain_order,
-            cloud_options: cloud_options.map(Arc::new),
-            ..Default::default()
-        };
-        let sunk = tri!(lf.sink(sink_type, file_format, sink_args));
-        *out = make_lazy_frame(sunk);
+            cloud_options
+        ));
         std::ptr::null()
     })
+}
+
+/// Whether the JSON writer may mix up the nulls of a column of type `dtype`, see `for_json`.
+fn needs_for_json(dtype: &DataType) -> bool {
+    match dtype {
+        DataType::List(inner) => match &**inner {
+            DataType::List(_) => needs_for_json(inner),
+            inner => inner.is_nested() || inner.contains_categoricals() || inner.contains_enums(),
+        },
+        DataType::Array(inner, _) => needs_for_json(inner),
+        DataType::Struct(fields) => fields.iter().any(|field| needs_for_json(field.dtype())),
+        _ => false,
+    }
+}
+
+/// The lines of an NDJSON file for `rows`, a column of structs.
+fn json_lines(rows: Column) -> PolarsResult<Column> {
+    let mut lines = Vec::new();
+    JsonWriter::new(&mut lines)
+        .with_json_format(JsonFormat::JsonLines)
+        .finish(&mut for_json(&rows.struct_()?.clone().unnest()))?;
+    let lines = std::str::from_utf8(&lines).map_err(polars::error::to_compute_err)?;
+    Ok(StringChunked::from_iter_values(rows.name().clone(), lines.lines()).into_column())
 }
 
 #[no_mangle]
@@ -745,19 +786,30 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson(
     guard_error(|| {
         let path = tri!(read_str(path, pathlen));
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
-        let lf = (*lf).inner.clone();
-        let sink_type = SinkDestination::File {
-            target: SinkTarget::Path(PlRefPath::new(path)),
-        };
-        let file_format = FileWriteFormat::NDJson(NDJsonWriterOptions::default());
-        let sink_args = UnifiedSinkArgs {
+        let mut lf = (*lf).inner.clone();
+        let mut file_format = FileWriteFormat::NDJson(NDJsonWriterOptions::default());
+        // The JSON sink cuts up the columns before it writes them, see `for_json`.
+        if tri!(lf.collect_schema()).iter_values().any(needs_for_json) {
+            lf = lf.select([as_struct(vec![all().as_expr()]).map(json_lines, |_, row| {
+                Ok(Field::new(row.name().clone(), DataType::String))
+            })]);
+            file_format = FileWriteFormat::Csv(CsvWriterOptions {
+                include_header: false,
+                serialize_options: Arc::new(SerializeOptions {
+                    quote_style: QuoteStyle::Never,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
+        *out = tri!(sink_to_file(
+            lf,
+            path,
+            file_format,
             mkdir,
             maintain_order,
-            cloud_options: cloud_options.map(Arc::new),
-            ..Default::default()
-        };
-        let sunk = tri!(lf.sink(sink_type, file_format, sink_args));
-        *out = make_lazy_frame(sunk);
+            cloud_options
+        ));
         std::ptr::null()
     })
 }
