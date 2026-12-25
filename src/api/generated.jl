@@ -732,6 +732,15 @@ function polars_expr_literal_f64(value)
     return @ccall libpolars.polars_expr_literal_f64(value::Cdouble)::Ptr{polars_expr_t}
 end
 
+"""
+    polars_expr_literal_untyped_int(value)
+
+An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the integer or float column it is combined with, or a wider one if it doesn't fit in there.
+"""
+function polars_expr_literal_untyped_int(value)
+    return @ccall libpolars.polars_expr_literal_untyped_int(value::Int64)::Ptr{polars_expr_t}
+end
+
 function polars_expr_literal_null()
     return @ccall libpolars.polars_expr_literal_null()::Ptr{polars_expr_t}
 end
@@ -895,7 +904,7 @@ end
 """
     polars_expr_cast_datetime(expr, unit, tz, tz_len, out)
 
-Casts to `Datetime(unit, tz)`. `tz\\_len == 0` casts to a naive (timezone-less) Datetime.
+Casts to `Datetime(unit, tz)`. A null `tz` casts to a naive (timezone-less) Datetime.
 """
 function polars_expr_cast_datetime(expr, unit, tz, tz_len, out)
     return @ccall libpolars.polars_expr_cast_datetime(expr::Ptr{polars_expr_t}, unit::polars_time_unit_t, tz::Ptr{UInt8}, tz_len::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t}
@@ -2131,7 +2140,7 @@ end
 """
     polars_expr_dt_replace_time_zone(expr, tz, tz_len, ambiguous, non_existent, out)
 
-`replace_time_zone`: attaches/strips/re-attaches a time zone label to the *same* local wall-clock values (unlike `convert_time_zone`, which preserves the instant). `tz\\_len == 0` means "strip the time zone back to naive" (`time\\_zone = None`).
+`replace_time_zone`: attaches/strips/re-attaches a time zone label to the *same* local wall-clock values (unlike `convert_time_zone`, which preserves the instant). A null `tz` means "strip the time zone back to naive" (`time\\_zone = None`).
 """
 function polars_expr_dt_replace_time_zone(expr, tz, tz_len, ambiguous, non_existent, out)
     return @ccall libpolars.polars_expr_dt_replace_time_zone(expr::Ptr{polars_expr_t}, tz::Ptr{UInt8}, tz_len::Csize_t, ambiguous::Ptr{polars_expr_t}, non_existent::polars_non_existent_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t}
@@ -2396,6 +2405,15 @@ end
 
 function polars_cloud_options_destroy(ptr)
     return @ccall libpolars.polars_cloud_options_destroy(ptr::Ptr{polars_cloud_options_t})::Cvoid
+end
+
+"""
+    polars_memory_in_use()
+
+The memory polars holds at the moment, in bytes.
+"""
+function polars_memory_in_use()
+    return @ccall libpolars.polars_memory_in_use()::Csize_t
 end
 
 function polars_series_destroy(series)

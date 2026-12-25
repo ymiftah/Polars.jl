@@ -332,3 +332,16 @@ end
     # an unknown maintain_order value is a clear ArgumentError-style error, not a crash
     @test_throws ErrorException innerjoin(c, d, col("k"); maintain_order = :bogus)
 end
+
+@testset "Decimal columns as keys" begin
+    dec(v) = with_columns(DataFrame((; k = v, i = eachindex(v))), cast_decimal(col("k"), 10, 2))
+    left, right = dec([1, 2, 2, missing]), dec([2, 3, missing])
+    @test sort(collect(innerjoin(left, right, "k")[:i])) == [2, 3]
+    @test size(leftjoin(left, right, "k")) == (4, 3)
+    @test size(crossjoin(left, right)) == (12, 4)
+    @test isequal(collect(select(left, is_duplicated(col("k")))[1]), [false, true, true, false])
+    @test isequal(collect(select(left, is_unique(col("k")))[1]), [true, false, false, true])
+    @test size(select(left, value_counts(col("k")))) == (3, 1)
+    @test size(select(left, rle(col("k")))) == (3, 1)
+    @test sort(collect(collect(agg(group_by(lazy(left), "k"), alias(sum(col("i")), "n")))[:n])) == [1, 4, 5]
+end

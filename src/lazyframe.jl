@@ -10,10 +10,11 @@ mutable struct LazyFrame
     ptr::Ptr{polars_lazy_frame_t}
 
     LazyFrame(ptr) =
-        finalizer(polars_lazy_frame_destroy, new(ptr))
+        _own_handle!(polars_lazy_frame_destroy, new(ptr))
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_lazy_frame_t}}, df::LazyFrame) = df.ptr
+Base.unsafe_convert(::Type{Ptr{polars_lazy_frame_t}}, df::LazyFrame) = _handle_ptr(df)
+Base.deepcopy_internal(df::LazyFrame, ::IdDict) = df # see handles.jl
 
 # lazy is a no-op on a LazyFrame, same as in py-polars
 lazy(df::LazyFrame) = identity(df)
@@ -61,7 +62,9 @@ function Base.collect(df::LazyFrame; engine = :default)
     out = Ref{Ptr{polars_dataframe_t}}()
     err = polars_lazy_frame_collect(df, engine, out)
     polars_error(err)
-    return DataFrame(out[])
+    result = DataFrame(out[])
+    _collect_garbage_if_memory_grew()
+    return result
 end
 """
     clone(lf::LazyFrame)::LazyFrame
@@ -85,6 +88,8 @@ Note: unlike upstream, whose schema carries no nullability, this wrapper must ch
 and `Union{T,Missing}` per column; since the query hasn't run, actual null counts are unknown and
 every column is conservatively reported as nullable. See [`schema`](@ref) for a `DataFrame`'s
 schema refined by actual null counts.
+
+Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
 """
 function collect_schema(df::LazyFrame)
     out = Ref{CArrowSchema}()
@@ -101,11 +106,7 @@ the optimized plan — after predicate/projection pushdown and the other optimiz
 `optimized` is `false`, explains the naive, un-optimized plan.
 """
 function explain(df::LazyFrame; optimized::Bool = true)
-    io = Ref(IOBuffer())
-    callback = _io_callback()
-    err = API.polars_lazy_frame_explain(df, optimized, io, callback)
-    polars_error(err)
-    return String(take!(io[]))
+    return String(_written_bytes((user, callback) -> API.polars_lazy_frame_explain(df, optimized, user, callback)))
 end
 
 """

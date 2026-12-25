@@ -1,5 +1,6 @@
 [deps]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+Arrow = "69666777-d1a9-59fb-9406-91d4454c9d45"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 Polars = "111185ca-2e06-4adb-a8ea-1bf81c70356f"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
@@ -11,6 +12,7 @@ TimeZones = "f269a46b-ccf7-5d73-abea-4c690281aa53"
 
 [compat]
 Aqua = "0.8"
+Arrow = "3"
 Dates = "1.10, 1.11, 1.12"
 Statistics = "1.10, 1.11, 1.12"
 CategoricalArrays = "0.10, 1"

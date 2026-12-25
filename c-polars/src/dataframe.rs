@@ -152,7 +152,7 @@ pub unsafe extern "C" fn polars_dataframe_write_parquet(
             data_page_size,
         ));
 
-        let df = &mut (*df).inner;
+        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
         let w = UserIOCallback(callback, user);
         if let Err(err) = ParquetWriter::new(w)
             .with_compression(options.compression)
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn polars_dataframe_write_csv(
     decimal_comma: bool,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let df = &mut (*df).inner;
+        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
 
         let null_value = tri!(read_opt_str(null_value, null_value_len));
         let line_terminator = tri!(read_opt_str(line_terminator, line_terminator_len));
@@ -294,7 +294,7 @@ pub unsafe extern "C" fn polars_dataframe_write_json(
     callback: IOCallback,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let df = &mut (*df).inner;
+        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
         let w = UserIOCallback(callback, user);
         if let Err(err) = JsonWriter::new(w)
             .with_json_format(JsonFormat::Json)
@@ -315,7 +315,7 @@ pub unsafe extern "C" fn polars_dataframe_write_ndjson(
     callback: IOCallback,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let df = &mut (*df).inner;
+        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
         let w = UserIOCallback(callback, user);
         if let Err(err) = JsonWriter::new(w)
             .with_json_format(JsonFormat::JsonLines)
@@ -498,7 +498,7 @@ pub unsafe extern "C" fn polars_dataframe_write_ipc(
     record_batch_size: *const usize,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let df = &mut (*df).inner;
+        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
 
         let options = tri!(build_ipc_writer_options(
             compression,

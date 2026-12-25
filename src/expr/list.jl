@@ -31,7 +31,7 @@ module Lists
     # own Base-collision check can't catch it, and it must never be exported: it's designed for
     # qualified use (`Lists.head`), matching `get`/`contains` below.
     """
-        head(expr::Polars.Expr, n::Polars.Expr)::Polars.Expr
+        head(expr::Polars.Expr, n)::Polars.Expr
 
     First `n` elements of each list in `expr` (fewer if the list is shorter than `n`).
     """
@@ -39,6 +39,7 @@ module Lists
         out = API.polars_expr_list_head(a, b)
         return Expr(out)
     end
+    head(a::Expr, b) = head(a, convert(Expr, b))
 
     """
         head(n)::Base.Fix2{typeof(head)}
@@ -48,7 +49,7 @@ module Lists
     head(n) = Base.Fix2(head, convert(Expr, n))
 
     """
-        tail(expr::Polars.Expr, n::Polars.Expr)::Polars.Expr
+        tail(expr::Polars.Expr, n)::Polars.Expr
 
     Last `n` elements of each list in `expr` (fewer if the list is shorter than `n`). Complements
     [`head`](@ref).
@@ -57,10 +58,11 @@ module Lists
         out = API.polars_expr_list_tail(a, b)
         return Expr(out)
     end
+    tail(a::Expr, b) = tail(a, convert(Expr, b))
     tail(n) = Base.Fix2(tail, convert(Expr, n))
 
     """
-        shift(expr::Polars.Expr, periods::Polars.Expr)::Polars.Expr
+        shift(expr::Polars.Expr, periods)::Polars.Expr
 
     Shifts each list's elements by `periods` (negative shifts up), filling vacated positions with
     `null` -- the per-list analogue of the top-level [`shift`](@ref).
@@ -69,6 +71,7 @@ module Lists
         out = API.polars_expr_list_shift(a, b)
         return Expr(out)
     end
+    shift(a::Expr, b) = shift(a, convert(Expr, b))
     shift(n) = Base.Fix2(shift, convert(Expr, n))
 
     @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)."
@@ -197,11 +200,9 @@ module Lists
     list must have exactly `width` elements).
 
     !!! warning "Result cannot be materialized into Julia yet"
-        The `Array` dtype this produces cannot currently be read back into a Julia value -- the Arrow
-        schema decoder (`parse_format` in `src/arrow/schema.jl`) recognizes the fixed-size-list format
-        but has no materialization path for it (see [Limitations](@ref)). Selecting/passing the column onward (e.g.
-        `Selectors.array()`, writing straight to parquet) works fine; `collect(df)[:col]`/`getindex` on
-        the result raises.
+        The `Array` dtype this produces cannot currently be read back into a Julia value (see
+        [Limitations](@ref)). Selecting/passing the column onward (e.g. `Selectors.array()`, writing
+        straight to parquet) works fine; `df[:col]` on the result raises an error.
     """
     to_array(expr::Expr, width::Integer) = Expr(API.polars_expr_list_to_array(expr, Csize_t(width)))
     export to_array
@@ -211,7 +212,7 @@ module Lists
 
     Converts a `List`-typed `expr` to a `Struct` column, one field per list position, named
     `names[i]`. `length(names)` fixes the field count (and so the schema) -- a row whose list is
-    shorter gets `missing` for the missing trailing fields; longer raises at collect time.
+    shorter gets `missing` for the missing trailing fields; the extra elements of a longer one are dropped.
     """
     function to_struct(expr::Expr, names::Vector{String})
         GC.@preserve names begin

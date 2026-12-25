@@ -138,19 +138,9 @@ end
     @test ismissing(r3[2].a)
 end
 
-@testset "Column type Any raises a clear error, not infinite recursion (Julia-side, found during P0.9)" begin
-    # `MaybeMissing{Any}` (== `Union{Any, Union{Any,Missing}}`) collapses to the literal type
-    # `Any`, so without the concrete `format(::Type{Any})` method, `format(Any)` would dispatch to
-    # the `MaybeMissing{T}` method with `T = Any` solved from that same collapse -- whose body
-    # calls `format(Any)` again: unconditional infinite recursion (`StackOverflowError`, not a
-    # catchable Julia error). Reachable from a `Vector{<:NamedTuple}` built from row literals whose
-    # fields don't share one concrete type across rows (e.g. mixing a concrete value and bare
-    # `missing` without a `Union` annotation).
-    @test_throws Exception DataFrame((; s = [(a = DateTime(2024, 1, 1), b = 1), (a = missing, b = 2)]))
-    @test_throws Exception DataFrame((; x = Any[1, missing]))
-    try
-        DataFrame((; x = Any[1, missing]))
-    catch e
-        @test !(e isa StackOverflowError)
-    end
+@testset "rows whose fields don't share one type across rows" begin
+    # Row literals mixing a concrete value and a bare `missing` give the column a non-concrete
+    # element type (a `NamedTuple` without field types, or `Any`): the values decide the dtype.
+    df = DataFrame((; s = [(a = DateTime(2024, 1, 1), b = 1), (a = missing, b = 2)]))
+    @test isequal(collect(df[:s]), [(a = DateTime(2024, 1, 1), b = 1), (a = missing, b = 2)])
 end

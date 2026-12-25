@@ -377,6 +377,21 @@ end
     # distinct from the `Expr`-level `fill_null`, which only touches the column it's called on
     r_expr = select(df, alias(fill_null(col("a"), lit(0)), "a"))
     @test collect(r_expr[:a]) == [1, 0, 3]
+
+    # the LazyFrame form returns a new frame and leaves its input untouched
+    lf = lazy(df)
+    lf2 = fill_null(lf, lit(0))
+    @test lf2 !== lf
+    @test isequal(collect(collect(lf)[:a]), [1, missing, 3])
+    @test collect(collect(lf2)[:a]) == [1, 0, 3]
+
+    # a plain scalar is a literal, as the docstring says -- including a string, which is not read
+    # as a column name
+    @test collect(fill_null(df, 0)[:a]) == [1, 0, 3]
+    @test collect(fill_null(DataFrame((; b = [missing, "y"])), "unknown")[:b]) == ["unknown", "y"]
+    # a `Symbol` still names a column to fill from
+    df2 = DataFrame((; a = [1, missing, 3], c = [10, 20, 30]))
+    @test collect(fill_null(df2, :c)[:a]) == [1, 20, 3]
 end
 
 @testset "cast (frame-level)" begin
@@ -716,4 +731,74 @@ end
     cache_ids = [m.match for m in eachmatch(r"CACHE\[id: [^\]]+\]", q_plan)]
     @test length(cache_ids) == 2
     @test cache_ids[1] == cache_ids[2] # both branches share the same cache id
+end
+
+@testset "rename: pairs of mixed name types, and a column renamed twice" begin
+    df = DataFrame((; a = [1], b = [2]))
+    @test names(rename(df, "a" => "A", :b => :B)) == ["A", "B"]
+    @test names(rename(df, "a" => :A, :b => "B")) == ["A", "B"]
+    # upstream panics on this one
+    @test_throws "cannot rename a column twice" rename(df, ["a", "a"], ["x", "y"])
+    @test_throws "cannot rename a column twice" rename(lazy(df), "a" => "x", :a => "y")
+end
+
+@testset "fill_null with a plain value leaves the columns of other types alone" begin
+    df = DataFrame(
+        (;
+            i = [1, missing], f = [1.5, missing], small = Int8[1, 2], big = [typemax(UInt64), missing],
+            s = ["a", missing], b = [true, missing], d = [Date(2020), missing],
+            t = [DateTime(2020), missing], p = [Second(1), missing], tm = [Time(1), missing],
+        )
+    )
+    before = Dict(n => collect(df[n]) for n in names(df))
+    for (value, changed) in (
+            0 => ["i", "f", "big"], 2.5 => ["f"], "z" => ["s"], false => ["b"], Date(1999) => ["d"],
+            DateTime(1999) => ["t"], Second(9) => ["p"], Time(9) => ["tm"],
+        )
+        cols = value == 2.5 ? select(df, "f", "s", "b", "d", "t") : df
+        for out in (fill_null(cols, value), collect(fill_null(lazy(cols), value)))
+            @test names(out) == names(cols)
+            for n in names(cols)
+                filled = n in changed ? coalesce.(before[n], Ref(value)) : before[n]
+                @test isequal(collect(out[n]), filled)
+                @test nonmissingtype(eltype(out[n])) == nonmissingtype(eltype(cols[n]))
+            end
+        end
+    end
+    # An expression fills every column.
+    @test collect(fill_null(select(df, "i", "s"), lit("z"))[:i]) == ["1", "z"]
+    @test collect(fill_null(select(df, "i", "small"), :small)[:i]) == [1, 2]
+    @test isequal(collect(fill_null(df, missing)[:i]), before["i"])
+end
+
+@testset "Column names that look like patterns are only names" begin
+    df = DataFrame([Series("^a.*\$", [1, 2]), Series("*", [3, 4]), Series("ab", [5, 6])])
+    d = describe(df)
+    @test names(d) == ["statistic", "^a.*\$", "*", "ab"]
+    @test collect(d["^a.*\$"])[3] == "1.5"
+    p = prod(df)
+    @test names(p) == names(df)
+    @test [p[i][1] for i in 1:3] == [2, 12, 30]
+    @test collect(cast(df, Dict("*" => Float64))["*"]) isa Vector{Float64}
+    @test eltype(cast(df, Dict("*" => Float64))["ab"]) == Int64
+end
+
+@testset "describe of a Decimal column" begin
+    df = select(DataFrame((; a = [1, 2, 6])), alias(cast_decimal(col("a"), 10, 2), "d"))
+    stats = Dict(zip(collect(describe(df)[:statistic]), collect(describe(df)[:d])))
+    @test parse(Float64, stats["mean"]) == 3
+    @test parse(Float64, stats["min"]) == 1
+    @test parse(Float64, stats["max"]) == 6
+    @test parse(Float64, stats["std"]) ≈ sqrt(7)
+end
+
+@testset "Column names can be any AbstractString" begin
+    df = DataFrame((; a = [1, 1], b = [2, missing], c = [3, 4]))
+    some = split("a,b", ",") # a Vector{SubString{String}}
+    @test names(select(df, some)) == ["a", "b"]
+    @test names(drop(df, some)) == ["c"]
+    @test size(drop_nulls(df, some)) == (1, 3)
+    @test size(unique(df, some[1:1])) == (1, 3)
+    @test names(rename(df, some, ["x", "y"])) == ["x", "y", "c"]
+    @test size(sort(df, some)) == (2, 3)
 end

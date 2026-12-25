@@ -3,7 +3,7 @@
 # the non-curried form on the same fixture.
 
 @testset "curried top-level: is_in / fill_null / fill_nan / shift / pct_change" begin
-    df = DataFrame((; x = [1, missing, 4], y = [1.0, NaN, 3.0], z = [1, 2, 3, 4]))
+    df = DataFrame((; x = [1, missing, 4], y = [1.0, NaN, 3.0], z = [1, 2, 3]))
 
     r_direct = select(df, alias(is_in(col("x"), implode(lit([1, 4]))), "in"))
     r_curried = select(df, alias(col("x") |> is_in([1, 4]), "in"))
@@ -335,4 +335,32 @@ end
         direct = collect(sort(agg(group_by(lazy(df), "g"), alias(skew(col("x")), "s")), "g"))
         @test isequal(collect(g[:s]), collect(direct[:s]))
     end
+end
+
+@testset "two-argument functions take a plain value like their curried forms do" begin
+    df = DataFrame((; m = [1, missing, 3], s = ["a-b", "b", "c"], g = [1, 1, 2], h = [1, 2, 2], l = [[1, 2, 3], [4], [5, 6]]))
+    vals(e) = collect(select(df, alias(e, "r"))[:r])
+    for (direct, curried) in (
+            (fill_null(col("m"), 0), col("m") |> fill_null(0)),
+            (Polars.shift(col("g"), 1), col("g") |> Polars.shift(1)),
+            (is_in(col("g"), [1, 5]), col("g") |> is_in([1, 5])),
+            (Strings.starts_with(col("s"), "a"), col("s") |> Strings.starts_with("a")),
+            (Strings.head(col("s"), 1), col("s") |> Strings.head(1)),
+            (Strings.tail(col("s"), 1), col("s") |> Strings.tail(1)),
+            (Strings.replace_n(col("s"), "-", "é", 1), col("s") |> Strings.replace_n("-", "é", 1)),
+            (Strings.splitn(col("s"), "-", 2), col("s") |> Strings.splitn("-", 2)),
+            (Strings.split_exact(col("s"), "-", 1), col("s") |> Strings.split_exact("-", 1)),
+            (Lists.head(col("l"), 2), col("l") |> Lists.head(2)),
+            (Lists.tail(col("l"), 2), col("l") |> Lists.tail(2)),
+            (Lists.shift(col("l"), 1), col("l") |> Lists.shift(1)),
+        )
+        @test isequal(vals(direct), vals(curried))
+    end
+    @test vals(fill_null(col("m"), 0)) == [1, 0, 3]
+    @test vals(gt(col("g"), 1)) == [false, false, true]
+    @test vals(is_in(col("g"), [1, 5])) == [true, true, false]
+
+    # vectors of names, as the direct forms accept
+    @test vals(Polars.sum(col("m")) |> over(["g", "h"])) == [1, 0, 3]
+    @test isequal(vals(col("m") |> sort_by(["g", "h"]; rev = [true, false])), [3, 1, missing])
 end

@@ -201,20 +201,18 @@ function write_parquet(
     row_group_size_ref = row_group_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(row_group_size))
     data_page_size_ref = data_page_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(data_page_size))
 
-    callback = _io_callback()
-    ref = Ref(io)
-    err = GC.@preserve compression_level_ref row_group_size_ref data_page_size_ref begin
-        polars_dataframe_write_parquet(
-            df, ref, callback, compression_enum, compression_level_ref, statistics,
-            row_group_size_ref, data_page_size_ref
-        )
+    return _write_through(io) do user, callback
+        GC.@preserve compression_level_ref row_group_size_ref data_page_size_ref begin
+            polars_dataframe_write_parquet(
+                df, user, callback, compression_enum, compression_level_ref, statistics,
+                row_group_size_ref, data_page_size_ref
+            )
+        end
     end
-    polars_error(err)
-    return nothing
 end
 function write_parquet(p::String, df::DataFrame; kwargs...)
     occursin("://", p) && return sink_parquet(df, p; kwargs...)
-    return open(io -> write_parquet(io, df; kwargs...), p, "w")
+    return _overwriting(p -> open(io -> write_parquet(io, df; kwargs...), p, "w"), p)
 end
 """
     sink_parquet(lf::LazyFrame, path::String;
@@ -239,6 +237,9 @@ keywords as [`write_parquet`](@ref), plus:
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
+
+Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
+also be one that the query reads.
 """
 sink_parquet(df::DataFrame, path::String; kwargs...) = sink_parquet(lazy(df), path; kwargs...)
 function sink_parquet(
@@ -258,19 +259,20 @@ function sink_parquet(
     row_group_size_ref = row_group_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(row_group_size))
     data_page_size_ref = data_page_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(data_page_size))
 
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve compression_level_ref row_group_size_ref data_page_size_ref begin
-            polars_lazy_frame_sink_parquet(
-                lf, path, ncodeunits(path), compression_enum, compression_level_ref, statistics,
-                row_group_size_ref, data_page_size_ref, mkdir, maintain_order,
-                cloud_options, out
-            )
+    return _overwriting(path) do path
+        out = Ref{Ptr{polars_lazy_frame_t}}()
+        err = _with_cloud_options(storage_options) do cloud_options
+            GC.@preserve compression_level_ref row_group_size_ref data_page_size_ref begin
+                polars_lazy_frame_sink_parquet(
+                    lf, path, ncodeunits(path), compression_enum, compression_level_ref, statistics,
+                    row_group_size_ref, data_page_size_ref, mkdir, maintain_order,
+                    cloud_options, out
+                )
+            end
         end
+        polars_error(err)
+        collect(LazyFrame(out[]); engine = :streaming)
     end
-    polars_error(err)
-    collect(LazyFrame(out[]); engine = :streaming)
-    return nothing
 end
 
 """
@@ -316,19 +318,20 @@ function sink_parquet(
         Ref(UInt64(target.approximate_bytes_per_file))
     keys = target.by
 
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve keys compression_level_ref row_group_size_ref data_page_size_ref max_rows_ref approx_bytes_ref begin
-            key_ptrs = Ptr{polars_expr_t}[expr.ptr for expr in keys]
-            polars_lazy_frame_sink_parquet_partitioned(
-                lf, target.base_path, ncodeunits(target.base_path), key_ptrs, length(key_ptrs),
-                target.include_key, max_rows_ref, approx_bytes_ref, compression_enum,
-                compression_level_ref, statistics, row_group_size_ref, data_page_size_ref,
-                maintain_order, cloud_options, out
-            )
+    return _overwriting_directory(target.base_path) do base_path
+        out = Ref{Ptr{polars_lazy_frame_t}}()
+        err = _with_cloud_options(storage_options) do cloud_options
+            GC.@preserve keys compression_level_ref row_group_size_ref data_page_size_ref max_rows_ref approx_bytes_ref begin
+                key_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in keys]
+                polars_lazy_frame_sink_parquet_partitioned(
+                    lf, base_path, ncodeunits(base_path), key_ptrs, length(key_ptrs),
+                    target.include_key, max_rows_ref, approx_bytes_ref, compression_enum,
+                    compression_level_ref, statistics, row_group_size_ref, data_page_size_ref,
+                    maintain_order, cloud_options, out
+                )
+            end
         end
+        polars_error(err)
+        collect(LazyFrame(out[]); engine = :streaming)
     end
-    polars_error(err)
-    collect(LazyFrame(out[]); engine = :streaming)
-    return nothing
 end

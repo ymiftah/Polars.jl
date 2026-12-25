@@ -100,3 +100,10 @@ end
     r = select(df, alias(rolling_min(col("a"), 3; center = true), "r"))
     @test isequal(r[:r], [missing, 1.0, 2.0, 3.0, 4.0, missing])
 end
+
+@testset "rolling_quantile rejects a quantile outside 0 to 1" begin
+    # upstream only checks it for some dtypes, and clamps it for others
+    for q in (-0.1, 1.1, 50, NaN)
+        @test_throws ArgumentError rolling_quantile(col("x"), 3, q)
+    end
+end

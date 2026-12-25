@@ -2,7 +2,7 @@
 name = "c-polars"
 # Source of truth for the published libpolars version: the release workflow reads this to name the
 # tag, the tarballs, and the Artifacts.toml URLs. Bump it in the PR that changes the C ABI.
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 
 [lib]
@@ -33,7 +33,12 @@ polars-ops = { version = "0.55.2", features = ["round_series", "dtype-time"] }
 # regex into a Struct. `json`: `struct.json_encode`. `is_first_distinct`/`is_last_distinct`: the
 # dedicated dedup flags.
 # `range`: int_range/date_range/datetime_range/time_range
-polars = { version = "0.55.2", features = ["parquet", "lazy", "performant", "trigonometry", "abs", "round_series", "strings", "regex", "dynamic_group_by", "product", "propagate_nans", "is_in", "offset_by", "string_pad", "cum_agg", "diff", "rank", "pct_change", "semi_anti_join", "cross_join", "asof_join", "log", "sign", "dtype-decimal", "replace", "pivot", "top_k", "is_unique", "random", "ipc", "interpolate", "timezones", "decompress", "dtype-time", "meta", "dtype-duration", "aws", "gcp", "azure", "rolling_window", "moment", "is_between", "rle", "cov", "ewma", "cutqcut", "list_sets", "list_count", "list_gather", "list_drop_nulls", "list_sample", "list_to_struct", "dtype-array", "concat_str", "extract_groups", "json", "is_first_distinct", "is_last_distinct", "range"] }
+# `dtype-i8`/`dtype-i16`: polars-core and the planning crates have them anyway, but polars-ops only gets
+# them from here. Without them `abs`, negation, floor division, `is_in`, ... fail on such a column.
+# `dtype-u128`: polars hashes Decimals as such, so joining on one or counting its values needs it.
+# `dtype-i128`: likewise on for polars-core but not for polars-io.
+# `list_arithmetic`/`array_arithmetic`: `+`, `*`, `diff`, `sum_horizontal`, ... of List and Array columns.
+polars = { version = "0.55.2", features = ["parquet", "lazy", "performant", "trigonometry", "abs", "round_series", "strings", "regex", "dynamic_group_by", "product", "propagate_nans", "is_in", "offset_by", "string_pad", "cum_agg", "diff", "rank", "pct_change", "semi_anti_join", "cross_join", "asof_join", "log", "sign", "dtype-decimal", "replace", "pivot", "top_k", "is_unique", "random", "ipc", "interpolate", "timezones", "decompress", "dtype-time", "meta", "dtype-duration", "aws", "gcp", "azure", "rolling_window", "moment", "is_between", "rle", "cov", "ewma", "cutqcut", "list_sets", "list_count", "list_gather", "list_drop_nulls", "list_sample", "list_to_struct", "dtype-array", "concat_str", "extract_groups", "json", "is_first_distinct", "is_last_distinct", "range", "dtype-i8", "dtype-i16", "dtype-u128", "dtype-i128", "list_arithmetic", "array_arithmetic"] }
 
 # Optimize the vendored polars kernels even in dev: at the default opt-level 0, every dev/test/CI
 # run executes unoptimized kernels, which invalidates any live timing impression. This crate's own

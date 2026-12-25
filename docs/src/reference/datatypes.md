@@ -15,6 +15,7 @@ using Polars, Dates
 | `Boolean` | `Bool` | `Union{Bool,Missing}` |
 | `Int8`/`Int16`/`Int32`/`Int64` | `Int8`/`Int16`/`Int32`/`Int64` | `Union{...,Missing}` |
 | `UInt8`/`UInt16`/`UInt32`/`UInt64` | `UInt8`/`UInt16`/`UInt32`/`UInt64` | `Union{...,Missing}` |
+| `Int128`/`UInt128` | `Int128`/`UInt128` (only when reading) | `Union{...,Missing}` |
 | `Float32`/`Float64` | `Float32`/`Float64` | `Union{...,Missing}` |
 | `String`/`Utf8` | `String` | `Union{String,Missing}` |
 | `Binary` | `Vector{UInt8}` | `Union{Vector{UInt8},Missing}` |
@@ -35,6 +36,29 @@ df = DataFrame((; x = [1, 2, missing, 4], y = ["a", "b", "c", "d"]))
 import Tables
 Tables.schema(df)
 ```
+
+A `DateTime` holds whole milliseconds, so a finer `Datetime` is rounded down when it is read. Use
+`Dt.timestamp` to get its microseconds or nanoseconds as integers.
+
+## Building a column from Julia values
+
+`DataFrame(table)` accepts the Julia types above, plus these:
+
+| Julia element type | Becomes |
+|---|---|
+| `DateTime` | `Datetime` at microsecond resolution |
+| `ZonedDateTime` (one zone per column) | `Datetime` in that zone |
+| `Dates.Second`, `Minute`, `Hour`, `Day`, `Week` | `Duration` in milliseconds |
+| `Symbol`, `Char` | `String` |
+| `Tuple` | `Struct` with fields `"1"`, `"2"`, ... |
+| a plain `struct` | `Struct` with its fields |
+| `AbstractDict` | `List` of `Struct`s with fields `key` and `value` |
+| `CategoricalArray` of strings | `Categorical` (a categorical value inside a list or a struct is stored as its string) |
+| a `Series` | that same column, dtype included |
+| any other pooled column | its values, not a `Categorical` |
+
+A column of an abstract element type such as `Any` gets its dtype from its values: the type Julia
+promotes them to, so `Any[1, 2.5]` becomes `Float64`. It raises an error if they have no type in common.
 
 ## Nullability
 

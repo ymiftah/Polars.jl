@@ -34,10 +34,9 @@ end
     @test collect(select(df, col("a"), lit(1.5) |> alias("k"))[:k]) == fill(1.5, 3)
     @test collect(select(df, col("a"), lit("hi") |> alias("k"))[:k]) == fill("hi", 3)
 
-    # missing -> null literal: the resulting column has Julia eltype Union{Missing,Nothing}
-    # (the Null dtype)
+    # missing -> null literal: the resulting column has the Null dtype
     r_missing = select(df, col("a"), lit(missing) |> alias("k"))
-    @test eltype(r_missing[:k]) == Union{Missing, Nothing}
+    @test eltype(r_missing[:k]) == Missing
     @test all(ismissing, collect(r_missing[:k]))
 
     # AbstractVector -> a Series-backed literal (distinct code path: builds a throwaway
@@ -50,9 +49,8 @@ end
     @test Tables.columnnames(r_colon) == (:a,)
 
     # Date/Time/DateTime literals (P7 of the gap-closure plan): no dedicated FFI primitive --
-    # composed from an integer literal + cast, reusing arrowvector's own epoch-math formulas
-    # (src/arrow/array.jl). Each case below round-trips a real VALUE through filter/comparison
-    # against a matching column, not just "doesn't error".
+    # composed from an integer literal + cast. Each case below round-trips a real VALUE through
+    # filter/comparison against a matching column, not just "doesn't error".
     dfd = DataFrame((; d = [Date(2024, 3, 15), Date(2024, 3, 16), Date(2024, 3, 17)]))
     r_date = filter(dfd, col("d") == lit(Date(2024, 3, 15)))
     @test collect(r_date[:d]) == [Date(2024, 3, 15)]
@@ -219,4 +217,99 @@ end
     show_str = repr("text/plain", r)
     @test !isempty(show_str)
     @test contains(show_str, "missing")
+end
+
+@testset "literals of the less common Julia types" begin
+    df = DataFrame((; f = [2.0], u8 = UInt8[1], i16 = Int16[1], s = ["ab"]))
+    one(e) = only(collect(select(df, alias(e, "r"))[:r]))
+    @test one(col("f") * pi) === 2.0 * pi
+    @test one(lit(ℯ)) === Float64(ℯ)
+    @test one(log(lit(ℯ), col("f"))) ≈ log(2)
+    # the column's own type is kept, as with any other literal of that type
+    @test one(col("u8") + UInt8(1)) === UInt8(2)
+    @test one(col("i16") + Int16(1)) === Int16(2)
+    for x in (Int8(-1), Int16(-1), UInt8(200), UInt16(60_000))
+        @test one(lit(x)) === x
+    end
+    @test one(lit(SubString("éab", 1, 3))) == "éa"
+    @test one(col("s") == split("ab cd")[1])
+end
+
+@testset "`^` with a literal negative exponent, `%` with a plain number" begin
+    df = DataFrame((; f = [2.0, 4.0], i = [7, -7]))
+    vals(e) = collect(select(df, alias(e, "r"))[:r])
+    @test vals(col("f")^-1) == [0.5, 0.25]
+    @test vals(col("f")^2) == [4.0, 16.0]
+    @test vals(col("i") % 4) == [3, -3]
+    @test vals(rem(col("i"), 4)) == vals(col("i") % lit(4)) == rem.([7, -7], 4)
+    @test vals(10 % col("i")) == rem.(10, [7, -7])
+end
+
+@testset "Period and Float16 literals" begin
+    df = DataFrame((; d = [Second(1), Second(3)], us = [Microsecond(1), Microsecond(2_000_001)]))
+    vals(e) = collect(select(df, alias(e, "r"))[1])
+    @test vals(col("d") > Second(2)) == [false, true]
+    @test vals(col("us") > Second(2)) == [false, true] # not rounded to the seconds of the literal
+    @test vals(col("d") + Minute(1)) == [Second(61), Second(63)]
+    @test vals(Hour(1) - col("d")) == [Second(3599), Second(3597)]
+    for p in (Week(1), Day(2), Hour(3), Minute(4), Second(-5), Millisecond(6), Microsecond(7), Nanosecond(8))
+        @test vals(lit(p))[1] == p
+    end
+    # Nothing is rounded to the unit of the literal.
+    ns = DataFrame((; n = [Nanosecond(1500), Nanosecond(1000), missing]))
+    r(e) = collect(select(ns, alias(e, "r"))[1])
+    @test isequal(r(col("n") == Microsecond(1)), [false, true, missing])
+    @test isequal(r(col("n") > Microsecond(1)), [true, false, missing])
+    @test isequal(r(col("n") + Second(1)), [Nanosecond(1_000_001_500), Nanosecond(1_000_001_000), missing])
+    @test isequal(r(fill_null(col("n"), Second(1))), [Nanosecond(1500), Nanosecond(1000), Nanosecond(10^9)])
+    @test vals(lit(Day(200_000)))[1] == Day(200_000) # more than fits in nanoseconds
+    @test_throws InexactError lit(Week(typemax(Int64)))
+    @test_throws MethodError lit(Month(1)) # not a fixed length of time
+    @test collect(select(DataFrame((; f = Float16[1, 2])), col("f") > Float16(1.5))[1]) == [false, true]
+end
+
+@testset "An integer literal next to a UInt64 column is exact" begin
+    # Neighbours above 2^53, which are the same Float64
+    big1, big2 = UInt64(2)^53, UInt64(2)^53 + 1
+    df = DataFrame((; id = [big1, big2, UInt64(5), typemax(UInt64), missing], c = [true, false, true, false, true]))
+    vals(e) = collect(select(df, alias(e, "r"))[1])
+
+    @test isequal(vals(col("id") == Int(big1)), [true, false, false, false, missing])
+    @test isequal(vals(col("id") != Int(big2)), [true, false, true, true, missing])
+    @test isequal(vals(col("id") > Int(big1)), [false, true, false, true, missing])
+    @test isequal(vals(Int(big2) <= col("id")), [false, true, false, true, missing])
+    @test isequal(vals(is_between(col("id"), Int(big2), Int(big2))), [false, true, false, false, missing])
+    @test size(filter(df, col("id") == Int(big1))) == (1, 2)
+    @test isequal(vals(col("id") == -1), [false, false, false, false, missing])
+    @test isequal(vals(col("id") > typemin(Int)), [true, true, true, true, missing])
+
+    # Picking the literal for some of the rows leaves the others as they are.
+    @test isequal(vals(fill_null(col("id"), 0)), UInt64[big1, big2, 5, typemax(UInt64), 0])
+    @test eltype(vals(fill_null(col("id"), 0))) == UInt64
+    @test isequal(vals(col("id") |> fill_null(7)), UInt64[big1, big2, 5, typemax(UInt64), 7])
+    @test isequal(vals(fill_null(col("id"), -1)), [2.0^53, 2.0^53, 5, 2.0^64, -1]) # no integer type holds these
+    @test isequal(vals(coalesce(col("id"), 0)), UInt64[big1, big2, 5, typemax(UInt64), 0])
+    @test isequal(vals(when(col("c"), col("id"), 0)), [big1, 0, 5, 0, missing])
+    @test isequal(vals(when(col("c") => 1, col("id") == 5 => 2; otherwise = col("id"))), [1, big2, 1, typemax(UInt64), 1])
+end
+
+@testset "The type of an integer literal" begin
+    df = DataFrame((; a = Int8[1, 127], u = UInt32[1, 2], f = Float32[1, 2], c = [true, false], n = [missing, Int8(3)]))
+    r(e) = collect(select(df, alias(e, "r"))[1])
+    for v in (0, 1, -1, 2^53, -2^53, typemax(Int), typemin(Int))
+        @test r(lit(v)) == [v]
+        @test eltype(r(lit(v))) == Int64
+        # As in Julia, an Int64 widens smaller integers.
+        @test eltype(r(col("a") * 0 + v)) == Int64
+        @test r(when(col("c"), v, 0)) == [v, 0]
+        @test eltype(r(when(col("c"), v, 0))) == Int64
+    end
+    @test r(col("a") + 1) == [2, 128]
+    @test r(col("u") - 5) == [-4, -3]
+    # A value that stands in for another one doesn't change the column's type, unless it doesn't fit.
+    @test r(fill_null(col("n"), 0)) == Int8[0, 3]
+    @test eltype(r(fill_null(col("n"), 0))) == Int8
+    @test r(fill_null(col("n"), 1000)) == [1000, 3]
+    @test r(when(col("c"), col("f"), 0)) == Float32[1, 0]
+    @test r(coalesce(col("n"), 2^40)) == [2^40, 3]
 end

@@ -236,6 +236,23 @@ end
         e
     end
     @test err isa ArgumentError
-    @test contains(err.msg, "2 by expressions")
+    @test contains(err.msg, "2 expressions")
     @test contains(err.msg, "1 rev")
+end
+
+@testset "`rev` of any element type means the same as in `sort`" begin
+    df = DataFrame((; a = [1, 1, 2, 2], b = [1, 2, 3, 4], v = [10, 20, 30, 40]))
+    for flags in ([false, true], [true, true], [true, false])
+        sorted = collect(sort(df, "a", "b"; rev = flags)[:v])
+        for rev in (flags, Int.(flags), Any[flags...], BitVector(flags), Tuple(flags))
+            by(f, args...) = collect(select(df, f(col("v"), args..., "a", "b"; rev))[1])
+            @test by(sort_by) == sorted
+            @test sort(by(bottom_k_by, 2)) == sort(sorted[1:2])
+            @test sort(by(top_k_by, 2)) == sort(sorted[3:4])
+        end
+    end
+    for f in (sort_by, (args...; kw...) -> top_k_by(args[1], 1, args[2:end]...; kw...))
+        @test_throws ArgumentError f(col("v"), "a", "b"; rev = [true])
+        @test_throws InexactError f(col("v"), "a", "b"; rev = [0, 2])
+    end
 end

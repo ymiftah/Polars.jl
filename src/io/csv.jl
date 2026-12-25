@@ -1,3 +1,18 @@
+"""
+    _csv_byte(c::Char, name::Symbol)::UInt8
+
+The single byte polars' CSV reader and writers take for `separator`/`quote_char`. Only ASCII is
+accepted: `UInt8(c)` would turn a character from U+0080 to U+00FF into its Latin-1 code (`'§'` into
+`0xA7`), a byte that never appears on its own in UTF-8 text, so a scan would silently find no
+separator and a write would produce invalid UTF-8.
+"""
+function _csv_byte(c::Char, name::Symbol)
+    isascii(c) || throw(
+        ArgumentError("$name must be a single-byte ASCII character, got $(repr(c))")
+    )
+    return UInt8(c)
+end
+
 function _quote_style_enum(quote_style::Symbol)
     quote_style == :necessary && return API.PolarsQuoteStyleNecessary
     quote_style == :always && return API.PolarsQuoteStyleAlways
@@ -101,7 +116,7 @@ function scan_csv(
     n_rows_ref = n_rows === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(n_rows))
     row_index_name_arg = row_index_name === nothing ? Ptr{UInt8}(C_NULL) : row_index_name
     row_index_name_len = row_index_name === nothing ? 0 : ncodeunits(row_index_name)
-    quote_char_ref = quote_char === nothing ? Ptr{UInt8}(C_NULL) : Ref(UInt8(quote_char))
+    quote_char_ref = quote_char === nothing ? Ptr{UInt8}(C_NULL) : Ref(_csv_byte(quote_char, :quote_char))
     comment_prefix_arg = comment_prefix === nothing ? Ptr{UInt8}(C_NULL) : comment_prefix
     comment_prefix_len = comment_prefix === nothing ? 0 : ncodeunits(comment_prefix)
     null_value_arg = null_value === nothing ? Ptr{UInt8}(C_NULL) : null_value
@@ -115,7 +130,7 @@ function scan_csv(
         GC.@preserve n_rows_ref quote_char_ref infer_schema_length_ref begin
             polars_lazy_frame_scan_csv(
                 path, ncodeunits(path), n_rows_ref, row_index_name_arg, row_index_name_len,
-                UInt32(row_index_offset), has_header, UInt8(separator), quote_char_ref,
+                UInt32(row_index_offset), has_header, _csv_byte(separator, :separator), quote_char_ref,
                 comment_prefix_arg, comment_prefix_len, Csize_t(skip_rows),
                 Csize_t(skip_rows_after_header), null_value_arg, null_value_len, missing_is_null,
                 truncate_ragged_lines, try_parse_dates, infer_schema_length_ref, ignore_errors,
@@ -199,22 +214,20 @@ function write_csv(
     float_precision_ref = float_precision === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(float_precision))
     quote_style_enum = _quote_style_enum(quote_style)
 
-    callback = _io_callback()
-    ref = Ref(io)
-    err = GC.@preserve float_precision_ref begin
-        polars_dataframe_write_csv(
-            df, ref, callback, include_header, include_bom, UInt8(separator), UInt8(quote_char),
-            null_value_arg, null_value_len, line_terminator_arg, line_terminator_len,
-            quote_style_enum, date_format_arg, date_format_len, time_format_arg, time_format_len,
-            datetime_format_arg, datetime_format_len, float_precision_ref, decimal_comma
-        )
+    return _write_through(io) do user, callback
+        GC.@preserve float_precision_ref begin
+            polars_dataframe_write_csv(
+                df, user, callback, include_header, include_bom, _csv_byte(separator, :separator), _csv_byte(quote_char, :quote_char),
+                null_value_arg, null_value_len, line_terminator_arg, line_terminator_len,
+                quote_style_enum, date_format_arg, date_format_len, time_format_arg, time_format_len,
+                datetime_format_arg, datetime_format_len, float_precision_ref, decimal_comma
+            )
+        end
     end
-    polars_error(err)
-    return nothing
 end
 function write_csv(p::String, df::DataFrame; kwargs...)
     occursin("://", p) && error("write_csv writes local files; use sink_csv for cloud URIs")
-    return open(io -> write_csv(io, df; kwargs...), p, "w")
+    return _overwriting(p -> open(io -> write_csv(io, df; kwargs...), p, "w"), p)
 end
 
 """
@@ -235,6 +248,9 @@ Accepts the same formatting keywords as [`write_csv`](@ref), plus:
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
+
+Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
+also be one that the query reads.
 """
 sink_csv(df::DataFrame, path::String; kwargs...) = sink_csv(lazy(df), path; kwargs...)
 function sink_csv(
@@ -272,20 +288,21 @@ function sink_csv(
     compression_enum = _csv_compression_enum(compression)
     compression_level_ref = compression_level === nothing ? Ptr{UInt32}(C_NULL) : Ref(UInt32(compression_level))
 
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve float_precision_ref compression_level_ref begin
-            polars_lazy_frame_sink_csv(
-                lf, path, ncodeunits(path), include_header, include_bom, UInt8(separator),
-                UInt8(quote_char), null_value_arg, null_value_len, line_terminator_arg,
-                line_terminator_len, quote_style_enum, date_format_arg, date_format_len,
-                time_format_arg, time_format_len, datetime_format_arg, datetime_format_len,
-                float_precision_ref, decimal_comma, compression_enum, compression_level_ref, mkdir,
-                maintain_order, cloud_options, out
-            )
+    return _overwriting(path) do path
+        out = Ref{Ptr{polars_lazy_frame_t}}()
+        err = _with_cloud_options(storage_options) do cloud_options
+            GC.@preserve float_precision_ref compression_level_ref begin
+                polars_lazy_frame_sink_csv(
+                    lf, path, ncodeunits(path), include_header, include_bom, _csv_byte(separator, :separator),
+                    _csv_byte(quote_char, :quote_char), null_value_arg, null_value_len, line_terminator_arg,
+                    line_terminator_len, quote_style_enum, date_format_arg, date_format_len,
+                    time_format_arg, time_format_len, datetime_format_arg, datetime_format_len,
+                    float_precision_ref, decimal_comma, compression_enum, compression_level_ref, mkdir,
+                    maintain_order, cloud_options, out
+                )
+            end
         end
+        polars_error(err)
+        collect(LazyFrame(out[]); engine = :streaming)
     end
-    polars_error(err)
-    collect(LazyFrame(out[]); engine = :streaming)
-    return nothing
 end

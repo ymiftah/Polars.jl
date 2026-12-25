@@ -1,3 +1,5 @@
+import Arrow
+
 # Element types for the "unmappable column type" testset at the bottom of this file. Defined at
 # top level because a `struct` cannot be declared inside a `@testset` block.
 mutable struct MutableColumnElement
@@ -128,16 +130,12 @@ end
 end
 
 @testset "bare all-missing column (Vector{Missing}) builds a genuine Null-dtype column, not a crash (see plans/parity/gap_closure_scope.md A2)" begin
-    # `MaybeMissing{Missing}` == `Union{Missing,Missing}` collapses to the literal type `Missing`,
-    # the same hazard guarded for `Any` (src/arrow/array.jl) one level down: without the concrete
-    # `format(::Type{Missing})` method, `DataFrame((; x = [missing, missing]))` raises
-    # `UndefVarError: T not defined in static parameter matching` from deep inside Arrow-schema
-    # resolution. Exercised end-to-end -- not just that construction succeeds -- across schema,
+    # Exercised end-to-end -- not just that construction succeeds -- across schema,
     # group_by, filter, and a parquet round-trip.
     df = DataFrame((; x = Vector{Missing}(missing, 2)))
     @test size(df) == (2, 1)
     @test isequal(collect(df[:x]), [missing, missing])
-    @test Polars.schema(df).types == (Union{Missing, Nothing},)
+    @test Polars.schema(df).types == (Missing,)
 
     # a bare untyped literal, which infers as `Vector{Missing}`, works the same way
     df_lit = DataFrame((; x = [missing, missing]))
@@ -173,10 +171,7 @@ end
 end
 
 @testset "columns that aren't `Vector`s (Tables.jl only promises AbstractVector)" begin
-    # `arrowvector`'s methods all require a concrete `Vector`, so `arrowtable` normalizes each
-    # column through `_as_vector` after fetching it by name via the Tables.jl `AbstractColumns`
-    # interface. Anything else -- a range, a `SubArray`, another package's column type -- must
-    # therefore still build.
+    # A range, a `SubArray`, another package's column type -- all must build.
 
     # a range
     df_range = DataFrame((; a = 1:3, b = ["x", "y", "z"]))
@@ -226,23 +221,60 @@ end
 end
 
 @testset "an unmappable column type raises a catchable error" begin
-    # An unmappable column type must raise a real `Exception`: `throw("...")` throws a bare
-    # `String`, which can't be caught as one and prints as a stray string rather than an error.
-    # A mutable struct column must go through the same path rather than an `@assert` -- the Julia
-    # manual is explicit that assertions must not validate arguments, since they may be disabled.
-    @test_throws ErrorException Polars.format(MutableColumnElement)
-    @test_throws ErrorException DataFrame((; x = [MutableColumnElement(1)]))
+    # No Arrow type at all, one polars has no dtype for, and two types in one column.
+    @test_throws ArgumentError DataFrame((; x = [big(1)]))
+    @test_throws PolarsError DataFrame((; x = [nothing]))
+    @test_throws ArgumentError DataFrame((; x = Any[1, "two"]))
+    @test_throws ArgumentError DataFrame((; x = Any[])) # nothing to infer a type from
 
-    err = try
-        Polars.format(MutableColumnElement)
-    catch e
-        e
-    end
-    @test err isa ErrorException
-    @test contains(err.msg, "MutableColumnElement")
+    # A struct is a struct column, mutable or not: its fields are copied at construction.
+    m = MutableColumnElement(1)
+    df = DataFrame((; m = [m], i = [ImmutableColumnElement(2)]))
+    m.x = 3
+    @test df[:m][1] == (x = 1,)
+    @test df[:i][1] == (x = 2,)
+end
 
-    # an immutable struct is still mapped to Arrow's Struct layout
-    @test Polars.format(ImmutableColumnElement) == "+s"
+@testset "columns of different lengths are an error, whichever is longer" begin
+    # A longer later column used to be cut to the length of the first without a word.
+    @test_throws "column z has 4 rows, but column x has 3" DataFrame((; x = [1, 2, 3], z = [1, 2, 3, 4]))
+    @test_throws "column z has 2 rows, but column x has 3" DataFrame((; x = [1, 2, 3], z = ["a", "b"]))
+    @test_throws "column z has 2 rows, but column x has 0" DataFrame((; x = Int[], z = [1, 2]))
+end
+
+@testset "column types beyond plain Vectors" begin
+    @test isequal(collect(DataFrame((; x = Any[1, missing]))[:x]), [1, missing])
+    @test collect(DataFrame((; x = Float16[1.5]))[:x]) == Float16[1.5]
+    @test collect(DataFrame((; x = split("a b")))[:x]) == ["a", "b"]
+    @test DataFrame((; x = [(1, "a"), (2, "b")]))[:x][2] == NamedTuple{(Symbol(1), Symbol(2))}((2, "b"))
+    @test DataFrame((; x = [Dict("k" => 1)]))[:x][1] == [(key = "k", value = 1)]
+    @test names(DataFrame((;))) == String[]
+
+    # Dates a nanosecond DateTime could not hold.
+    far = [DateTime(1600), DateTime(9999, 12, 31)]
+    @test collect(DataFrame((; far))[:far]) == far
+end
+
+@testset "an Arrow.jl table makes the same DataFrame as the columns it was written from" begin
+    source = (;
+        i = [1, 2, 3], f = [1.5, missing, 2.5], b = [true, false, true],
+        s = ["a", "é", "a string longer than twelve bytes"], d = Date(2024) .+ Day.(0:2),
+        t = DateTime(2024) .+ Hour.(0:2), l = [[1], [2, 3], Int[]], n = [(a = i, b = "x") for i in 1:3],
+    )
+    df = DataFrame(source)
+    @test DataFrame(Arrow.Table(take!(Arrow.tobuffer(source)))) == df
+    # and one written from a DataFrame comes back as it was
+    @test DataFrame(Arrow.Table(take!(Arrow.tobuffer(df)))) == df
+end
+
+@testset "a DateTime column joins and compares with one polars made" begin
+    t = [DateTime(2024, 1, d) for d in 1:3]
+    df = DataFrame((; t, v = 1:3))
+    made = select(df, cast_datetime(cast(col("t"), Int64)) |> alias("t"), col("v") |> alias("w"))
+    @test collect(sort(innerjoin(df, made, "t"), "v")[:w]) == 1:3
+    # `lit(::DateTime)` is a nanosecond value, so that comparing never truncates the column
+    fine = select(df, Dt.cast_time_unit(col("t"); time_unit = :ns) + cast(lit(1), Dates.Nanosecond) |> alias("t"))
+    @test size(filter(fine, col("t") > lit(t[1])), 1) == 3
 end
 
 @testset "shape/null edge cases (py-polars test_shape.py, test_null.py)" begin
@@ -262,4 +294,124 @@ end
     # (py-polars test_null_lit_filter_16664)
     df_empty = DataFrame((; x = Int[]))
     @test size(filter(df_empty, lit(true))) == (0, 1)
+end
+
+@testset "a column backed by something other than a Vector" begin
+    m = [1 2; 3 4]
+    @test collect(DataFrame(Tables.table(m))[2]) == [2, 4]
+    @test collect(DataFrame((; x = view(m, :, 1)))[:x]) == [1, 3]
+    @test collect(DataFrame((; x = view(m, 2, :)))[:x]) == [3, 4]
+    @test collect(DataFrame((; x = view(reshape(1:4, 2, 2), :, 2)))[:x]) == [3, 4]
+    @test collect(DataFrame((; x = vec(m)))[:x]) == [1, 3, 2, 4]
+    @test collect(DataFrame((; x = reinterpret(Int64, [1.0])))[:x]) == [reinterpret(Int64, 1.0)]
+
+    # memory that is only valid for as long as the array that wraps it
+    function wrapped()
+        ptr = Ptr{Int64}(Libc.malloc(800))
+        a = unsafe_wrap(Array, ptr, (50, 2))
+        a .= 7
+        finalizer(_ -> (unsafe_store!.(ptr .+ 8 .* (0:99), -1); Libc.free(ptr)), a)
+        return DataFrame((; x = view(a, :, 2)))
+    end
+    df = wrapped()
+    GC.gc(); GC.gc()
+    @test collect(df[:x]) == fill(7, 50)
+end
+
+@testset "columns that are Series keep the dtype polars has them in" begin
+    df = DataFrame((; i = [1_234_567, missing], s = ["a", "b"]))
+    df = select(
+        df, cast_datetime(col("i"); time_unit = :ns) |> alias("t"), cast_categorical(col("s")) |> alias("c"),
+        cast_decimal(col("i"), 12, 2) |> alias("d"), col("s"),
+    )
+    @test Polars.native_repr(DataFrame(df)) == Polars.native_repr(df)
+
+    # with columns of Julia values in between, and under other names
+    mixed = DataFrame((; x = [1, 2], t = df[:t], c2 = df[:c], y = ["p", "q"], again = df[:t]))
+    @test names(mixed) == ["x", "t", "c2", "y", "again"]
+    @test names(df) == ["t", "c", "d", "s"]
+    @test Polars.native_repr(select(mixed, col("t"), col("c2") |> alias("c"))) ==
+        Polars.native_repr(select(df, "t", "c"))
+    @test isequal(collect(mixed[:again]), collect(df[:t]))
+    @test collect(mixed[:y]) == ["p", "q"]
+    @test names(DataFrame((; b = df[:s], s = df[:c]))) == ["b", "s"]
+
+    @test_throws PolarsError DataFrame((; t = df[:t], z = [1, 2, 3]))
+end
+
+@testset "Julia types without an Arrow type of the same name" begin
+    days = Date(2024, 1, 3) .- [Date(2024, 1, 1), Date(2024, 1, 2)]
+    @test eltype(days) == Day
+    @test collect(DataFrame((; days))[:days]) == [Millisecond(Day(2)), Millisecond(Day(1))]
+    @test isequal(collect(DataFrame((; x = [Hour(1), missing]))[:x]), [Millisecond(Hour(1)), missing])
+    @test DataFrame((; x = [(w = Week(1), m = [Minute(1)])]))[:x][1] ==
+        (w = Millisecond(Week(1)), m = [Millisecond(Minute(1))])
+    @test collect(DataFrame((; x = [pi, pi]))[:x]) == [Float64(pi), Float64(pi)]
+end
+
+@testset "a column of a dtype without a Julia type doesn't hide the others" begin
+    df = select(
+        DataFrame((; x = [1, missing], l = [[1, 2], [3, 4]])), col("x"),
+        cast_decimal(col("x"), 10, 2) |> alias("dec"), Lists.to_array(col("l"), 2) |> alias("arr"),
+    )
+    @test names(df) == ["x", "dec", "arr"]
+    @test Polars.schema(df).types == (Union{Missing, Int64}, Any, Any)
+    @test collect_schema(lazy(df)).types == (Union{Missing, Int64}, Any, Any)
+    @test Tables.schema(df).names == (:x, :dec, :arr)
+    @test isequal(collect(df[:x]), [1, missing])
+    # reading the column itself still says what is wrong
+    @test_throws ErrorException df[:dec]
+    @test_throws "Array dtype" df[:arr]
+
+    shown = sprint(show, MIME("text/plain"), df)
+    @test occursin("2×3 DataFrame", shown)
+    @test occursin("1.00", shown) # polars' own text for a Decimal
+    @test occursin("(not readable)", shown) # polars can't cast an Array to a String
+end
+
+@testset "Null columns are `Missing`, and can be stored again" begin
+    df = DataFrame((; a = [missing, missing]))
+    @test eltype(df[:a]) == Missing
+    @test collect(df[:a]) isa Vector{Missing}
+    @test ismissing(df[:a][2])
+    @test Tables.schema(df).types == (Missing,)
+    @test size(DataFrame((; a = collect(df[:a])))) == (2, 1)
+    @test size(DataFrame(Tables.rowtable(df))) == (2, 1)
+    @test collect(DataFrame((; a = Missing[]))[:a]) isa Vector{Missing}
+    nested = [[missing], Missing[]]
+    @test isequal(collect(DataFrame((; a = nested))[:a]), nested)
+    @test isequal(collect(DataFrame((; a = [(; x = missing, y = 1)]))[:a]), [(; x = missing, y = 1)])
+end
+
+@testset "Symbols and characters are stored as strings" begin
+    stored(v) = collect(DataFrame((; a = v))[:a])
+    @test stored([:x, :é]) == ["x", "é"]
+    @test isequal(stored(['a', missing, '∀']), ["a", missing, "∀"])
+    @test stored([[:x], Symbol[]]) == [["x"], String[]]
+    @test stored([(; s = :x)]) == [(; s = "x")]
+    @test stored([Dict(:k => 1)]) == [[(; key = "k", value = 1)]]
+end
+
+@testset "A column of mixed types gets the type they have in common" begin
+    stored(v) = collect(DataFrame((; a = v))[:a])
+    @test stored(Any[1, 2.5]) == stored(Real[1, 2.5]) == [1.0, 2.5]
+    @test eltype(stored(Any[Int8(1), Int16(2)])) == Int16
+    @test isequal(stored(Any[true, missing, 2]), [1, missing, 2])
+    @test stored(Any[SubString("abc", 1, 2), "q", :z]) == ["ab", "q", "z"]
+    @test stored(Any[Date(2020), DateTime(2021)]) == [DateTime(2020), DateTime(2021)]
+    @test stored(Any[Second(1), Microsecond(5)]) == [Second(1), Microsecond(5)]
+    @test isequal(stored([Any[1, 2.5], Any[missing], Any[]]), [[1.0, 2.5], [missing], []])
+    @test stored(Any[view([1, 2], 1:1), [2.5], 1:2]) == [[1.0], [2.5], [1.0, 2.0]]
+    # rows whose fields differ in type
+    @test stored([(; a = 1), (; a = 2.5)]) == [(; a = 1.0), (; a = 2.5)]
+    @test isequal(stored([(; a = [1]), (; a = [missing]), (; a = missing)]), [(; a = [1]), (; a = [missing]), (; a = missing)])
+    @test stored([Dict("a" => 1), Dict("b" => 2.5)]) == [[(; key = "a", value = 1.0)], [(; key = "b", value = 2.5)]]
+    for bad in (Any[1, "a"], [(; a = 1), (; b = 2)], Any[(; a = Any[1, "x"])], [Dict{String, Any}("a" => 1, "b" => "x")])
+        e = try
+            DataFrame((; a = bad))
+        catch e
+            e
+        end
+        @test e isa ArgumentError && occursin("in common", e.msg)
+    end
 end

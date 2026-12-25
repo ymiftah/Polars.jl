@@ -1,36 +1,72 @@
 module Polars
 
-import PrecompileTools, PrettyTables, Tables
+import Arrow, DataAPI, Durations, PrecompileTools, PrettyTables, Tables
+using Arrow: ArrowTypes
 
 const MaybeMissing{T} = Union{T, Missing}
 const PhysicalDType = Union{
     Bool, Int8, Int16, Int32, Int64, UInt8,
     UInt16, UInt32, UInt64, Float32, Float64,
 }
-const ColId = Union{String, Symbol}
+# Types the C API has no function to get a single value of, neither on its own nor as a field of a
+# struct, so these are read in bulk instead: much slower for a single element, but the only way.
+const BulkOnlyType = Union{Float16, Int128, UInt128}
 
+const ColId = Union{AbstractString, Symbol}
+
+nomissing(::Type{Missing}) = Missing # the Null dtype
 nomissing(::Type{MaybeMissing{T}}) where {T} = T
 nomissing(::Type{T}) where {T} = T
 
-"Internal function to write back to an IO from rustland"
-function _write_callback(user, data, len)
+"""Where [`_write_callback`](@ref) writes to, and the exception that stopped it, if any."""
+mutable struct _WriteTarget
+    const io::IO
+    exception::Any
+end
+
+"""Called by Rust with every chunk of bytes to write. `user` is the address of a `Ref{Any}` holding a
+`_WriteTarget`. Must not throw, since that would unwind through Rust: -1 reports an error."""
+function _write_callback(user::Ptr{Cvoid}, data::Ptr{Cchar}, len::Csize_t)
+    target = unsafe_load(Ptr{Any}(user))::_WriteTarget
+    target.exception === nothing || return Cssize_t(-1)
     return try
-        n = unsafe_write(user isa IO ? user : user[], data, len)
-        Int(n)
-    catch
-        -1
+        Cssize_t(unsafe_write(target.io, data, len))
+    catch e
+        target.exception = e
+        Cssize_t(-1)
     end
 end
 
 """
-    _io_callback()
+    _write_through(f, io::IO)
 
-Builds the `@cfunction` pointer for `_write_callback`, shared by every FFI site that
-streams bytes back into a Julia `IO` (parquet/CSV/IPC writers, `Value` string/binary getters).
-Defined once here, rather than re-typed at each call site, so the argument types can't drift
-from the C `IOCallback`.
+Runs `err = f(user, callback)`, a ccall that writes to `io` through the C ABI's `IOCallback`, and
+throws whatever went wrong: the exception that writing to `io` raised, if any, else `err`.
 """
-_io_callback() = @cfunction(_write_callback, Cssize_t, (Any, Ptr{Cchar}, Csize_t))
+function _write_through(f::F, io::IO) where {F}
+    target = _WriteTarget(io, nothing)
+    # The callback gets the address of a reference to `target`. The address of `target` itself
+    # wouldn't do: the compiler may keep an object that it sees being created on the stack, without
+    # the type tag by which the callback recognizes it.
+    ref = Ref{Any}(target)
+    err = GC.@preserve ref f(
+        Ptr{Cvoid}(Base.unsafe_convert(Ptr{Any}, ref)),
+        @cfunction(_write_callback, Cssize_t, (Ptr{Cvoid}, Ptr{Cchar}, Csize_t)),
+    )
+    if target.exception !== nothing
+        err == C_NULL || polars_error_destroy(err)
+        throw(target.exception)
+    end
+    polars_error(err)
+    return nothing
+end
+
+"""Like [`_write_through`](@ref), returning the written bytes."""
+function _written_bytes(f::F) where {F}
+    io = IOBuffer()
+    _write_through(f, io)
+    return take!(io)
+end
 
 include("./api/API.jl")
 
@@ -38,6 +74,8 @@ using .API
 
 using Dates
 using Statistics
+
+include("./handles.jl")
 
 # The wrapper-generating macros, and the argument-marshalling rules they share. Included before
 # anything that wraps a `polars_*` symbol, since Julia resolves a macro at parse time and every
@@ -47,12 +85,11 @@ using Statistics
 # goes wrong silently.
 include("./macros.jl")
 
-# Arrow interface
-# TODO Monitor progress of https://github.com/apache/arrow-julia/issues/184
-# which should be considered the "Official" julia arrow implementation
+# Arrow C Data Interface. Julia -> polars goes through Arrow.jl (`write.jl`). polars -> Julia is read
+# directly (`read.jl`): it yields plain Julia values without going through Arrow.jl's own types.
 include("./arrow/schema.jl")
-include("./arrow/array.jl")
 include("./series.jl")
+include("./arrow/write.jl")
 include("./arrow/read.jl")
 include("./value.jl")
 
@@ -134,6 +171,7 @@ include("./join.jl")
 include("./reshape.jl")
 include("./sort.jl")
 include("./describe.jl")
+include("./io/overwrite.jl")
 include("./io/partition.jl")
 include("./io/cast_policy.jl")
 include("./io/parquet.jl")
@@ -160,7 +198,12 @@ export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
 
 # Precompilation to reduce TTFX.
 PrecompileTools.@compile_workload begin
-    df = DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"]))
+    df = DataFrame(
+        (;
+            a = [1, 2, 3], b = ["x", "y", "z"], c = [1.5, missing, 2.5], d = [true, false, true],
+            t = [Dates.DateTime(2024), missing, Dates.DateTime(2025)], l = [[1], [2, 3], Int[]],
+        )
+    )
     lf = lazy(df)
     lf = select(lf, col("a"), col("b"))
     lf = filter(lf, col("a") > 1)

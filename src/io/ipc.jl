@@ -113,19 +113,17 @@ function write_ipc(
     compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) : Ref(Int32(compression_level))
     record_batch_size_ref = record_batch_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(record_batch_size))
 
-    callback = _io_callback()
-    ref = Ref(io)
-    err = GC.@preserve compression_level_ref record_batch_size_ref begin
-        polars_dataframe_write_ipc(
-            df, ref, callback, compression_enum, compression_level_ref, record_batch_size_ref
-        )
+    return _write_through(io) do user, callback
+        GC.@preserve compression_level_ref record_batch_size_ref begin
+            polars_dataframe_write_ipc(
+                df, user, callback, compression_enum, compression_level_ref, record_batch_size_ref
+            )
+        end
     end
-    polars_error(err)
-    return nothing
 end
 function write_ipc(p::String, df::DataFrame; kwargs...)
     occursin("://", p) && error("write_ipc writes local files; use sink_ipc for cloud URIs")
-    return open(io -> write_ipc(io, df; kwargs...), p, "w")
+    return _overwriting(p -> open(io -> write_ipc(io, df; kwargs...), p, "w"), p)
 end
 
 """
@@ -143,6 +141,9 @@ Accepts the same `compression`/`compression_level`/`record_batch_size` keywords 
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
+
+Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
+also be one that the query reads.
 """
 sink_ipc(df::DataFrame, path::String; kwargs...) = sink_ipc(lazy(df), path; kwargs...)
 function sink_ipc(
@@ -158,16 +159,17 @@ function sink_ipc(
     compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) : Ref(Int32(compression_level))
     record_batch_size_ref = record_batch_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(record_batch_size))
 
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve compression_level_ref record_batch_size_ref begin
-            polars_lazy_frame_sink_ipc(
-                lf, path, ncodeunits(path), compression_enum, compression_level_ref,
-                record_batch_size_ref, mkdir, maintain_order, cloud_options, out
-            )
+    return _overwriting(path) do path
+        out = Ref{Ptr{polars_lazy_frame_t}}()
+        err = _with_cloud_options(storage_options) do cloud_options
+            GC.@preserve compression_level_ref record_batch_size_ref begin
+                polars_lazy_frame_sink_ipc(
+                    lf, path, ncodeunits(path), compression_enum, compression_level_ref,
+                    record_batch_size_ref, mkdir, maintain_order, cloud_options, out
+                )
+            end
         end
+        polars_error(err)
+        collect(LazyFrame(out[]); engine = :streaming)
     end
-    polars_error(err)
-    collect(LazyFrame(out[]); engine = :streaming)
-    return nothing
 end

@@ -32,7 +32,7 @@ mutable struct Series{T} <: AbstractVector{T}
 
             series = new{T}(ptr, null_count, len, fmt)
 
-            return finalizer(polars_series_destroy, series)
+            return _own_handle!(polars_series_destroy, series)
         catch
             API.polars_series_destroy(ptr)
             rethrow()
@@ -47,7 +47,8 @@ function Series(name, values)
     return df[name]
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_series_t}}, series::Series) = series.ptr
+Base.unsafe_convert(::Type{Ptr{polars_series_t}}, series::Series) = _handle_ptr(series)
+Base.deepcopy_internal(series::Series, ::IdDict) = series # see handles.jl
 
 Base.size(series::Series) = (series.length,)
 
@@ -139,8 +140,20 @@ function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{Ma
 end
 
 
+Base.getindex(series::Series{MT}, index::Integer) where {MT <: MaybeMissing{BulkOnlyType}} =
+    only(collect(series[index:index]))
+
+_has_bulk_only_field(::Type) = false
+# Foldable: evaluated once, when `getindex` is compiled for a type, not for every element read.
+Base.@assume_effects :foldable _has_bulk_only_field(::Type{NT}) where {NT <: NamedTuple} =
+    any(T -> (F = nomissing(T); F <: BulkOnlyType || _has_bulk_only_field(F)), fieldtypes(NT))
+
 function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{MaybeMissing{Vector}, MaybeMissing{String}, MaybeMissing{NamedTuple}}}
     checkbounds(series, index)
+    if _has_bulk_only_field(nomissing(MT))
+        row = _read_nested(series[index:index])
+        row === nothing || return only(row)
+    end
     index = index - 1
 
     if series.null_count > 0 && polars_series_is_null(series, index)
@@ -164,7 +177,7 @@ end
 
 # The Null dtype (produced by e.g. `lit(missing)`/`cast(expr, Missing)`) has no data/validity
 # buffers at all -- every element is unconditionally null, so there's nothing to fetch from Rust.
-function Base.getindex(series::Series{Union{Missing, Nothing}}, index::Integer)
+function Base.getindex(series::Series{Missing}, index::Integer)
     checkbounds(series, index)
     return missing
 end

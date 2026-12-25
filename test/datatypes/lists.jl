@@ -387,8 +387,8 @@ end
         @test filesize(path) > 0
     end
 
-    # both collect_schema and column materialization raise a clean error, not a process abort
-    @test_throws ErrorException collect_schema(lf)
+    # the schema has no Julia type for it, and reading it raises a clean error, not a process abort
+    @test collect_schema(lf).types == (Any,)
     @test_throws ErrorException dfr[:arr]
 end
 
@@ -434,4 +434,18 @@ end
     s3 = DataFrame((; x = [["a"], ["b"]]))[:x]
     @test s3[1] isa eltype(s3)
     @test eltype(collect(s3)) <: eltype(s3)
+end
+
+@testset "Arithmetic on List and Array columns" begin
+    df = DataFrame((; a = [[1, 2], [3], missing], b = [[10, 20], [30], [40]], n = [1, 2, 3]))
+    vals(e) = collect(select(df, alias(e, "r"))[1])
+    @test isequal(vals(col("a") + col("b")), [[11, 22], [33], missing])
+    @test isequal(vals(col("a") * 2), [[2, 4], [6], missing])
+    @test isequal(vals(col("b") - col("n")), [[9, 19], [28], [37]])
+    @test isequal(vals(col("b") / 4), [[2.5, 5.0], [7.5], [10.0]])
+    @test isequal(vals(fld(col("a"), 2)), [[0, 1], [1], missing])
+    @test isequal(vals(mod(col("a"), 2)), [[1, 0], [1], missing])
+    @test_throws PolarsError select(DataFrame((; a = [[1, 2]], b = [[1]])), col("a") + col("b"))
+    arrays = select(DataFrame((; x = 1:4)), alias(reshape(col("x"), 2, 2) * 10, "r"))
+    @test collect(explode(arrays, ["r"])[1]) == [10, 20, 30, 40]
 end

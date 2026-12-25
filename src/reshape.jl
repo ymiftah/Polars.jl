@@ -34,25 +34,23 @@ melted, `index` columns are repeated, and the melted columns become two new colu
 """
 function unpivot(
         df::DataFrame, index::Vector{<:ColId};
-        on::Vector{<:ColId} = String[], variable_name::Union{Nothing, String} = nothing,
-        value_name::Union{Nothing, String} = nothing
+        on::Vector{<:ColId} = String[], variable_name::Union{Nothing, AbstractString} = nothing,
+        value_name::Union{Nothing, AbstractString} = nothing
     )
     return unpivot(lazy(df), index; on, variable_name, value_name) |> collect
 end
 function unpivot(
         lf::LazyFrame, index::Vector{<:ColId};
-        on::Vector{<:ColId} = String[], variable_name::Union{Nothing, String} = nothing,
-        value_name::Union{Nothing, String} = nothing
+        on::Vector{<:ColId} = String[], variable_name::Union{Nothing, AbstractString} = nothing,
+        value_name::Union{Nothing, AbstractString} = nothing
     )
-    variable_name = something(variable_name, "")
-    value_name = something(value_name, "")
     index_names, index_ptrs, index_lens = _name_ptrs(index)
     on_names, on_ptrs, on_lens = _name_ptrs(on)
     GC.@preserve index_names on_names begin
         out = Ref{Ptr{polars_lazy_frame_t}}()
         err = polars_lazy_frame_unpivot(
             lf, index_ptrs, index_lens, length(index_ptrs), on_ptrs, on_lens, length(on_ptrs),
-            variable_name, ncodeunits(variable_name), value_name, ncodeunits(value_name), out
+            _optional_string(variable_name)..., _optional_string(value_name)..., out
         )
         polars_error(err)
     end
@@ -95,7 +93,7 @@ end
 
 """
     pivot(df::DataFrame, on, index, values; agg=Base.first(element()), maintain_order::Bool=true,
-          separator::String="_", column_naming::Symbol=:auto)::DataFrame
+          separator::AbstractString="_", column_naming::Symbol=:auto)::DataFrame
 
 Reshapes `df` from long to wide format: creates one new column per distinct value of `on`
 (named after that value, or `"\$(value_col)\$(separator)\$(on_value)"` when there's more than one
@@ -113,12 +111,13 @@ may each be a single column name or a `Vector` of names.
 """
 function pivot(
         df::DataFrame, on, index, values; agg::Expr = Base.first(element()),
-        maintain_order::Bool = true, separator::String = "_", column_naming::Symbol = :auto
+        maintain_order::Bool = true, separator::AbstractString = "_", column_naming::Symbol = :auto
     )
     on = on isa AbstractVector ? String.(on) : [String(on)]
     index = index isa AbstractVector ? String.(index) : [String(index)]
     values = values isa AbstractVector ? String.(values) : [String(values)]
 
+    separator = String(separator)
     lf = lazy(df)
     # `maintain_order = true` unconditionally, *not* `pivot`'s own `maintain_order` keyword: these
     # distinct values become the output's column names, so their order is part of the result
@@ -151,7 +150,7 @@ function pivot(
 end
 
 """
-    upsample(df::DataFrame, time_column::String; by::Vector{String}=String[], every::String,
+    upsample(df::DataFrame, time_column::String; by::Vector{String}=String[], every::AbstractString,
              stable::Bool=true)::DataFrame
 
 Upsamples `df` to a regular `every`-spaced grid along `time_column` (a duration string like
@@ -161,10 +160,11 @@ independently per group. If `stable` is `true` (default), the original row order
 when `by` is given (at some extra cost); if `false`, order is not guaranteed.
 """
 function upsample(
-        df::DataFrame, time_column::ColId; by::Vector{<:ColId} = String[], every::String,
+        df::DataFrame, time_column::ColId; by::Vector{<:ColId} = String[], every::AbstractString,
         stable::Bool = true
     )
     time_column = String(time_column)
+    every = String(every)
     by_names, by_ptrs, by_lens = _name_ptrs(by)
     GC.@preserve by_names begin
         out = Ref{Ptr{polars_dataframe_t}}()

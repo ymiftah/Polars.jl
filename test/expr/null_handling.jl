@@ -153,3 +153,16 @@ end
     filtered_multi = filter(df, is_in(col("g"), implode(lit(["a", "c"]))))
     @test filtered_multi[:g] == ["a", "a", "c"]
 end
+
+@testset "coalesce with plain values and column names" begin
+    df = DataFrame((; a = [1, missing, missing], b = [9, 8, missing], s = ["x", missing, "z"]))
+    vals(e) = collect(select(df, alias(e, "r"))[:r])
+    # used to fall through to Base's `coalesce`, which returned `col("a")` unchanged
+    @test vals(coalesce(col("a"), 0)) == [1, 0, 0]
+    @test vals(coalesce(col("a"), col("b"), 0)) == [1, 8, 0]
+    @test vals(coalesce(col("a"), "b", 0)) == [1, 8, 0]
+    @test vals(coalesce(col("a"), :b, missing, 0)) == [1, 8, 0]
+    @test vals(coalesce(col("s"), lit("none"))) == ["x", "none", "z"]
+    @test_throws PolarsError vals(coalesce(col("s"), "none")) # a column name
+    @test isequal(vals(coalesce(col("a"))), [1, missing, missing])
+end

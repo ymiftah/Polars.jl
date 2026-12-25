@@ -186,18 +186,17 @@ end
     @test isequal(sort(collect(r_null[:s])), sort(collect(dfm[:a])))
 end
 
-@testset "Base.reshape: builds an Array-dtype plan; materializing/introspecting it is not yet supported" begin
+@testset "Base.reshape: builds an Array-dtype plan; materializing it is not yet supported" begin
     df = DataFrame((; x = [1.0, 2.0, 3.0, 4.0]))
     lf = select(lazy(df), alias(Base.reshape(col("x"), 2, 2), "r"))
 
     # building the plan and running `explain` on it both succeed
     @test occursin("reshape()", explain(lf))
 
-    # collect() itself succeeds -- the failure is in resolving the Array dtype afterward
+    # collect() itself succeeds -- the failure is in reading the Array column afterward
     d = collect(lf)
 
-    # neither collect_schema nor indexing into the Array column can materialize/introspect it yet
-    @test_throws ErrorException collect_schema(lf)
+    @test collect_schema(lf).types == (Any,) # no Julia type for it
     @test_throws ErrorException d[:r]
 
     # operations/test_reshape.py::test_reshape -- upstream's `(-1, 2)` and `(2, 2)` both produce
@@ -211,11 +210,9 @@ end
     # inferring only the first `-1` matches upstream exactly, not a divergence
     @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x"), 2, -1), "r")))
 
-    # operations/test_reshape.py -- further upstream error-path fixtures, all raise cleanly here
-    # rather than aborting the process (Step 5): empty dims panics deep in polars-plan's own schema
-    # resolution (`range start index 1 out of range for slice of length 0`, live-observed), but
-    # `guard_error` catches it before it crosses the FFI boundary and surfaces a clean PolarsError
-    @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x")), "r")))
+    # operations/test_reshape.py -- further upstream error-path fixtures, all raise cleanly here.
+    # Without dimensions, polars would panic.
+    @test_throws ArgumentError Base.reshape(col("x"))
     @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x"), -1, -1), "r"))) # multiple inferred dims
     @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x"), 5, 1), "r"))) # size doesn't fit
     @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x"), -1, 0), "r"))) # zero dim, non-empty array

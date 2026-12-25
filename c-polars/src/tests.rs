@@ -12,7 +12,9 @@ use polars::prelude::*;
 use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
 
 use crate::dataframe::{
-    polars_dataframe_lazy, polars_dataframe_show, polars_dataframe_size, polars_lazy_frame_collect,
+    polars_dataframe_lazy, polars_dataframe_show, polars_dataframe_size,
+    polars_dataframe_write_csv, polars_dataframe_write_ipc, polars_dataframe_write_json,
+    polars_dataframe_write_ndjson, polars_dataframe_write_parquet, polars_lazy_frame_collect,
     polars_lazy_frame_select,
 };
 use crate::expr::{polars_expr_col, polars_expr_sum_horizontal};
@@ -100,11 +102,12 @@ fn read_bool_mask_normalizes_non_0_1_bytes() {
 }
 
 #[test]
-fn read_opt_str_null_or_zero_len_is_none() {
+fn read_opt_str_only_null_is_none() {
     unsafe {
         assert_eq!(read_opt_str(std::ptr::null(), 0).unwrap(), None);
         let s = b"hi";
-        assert_eq!(read_opt_str(s.as_ptr(), 0).unwrap(), None);
+        assert_eq!(read_opt_str(s.as_ptr(), 0).unwrap().as_deref(), Some(""));
+        assert_eq!(read_opt_str(s.as_ptr(), 2).unwrap().as_deref(), Some("hi"));
     }
 }
 
@@ -189,6 +192,50 @@ fn write_callback_receives_the_full_output() {
         // the Display of the frame must have reached the callback in full
         assert!(String::from_utf8_lossy(&buf).contains('x'));
         assert!(!buf.is_empty());
+        crate::dataframe::polars_dataframe_destroy(df);
+    }
+}
+
+#[test]
+fn writing_a_frame_leaves_the_callers_frame_untouched() {
+    // Upstream's writers rechunk the frame they are given in place when its columns' chunks don't
+    // line up. Doing that to the caller's frame raced any other thread reading or writing it, and
+    // freed columns under it. `x` has two chunks and `y` one, so every writer wants to rechunk.
+    let mut x = Column::new("x".into(), &[1i64, 2]);
+    x.append(&Column::new("x".into(), &[3i64])).unwrap();
+    let y = Column::new("y".into(), &[4i64, 5, 6]);
+    let null = std::ptr::null::<u8>();
+    unsafe {
+        let df = make_dataframe(DataFrame::new(3, vec![x, y]).unwrap());
+        assert!((*df).inner.should_rechunk());
+
+        let mut buf: Vec<u8> = Vec::new();
+        let user = &mut buf as *mut Vec<u8> as *const c_void;
+        let write = collect_into_vec;
+        #[rustfmt::skip]
+        let errs = [
+            polars_dataframe_write_parquet(
+                df, user, write, polars_parquet_compression_t::PolarsParquetCompressionUncompressed,
+                std::ptr::null(), true, std::ptr::null(), std::ptr::null(),
+            ),
+            polars_dataframe_write_ipc(
+                df, user, write, polars_ipc_compression_t::PolarsIpcCompressionUncompressed,
+                std::ptr::null(), std::ptr::null(),
+            ),
+            polars_dataframe_write_csv(
+                df, user, write, true, false, b',', b'"', null, 0, null, 0,
+                polars_quote_style_t::PolarsQuoteStyleNecessary, null, 0, null, 0, null, 0,
+                std::ptr::null(), false,
+            ),
+            polars_dataframe_write_json(df, user, write),
+            polars_dataframe_write_ndjson(df, user, write),
+        ];
+        assert!(errs.iter().all(|err| err.is_null()));
+        assert!(!buf.is_empty());
+        assert!(
+            (*df).inner.should_rechunk(),
+            "a writer rechunked the caller's frame"
+        );
         crate::dataframe::polars_dataframe_destroy(df);
     }
 }

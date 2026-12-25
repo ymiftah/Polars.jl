@@ -1,5 +1,5 @@
 module Dt
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, polars_expr_t, Expr, polars_error, cast, floor_div, _time_unit_enum
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, polars_expr_t, Expr, polars_error, cast, floor_div, _time_unit_enum, _optional_string
 
     @wrap_simple_ops begin
         gen_impl_expr_dt!(polars_expr_dt_year, DateLikeNameSpace::year, "Extracts the year component of each Date/Datetime value in `expr`.")
@@ -303,10 +303,9 @@ module Dt
             error("unknown non_existent mode $non_existent, expected one of (:raise, :null)")
         end
 
-        tz_str = tz === nothing ? "" : tz
         out = Ref{Ptr{polars_expr_t}}()
         err = API.polars_expr_dt_replace_time_zone(
-            expr, tz_str, ncodeunits(tz_str), convert(Expr, ambiguous), non_existent_enum, out
+            expr, _optional_string(tz)..., convert(Expr, ambiguous), non_existent_enum, out
         )
         polars_error(err)
         return Expr(out[])

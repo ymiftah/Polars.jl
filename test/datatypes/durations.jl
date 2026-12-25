@@ -1,7 +1,6 @@
 # `Dt.total_*` Duration-decomposition family -- see `plans/definitive_guide_gap_closure.md`'s
-# Phase 5. There is no direct `arrowvector` construction path for a Duration column (unlike
-# `Date`/`Dates.Time`/`DateTime`), so every Duration column here is built the same way the
-# existing "Time cast" testset in `times.jl` builds a Time column: cast an `Int64` column via
+# Phase 5. Every Duration column here is built the same way the existing "Time cast" testset in
+# `times.jl` builds a Time column: cast an `Int64` column via
 # `cast(col(...), Dates.Nanosecond|Microsecond|Millisecond)`.
 
 @testset "Dt.total_*: nanosecond resolution, both fractional values, negative durations" begin
@@ -91,13 +90,6 @@ end
 end
 
 @testset "Duration columns can be constructed, not just read" begin
-    # `format` used to fall through to its `isstructtype` "+s" branch for every Period (they are
-    # one-field immutable structs), so a Duration column read out of polars could not be written
-    # back -- `arrowvector(::Vector{Nanosecond})` had no method.
-    @test Polars.format(Dates.Millisecond) == "tDm"
-    @test Polars.format(Dates.Microsecond) == "tDu"
-    @test Polars.format(Dates.Nanosecond) == "tDn"
-
     df = DataFrame((; d = [Millisecond(5), Millisecond(7)]))
     @test collect(df[:d]) == [Millisecond(5), Millisecond(7)]
 
@@ -111,12 +103,19 @@ end
     rebuilt = DataFrame(Tables.columntable(dur))
     @test collect(rebuilt[:d]) == collect(dur[:d])
 
-    # A Period with no Arrow Duration unit must say so, not fall through to a struct column.
-    @test_throws ErrorException Polars.format(Dates.Day)
-    err = try
-        Polars.format(Dates.Day)
-    catch e
-        e
+    # Polars has no coarser unit than the millisecond.
+    @test collect(DataFrame((; d = [Second(2)]))[:d]) == [Millisecond(2000)]
+    @test collect(DataFrame((; d = [Day(1)]))[:d]) == [Millisecond(86_400_000)]
+
+    # A Period without a fixed length is an error that names it, not a struct column.
+    @test_throws "Dates.Month" DataFrame((; d = [Month(1)]))
+end
+
+@testset "Periods that don't fit raise instead of wrapping around" begin
+    fits = [Second(typemax(Int64) ÷ 1000), missing]
+    @test isequal(collect(DataFrame((; a = fits))[:a]), fits)
+    for p in (Second(10^16), Minute(10^15), Hour(-10^13), Day(10^12), Week(10^12))
+        @test_throws InexactError DataFrame((; a = [p]))
+        @test_throws InexactError DataFrame((; a = [[p]]))
     end
-    @test contains(err.msg, "Millisecond")
 end

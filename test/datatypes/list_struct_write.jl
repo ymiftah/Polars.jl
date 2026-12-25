@@ -51,16 +51,13 @@ struct StructWritePoint
 end
 
 @testset "struct columns: nullable NamedTuple and plain immutable struct" begin
-    # `format` maps any immutable struct (and strips Missing first) to "+s", but `arrowvector`
-    # used to have only a `Vector{<:NamedTuple}` method -- so both of these raised a bare
-    # MethodError from the array builder after the schema had already been built.
     df = DataFrame((; n = Union{NamedTuple{(:a,), Tuple{Int}}, Missing}[(a = 1,), missing, (a = 3,)]))
     @test size(df) == (3, 1)
     @test df[:n][1] == (a = 1,)
     @test ismissing(df[:n][2])
     @test df[:n][3] == (a = 3,)
 
-    # A plain immutable struct column, which `format(ImmutableColumnElement) == "+s"` promises.
+    # A plain immutable struct column.
     df2 = DataFrame((; p = [StructWritePoint(1, "a"), StructWritePoint(2, "b")]))
     @test size(df2) == (2, 1)
     @test df2[:p][1] == (x = 1, y = "a")
@@ -82,12 +79,8 @@ end
     df5 = DataFrame((; n = [(a = (b = 1,),), (a = (b = 2,),)]))
     @test df5[:n][1] == (a = (b = 1,),)
 
-    # A mutable struct is still rejected, by `format`, before reaching `arrowvector`.
-    @test_throws ErrorException DataFrame((; x = [MutableColumnElement(1)]))
-
-    # Regression guard for the Task 9 interaction: a Period is an immutable struct, so without
-    # Task 9's dedicated Duration mapping this generic method would silently turn it into a
-    # `(value = Int64,)` struct column. It must stay a Duration.
+    # A Period is an immutable struct too, but must stay a Duration rather than become a
+    # `(value = Int64,)` struct column.
     df6 = DataFrame((; d = [Millisecond(5), Millisecond(7)]))
     @test collect(df6[:d]) == [Millisecond(5), Millisecond(7)]
 end

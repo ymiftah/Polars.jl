@@ -1,6 +1,7 @@
 module PolarsTimeZonesExt
 
 using Polars, TimeZones, Dates
+using Polars: Durations
 
 # Activates timezone-aware Datetime column support -- see `Polars._tz_aware_datetime_type`'s
 # docstring (src/arrow/schema.jl) for why this adds the first-ever method for
@@ -8,6 +9,21 @@ using Polars, TimeZones, Dates
 # (the latter would be a same-signature method *overwrite*, which Julia forbids during
 # precompilation).
 Polars._resolve_tz_aware_datetime_type(::AbstractString) = ZonedDateTime
+
+# Same reason as `Polars.WireDateTime`: Arrow.jl would send milliseconds. The zone is part of the
+# element type here, so this covers a column of `ZonedDateTime`s but not ones nested in a list or
+# struct, which keep Arrow.jl's milliseconds.
+function Polars._wirecolumn(v::AbstractVector{T}) where {T <: Union{Missing, ZonedDateTime}}
+    # One read per element, since `v` may be a `Series`.
+    values = collect(v)
+    zones = unique(TimeZones.name(timezone(x)) for x in values if x !== missing)
+    # Nothing to name the column's zone after, or several: Arrow.jl picks UTC, or raises.
+    length(zones) == 1 || return values
+    W = Durations.ZonedTimestamp{Dates.Microsecond, Symbol(only(zones))}
+    utc(x) = W(Polars.WireDateTime(DateTime(x, UTC)), Dates.UTC)
+    return Missing <: T ?
+        Union{Missing, W}[x === missing ? missing : utc(x) for x in values] : W[utc(x) for x in values]
+end
 
 function Polars.load_value(value::Polars.Value{ZonedDateTime})
     # Same guard every `load_value` method in src/value.jl carries, and required for the same
@@ -22,11 +38,11 @@ function Polars.load_value(value::Polars.Value{ZonedDateTime})
 
     tu = Polars.polars_value_time_unit(value)
     naive_utc = if tu == Polars.PolarsTimeUnitNanosecond
-        Dates.DateTime(1970, 1, 1) + Dates.Nanosecond(v[])
+        Polars._since_epoch(Dates.Nanosecond(v[]))
     elseif tu == Polars.PolarsTimeUnitMicrosecond
-        Dates.DateTime(1970, 1, 1) + Dates.Microsecond(v[])
+        Polars._since_epoch(Dates.Microsecond(v[]))
     elseif tu == Polars.PolarsTimeUnitMillisecond
-        Dates.DateTime(1970, 1, 1) + Dates.Millisecond(v[])
+        Polars._since_epoch(Dates.Millisecond(v[]))
     else
         error("invalid datetime")
     end

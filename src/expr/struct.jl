@@ -1,5 +1,5 @@
 module Structs
-    using ..Polars: API, polars_expr_t, Expr, polars_error, _name_ptrs
+    using ..Polars: API, polars_expr_t, Expr, polars_error, _handle_ptr, _name_ptrs
 
     """
         field_by_name(expr::Polars.Expr, name::String)::Polars.Expr
@@ -56,7 +56,7 @@ module Structs
     function with_fields(expr::Expr, fields::Expr...)
         fields = collect(Expr, fields)
         GC.@preserve fields begin
-            ptrs = Ptr{polars_expr_t}[f.ptr for f in fields]
+            ptrs = Ptr{polars_expr_t}[_handle_ptr(f) for f in fields]
             out = API.polars_expr_struct_with_fields(expr, ptrs, length(ptrs))
         end
         return Expr(out)

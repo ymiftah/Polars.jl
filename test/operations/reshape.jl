@@ -186,9 +186,7 @@ end
     @test twice[:a] == [1, 3]
     @test twice[:b] == [2, 4]
 
-    # whole-row-null struct entry: unnests to `missing` fields, not an error. There is no
-    # direct Julia-side constructor for a Vector{Union{Missing,<:NamedTuple}} struct column
-    # (see `arrowvector`), so build a valid struct column and null out a row via `when`.
+    # whole-row-null struct entry: unnests to `missing` fields, not an error.
     base = DataFrame((; id = [1, 2], s = [(a = 1, b = 2), (a = 3, b = 4)]))
     nulled = with_columns(base, alias(when(col("id") == 1, lit(missing), col("s")), "s"))
     @test isequal(nulled[:s], [missing, (a = 3, b = 4)])
@@ -367,4 +365,35 @@ end
         )
     end
     @test length(orders_unordered) == 1
+end
+
+@testset "an empty string is a value, not an option left out" begin
+    df = DataFrame((; i = [1], a = [2], b = [3]))
+    @test names(unpivot(df, ["i"]; variable_name = "")) == ["i", "", "value"]
+    @test names(unpivot(df, ["i"]; value_name = "")) == ["i", "variable", ""]
+    @test names(transpose(df; keep_names_as = ""))[1] == ""
+
+    nested = DataFrame((; s = [(a = 1, b = 2)]))
+    @test names(unnest(nested, ["s"])) == ["a", "b"]
+    @test names(unnest(nested, ["s"]; separator = "")) == ["sa", "sb"]
+
+    # used to give "v_right"
+    @test_throws PolarsError innerjoin(DataFrame((; k = [1], v = [1])), DataFrame((; k = [1], v = [2])), "k"; suffix = "")
+
+    @test sprint(io -> write_csv(io, df; line_terminator = "")) == "i,a,b1,2,3"
+    path = write_temp_parquet(df)
+    @test names(read_parquet(path; row_index_name = "")) == ["", "i", "a", "b"]
+end
+
+@testset "Options that are strings can be any AbstractString" begin
+    s(x) = SubString("_" * x * "_", 2, ncodeunits(x) + 1)
+    df = DataFrame((; id = [1, 1], k = ["x", "y"], v = [1, 2], w = [3, 4]))
+    long = unpivot(df, ["id"]; on = ["v"], variable_name = s("var"), value_name = s("val"))
+    @test names(long) == ["id", "var", "val"]
+    @test names(pivot(df, "k", "id", ["v", "w"]; separator = s("-"))) == ["id", "v-x", "v-y", "w-x", "w-y"]
+    days = DataFrame((; t = [DateTime(2020), DateTime(2020, 1, 3)]))
+    @test size(upsample(days, "t"; every = s("1d"))) == (3, 1)
+    text = DataFrame((; t = ["03/02/2020"]))
+    @test collect(select(text, Strings.to_date(col("t"); format = s("%d/%m/%Y")))[1]) == [Date(2020, 2, 3)]
+    @test collect(select(text, col("t") |> Strings.to_datetime(; format = s("%d/%m/%Y")))[1]) == [DateTime(2020, 2, 3)]
 end

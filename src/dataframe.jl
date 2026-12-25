@@ -7,42 +7,66 @@ mutable struct DataFrame
     column_names::Union{Nothing, Tuple{Vararg{Symbol}}}
 
     DataFrame(ptr::Ptr{polars_dataframe_t}) =
-        finalizer(polars_dataframe_destroy, new(ptr, nothing))
+        _own_handle!(polars_dataframe_destroy, new(ptr, nothing))
 end
 
 """
     DataFrame(table)
 
-A wrapper around an immutable polars dataframe object.
+A wrapper around an immutable polars dataframe object, built from any
+[Tables.jl](https://tables.juliadata.org) table. Columns of different lengths raise an error.
+
+A `DateTime` column is stored at microsecond resolution. A `Tuple` or plain struct column becomes a
+struct column, with fields `"1"`, `"2"`, ... for a `Tuple`. A `CategoricalArray` of strings becomes
+a Categorical column, whereas any other pooled column is stored as its values.
+
+Note: a `Vector` of plain numbers is shared with the `DataFrame` rather than copied, so do not
+modify it afterwards. Pass a `copy` of it if you need to.
 """
 function DataFrame(table)
-    array, schema = Polars.arrowtable(table, "polars.dataframe")
-    try
-        out = Ref{Ptr{polars_dataframe_t}}()
-        err = API.polars_dataframe_new_from_carrow(schema, array, out)
-        # `array` crosses the ccall boundary by value (see the Rust-side doc comment on
-        # `polars_dataframe_new_from_carrow`), so Rust receives its own independent copy and takes
-        # ownership unconditionally, on both the success and failure path -- `array`'s own copy is
-        # moved-from the instant the ccall returns, so mark it released here too (harmless if
-        # `base_release_array` already did this itself, e.g. on the synchronous failure path
-        # below).
-        _mark_released!(Base.unsafe_convert(Ptr{API.ArrowArray}, array))
-        # On failure, Rust's `ArrowArray: Drop` impl already released synchronously before
-        # returning (every early return in `polars_dataframe_new_from_carrow` drops its owned
-        # `carray` local) -- `array` is therefore already unrooted from `LIVE_ARRAYS` by the time
-        # we get here. On success, release is deferred until the imported buffers are eventually
-        # dropped (`array` stays rooted until then). Either way, `release_array!` below is a
-        # defensive, idempotent unroot, not a required one.
-        try
-            polars_error(err)
-        catch
-            release_array!(array)
-            rethrow()
-        end
-        return DataFrame(out[])
-    finally
-        release_schema!(schema)
+    table = WireTable(table)
+    names, columns = getfield(table, :names), getfield(table, :columns)
+    own = findall(column -> column isa Series, columns)
+    isempty(own) && return _import_table(table)
+    # A `Series` is polars data already. Sending its values through Julia would be slow, and lose what
+    # Julia has no type for: the unit of a Datetime, a Categorical.
+    rest = setdiff(eachindex(columns), own)
+    if !isempty(rest)
+        columns = copy(columns)
+        others = _import_table(WireTable(names[rest], columns[rest]))
+        columns[rest] = [others[i] for i in eachindex(rest)]
     end
+    return _from_series(String.(names), Series[column for column in columns])
+end
+DataFrame(df::DataFrame) = collect(lazy(df))
+
+"""A frame of these columns under these names, whatever the names of the `Series` themselves."""
+function _from_series(names::Vector{String}, columns::Vector{Series})
+    if !allunique(map(name, columns))
+        columns = Series[_from_series([string(i)], Series[column])[1] for (i, column) in enumerate(columns)]
+    end
+    df = DataFrame(columns)
+    return Base.names(df) == names ? df : rename(df, Base.names(df), names)
+end
+
+function _import_table(table::WireTable)
+    schema = Ref{API.ArrowSchema}()
+    array = Ref{API.ArrowArray}()
+    out = Ref{Ptr{polars_dataframe_t}}()
+    err = GC.@preserve schema array begin
+        schema_ptr = Base.unsafe_convert(Ptr{API.ArrowSchema}, schema)
+        array_ptr = Base.unsafe_convert(Ptr{API.ArrowArray}, array)
+        # A throw in here leaves nothing to release: the structs are filled last.
+        _export_table!(schema_ptr, array_ptr, table)
+        # The array struct crosses by value, which moves it: Rust owns the copy it gets and releases
+        # that one whether or not the import succeeds, so this side must not touch `array` again.
+        # The schema is only borrowed, so releasing it stays this side's job.
+        e = API.polars_dataframe_new_from_carrow(schema_ptr, unsafe_load(array_ptr), out)
+        _release_or_throw(unsafe_load(schema_ptr).release, Ptr{Cvoid}(schema_ptr))
+        e
+    end
+    polars_error(err)
+    return DataFrame(out[])
 end
 
 """
@@ -53,8 +77,10 @@ cloned, not consumed. Column names are each series' own `name`; a series with an
 assigned `"column_i"` (0-based) instead. Duplicate resulting names raise an error.
 """
 function DataFrame(series::AbstractVector{<:Series})
+    # Indexing the argument may create the series on the fly, so keep the series, not just the argument.
+    series = collect(Series, series)
     GC.@preserve series begin
-        ptrs = Ptr{polars_series_t}[s.ptr for s in series]
+        ptrs = Ptr{polars_series_t}[_handle_ptr(s) for s in series]
         out = Ref{Ptr{polars_dataframe_t}}()
         err = API.polars_dataframe_new_from_series(ptrs, length(ptrs), out)
         polars_error(err)
@@ -124,7 +150,8 @@ function get_column(df::DataFrame, name::Union{AbstractString, Symbol}; default 
     end
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_dataframe_t}}, df::DataFrame) = df.ptr
+Base.unsafe_convert(::Type{Ptr{polars_dataframe_t}}, df::DataFrame) = _handle_ptr(df)
+Base.deepcopy_internal(df::DataFrame, ::IdDict) = df # see handles.jl
 Base.summary(df::DataFrame) = join(size(df), '×') * " DataFrame"
 
 """
@@ -154,11 +181,7 @@ for comparing against upstream output or when you specifically want the canonica
 form.
 """
 function native_repr(df::DataFrame)
-    io = Ref(IOBuffer())
-    callback = _io_callback()
-    err = API.polars_dataframe_show(df, io, callback)
-    polars_error(err)
-    return String(take!(io[]))
+    return String(_written_bytes((user, callback) -> API.polars_dataframe_show(df, user, callback)))
 end
 
 function _pretty_tables_highlighter_func(data, i::Integer, j::Integer)
@@ -182,6 +205,43 @@ end
 # top-level display), matching Julia's own two-tier convention for `AbstractArray`.
 Base.show(io::IO, df::DataFrame) = print(io, Base.summary(df))
 
+"""Stands in for a column that cannot be read into Julia (see `_column_type`) when `df` is shown: the
+text polars casts each value to, if it can."""
+struct _TextColumn <: AbstractVector{Any}
+    df::DataFrame
+    name::Symbol
+end
+Base.size(column::_TextColumn) = (size(column.df, 1),)
+function Base.getindex(column::_TextColumn, i::Int)
+    checkbounds(column, i)
+    text = cast(_as_expr(Selectors.by_name(String(column.name))), String)
+    return try
+        select(slice(column.df, i - 1, 1), text)[1][1]
+    catch e
+        e isa PolarsError || rethrow()
+        "(not readable)"
+    end
+end
+
+"""`df` with `_TextColumn`s in it, for PrettyTables."""
+struct _TextTable <: Tables.AbstractColumns
+    schema::Tables.Schema
+    columns::Vector{AbstractVector}
+end
+Tables.schema(table::_TextTable) = getfield(table, :schema)
+Tables.columnnames(table::_TextTable) = getfield(table, :schema).names
+Tables.getcolumn(table::_TextTable, i::Int) = getfield(table, :columns)[i]
+Tables.getcolumn(table::_TextTable, name::Symbol) =
+    Tables.getcolumn(table, findfirst(==(name), Tables.columnnames(table))::Int)
+Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolumn(table, Int(column))[row]
+
+function _showable(df::DataFrame)
+    sch = schema(df)
+    Any in sch.types || return df
+    columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(sch.names, sch.types)]
+    return _TextTable(sch, columns)
+end
+
 function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
     # Copied from the nice PrettyTables setup in DataFrames.jl
     # https://github.com/JuliaData/DataFrames.jl/blob/e341cc7873a08977cc8e4d56f28303883582c920/src/abstractdataframe/show.jl#L253-L279
@@ -198,7 +258,7 @@ function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
     )
 
     return PrettyTables.pretty_table(
-        io, df;
+        io, _showable(df);
         alignment_anchor_fallback = :r,
         title = Base.summary(df),
         title_alignment = :l,
@@ -276,6 +336,8 @@ Base.names(df::DataFrame) = String[String(name) for name in _column_names(df)]
 Implements the Tables.jl interface method: returns a `Tables.Schema` with column names and types,
 refined by each column's actual null count (unlike [`collect_schema`](@ref) on a `LazyFrame`, which
 hasn't executed the query and so must conservatively report every column as nullable).
+
+Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
 """
 function schema(df::DataFrame)
     schema_out = Ref{CArrowSchema}()
@@ -288,7 +350,7 @@ function schema(df::DataFrame)
     # `polars_series_null_count` (a validity-bitmap count, no query engine), so this is a plain
     # per-column metadata read rather than a `select` query over the whole frame.
     types = map(zip(names, types)) do (name, T)
-        iszero(df[name].null_count) ? nomissing(T) : T
+        T !== Any && iszero(df[name].null_count) ? nomissing(T) : T
     end
 
     return Tables.Schema(names, types)

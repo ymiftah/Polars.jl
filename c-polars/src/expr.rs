@@ -57,6 +57,13 @@ gen_literal_get!(polars_expr_literal_u64, UInt64, u64);
 gen_literal_get!(polars_expr_literal_f32, Float32, f32);
 gen_literal_get!(polars_expr_literal_f64, Float64, f64);
 
+/// An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the
+/// integer or float column it is combined with, or a wider one if it doesn't fit in there.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_literal_untyped_int(value: i64) -> *const polars_expr_t {
+    make_expr(lit(value))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_literal_null() -> *const polars_expr_t {
     make_expr(Expr::Literal(LiteralValue::untyped_null()))
@@ -446,7 +453,7 @@ pub unsafe extern "C" fn polars_expr_strict_cast(
     })
 }
 
-/// Casts to `Datetime(unit, tz)`. `tz_len == 0` casts to a naive (timezone-less) Datetime.
+/// Casts to `Datetime(unit, tz)`. A null `tz` casts to a naive (timezone-less) Datetime.
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_cast_datetime(
     expr: *const polars_expr_t,
@@ -1414,10 +1421,9 @@ gen_impl_expr_binary!(polars_expr_pow, Expr::pow);
 gen_impl_expr_binary!(polars_expr_add, core::ops::Add::add);
 gen_impl_expr_binary!(polars_expr_sub, core::ops::Sub::sub);
 gen_impl_expr_binary!(polars_expr_mul, core::ops::Mul::mul);
-gen_impl_expr_binary!(polars_expr_div, core::ops::Div::div);
-// Floors toward negative infinity; for float operands this differs from `polars_expr_div`'s
-// `RustDivide` (the exact quotient) -- needed by `Dt.epoch`'s `:s`/`:d` units, which must match
-// Python polars' `//` for pre-1970 (negative) timestamps.
+// Not `core::ops::Div::div`: that is `RustDivide`, which floors integers and divides floats exactly.
+// These two are Python polars' `/` and `//`, which do one or the other whatever the dtype.
+gen_impl_expr_binary!(polars_expr_div, Expr::true_div);
 gen_impl_expr_binary!(polars_expr_floor_div, Expr::floor_div);
 
 // Single-sided clip -- the existing `polars_expr_clip` above only wraps the two-sided form.
@@ -2550,7 +2556,7 @@ pub unsafe extern "C" fn polars_expr_dt_convert_time_zone(
 
 /// `replace_time_zone`: attaches/strips/re-attaches a time zone label to the *same* local
 /// wall-clock values (unlike `convert_time_zone`, which preserves the instant).
-/// `tz_len == 0` means "strip the time zone back to naive" (`time_zone = None`).
+/// A null `tz` means "strip the time zone back to naive" (`time_zone = None`).
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_dt_replace_time_zone(
     expr: *const polars_expr_t,

@@ -84,8 +84,11 @@ Column selectors, used qualified -- `Selectors.numeric()` -- matching `Structs`/
 and avoiding clobbering `Base.all`/`string`/`float`/`time`/`contains`, which several selector names
 would otherwise collide with.
 
-Every function here returns a [`Selector`](@ref), which can be passed anywhere an `Expr` is
-accepted (`select`, `with_columns`, `filter`, `sort`, ...) and combined with `|`/`&`/`-`/`⊻`.
+Every function here (except [`as_expr`](@ref Selectors.as_expr)) returns a [`Selector`](@ref), which
+can be passed to any function on frames that takes expressions (`select`, `with_columns`, `sort`, ...)
+and combined with `|`/`&`/`-`/`⊻`. For a function that takes column names (`drop`, `unique`, ...), pass
+`names(select(df, selector))`. To compute with the selected columns, turn it into an expression first:
+`as_expr(numeric()) * 2`.
 
 | Function | Selects |
 |---|---|
@@ -100,6 +103,7 @@ accepted (`select`, `with_columns`, `filter`, `sort`, ...) and combined with `|`
 | `by_name(names...; strict=true)` | explicit column names |
 | `by_index(indices...; strict=true)` | explicit column positions (1-based, see below) |
 | `matches(pattern)` | column names matching a regex |
+| `as_expr(selector)` | not a selector: the expression for the columns `selector` selects |
 | `starts_with(prefixes...)`, `ends_with(suffixes...)`, `contains(substrings...)` | column names by literal substring (regex-escaped internally, not user-facing regex) |
 
 !!! note "`by_index` is 1-based"
@@ -114,6 +118,15 @@ module Selectors
     using Dates: DateTime, Nanosecond, Microsecond, Millisecond
 
     _wrap(ptr) = Selector(Expr(ptr))
+
+    """
+        as_expr(selector::Polars.Selector)::Polars.Expr
+
+    Turns `selector` into an expression, to use it where only an expression will do: with an operator,
+    or as the argument of a function on expressions. What is computed from it is computed for every
+    selected column, e.g. `select(df, Polars.sum(Selectors.as_expr(Selectors.numeric())))`.
+    """
+    as_expr(selector::Selector) = selector.expr
 
     """
         all()::Selector
@@ -365,8 +378,14 @@ module Selectors
     Selects columns by position. **1-based**, matching this package's own [`Polars.nth`](@ref). Negative
     indices count from the end (`by_index(-1)` is the last column, same as `nth(-1)`). If `strict`
     (default), an out-of-range index raises a `PolarsError`; if not, it is silently skipped.
+
+    Note: an index of `0` is an `ArgumentError` whatever `strict` is, since there is no column 0 in
+    one-based indexing.
     """
     function by_index(indices::Vector{<:Integer}; strict::Bool = true)
+        any(iszero, indices) && throw(
+            ArgumentError("by_index is 1-based: indices must be ≥ 1 (or negative to count from the end), got 0")
+        )
         zero_based = Int64[i < 0 ? Int64(i) : Int64(i) - 1 for i in indices]
         out = API.polars_expr_selector_by_index(zero_based, length(zero_based), strict)
         return _wrap(out)

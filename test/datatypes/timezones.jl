@@ -91,3 +91,14 @@ end
     # the plain column path (short-circuited by the validity bitmap) still agrees
     @test ismissing(collect(zoned[:t])[2])
 end
+
+@testset "Reading a zoned Datetime rounds down to a millisecond" begin
+    df = DataFrame((; n = [1_704_067_199_999_600, -400]))
+    t = select(df, alias(cast_datetime(col("n"); time_unit = :us, time_zone = "UTC"), "t"))
+    expected = [
+        ZonedDateTime(2023, 12, 31, 23, 59, 59, 999, tz"UTC"),
+        ZonedDateTime(1969, 12, 31, 23, 59, 59, 999, tz"UTC"),
+    ]
+    @test collect(t[:t]) == expected
+    @test [t[:t][i] for i in 1:2] == expected
+end

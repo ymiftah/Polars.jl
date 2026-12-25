@@ -13,10 +13,11 @@ mutable struct Value{T}
     parent::Union{Series, Value}
 
     Value{T}(ptr, parent) where {T} =
-        finalizer(polars_value_destroy, new{T}(ptr, parent))
+        _own_handle!(polars_value_destroy, new{T}(ptr, parent))
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_value_t}}, value::Value) = value.ptr
+Base.unsafe_convert(::Type{Ptr{polars_value_t}}, value::Value) = _handle_ptr(value)
+Base.deepcopy_internal(value::Value, ::IdDict) = value # see handles.jl
 
 """
     _value_getter(::Type{T})
@@ -56,32 +57,22 @@ function load_value(value::Value{T}) where {T <: PhysicalDType}
     return out[]
 end
 
+load_value(::Value{Missing}) = missing # the Null dtype, e.g. of a struct field
+
 function load_value(value::Value{String})
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    io = Ref(IOBuffer())
-    callback = _io_callback()
-
-    err = polars_value_string_get(value, io, callback)
-    polars_error(err)
-
-    return String(take!(io[]))
+    return String(_written_bytes((user, callback) -> polars_value_string_get(value, user, callback)))
 end
 
 function load_value(value::Value{Vector{UInt8}})
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    io = Ref(IOBuffer())
-    callback = _io_callback()
-
-    err = polars_value_binary_get(value, io, callback)
-    polars_error(err)
-
-    return take!(io[])
+    return _written_bytes((user, callback) -> polars_value_binary_get(value, user, callback))
 end
 
 """List elements materialize as a plain `Vector` (see `parse_format`'s `+l`/`+L` arm in
-arrow/schema.jl and `_read_list` in arrow/read.jl for why -- consistent with Struct elements
+arrow/schema.jl for why -- consistent with Struct elements
 materializing as a plain `NamedTuple`, not a `Series`, just below). `polars_value_list_get`
 still returns a genuine one-off `polars_series_t` per element (this is the per-row fallback
 path -- the bulk `collect` path never reaches here), immediately `collect`ed into the `Vector`
@@ -117,6 +108,11 @@ function load_value(value::Value{NT}) where {NT <: NamedTuple}
             # but this one returns before any wrapper exists -- so it has to be destroyed by hand,
             # or a null-typed struct field leaks one `polars_value_t` per element read.
             API.polars_value_destroy(field_value)
+            # `Unknown` is also what a dtype without a code gets, and that is no reason to drop a value.
+            nomissing(T) <: BulkOnlyType && error(
+                "cannot read a $(nomissing(T)) field of a struct that also has a Categorical or timezone-aware " *
+                    "field -- select the struct's fields as columns of their own instead (`unnest`)"
+            )
             return missing
         end
 
@@ -151,6 +147,15 @@ function load_value(value::Value{TT}) where {TT <: Dates.Period}
     error("invalid duration")
 end
 
+"""
+The `DateTime` that is `p` after 1970-01-01, rounded down to a whole millisecond. `DateTime + p`
+rounds to the nearest one, which can land in the next day, or year.
+"""
+function _since_epoch(p::P) where {P <: Union{Dates.Nanosecond, Dates.Microsecond, Dates.Millisecond}}
+    per_ms = Dates.value(convert(P, Dates.Millisecond(1)))
+    return DateTime(Dates.UTM(Dates.UNIXEPOCH + fld(Dates.value(p), per_ms)))
+end
+
 function load_value(value::Value{Dates.DateTime})
     # See the matching comment on the `Dates.Period` method above.
     polars_value_type(value) == PolarsValueTypeNull && return missing
@@ -161,11 +166,11 @@ function load_value(value::Value{Dates.DateTime})
 
     tu = polars_value_time_unit(value)
     if tu == API.PolarsTimeUnitNanosecond
-        return DateTime(1970, 01, 01) + Dates.Nanosecond(v[])
+        return _since_epoch(Dates.Nanosecond(v[]))
     elseif tu == API.PolarsTimeUnitMicrosecond
-        return DateTime(1970, 01, 01) + Dates.Microsecond(v[])
+        return _since_epoch(Dates.Microsecond(v[]))
     elseif tu == API.PolarsTimeUnitMillisecond
-        return DateTime(1970, 01, 01) + Dates.Millisecond(v[])
+        return _since_epoch(Dates.Millisecond(v[]))
     end
 
     error("invalid datetime")

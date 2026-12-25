@@ -1,0 +1,235 @@
+# Julia -> polars. Arrow.jl builds the Arrow buffers and owns the C Data Interface export (its
+# release callbacks, and keeping the buffers reachable until polars releases them); this file only
+# settles which Arrow type a column gets where Arrow.jl's own choice doesn't suit polars.
+
+"""
+The Arrow type every `DateTime` is sent as. Arrow.jl would pick milliseconds, but polars compares
+two Datetimes at the *coarser* of their units, so a millisecond column silently truncates whatever
+it is compared with, and it cannot be joined at all with another unit. Microseconds is what polars
+itself, and every `time_unit` keyword in this package, defaults to.
+"""
+const WireDateTime = Durations.Timestamp{Dates.Microsecond}
+
+"""
+    _wiretype(T::Type)::Type
+
+The element type a column of `T` is handed to Arrow.jl as: `T` itself, unless one of these occurs in
+it at some depth.
+
+- An abstract type, so that `T` doesn't settle it: `Any`.
+- `DateTime`: `WireDateTime`.
+- A `Tuple`: a `NamedTuple` with fields `"1"`, `"2"`, ..., because Arrow.jl maps one to a fixed-size
+  list or to an extension type, and this package can read back neither.
+- `Week`, `Day` (the difference of two `Date`s), `Hour`, `Minute`, for which Arrow has no unit, or
+  `Second`, for which polars has none: `Millisecond`.
+- `Symbol` or `Char`, which Arrow.jl marks as an extension type that polars doesn't know: `String`.
+- An irrational number such as `pi`: `Float64`.
+
+`outer` holds the struct types `T` was reached through. A type that contains itself has no Arrow
+equivalent, so the walk stops there and leaves it to Arrow.jl to say so.
+"""
+_wiretype(::Type{Union{}}, outer::Tuple = ()) = Union{}
+_wiretype(::Type{Missing}, outer::Tuple = ()) = Missing
+function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
+    Missing <: T && T !== Any && return Union{Missing, _wiretype(nonmissingtype(T), outer)}
+    T === DateTime && return WireDateTime
+    T <: Union{Week, Day, Hour, Minute, Second} && return Millisecond
+    T <: Union{Symbol, Char} && return String
+    T <: AbstractIrrational && return Float64
+    isconcretetype(T) || return Any
+    if T <: AbstractVector
+        W = _wiretype(eltype(T), outer)
+        return W === Any ? Any : W === eltype(T) ? T : Vector{W}
+    elseif T <: AbstractDict
+        K, W = _wiretype(keytype(T), outer), _wiretype(valtype(T), outer)
+        (K === Any || W === Any) && return Any
+        return K === keytype(T) && W === valtype(T) ? T : Vector{@NamedTuple{key::K, value::W}}
+    elseif T <: Tuple || T <: NamedTuple || _is_plain_struct(T)
+        T in outer && return T
+        types = map(F -> _wiretype(F, (outer..., T)), fieldtypes(T))
+        any(==(Any), types) && return Any
+        T <: Tuple || types !== fieldtypes(T) || return T
+        return NamedTuple{map(Symbol, fieldnames(T)), Tuple{types...}}
+    end
+    return T
+end
+
+"""Whether Arrow.jl writes a `T` as a struct of its fields, i.e. nothing has given it an Arrow
+mapping of its own (as `ZonedDateTime` and `UUID`, both structs too, have)."""
+_is_plain_struct(::Type{T}) where {T} =
+    isstructtype(T) && !(T <: Dates.AbstractTime) &&
+    ArrowTypes.ArrowType(T) === T && ArrowTypes.arrowname(T) === Symbol() &&
+    ArrowTypes.ArrowKind(T) isa ArrowTypes.StructKind
+
+"""
+    _wirevalue(::Type{W}, x)::W
+
+Converts one value to `W`, the `_wiretype` of a type `x` belongs to.
+"""
+_wirevalue(::Type{W}, x::W) where {W} = x
+_wirevalue(::Type{W}, x) where {W} = _wirenonmissing(nonmissingtype(W), x)
+_wirenonmissing(::Type{WireDateTime}, x::DateTime) = WireDateTime(x)
+_wirenonmissing(::Type{WireDateTime}, x::Date) = WireDateTime(DateTime(x))
+_wirenonmissing(::Type{P}, x::Period) where {P <: Period} = _exact_period(P, x)
+_wirenonmissing(::Type{String}, x::Union{Symbol, Char}) = string(x)
+_wirenonmissing(::Type{W}, x::Number) where {W <: Number} = convert(W, x)
+_wirenonmissing(::Type{String}, x::AbstractString) = String(x)
+_wirenonmissing(::Type{Vector{W}}, x::AbstractVector) where {W} = W[_wirevalue(W, e) for e in x]
+_wirenonmissing(::Type{Vector{W}}, x::AbstractDict) where {W} =
+    W[W((_wirevalue(fieldtype(W, 1), k), _wirevalue(fieldtype(W, 2), v))) for (k, v) in x]
+_wirenonmissing(::Type{W}, x) where {W <: NamedTuple} =
+    W(ntuple(i -> _wirevalue(fieldtype(W, i), getfield(x, i)), Val(fieldcount(W))))
+
+"""
+    _wirecolumn(v::AbstractVector)::AbstractVector
+
+`v` as it is handed to Arrow.jl: `v` itself (so that a plain numeric `Vector` still crosses without
+a copy) unless its values need the conversion `_wiretype` describes, it is pooled, or it borrows
+memory that Julia does not own.
+"""
+function _wirecolumn(v::AbstractVector)
+    # Reading a `Series` element by element is far slower than materializing it in one go.
+    v isa Series && (v = collect(v))
+    # Arrow.jl dictionary-encodes a pooled column, which polars reads as a Categorical. Pooling is
+    # a storage detail (CSV.jl decides it from how often values repeat), so it must not pick the
+    # dtype: only a column that is categorical by type stays encoded.
+    if DataAPI.refpool(v) !== nothing
+        _keeps_categories(v) && return v
+        v = [DataAPI.unwrap(x) for x in v]
+    end
+    T = eltype(v)
+    W = _wiretype(T)
+    if W === Any
+        W = _wiretypeof_all(v)
+        W === Any && throw(
+            ArgumentError(
+                "a column needs a single element type, but the values of this one, of type " *
+                    "$(join(unique(typeof(x) for x in v if x !== missing), ", ", " and ")), have none in common"
+            )
+        )
+        W === Union{} && return v # no values to tell the type from, which Arrow.jl reports
+        return W[_wirevalue(W, x) for x in v]
+    end
+    W === T || return W[_wirevalue(W, x) for x in v]
+    return isbitstype(T) && _borrows_memory(v) ? copy(v) : v
+end
+
+"""
+    _borrows_memory(v::AbstractVector)::Bool
+
+Whether `v` is an `Array` (or a view, a reshape, ... of one) over memory Julia's GC does not own, as
+made by `unsafe_wrap(Array, ptr, n)` or `Mmap`. Whoever made it commonly frees that memory in a finalizer on
+the `Array`. Arrow.jl keeps the backing `Memory` of an `Array` it shares alive but not the `Array`
+itself, so the finalizer would run, and free the data, while polars still reads it.
+
+There is no public query for this. A non-empty `Memory` whose data is not inline stores the object
+that owns the data right after its two fields, and null when nothing does.
+"""
+_borrows_memory(v::AbstractArray) = parent(v) !== v && _borrows_memory(parent(v))
+function _borrows_memory(v::Array)
+    isempty(v) && return false
+    mem = v.ref.mem
+    GC.@preserve mem begin
+        header = pointer_from_objref(mem)
+        data = Ptr{Cvoid}(Base.unsafe_convert(Ptr{eltype(v)}, mem))
+        owner = header + 2 * sizeof(Ptr{Cvoid})
+        header <= data <= owner && return false # inline
+        return unsafe_load(Ptr{Ptr{Cvoid}}(owner)) == C_NULL
+    end
+end
+
+"""
+    _wiretypeof(x)::Type
+
+The type to send `x` as where its own type doesn't settle that (`_wiretype` is `Any`), judged by
+the values it contains. `Any` if those have no type in common.
+"""
+function _wiretypeof(x::T) where {T}
+    W = _wiretype(T)
+    W === Any || return W
+    if x isa AbstractVector
+        E = _wiretypeof_all(x)
+        return E === Any ? Any : Vector{E}
+    elseif x isa AbstractDict
+        K, V = _wiretypeof_all(keys(x)), _wiretypeof_all(values(x))
+        return K === Any || V === Any ? Any : Vector{@NamedTuple{key::K, value::V}}
+    end
+    # Only a composite of abstractly typed fields is left.
+    types = ntuple(i -> _wiretypeof(getfield(x, i)), fieldcount(T))
+    any(==(Any), types) && return Any
+    return NamedTuple{map(Symbol, fieldnames(T)), Tuple{types...}}
+end
+_wiretypeof_all(xs) = mapfoldl(_wiretypeof, _commontype, xs; init = Union{})
+
+"""
+    _commontype(A::Type, B::Type)::Type
+
+The type that values of the `_wiretype`s `A` and `B` can both be sent as, or `Any` if there is
+none: as `promote_type`, but also inside vectors and named tuples.
+"""
+function _commontype(::Type{A}, ::Type{B}) where {A, B}
+    (A === B || B === Union{}) && return A
+    A === Union{} && return B
+    (A === Any || B === Any) && return Any
+    if Missing <: A || Missing <: B
+        T = _commontype(nonmissingtype(A), nonmissingtype(B))
+        return T === Any ? Any : Union{Missing, T}
+    end
+    A <: AbstractDict && return _commontype(Vector{@NamedTuple{key::keytype(A), value::valtype(A)}}, B)
+    B <: AbstractDict && return _commontype(B, A)
+    if A <: AbstractVector && B <: AbstractVector
+        T = _commontype(eltype(A), eltype(B))
+        return T === Any ? Any : Vector{T}
+    elseif A <: NamedTuple && B <: NamedTuple && fieldnames(A) === fieldnames(B)
+        types = map(_commontype, fieldtypes(A), fieldtypes(B))
+        return any(==(Any), types) ? Any : NamedTuple{fieldnames(A), Tuple{types...}}
+    end
+    A <: AbstractString && B <: AbstractString && return String
+    T = promote_type(A, B)
+    return isconcretetype(T) ? T : Any
+end
+
+"""Extension hook: whether a pooled column should become a polars Categorical."""
+_keeps_categories(::AbstractVector) = false
+
+"""The columns of a table, each through `_wirecolumn`. Untyped on purpose: a `NamedTuple` of them
+would compile the whole export anew for every distinct set of column names and types. A `Series` is
+kept as it is, see `DataFrame(table)`."""
+struct WireTable <: Tables.AbstractColumns
+    names::Vector{Symbol}
+    columns::Vector{AbstractVector}
+end
+Tables.columnnames(t::WireTable) = getfield(t, :names)
+Tables.getcolumn(t::WireTable, i::Int) = getfield(t, :columns)[i]
+Tables.getcolumn(t::WireTable, name::Symbol) =
+    getfield(t, :columns)[findfirst(==(name), getfield(t, :names))::Int]
+
+function WireTable(table)
+    # Through the `AbstractColumns` interface rather than by iterating the columns object, which
+    # only happens to work for a `NamedTuple`.
+    columns = Tables.columns(table)
+    names = collect(Symbol, Tables.columnnames(columns))
+    return WireTable(
+        names, AbstractVector[
+            column isa Series ? column : _wirecolumn(column)
+                for column in (Tables.getcolumn(columns, n) for n in names)
+        ]
+    )
+end
+WireTable(table::WireTable) = table
+
+"""
+    _export_table!(schema::Ptr{CArrowSchema}, array::Ptr{CArrowArray}, table)
+
+Fills the two C Data Interface structs from any Tables.jl table. The caller owns both and must
+release each exactly once.
+"""
+function _export_table!(schema::Ptr{CArrowSchema}, array::Ptr{CArrowArray}, table)
+    # `largelists` declares 64-bit offsets. With 32-bit ones Arrow.jl refuses a string column of
+    # more than 2 GiB, or a list column of more than 2^31 elements.
+    Arrow.export_c_data!(
+        Ptr{Arrow.CArrowSchema}(schema), Ptr{Arrow.CArrowArray}(array), WireTable(table);
+        largelists = true
+    )
+    return nothing
+end

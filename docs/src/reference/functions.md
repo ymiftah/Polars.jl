@@ -41,9 +41,8 @@ filter(dfdate, col("d") == lit(Date(2024, 3, 15)))
 !!! note "Two caveats"
     - `Polars.Meta.is_literal(lit(Date(...)))` is `false` — see [Meta](@ref expr-meta) and
       [Limitations](@ref).
-    - A `DateTime` literal is built at nanosecond resolution, so it inherits the same
-      ~1678–2262 range limit as any other nanosecond-precision `DateTime` column in this package
-      — see [Limitations](@ref).
+    - A `DateTime` literal is built at nanosecond resolution, so it only covers the years 1678–2262,
+      unlike a `DateTime` column — see [Limitations](@ref).
 
 `when(cond, then, otherwise)` — ternary: evaluates to `then` where `cond` is true, `otherwise`
 elsewhere. Both branches can be `Expr`s or scalar values (promoted via `lit`). A chained

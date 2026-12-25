@@ -74,10 +74,16 @@ are safe to share across Julia tasks/threads without external synchronization �
 task/thread its own handle (`clone()` a `LazyFrame` to fan a query out), or synchronize access
 yourself.
 
-The only internal locks (`LIVE_SCHEMAS`/`LIVE_ARRAYS` in `src/arrow/schema.jl`/`src/arrow/array.jl`)
-guard Arrow C Data Interface release-callback bookkeeping — Rust's release callback can fire on
-whatever thread drops an imported/exported array, so that GC-keepalive bookkeeping needs its own
-lock. This protects that bookkeeping only, not query data.
+The only lock of this package's own guards `LIVE_BORROWED_ARRAYS` (`src/arrow/read.jl`), the registry
+of polars buffers that a zero-copy Julia `Vector` still points into. Going the other way, Arrow.jl
+keeps the buffers it exports alive and has a registry and lock of its own. Both protect that
+bookkeeping only, not query data.
+
+polars drops an exported array on whichever thread happens to hold the last reference, which calls a
+Julia release callback there. Arrow.jl's documentation warns that such a callback on a thread Julia
+did not create can deadlock with the garbage collector on Julia 1.12 and 1.13. That has not been
+observed here: every buffer was released on a Julia thread in several thousand concurrent
+queries on both engines. Keep it in mind if a process ever hangs in a release callback.
 
 polars' own parallelism (rayon) is independent of Julia's thread pool: it's hard-enabled on the
 Rust side for the operations that support it, runs on rayon's own pool sized by
@@ -90,16 +96,26 @@ responsible for treating the result as read-only, since mutating it would corrup
 `Series`. Outside that precondition, `zerocopy` is silently not honored and a normal copy is
 returned instead.
 
-The write direction has its own, unconditional aliasing: `DataFrame(table)` hands polars raw
-pointers into the caller's own column `Vector`s rather than copying them, for any column whose
-`arrowvector` method reuses the input buffer directly — in practice, any fixed-width numeric
-column (`Int64`, `Float64`, ..., including their `Union{T,Missing}` form). Mutating the source
-`Vector` after constructing the `DataFrame` mutates the `DataFrame` too. `Bool`, `String`, `Date`,
-`Time`, `DateTime`, `Duration`, and `List` columns are unaffected — their `arrowvector` methods
-build a fresh buffer (bit-packing, offset encoding, or an epoch-relative transform), so those
-always copy.
+The write direction has its own aliasing: `DataFrame(table)` goes through Arrow.jl
+(`src/arrow/write.jl`), which hands polars the memory of a plain numeric `Vector{T}` directly instead
+of copying it. Writing to an element of the source `Vector` after constructing the `DataFrame`
+changes the `DataFrame` too, and so does an in-place shift such as `popfirst!` or `deleteat!`.
+Resizing it (`push!`, `append!`, `resize!`, `empty!`) is memory-safe: the export keeps the `Vector`'s
+backing `Memory` alive, so a resize that moves the `Vector` to new storage leaves polars reading the
+old storage. It is not guaranteed to leave the `DataFrame` unchanged, though: a resize that stays
+within the `Vector`'s current storage (shrinking and then growing again, say `empty!` followed by
+`push!`) writes into the very memory polars reads. Treat the source `Vector` as read-only while the
+`DataFrame` lives. Every other column is copied, including `Vector{Union{T,Missing}}`, and so is a
+`Vector` over memory Julia does not own (from `unsafe_wrap`, or `Mmap`), because a finalizer on it
+could free that memory while polars still reads it.
 
 ## I/O internals
+
+A `write_*`/`sink_*` call onto an existing file writes a new file next to it and moves that over the
+old one once the query has succeeded (`src/io/overwrite.jl`). polars itself truncates the file at the
+start, which loses it if the query then fails. Worse, polars maps its input files into memory, so a
+sink onto a file that the same query scans gave an empty file, or killed the process with a `SIGBUS`.
+A partitioned `sink_parquet` does the same for the directory it writes to.
 
 CSV scanning has no `hive_partitioning` option, unlike parquet/IPC — not a scope choice but a real
 upstream gap: the builder `scan_csv` uses (`polars_lazy::frame::LazyCsvReader`) hardcodes

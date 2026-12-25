@@ -40,7 +40,8 @@ operation that can panic through one of those.
 mirror plus match-based conversion, passed **by value**. Strings → `(ptr, len)` pairs, i.e.
 `(s, ncodeunits(s))` — **always `ncodeunits`, never `length`**, a *character* count that cuts
 non-ASCII args mid-codepoint and surfaces as `incomplete utf-8 byte sequence`; this was wrong at all
-24 sites once, and ASCII-only tests never catch it. Optional strings: null ptr or len 0 = `None`.
+24 sites once, and ASCII-only tests never catch it. Optional strings: null ptr = `None`
+(`_optional_string`); an empty string is a value.
 Lists of column names go through `_name_ptrs` (`src/verbs.jl`), which returns `(owned, ptrs, lens)`
 — **`GC.@preserve` the returned `owned`, never the argument you passed in**: for anything but a
 `Vector{String}` (a `Vector{Symbol}`, say) `owned` is a freshly converted copy that nothing else
@@ -127,6 +128,9 @@ this — their docstrings stay implementation notes for maintainers, as today.
   it under the exported name (`prod`), as `std`/`var`/`quantile`/`rank` already are. It also passes
   args in source order, so an op whose polars arg order differs from its Base binding must be
   hand-written — `log` silently computed the reverse of `log(base, x)`.
+- **Division follows Julia, not polars**: `/` is upstream's `true_div` (Rust's own `/` floors
+  integers), `fld`/`mod` are upstream's `floor_div`/`%`, and `÷`/`%` are composed from those two in
+  `src/expr/expr.jl`, because upstream has no division that rounds toward zero.
 - **A package extension hook must be a zero-method stub** (`ext/Polars*Ext.jl`) — Julia forbids an
   extension from *redefining* a method during precompilation, only adding one. Pattern in
   `src/arrow/schema.jl`: the public function holds the logic and catches `MethodError` from a second,
@@ -139,5 +143,12 @@ this — their docstrings stay implementation notes for maintainers, as today.
   same FFI parameter but always passes `false` — verified live that polars' IPC multi-scan source
   ignores `ExtraColumnsPolicy::Ignore` in this polars version, unlike parquet's identical plumbing.
   The reference schema (for either policy) is whichever file is scanned first.
-- **No handle is thread-safe** — they're unsynchronized pointer wrappers; the `LIVE_*_LOCK`s only
-  guard Arrow release-callback bookkeeping. See "Concurrency" in `docs/src/limitations.md`.
+- **`DateTime` columns are `:us`, `DateTime` literals are `:ns`, on purpose** — polars compares two
+  Datetimes at the *coarser* of their units, so a coarse literal silently truncates a finer column
+  (`filter` returns wrong rows), while joins need equal units. `src/arrow/write.jl` converts
+  `DateTime` at every nesting level because Arrow.jl's own choice is `:ms`.
+- **Julia → polars goes through Arrow.jl; polars → Julia does not** (`src/arrow/read.jl`). Arrow.jl's
+  reader rejects two things polars exports: Categorical columns, whose schema says dictionary while
+  the array holds plain indices, and all-null columns.
+- **No handle is thread-safe** — they're unsynchronized pointer wrappers; the
+  `LIVE_BORROWED_ARRAYS_LOCK` only guards the bookkeeping of zero-copy reads. See "Concurrency" in `docs/src/limitations.md`.

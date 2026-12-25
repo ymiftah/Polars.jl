@@ -479,3 +479,8 @@ end
     # test_time_range_invalid_step: a non-positive interval raises (checked at execution time)
     @test_throws PolarsError select(df1, alias(time_range(Time(11), Time(12); interval = "-10m"), "r"))
 end
+
+@testset "time_range: an hour apart by default" begin
+    r = select(DataFrame((; x = [1])), time_range(Time(21), Time(23, 30)) |> alias("t"))
+    @test collect(r[:t]) == [Time(21), Time(22), Time(23)]
+end
