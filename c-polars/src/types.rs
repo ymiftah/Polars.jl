@@ -245,8 +245,11 @@ impl polars_parquet_parallel_strategy_t {
 #[repr(C)]
 #[allow(dead_code)]
 pub enum polars_engine_t {
-    PolarsEngineInMemory,
+    // 0 was the in-memory engine up to libpolars 0.7.0, which is what Auto means in polars 0.55. So
+    // the default is safe to pass to that version; 2 isn't.
+    PolarsEngineAuto,
     PolarsEngineStreaming,
+    PolarsEngineInMemory,
 }
 
 #[repr(C)]

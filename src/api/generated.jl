@@ -122,8 +122,9 @@ Zero-argument `DataTypeSelector` leaves. `Datetime`/`Duration`/`List`/`Array` ma
 end
 
 @cenum polars_engine_t::UInt32 begin
-    PolarsEngineInMemory = 0
+    PolarsEngineAuto = 0
     PolarsEngineStreaming = 1
+    PolarsEngineInMemory = 2
 end
 
 @cenum polars_fill_null_strategy_t::UInt32 begin

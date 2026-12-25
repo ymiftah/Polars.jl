@@ -875,8 +875,9 @@ pub unsafe extern "C" fn polars_lazy_frame_collect(
     guard_error(|| {
         let df = (*df).inner.clone();
         let engine = match engine {
-            polars_engine_t::PolarsEngineInMemory => Engine::InMemory,
+            polars_engine_t::PolarsEngineAuto => Engine::Auto,
             polars_engine_t::PolarsEngineStreaming => Engine::Streaming,
+            polars_engine_t::PolarsEngineInMemory => Engine::InMemory,
         };
         let result = tri!(df.collect_with_engine(engine));
         let df = match result {

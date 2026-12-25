@@ -44,9 +44,10 @@ down to the file scan itself.
 Base.collect
 ```
 
-Runs the recorded plan and returns a `DataFrame`. Accepts an `engine` keyword: `:default` (the
-in-memory engine) or `:streaming` (processes the query in batches, for datasets larger than memory
-— see [polars' streaming docs](https://docs.pola.rs/user-guide/lazy/streaming/)).
+Runs the recorded plan and returns a `DataFrame`. Accepts an `engine` keyword: `:default` (polars
+picks the engine, at the moment the in-memory one), `:in_memory`, or `:streaming` (processes the
+query in batches, for datasets larger than memory — see
+[polars' streaming docs](https://docs.pola.rs/user-guide/lazy/streaming/)).
 
 ```@example lazyframe
 collect(lf)
