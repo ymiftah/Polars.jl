@@ -127,41 +127,77 @@ end
 end
 
 @testset "a function lives as long as something refers to it" begin
-    function none_left()
+    function none_left(map_with, f)
         for i in 1:50
-            expr = map_batches(s -> collect(s) .+ i, col("x"); return_type = Int64)
+            expr = map_with(f(i), col("x"); return_type = Int64)
             collect(select(lazy(DataFrame((; x = [1]))), expr))
         end
         GC.gc()
         GC.gc()
         return isempty(Polars.LIVE_UDFS)
     end
-    @test none_left()
+    @test none_left(map_batches, i -> (s -> collect(s) .+ i))
+    @test none_left(map_elements, i -> (x -> x + i))
 end
-
-# SCAFFOLD: set this to `false` once `map_elements` works.
-const SKIP_MAP_ELEMENTS = true
 
 @testset "map_elements: $engine" for engine in ENGINES
     values(x, expr) = udf_values((; x), expr; engine)
 
-    @test values([1, 2, 3], map_elements(x -> 2x + 1, col("x"); return_type = Int64)) == [3, 5, 7] skip = SKIP_MAP_ELEMENTS
-    @test values([1, 2, 3], "x" |> map_elements(x -> 2x + 1; return_type = Int64)) == [3, 5, 7] skip = SKIP_MAP_ELEMENTS
-    @test values([1, 2, 3], map_elements(string, col("x"))) == ["1", "2", "3"] skip = SKIP_MAP_ELEMENTS
-    @test isequal(values(["a", "é", missing], map_elements(uppercase, col("x"); return_type = String)), ["A", "É", missing]) skip = SKIP_MAP_ELEMENTS
-    @test values([Date(2023), Date(2024)], map_elements(year, col("x"); return_type = Int64)) == [2023, 2024] skip = SKIP_MAP_ELEMENTS
-    @test values([[1, 2], [3]], map_elements(sum, col("x"); return_type = Int64)) == [3, 3] skip = SKIP_MAP_ELEMENTS
+    @testset "one value at a time" begin
+        @test values([1, 2, 3], map_elements(x -> 2x + 1, col("x"); return_type = Int64)) == [3, 5, 7]
+        @test values([1, 2, 3], "x" |> map_elements(x -> 2x + 1; return_type = Int64)) == [3, 5, 7]
+        @test values(["a", "é"], map_elements(uppercase, col("x"); return_type = String)) == ["A", "É"]
+        @test values([Date(2023), Date(2024)], map_elements(year, col("x"); return_type = Int64)) == [2023, 2024]
+        @test values([[1, 2], [3]], map_elements(sum, col("x"); return_type = Int64)) == [3, 3]
+        @test values([(; a = 1, b = 2)], map_elements(x -> x.a + x.b, col("x"); return_type = Int64)) == [3]
+        @test values([1, 2], map_elements(x -> collect(1:x), col("x"); return_type = Vector{Int64})) == [[1], [1, 2]]
+        many = 1:100_000 # more than one batch
+        @test values(collect(many), map_elements(x -> 2x, col("x"); return_type = Int64)) == 2 .* many
+    end
 
-    # `f` doesn't see a `missing` unless asked to, and may return one either way.
-    @test isequal(values([1, missing, 3], map_elements(x -> x + 1, col("x"); return_type = Int64)), [2, missing, 4]) skip = SKIP_MAP_ELEMENTS
-    @test values([1, missing, 3], map_elements(x -> coalesce(x, 0), col("x"); return_type = Int64, skip_nulls = false)) == [1, 0, 3] skip = SKIP_MAP_ELEMENTS
-    @test isequal(values([1, 2, 3], map_elements(x -> x == 2 ? missing : x, col("x"); return_type = Int64)), [1, missing, 3]) skip = SKIP_MAP_ELEMENTS
+    @testset "missing" begin
+        plus_one(; kwargs...) = map_elements(x -> x + 1, col("x"); kwargs...)
+        for kwargs in ((; return_type = Int64), (;))
+            @test isequal(values([1, missing, 3], plus_one(; kwargs...)), [2, missing, 4])
+            @test isequal(values(Union{Missing, Int}[missing, missing], plus_one(; kwargs...)), [missing, missing])
+            @test isequal(values([1, 2, 3], map_elements(x -> x == 2 ? missing : x, col("x"); kwargs...)), [1, missing, 3])
+            @test values([1, missing, 3], map_elements(x -> coalesce(x, 0), col("x"); skip_nulls = false, kwargs...)) == [1, 0, 3]
+        end
+        @test isequal(values(["a", missing], map_elements(uppercase, col("x"); return_type = String)), ["A", missing])
+        seen = Threads.Atomic{Int}(0)
+        values([1, missing, 3], map_elements(x -> (Threads.atomic_add!(seen, 1); x), col("x"); return_type = Int64))
+        @test seen[] == 2
+    end
 
-    # Nothing to infer an element type from.
-    @test values(Int[], map_elements(x -> x + 1, col("x"); return_type = Int64)) == [] skip = SKIP_MAP_ELEMENTS
-    @test isequal(values(Union{Missing, Int}[missing, missing], map_elements(x -> x + 1, col("x"); return_type = Int64)), [missing, missing]) skip = SKIP_MAP_ELEMENTS
+    @testset "return_type" begin
+        @test values([1, 2, 3], map_elements(string, col("x"))) == ["1", "2", "3"]
+        # Results are converted, as in an assignment.
+        half = map_elements(x -> iseven(x) ? x ÷ 2 : x / 2, col("x"); return_type = Float64)
+        @test values([1, 2, 3], half) == [0.5, 1.0, 1.5]
+        @test values(["a-b"], map_elements(x -> first(split(x, "-")), col("x"); return_type = String)) == ["a"]
+        @test occursin("InexactError", raised(() -> values([1], map_elements(x -> x / 2, col("x"); return_type = Int64))).message)
+        # No rows, also if Julia can't tell the type of the result.
+        for f in (x -> x + 1, x -> Base.inferencebarrier(x)), kwargs in ((; return_type = Int64), (;))
+            lf = select(lazy(DataFrame((; x = Int[]))), map_elements(f, col("x"); kwargs...))
+            @test collect_schema(lf).types == (Union{Missing, Int64},)
+            @test isempty(collect(collect(lf; engine)["x"]))
+        end
+        @test_throws ArgumentError map_elements(identity, "x"; return_type = Integer)
+    end
 
-    @test occursin("désolé", raised(() -> values([1], map_elements(x -> error("désolé"), col("x"); return_type = Int64))).message) skip = SKIP_MAP_ELEMENTS
+    @testset "in groups" begin
+        lf = lazy(DataFrame((; g = [1, 1, 2], x = [1, 2, 3])))
+        double = map_elements(x -> 2x, col("x"); return_type = Int64)
+        per_group(expr) = collect(collect(sort(agg(group_by(lf, "g"), expr), "g"); engine)["x"])
+        @test sort.(per_group(double)) == [[2, 4], [6]]
+        @test per_group(sum(double)) == [6, 6]
+    end
+
+    @testset "errors" begin
+        failing(f) = raised(() -> values([1], map_elements(f, col("x"); return_type = Int64))).message
+        @test occursin("désolé", failing(x -> error("désolé")))
+        @test occursin("returned `nothing`", failing(x -> nothing))
+    end
 end
 
 # A mistake in what follows hangs or kills the process, so each case runs in one of its own.

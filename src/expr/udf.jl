@@ -173,8 +173,10 @@ _result_ptr(values::Vector{Missing}) = _result_ptr(Series("result", values))
 _result_ptr(::Vector{Union{}}) = _result_ptr(Missing[])
 _result_ptr(values::Vector) = _result_ptr(Series("result", values))
 _result_ptr(values::AbstractVector) = _result_ptr(collect(values))
-_result_ptr(::Nothing) = error("the function returned `nothing`. Return `missing` for a null.")
+_result_ptr(::Nothing) = _returned_nothing()
 _result_ptr(value) = _result_ptr([value])
+
+_returned_nothing() = error("the function returned `nothing`. Return `missing` for a null.")
 
 function _copy_to_series(values::Vector{T}, valid) where {T}
     out = Ref{Ptr{polars_series_t}}()
@@ -258,15 +260,21 @@ export map_batches
 
 Calls `f` on each value of `expr`, one at a time.
 
-It is the responsibility of the caller that the schema is correct by giving the correct
-`return_type`, a Julia type such as `Float64`.
+Each result is converted to `return_type`, a Julia type such as `Float64`. One that can't be, such as
+`1.5` to `Int64`, is an error.
 
 `map_elements(f; kwargs...)` returns a function of the expression, for use with `|>`.
 
 - `skip_nulls`: give `missing` for a `missing` value, without calling `f`.
 
-What [`map_batches`](@ref) says about leaving out `return_type`, about threads and about errors
-applies here too.
+Note: if you leave `return_type` out, polars finds it by calling `f` on a made-up value first. Pass it if
+`f` is slow, has side effects, can't handle any input, or doesn't always return the same type.
+
+Note: polars calls `f` on its own threads, several at once. Use a lock for anything that the calls
+share.
+
+Note: an error in `f` is raised as a [`PolarsError`](@ref) that contains its message. Ctrl-C takes
+effect when the query ends.
 
 ```julia
 df = DataFrame((; name = ["ada", missing, "grace"]))
@@ -274,12 +282,34 @@ select(df, map_elements(uppercasefirst, col("name"); return_type = String))
 ```
 """
 function map_elements(f, expr; return_type::Union{Type, Nothing} = nothing, skip_nulls::Bool = true)
-    # TODO: `map_batches` with `elementwise = true` and a function that maps `f` over the values.
-    # - Give the result the element type `Union{Missing, return_type}`. What `map` infers is not
-    #   enough for an empty or all-missing column.
-    # - That vector is always a new one, so it could skip the copy that `map_batches` makes.
-    return error("map_elements is not implemented yet")
+    on_batch(series) = _map_values(f, collect(series), return_type, skip_nulls)
+    return map_batches(on_batch, expr; return_type, elementwise = true)
 end
 map_elements(f; kwargs...) = expr -> map_elements(f, expr; kwargs...)
+
+"""
+    _map_values(f, values, return_type, skip_nulls)
+
+What `f` returns for each of `values`, as a new vector. Assigning to it is what converts the results.
+"""
+function _map_values(f::F, values, ::Type{T}, skip_nulls) where {F, T}
+    results = Vector{Union{Missing, T}}(undef, length(values))
+    for (i, value) in enumerate(values)
+        results[i] = _map_value(f, value, skip_nulls)
+    end
+    return results
+end
+function _map_values(f::F, values, ::Nothing, skip_nulls) where {F}
+    # The element type would only be a guess, which can be `Any`. Nulls fit every type.
+    isempty(values) && return Missing[]
+    return [_map_value(f, value, skip_nulls) for value in values]
+end
+
+function _map_value(f::F, value, skip_nulls) where {F}
+    skip_nulls && ismissing(value) && return missing
+    result = f(value)
+    result === nothing && _returned_nothing()
+    return result
+end
 
 export map_elements
