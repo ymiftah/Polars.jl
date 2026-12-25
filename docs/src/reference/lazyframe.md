@@ -47,7 +47,9 @@ Base.collect
 Runs the recorded plan and returns a `DataFrame`. Accepts an `engine` keyword: `:default` (polars
 picks the engine, at the moment the in-memory one), `:in_memory`, or `:streaming` (processes the
 query in batches, for datasets larger than memory — see
-[polars' streaming docs](https://docs.pola.rs/user-guide/lazy/streaming/)).
+[polars' streaming docs](https://docs.pola.rs/user-guide/lazy/streaming/)). The streaming engine can
+return the rows in another order, and a few operations differ: see
+[Streaming engine limitations](@ref).
 
 ```@example lazyframe
 collect(lf)

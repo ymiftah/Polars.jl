@@ -178,6 +178,26 @@ end
     @test collect(r_expr[:x]) == [3, 4, 5]
 end
 
+@testset "slice gives the rows Julia would, $engine" for engine in (:in_memory, :streaming)
+    for n in (0, 1, 7, 100), offset in -9:9, len in (0, 1, 2, 5, 9, 200, typemax(Int))
+        x = collect(1:n)
+        first_row = offset < 0 ? n + offset + 1 : offset + 1
+        last_row = min(n, len > n + 20 ? n : first_row + len - 1)
+        r = collect(slice(lazy(DataFrame((; x))), offset, len); engine)
+        @test names(r) == ["x"]
+        @test collect(r[:x]) == x[max(first_row, 1):max(last_row, 0)]
+    end
+
+    # when streamed in many parts, polars 0.55 returned everything from the offset on
+    path = joinpath(mktempdir(), "f")
+    write_ipc(path, DataFrame((; x = 1:300_000)))
+    upper = filter(scan_ipc(path), col("x") > 150_000)
+    @test collect(collect(slice(upper, -75_000, 2); engine)[:x]) == 225_001:225_002
+    @test collect(collect(slice(upper, -100_000, 60_000); engine)[:x]) == 200_001:260_000
+    sink_ipc(slice(upper, -75_000, 2), path * "2")
+    @test collect(read_ipc(path * "2")[:x]) == 225_001:225_002
+end
+
 @testset "sort/top_k/bottom_k accept a vector of columns" begin
     df = DataFrame((; a = [2, 1, 2, 1], b = [1, 2, 3, 4]))
 

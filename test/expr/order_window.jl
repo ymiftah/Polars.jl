@@ -112,3 +112,30 @@ end
     r_empty_id = select(df_empty, alias(rle_id(col("a")), "id"))
     @test isempty(collect(r_empty_id[:id]))
 end
+
+@testset "rle gives the same runs in both engines, and in groups" begin
+    # The streaming engine of polars 0.55 mixed up the two fields, and panicked on some chunks.
+    words = ["aa", "aa", "b", "b", "c", "c", "c", "aa", "aa"]
+    want = [(; len = l, value = v) for (l, v) in ((2, "aa"), (2, "b"), (3, "c"), (2, "aa"))]
+    df = DataFrame((; s = words, g = [1, 1, 1, 1, 1, 2, 2, 2, 2]))
+    parts = concat([slice(df, 0, 1), slice(df, 1, 5), slice(df, 6, 3)])
+    for engine in (:in_memory, :streaming), frame in (df, parts)
+        lf = select(lazy(frame), alias(rle(col("s")), "r"))
+        run(q) = collect(collect(q; engine)[:r])
+        @test run(lf) == want
+        @test Set(run(unique(lf))) == Set(want)
+        @test isequal(run(select(lf, shift(col("r"), 1))), [missing; want[1:3]])
+        @test run(select(lf, Base.first(col("r")))) == want[1:1]
+        @test propertynames(only(run(select(lazy(frame), alias(rle(col("s")), "r")) |> x -> head(x, 1)))) == (:len, :value)
+        grouped = collect(agg(group_by(lazy(frame), "g"; maintain_order = true), alias(rle(col("s")), "r")); engine)
+        @test collect(grouped[:r]) == [[want[1], want[2], (; len = 1, value = "c")], [(; len = 2, value = "c"), want[4]]]
+    end
+    big = DataFrame((; v = (1:200_001) .÷ 7))
+    parts = lazy(concat([slice(big, 0, 3), slice(big, 3, 200_001)]))
+    for engine in (:in_memory, :streaming)
+        @test size(collect(select(parts, rle(col("v"))); engine), 1) == length(unique(big[:v]))
+    end
+    path = joinpath(mktempdir(), "f")
+    sink_parquet(select(lazy(df), alias(rle(col("s")), "r")), path)
+    @test collect(read_parquet(path)[:r]) == want
+end

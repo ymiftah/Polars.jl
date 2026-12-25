@@ -13,6 +13,11 @@
     @test size(head(df, 0)) == (0, 2)
     @test size(head(df, 100)) == (5, 2)
 
+    # `typemax(Int)` is all rows. After a sort, that once ended the process for lack of memory.
+    r = collect(head(sort(lazy(df), :x; rev = true), typemax(Int)); engine = :streaming)
+    @test r[:x] == 5:-1:1
+    @test collect(slice(sort(lazy(df), :x; rev = true), 0, typemax(Int)); engine = :streaming)[:x] == 5:-1:1
+
     # a negative n is NOT supported here (upstream's `height + n` convenience needs a materialized
     # row count this wrapper doesn't compute) -- it must raise a clear `ArgumentError`, not the
     # bare `InexactError: convert(UInt64, ...)` that leaked through before this was fixed (the

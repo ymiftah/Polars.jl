@@ -55,7 +55,9 @@ Execute all the lazy operations and collect them into a [`DataFrame`](@ref). The
 optimized prior to execution.
 
 Note: `engine` is `:default` (let polars choose, as upstream's own `collect` does), `:in_memory`
-or `:streaming`. At the moment polars chooses the in-memory engine. Setting the environment variable
+or `:streaming`. At the moment polars chooses the in-memory engine. The streaming engine can return
+the rows in another order, and a few operations give another result: see the limitations page of the
+documentation. Setting the environment variable
 `POLARS_FORCE_STREAMING` to `1` makes every query use the streaming engine, including the eager
 `DataFrame` operations and those that ask for `:in_memory`.
 """

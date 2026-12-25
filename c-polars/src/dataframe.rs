@@ -285,6 +285,20 @@ pub unsafe extern "C" fn polars_dataframe_read_ndjson(
     })
 }
 
+/// `df`, laid out so that the JSON writer of polars 0.55 gets it right: in one chunk, as it stops at
+/// the first one that is empty, and with lists that begin at the start of their buffers, as it mixes
+/// up the nulls inside of others.
+pub(crate) fn for_json(df: &DataFrame) -> DataFrame {
+    let mut df = df.clone();
+    df.rechunk_mut_par();
+    let columns = df.apply_columns(|column| {
+        let trimmed = column.trim_lists_to_normalized_offsets();
+        trimmed.unwrap_or_else(|| column.clone())
+    });
+    // SAFETY: the columns have the lengths and the names they had in `df`.
+    unsafe { DataFrame::new_unchecked(df.height(), columns) }
+}
+
 /// Writes `df` as a single top-level JSON array of objects (upstream's `JsonFormat::Json`), via
 /// the same `IOCallback` shape as `polars_dataframe_write_csv`/`_write_parquet`.
 #[no_mangle]
@@ -294,7 +308,7 @@ pub unsafe extern "C" fn polars_dataframe_write_json(
     callback: IOCallback,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
+        let df = &mut for_json(&(*df).inner);
         let w = UserIOCallback(callback, user);
         if let Err(err) = JsonWriter::new(w)
             .with_json_format(JsonFormat::Json)
@@ -315,7 +329,7 @@ pub unsafe extern "C" fn polars_dataframe_write_ndjson(
     callback: IOCallback,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
+        let df = &mut for_json(&(*df).inner);
         let w = UserIOCallback(callback, user);
         if let Err(err) = JsonWriter::new(w)
             .with_json_format(JsonFormat::JsonLines)
@@ -506,6 +520,15 @@ pub unsafe extern "C" fn polars_dataframe_write_ipc(
             record_batch_size
         ));
 
+        // An IPC file has one dictionary for a column, while polars writes one for every chunk.
+        if df
+            .dtypes()
+            .iter()
+            .any(|dtype| dtype.contains_categoricals())
+        {
+            df.rechunk_mut_par();
+        }
+
         let w = UserIOCallback(callback, user);
         if let Err(err) = options.to_writer(w).finish(df) {
             return make_error(err);
@@ -679,9 +702,29 @@ pub unsafe extern "C" fn polars_lazy_frame_slice(
     offset: i64,
     len: usize,
 ) {
+    if offset == 0 {
+        return polars_lazy_frame_head(df, len);
+    }
     let df = &mut (*df).inner;
     // See the `mem::take` comment on `polars_lazy_frame_sort` above.
-    *df = std::mem::take(df).slice(offset, len.min(IdxSize::MAX as usize) as IdxSize);
+    let frame = std::mem::take(df);
+    let dropped = offset
+        .min(0)
+        .unsigned_abs()
+        .saturating_sub(len as u64)
+        .min(i64::MAX as u64) as i64;
+    *df = if dropped == 0 || len == 0 {
+        frame.slice(offset, len.min(IdxSize::MAX as usize) as IdxSize)
+    } else {
+        // A slice that both begins and ends at a distance from the end. The streaming engine of
+        // polars 0.55, and with it every sink, may add rows after it. Only the start is safe there,
+        // so take everything from it on, then drop the last rows.
+        let height = polars::prelude::len().cast(DataType::Int64);
+        let row = int_range(lit(0i64), height.clone(), 1, DataType::Int64);
+        frame
+            .slice(offset, IdxSize::MAX)
+            .filter(row.lt(height - lit(dropped)))
+    };
 }
 
 /// `top_k`/`bottom_k` share this shape with `polars_lazy_frame_sort`, plus the row-count `k` --
@@ -873,6 +916,8 @@ pub unsafe extern "C" fn polars_lazy_frame_collect(
     out: *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
+        // An error may be here before the sink's own tasks are done. Don't let them go on.
+        let _stop = (*df).sink.as_ref().map(|sink| sink.stop_on_drop());
         let df = (*df).inner.clone();
         let engine = match engine {
             polars_engine_t::PolarsEngineAuto => Engine::Auto,
@@ -1394,9 +1439,13 @@ pub unsafe extern "C" fn polars_lazy_frame_pivot(
 
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_head(df: *mut polars_lazy_frame_t, n: usize) {
+    // No frame has more rows. After a sort, the streaming engine would allocate room for all `n`.
+    if n >= IdxSize::MAX as usize {
+        return;
+    }
     let df = &mut (*df).inner;
     // See the `mem::take` comment on `polars_lazy_frame_sort` above.
-    *df = std::mem::take(df).limit(n.min(IdxSize::MAX as usize) as IdxSize);
+    *df = std::mem::take(df).limit(n as IdxSize);
 }
 
 #[no_mangle]
