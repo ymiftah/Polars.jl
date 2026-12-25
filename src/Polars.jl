@@ -142,6 +142,7 @@ include("./expr/statistics.jl")
 include("./expr/list.jl")
 include("./expr/string.jl")
 include("./expr/datetime.jl")
+include("./expr/udf.jl")
 
 include("./group_by.jl")
 include("./select.jl")

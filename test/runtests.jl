@@ -63,6 +63,7 @@ include("fixtures.jl")
     include("expr/categoricalarrays_ext.jl")
     include("expr/selectors.jl")
     include("expr/meta.jl")
+    include("expr/udf.jl")
 
     include("datatypes/strings.jl")
     include("datatypes/datetimes.jl")
