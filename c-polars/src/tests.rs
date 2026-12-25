@@ -6,8 +6,12 @@
 //! `cdylib`, so the `extern "C"` entry points are callable directly by their module paths.
 #![allow(clippy::undocumented_unsafe_blocks)]
 
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::thread::ThreadId;
+use std::time::Duration;
 
 use polars::prelude::*;
 use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
@@ -23,7 +27,10 @@ use crate::ffi_util::{
     read_bool_mask, read_exprs, read_names, read_opt_str, read_str, UserIOCallback,
 };
 use crate::types::*;
-use crate::udf::{polars_error_new, polars_expr_map_batches};
+use crate::udf::{
+    polars_error_new, polars_expr_map_batches, polars_lazy_frame_collect_async,
+    polars_series_new_primitive,
+};
 use crate::value::polars_value_type_t;
 use crate::{guard_error, make_error, polars_error_message, polars_error_t};
 
@@ -571,22 +578,516 @@ fn map_batches_releases_the_function_once_when_it_fails() {
     assert_eq!(released.load(Ordering::SeqCst), 1);
 }
 
-macro_rules! todo_tests {
-    ($($name:ident)*) => { $(#[test] #[ignore = "not written yet"] fn $name() { todo!() })* };
+/// A Rust function to call through the C ABI, as Julia's would be.
+struct TestUdf {
+    #[allow(clippy::type_complexity)]
+    f: Box<dyn Fn(&[Series]) -> Result<Option<Series>, String> + Send + Sync>,
+    calls: AtomicUsize,
+    released: AtomicUsize,
 }
 
-todo_tests! {
-    map_batches_runs_on_both_engines
-    map_batches_passes_the_callbacks_error_on
-    map_batches_reports_a_callback_that_returns_nothing
-    map_batches_rejects_a_wrong_dtype
-    map_batches_rejects_a_wrong_length_when_elementwise
-    map_batches_calls_the_function_once_per_group
-    map_batches_releases_the_function_once_when_the_last_plan_is_dropped
-    series_new_primitive_copies_every_type_with_and_without_nulls
-    series_new_primitive_accepts_null_pointers_for_an_empty_series
-    series_new_primitive_rejects_other_types
-    collect_async_notifies_once_after_writing_its_result
-    collect_async_notifies_once_after_writing_its_error
-    collect_async_reuses_its_threads
+impl TestUdf {
+    /// Leaked, since a failing test may drop the expression last.
+    fn new(
+        f: impl Fn(&[Series]) -> Result<Option<Series>, String> + Send + Sync + 'static,
+    ) -> &'static Self {
+        Box::leak(Box::new(Self {
+            f: Box::new(f),
+            calls: AtomicUsize::new(0),
+            released: AtomicUsize::new(0),
+        }))
+    }
+
+    /// A function that always returns the same thing.
+    fn returning(s: Series) -> &'static Self {
+        Self::new(move |_| Ok(Some(s.clone())))
+    }
+
+    unsafe extern "C" fn call(
+        user: *const c_void,
+        inputs: *const *mut polars_series_t,
+        n: usize,
+        out: *mut *mut polars_series_t,
+    ) -> *const polars_error_t {
+        let udf = &*user.cast::<Self>();
+        udf.calls.fetch_add(1, Ordering::SeqCst);
+        let inputs: Vec<_> = std::slice::from_raw_parts(inputs, n)
+            .iter()
+            .map(|&s| Box::from_raw(s).inner)
+            .collect();
+        match (udf.f)(&inputs) {
+            Ok(Some(s)) => *out = crate::series::make_series(s),
+            Ok(None) => {}
+            Err(msg) => return polars_error_new(msg.as_ptr(), msg.len()),
+        }
+        std::ptr::null()
+    }
+
+    unsafe extern "C" fn release(user: *const c_void) {
+        (*user.cast::<Self>())
+            .released
+            .fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The function called on the columns `inputs`.
+    fn on(
+        &'static self,
+        inputs: &[&str],
+        return_type: Option<DataType>,
+        elementwise: bool,
+        returns_scalar: bool,
+    ) -> Expr {
+        let inputs: Vec<_> = inputs
+            .iter()
+            .map(|&name| polars_expr_t { inner: col(name) })
+            .collect();
+        let inputs: Vec<_> = inputs.iter().map(std::ptr::from_ref).collect();
+        let return_type = return_type.map(|dtype| polars_series_t {
+            inner: Series::new_empty("".into(), &dtype),
+        });
+        let mut out = std::ptr::null();
+        unsafe {
+            let err = polars_expr_map_batches(
+                inputs.as_ptr(),
+                inputs.len(),
+                Self::call,
+                Self::release,
+                std::ptr::from_ref(self).cast(),
+                return_type.as_ref().map_or(std::ptr::null(), |s| s),
+                elementwise,
+                returns_scalar,
+                &mut out,
+            );
+            assert!(err.is_null(), "{}", error_message(err));
+            Box::from_raw(out.cast_mut()).inner
+        }
+    }
+}
+
+const ENGINES: [Engine; 2] = [Engine::InMemory, Engine::Streaming];
+
+fn double(inputs: &[Series]) -> Result<Option<Series>, String> {
+    Ok(Some(&inputs[0] * 2i64))
+}
+
+/// Collects `expr` over `x = 1, 2, 3`, and returns the message if that fails.
+fn try_select(expr: Expr, engine: Engine) -> Result<Series, String> {
+    let df = df!("x" => [1i64, 2, 3]).unwrap().lazy().select([expr]);
+    match df.collect_with_engine(engine) {
+        Ok(result) => Ok(result.unwrap_single().columns()[0]
+            .as_materialized_series()
+            .clone()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+#[test]
+fn map_batches_runs_on_both_engines() {
+    let n = 100_000i64;
+    let df = df!("x" => (0..n).collect::<Vec<_>>()).unwrap();
+    let expected = Series::new("x".into(), (0..n).map(|x| 2 * x).collect::<Vec<_>>());
+    for engine in ENGINES {
+        for return_type in [None, Some(DataType::Int64)] {
+            for elementwise in [false, true] {
+                let expr = TestUdf::new(double).on(&["x"], return_type.clone(), elementwise, false);
+                let df = df.clone().lazy().select([expr]);
+                let out = df.collect_with_engine(engine).unwrap().unwrap_single();
+                let out = out.column("x").unwrap().as_materialized_series();
+                assert!(out.equals(&expected), "{engine:?} {elementwise}: {out:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn map_batches_passes_several_columns_in_order() {
+    let df = df!("a" => [10i64, 20], "b" => [1i64, 2]).unwrap();
+    for engine in ENGINES {
+        let udf = TestUdf::new(|s| Ok(Some((&s[0] - &s[1]).unwrap())));
+        let df = df
+            .clone()
+            .lazy()
+            .select([udf.on(&["a", "b"], None, true, false)]);
+        let out = df.collect_with_engine(engine).unwrap().unwrap_single();
+        assert_eq!(out, df!("a" => [9i64, 18]).unwrap());
+    }
+}
+
+#[test]
+fn map_batches_passes_the_callbacks_error_on() {
+    for engine in ENGINES {
+        let failing = || TestUdf::new(|_| Err("héllo from the function".into()));
+        let int = Some(DataType::Int64);
+        let err = try_select(failing().on(&["x"], int, false, false), engine).unwrap_err();
+        assert!(err.contains("héllo from the function"), "{err}");
+
+        // Here it already fails on the made-up data.
+        let err = try_select(failing().on(&["x"], None, false, false), engine).unwrap_err();
+        assert!(err.contains("héllo from the function"), "{err}");
+        assert!(err.contains("pass `return_type`"), "{err}");
+    }
+}
+
+#[test]
+fn map_batches_reports_a_callback_that_returns_nothing() {
+    for engine in ENGINES {
+        let udf = TestUdf::new(|_| Ok(None));
+        let expr = udf.on(&["x"], Some(DataType::Int64), false, false);
+        let err = try_select(expr, engine).unwrap_err();
+        assert!(err.contains("returned nothing"), "{err}");
+    }
+}
+
+#[test]
+fn map_batches_rejects_a_wrong_dtype() {
+    let ints = Series::new("".into(), [1i64, 2, 3]);
+    let lists = Series::new("".into(), vec![Series::new("".into(), [1i64, 2]); 3]);
+    let array = |width| DataType::Array(Box::new(DataType::Int64), width);
+    let pairs = lists.cast(&array(2)).unwrap();
+    let field = |name: &str| Field::new(name.into(), DataType::Int64);
+    let nulls = Series::full_null("b".into(), 3, &DataType::Null);
+    // Its second field is all null, so that this looks like something to cast.
+    let a = ints.clone().with_name("a".into());
+    let structs = StructChunked::from_series("".into(), 3, [&a, &nulls].into_iter());
+    let structs = structs.unwrap().into_series();
+
+    for (returned, declared) in [
+        (ints.clone(), DataType::Int32),
+        (ints.clone(), DataType::Float64),
+        (ints, DataType::String),
+        (pairs, array(3)),
+        (structs, DataType::Struct(vec![field("c"), field("b")])),
+    ] {
+        for engine in ENGINES {
+            let udf = TestUdf::returning(returned.clone());
+            let expr = udf.on(&["x"], Some(declared.clone()), false, false);
+            let err = try_select(expr, engine).unwrap_err();
+            assert!(err.contains("the Julia function returned values of type"));
+            assert!(err.contains("pass the right `return_type`"), "{err}");
+        }
+    }
+}
+
+#[test]
+fn map_batches_turns_nulls_into_the_declared_dtype() {
+    let int = DataType::Int64;
+    let field = Field::new("a".into(), int.clone());
+    for declared in [
+        int.clone(),
+        DataType::String,
+        DataType::List(Box::new(int.clone())),
+        DataType::Array(Box::new(int), 2),
+        DataType::Struct(vec![field]),
+        DataType::from_categories(Categories::global()),
+    ] {
+        for engine in ENGINES {
+            let udf = TestUdf::returning(Series::full_null("".into(), 3, &DataType::Null));
+            let expr = udf.on(&["x"], Some(declared.clone()), false, false);
+            let out = try_select(expr, engine).unwrap();
+            assert_eq!(out.dtype(), &declared);
+            assert_eq!((out.len(), out.null_count()), (3, 3), "{declared:?}");
+        }
+    }
+}
+
+#[test]
+fn map_batches_rejects_a_wrong_length() {
+    let int = Some(DataType::Int64);
+    for engine in ENGINES {
+        let two = TestUdf::returning(Series::new("".into(), [1i64, 2]));
+        let err = try_select(two.on(&["x"], int.clone(), true, false), engine).unwrap_err();
+        // The streaming engine may split even three rows.
+        assert!(
+            err.contains("a value for each row, but returned 2"),
+            "{err}"
+        );
+
+        let two = TestUdf::returning(Series::new("".into(), [1i64, 2]));
+        let err = try_select(two.on(&["x"], int.clone(), false, true), engine).unwrap_err();
+        assert!(err.contains("a single value"), "{err}");
+
+        // Neither was promised, so any length will do.
+        let two = TestUdf::returning(Series::new("".into(), [1i64, 2]));
+        let out = try_select(two.on(&["x"], int.clone(), false, false), engine).unwrap();
+        assert_eq!(out.len(), 2);
+    }
+
+    // The two promises contradict each other.
+    let mut out = std::ptr::null();
+    let input = polars_expr_t { inner: col("x") };
+    let udf = TestUdf::new(double);
+    unsafe {
+        let err = polars_expr_map_batches(
+            [std::ptr::from_ref(&input)].as_ptr(),
+            1,
+            TestUdf::call,
+            TestUdf::release,
+            std::ptr::from_ref(udf).cast(),
+            std::ptr::null(),
+            true,
+            true,
+            &mut out,
+        );
+        assert!(error_message(err).contains("can't both be true"));
+        crate::polars_error_destroy(err);
+    }
+    assert_eq!(udf.released.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn map_batches_calls_the_function_once_per_group() {
+    let df = df!("g" => [1i64, 2, 1, 3, 2, 1], "x" => [1i64, 2, 3, 4, 5, 6]).unwrap();
+    for engine in ENGINES {
+        let sum = TestUdf::new(|s| {
+            let sum = s[0].sum::<i64>().map_err(|err| err.to_string())?;
+            Ok(Some(Series::new("".into(), [sum])))
+        });
+        let out = df
+            .clone()
+            .lazy()
+            .group_by([col("g")])
+            .agg([sum.on(&["x"], Some(DataType::Int64), false, true)])
+            .sort(["g"], Default::default())
+            .collect_with_engine(engine)
+            .unwrap()
+            .unwrap_single();
+        assert_eq!(out, df!("g" => [1i64, 2, 3], "x" => [10i64, 7, 4]).unwrap());
+        assert_eq!(sum.calls.load(Ordering::SeqCst), 3, "{engine:?}");
+    }
+}
+
+#[test]
+fn map_batches_finds_the_dtype_for_each_use_of_an_expression() {
+    // `x` has another type in each frame, so one answer must not be used for the next.
+    let same = TestUdf::new(|s| Ok(Some(s[0].clone())));
+    let expr = same.on(&["x"], None, false, false);
+    let frames = [
+        df!("x" => [1i64, 2]).unwrap(),
+        df!("x" => ["a", "b"]).unwrap(),
+        df!("x" => [0.5, 1.5]).unwrap(),
+    ];
+    let plans: Vec<_> = frames
+        .iter()
+        .map(|df| df.clone().lazy().select([expr.clone()]))
+        .collect();
+    // All of them ask for the type before any of them runs.
+    for plan in &plans {
+        plan.clone().collect_schema().unwrap();
+    }
+    for (plan, df) in plans.into_iter().zip(&frames) {
+        assert_eq!(plan.collect().unwrap(), *df);
+    }
+    // Once per type on made-up data, and once per query.
+    assert_eq!(same.calls.load(Ordering::SeqCst), 6);
+}
+
+#[test]
+fn map_batches_accepts_literals() {
+    for engine in ENGINES {
+        for elementwise in [false, true] {
+            let sum = TestUdf::new(|s| Ok(Some((&s[0] + &s[1]).unwrap())));
+            let expr = sum.on(&["x", "n"], None, elementwise, false);
+            // The type of `10` isn't settled until later.
+            let expr = expr.map_expr(|e| match e {
+                Expr::Column(name) if name == "n" => lit(10),
+                e => e,
+            });
+            let out = try_select(expr, engine).unwrap();
+            assert_eq!(out, Series::new("x".into(), [11i64, 12, 13]));
+        }
+    }
+}
+
+#[test]
+fn map_batches_releases_the_function_once_when_the_last_plan_is_dropped() {
+    let udf = TestUdf::new(double);
+    let released = || udf.released.load(Ordering::SeqCst);
+    let expr = udf.on(&["x"], None, false, false);
+    let first = df!("x" => [1i64]).unwrap().lazy().select([expr.clone()]);
+    let second = first.clone();
+    drop(expr);
+    first.collect().unwrap();
+    assert_eq!(released(), 0);
+    second.collect().unwrap();
+    assert_eq!(released(), 1);
+}
+
+#[test]
+fn series_new_primitive_copies_every_type_with_and_without_nulls() {
+    unsafe fn check<T>(value_type: fn() -> polars_value_type_t, a: T, b: T)
+    where
+        T: Copy,
+        Series: NamedFrom<Vec<T>, [T]> + NamedFrom<Vec<Option<T>>, [Option<T>]>,
+    {
+        for valid in [None, Some([true, false, true])] {
+            let mut values = [a, b, a];
+            let mut out = std::ptr::null_mut();
+            let err = polars_series_new_primitive(
+                value_type(),
+                values.as_ptr().cast(),
+                valid.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+                3,
+                &mut out,
+            );
+            assert!(err.is_null(), "{}", error_message(err));
+            let series = Box::from_raw(out).inner;
+            values.fill(b); // the function may reuse its buffer
+            std::hint::black_box(&values);
+            let expected = match valid {
+                None => Series::new("".into(), vec![a, b, a]),
+                Some(_) => Series::new("".into(), vec![Some(a), None, Some(a)]),
+            };
+            assert_eq!(series.dtype(), expected.dtype());
+            assert!(series.equals_missing(&expected), "{series:?}");
+        }
+    }
+    use polars_value_type_t::*;
+    unsafe {
+        check(|| PolarsValueTypeInt8, i8::MIN, 1);
+        check(|| PolarsValueTypeInt16, i16::MIN, 1);
+        check(|| PolarsValueTypeInt32, i32::MIN, 1);
+        check(|| PolarsValueTypeInt64, i64::MIN, 1);
+        check(|| PolarsValueTypeUInt8, u8::MAX, 1);
+        check(|| PolarsValueTypeUInt16, u16::MAX, 1);
+        check(|| PolarsValueTypeUInt32, u32::MAX, 1);
+        check(|| PolarsValueTypeUInt64, u64::MAX, 1);
+        check(|| PolarsValueTypeFloat32, f32::MIN, 1.5);
+        check(|| PolarsValueTypeFloat64, f64::MIN, 1.5);
+        check(|| PolarsValueTypeBoolean, true, false);
+    }
+}
+
+#[test]
+fn series_new_primitive_accepts_null_pointers_for_an_empty_series() {
+    for (value_type, dtype) in [
+        (polars_value_type_t::PolarsValueTypeInt64, DataType::Int64),
+        (
+            polars_value_type_t::PolarsValueTypeBoolean,
+            DataType::Boolean,
+        ),
+    ] {
+        let mut out = std::ptr::null_mut();
+        unsafe {
+            let (values, valid) = (std::ptr::null(), std::ptr::null());
+            let err = polars_series_new_primitive(value_type, values, valid, 0, &mut out);
+            assert!(err.is_null(), "{}", error_message(err));
+            let series = Box::from_raw(out).inner;
+            assert_eq!((series.len(), series.dtype()), (0, &dtype));
+        }
+    }
+}
+
+#[test]
+fn series_new_primitive_rejects_other_types() {
+    let mut out = std::ptr::null_mut();
+    let value_type = polars_value_type_t::PolarsValueTypeString;
+    unsafe {
+        let (values, valid) = (std::ptr::null(), std::ptr::null());
+        let err = polars_series_new_primitive(value_type, values, valid, 0, &mut out);
+        assert!(error_message(err).contains("neither numeric nor Boolean"));
+        crate::polars_error_destroy(err);
+    }
+    assert!(out.is_null());
+}
+
+/// Where a query on another thread puts its result, and what its `notify` saw.
+struct Waiting {
+    out: *mut polars_dataframe_t,
+    out_err: *const polars_error_t,
+    /// For each call of `notify`: whether the result or error was there, and on which thread.
+    notified: Mutex<Vec<(bool, ThreadId)>>,
+    changed: Condvar,
+}
+
+impl Waiting {
+    unsafe extern "C" fn notify(handle: *mut c_void) -> i32 {
+        let this = &*handle.cast::<Self>();
+        let written = this.out.is_null() == !this.out_err.is_null();
+        let mut notified = this.notified.lock().unwrap();
+        notified.push((written, std::thread::current().id()));
+        this.changed.notify_all();
+        0
+    }
+
+    /// Runs a query, and returns its result and the thread that it ran on.
+    fn collect(df: LazyFrame) -> (Result<DataFrame, String>, ThreadId) {
+        // Not null, so that a result that isn't written can't go unnoticed.
+        let garbage = std::ptr::dangling_mut::<polars_error_t>();
+        let waiting = Box::into_raw(Box::new(Waiting {
+            out: std::ptr::null_mut(),
+            out_err: garbage,
+            notified: Default::default(),
+            changed: Default::default(),
+        }));
+        unsafe {
+            let df = make_lazy_frame(df);
+            let err = polars_lazy_frame_collect_async(
+                df,
+                polars_engine_t::PolarsEngineAuto,
+                Self::notify,
+                waiting.cast(),
+                &raw mut (*waiting).out,
+                &raw mut (*waiting).out_err,
+            );
+            assert!(err.is_null(), "{}", error_message(err));
+            // The caller may be done with its own handle first.
+            Opaque::destroy(df);
+
+            let this = &*waiting;
+            let notified = this.notified.lock().unwrap();
+            let long = Duration::from_secs(60);
+            let (notified, _) = this
+                .changed
+                .wait_timeout_while(notified, long, |notified| notified.is_empty())
+                .unwrap();
+            let [(true, thread)] = notified[..] else {
+                panic!("expected a single call with a result, got {notified:?}");
+            };
+            drop(notified);
+            let result = if this.out_err.is_null() {
+                Ok(Box::from_raw(this.out).inner)
+            } else {
+                assert!(this.out.is_null());
+                let msg = error_message(this.out_err);
+                crate::polars_error_destroy(this.out_err);
+                Err(msg)
+            };
+            // `waiting` is leaked, in case of a second `notify`.
+            (result, thread)
+        }
+    }
+}
+
+#[test]
+fn collect_async_notifies_once_after_writing_its_result() {
+    let df = df!("x" => [1i64, 2, 3]).unwrap();
+    let expr = TestUdf::new(double).on(&["x"], None, false, false);
+    let (result, thread) = Waiting::collect(df.lazy().select([expr]));
+    assert_eq!(result.unwrap(), df!("x" => [2i64, 4, 6]).unwrap());
+    assert_ne!(thread, std::thread::current().id());
+}
+
+#[test]
+fn collect_async_notifies_once_after_writing_its_error() {
+    let df = df!("x" => [1i64, 2, 3]).unwrap();
+    let failing = TestUdf::new(|_| Err("no luck".into()));
+    let expr = failing.on(&["x"], Some(DataType::Int64), false, false);
+    let (result, _) = Waiting::collect(df.lazy().select([expr]));
+    assert!(result.unwrap_err().contains("no luck"));
+    // The query is gone by now, and with it the function.
+    assert_eq!(failing.released.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn collect_async_reuses_its_threads() {
+    let df = df!("x" => [1i64, 2, 3]).unwrap().lazy();
+    let threads: HashSet<_> = (0..100)
+        .map(|_| {
+            let (result, thread) = Waiting::collect(df.clone());
+            assert_eq!(result.unwrap().height(), 3);
+            thread
+        })
+        .collect();
+    // The other two tests of this function may be running a query each.
+    assert!(threads.len() <= 3, "{} threads", threads.len());
 }

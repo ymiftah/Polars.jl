@@ -2527,6 +2527,8 @@ const struct polars_error_t *polars_expr_map_batches(const struct polars_expr_t 
  * A numeric or Boolean series copied from the caller's memory. `valid` has one byte per value, zero
  * for a null; it is itself null if there are no nulls.
  *
+ * It has to be a copy, because a function may reuse its output buffer for the next call.
+ *
  * This exists because an aggregation calls the function once per group, and a round trip through
  * Arrow costs far more than copying a few values.
  */
@@ -2538,7 +2540,7 @@ const struct polars_error_t *polars_series_new_primitive(enum polars_value_type_
 
 /**
  * Starts `df` on another thread and returns at once. When the query is done, writes its result to
- * `out` or its error to `out_err`, then calls `notify(handle)`.
+ * `out` and null to `out_err`, or its error to `out_err`, then calls `notify(handle)`.
  *
  * If this returns an error, the query was not started and `notify` is never called. Otherwise
  * `out`, `out_err` and `handle` must stay valid until `notify` is called.
