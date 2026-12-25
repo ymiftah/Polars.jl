@@ -108,6 +108,31 @@ end
     @test none_left() skip = SKIP_UDF
 end
 
+# SCAFFOLD: set this to `false` once `map_elements` works.
+const SKIP_MAP_ELEMENTS = true
+
+@testset "map_elements: $engine" for engine in ENGINES
+    values(x, expr) = udf_values((; x), expr; engine)
+
+    @test values([1, 2, 3], map_elements(x -> 2x + 1, col("x"); return_type = Int64)) == [3, 5, 7] skip = SKIP_MAP_ELEMENTS
+    @test values([1, 2, 3], "x" |> map_elements(x -> 2x + 1; return_type = Int64)) == [3, 5, 7] skip = SKIP_MAP_ELEMENTS
+    @test values([1, 2, 3], map_elements(string, col("x"))) == ["1", "2", "3"] skip = SKIP_MAP_ELEMENTS
+    @test isequal(values(["a", "é", missing], map_elements(uppercase, col("x"); return_type = String)), ["A", "É", missing]) skip = SKIP_MAP_ELEMENTS
+    @test values([Date(2023), Date(2024)], map_elements(year, col("x"); return_type = Int64)) == [2023, 2024] skip = SKIP_MAP_ELEMENTS
+    @test values([[1, 2], [3]], map_elements(sum, col("x"); return_type = Int64)) == [3, 3] skip = SKIP_MAP_ELEMENTS
+
+    # `f` doesn't see a `missing` unless asked to, and may return one either way.
+    @test isequal(values([1, missing, 3], map_elements(x -> x + 1, col("x"); return_type = Int64)), [2, missing, 4]) skip = SKIP_MAP_ELEMENTS
+    @test values([1, missing, 3], map_elements(x -> coalesce(x, 0), col("x"); return_type = Int64, skip_nulls = false)) == [1, 0, 3] skip = SKIP_MAP_ELEMENTS
+    @test isequal(values([1, 2, 3], map_elements(x -> x == 2 ? missing : x, col("x"); return_type = Int64)), [1, missing, 3]) skip = SKIP_MAP_ELEMENTS
+
+    # Nothing to infer an element type from.
+    @test values(Int[], map_elements(x -> x + 1, col("x"); return_type = Int64)) == [] skip = SKIP_MAP_ELEMENTS
+    @test isequal(values(Union{Missing, Int}[missing, missing], map_elements(x -> x + 1, col("x"); return_type = Int64)), [missing, missing]) skip = SKIP_MAP_ELEMENTS
+
+    @test occursin("désolé", raised(() -> values([1], map_elements(x -> error("désolé"), col("x"); return_type = Int64))).message) skip = SKIP_MAP_ELEMENTS
+end
+
 # A mistake in what follows hangs or kills the process, so each case runs in one of its own.
 
 """Runs `script` in a new Julia process, and kills it if it takes longer than `limit` seconds."""

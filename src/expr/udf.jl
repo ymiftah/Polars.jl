@@ -100,3 +100,34 @@ map_batches(f, expr; kwargs...) = map_batches(f, [_as_expr(expr)]; kwargs...)
 map_batches(f; kwargs...) = expr -> map_batches(f, expr; kwargs...)
 
 export map_batches
+
+"""
+    map_elements(f, expr; return_type=nothing, skip_nulls=true)::Polars.Expr
+
+Calls `f` on each value of `expr`, one at a time.
+
+It is the responsibility of the caller that the schema is correct by giving the correct
+`return_type`, a Julia type such as `Float64`.
+
+`map_elements(f; kwargs...)` returns a function of the expression, for use with `|>`.
+
+- `skip_nulls`: give `missing` for a `missing` value, without calling `f`.
+
+What [`map_batches`](@ref) says about leaving out `return_type`, about threads and about errors
+applies here too.
+
+```julia
+df = DataFrame((; name = ["ada", missing, "grace"]))
+select(df, map_elements(uppercasefirst, col("name"); return_type = String))
+```
+"""
+function map_elements(f, expr; return_type::Union{Type, Nothing} = nothing, skip_nulls::Bool = true)
+    # TODO: `map_batches` with `elementwise = true` and a function that maps `f` over the values.
+    # - Give the result the element type `Union{Missing, return_type}`. What `map` infers is not
+    #   enough for an empty or all-missing column.
+    # - That vector is always a new one, so it could skip the copy that `map_batches` makes.
+    return error("map_elements is not implemented yet")
+end
+map_elements(f; kwargs...) = expr -> map_elements(f, expr; kwargs...)
+
+export map_elements
