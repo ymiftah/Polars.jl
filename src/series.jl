@@ -140,19 +140,17 @@ function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{Ma
 end
 
 
-# The C API has no Float16 value, neither on its own nor as a field of a struct value, so these are
-# read in bulk instead: much slower for a single element, but the only way.
-Base.getindex(series::Series{MT}, index::Integer) where {MT <: MaybeMissing{Float16}} =
+Base.getindex(series::Series{MT}, index::Integer) where {MT <: MaybeMissing{BulkOnlyType}} =
     only(collect(series[index:index]))
 
-_has_float16_field(::Type) = false
+_has_bulk_only_field(::Type) = false
 # Foldable: evaluated once, when `getindex` is compiled for a type, not for every element read.
-Base.@assume_effects :foldable _has_float16_field(::Type{NT}) where {NT <: NamedTuple} =
-    any(T -> (F = nomissing(T); F === Float16 || _has_float16_field(F)), fieldtypes(NT))
+Base.@assume_effects :foldable _has_bulk_only_field(::Type{NT}) where {NT <: NamedTuple} =
+    any(T -> (F = nomissing(T); F <: BulkOnlyType || _has_bulk_only_field(F)), fieldtypes(NT))
 
 function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{MaybeMissing{Vector}, MaybeMissing{String}, MaybeMissing{NamedTuple}}}
     checkbounds(series, index)
-    if _has_float16_field(nomissing(MT))
+    if _has_bulk_only_field(nomissing(MT))
         row = _read_nested(series[index:index])
         row === nothing || return only(row)
     end

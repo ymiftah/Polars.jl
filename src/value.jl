@@ -109,8 +109,8 @@ function load_value(value::Value{NT}) where {NT <: NamedTuple}
             # or a null-typed struct field leaks one `polars_value_t` per element read.
             API.polars_value_destroy(field_value)
             # `Unknown` is also what a dtype without a code gets, and that is no reason to drop a value.
-            nomissing(T) === Float16 && error(
-                "cannot read a Float16 field of a struct that also has a Categorical or timezone-aware " *
+            nomissing(T) <: BulkOnlyType && error(
+                "cannot read a $(nomissing(T)) field of a struct that also has a Categorical or timezone-aware " *
                     "field -- select the struct's fields as columns of their own instead (`unnest`)"
             )
             return missing

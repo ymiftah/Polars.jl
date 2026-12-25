@@ -391,3 +391,17 @@ Base.getindex(::LazySeries, i::Int) = (GC.gc(false); Series("c$i", collect(1:100
         @test [sum(collect(df["c$i"])) for i in 1:4] == [500_500 + 1000i for i in 1:4]
     end
 end
+
+@testset "Memory held by unreachable frames is collected" begin
+    df = DataFrame((; a = zeros(2_000_000)))
+    GC.gc()
+    before = Polars._memory_in_use()
+    peak = 0
+    for _ in 1:200 # 16 MB each, and nothing for Julia's own garbage collector to notice
+        select(df, col("a") + 1)
+        peak = max(peak, Polars._memory_in_use() - before)
+    end
+    @test 16_000_000 < peak < 1.2e9
+    GC.gc()
+    @test Polars._memory_in_use() - before < 16_000_000
+end

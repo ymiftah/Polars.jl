@@ -61,6 +61,8 @@ function parse_format(schema)
     fmt == "I" && return MaybeMissing{UInt32}
     fmt == "l" && return MaybeMissing{Int64}
     fmt == "L" && return MaybeMissing{UInt64}
+    fmt == "_pli128" && return MaybeMissing{Int128} # these two are polars' own, not Arrow's
+    fmt == "_plu128" && return MaybeMissing{UInt128}
     fmt == "e" && return MaybeMissing{Float16}
     fmt == "f" && return MaybeMissing{Float32}
     fmt == "g" && return MaybeMissing{Float64}
@@ -154,7 +156,7 @@ at construction time so `read_series` doesn't need to re-fetch and re-parse the 
 """
 function load_series_schema(schema::CArrowSchema)
     # `finally`, not a release after the parse: `parse_format` throws for a column type this
-    # package cannot represent (Int128, a fixed-size array, a tz-aware Datetime without
+    # package cannot represent (Decimal, a fixed-size array, a tz-aware Datetime without
     # TimeZones.jl, ...), and the Rust-allocated schema must be released on that path too.
     try
         fmt = schema.dictionary != C_NULL ? "" : unsafe_string(schema.format)

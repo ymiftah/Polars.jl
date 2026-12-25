@@ -76,6 +76,7 @@ mod dataframe;
 mod expr;
 mod ffi_util;
 mod io;
+mod memory;
 mod series;
 mod types;
 mod value;

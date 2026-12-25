@@ -17,6 +17,14 @@ _name_ptrs(names::Vector{String}) =
 _name_ptrs(names::AbstractVector{<:ColId}) = _name_ptrs(String[String(name) for name in names])
 
 """
+    _exact_col(name)::Expr
+
+The column of that name, also if it is `*` or looks like a regex (starts with `^`), which `col`
+expands. For names that come from a frame.
+"""
+_exact_col(name) = Selectors.as_expr(Selectors.by_name(String(name)))
+
+"""
     unique(lf::LazyFrame, subset::Vector{String}=String[]; keep::Symbol=:any, maintain_order::Bool=false)::LazyFrame
     unique(df::DataFrame, subset::Vector{String}=String[]; keep::Symbol=:any, maintain_order::Bool=false)::DataFrame
 
@@ -231,7 +239,11 @@ end
     fill_null(df::LazyFrame, value)::LazyFrame
     fill_null(df::DataFrame, value)::DataFrame
 
-Fill `null` values in `df` with `value` (an `Expr`, or a literal promoted via [`lit`](@ref)).
+Fill `null` values in `df` with `value`: a plain value, an `Expr`, or a `Symbol` naming a column.
+
+Note: a plain value only fills the columns that can hold such a value: a number the numeric ones, a
+string the String and Categorical ones, `true` the Bool ones, a `Date` the Date ones, and so on. An
+`Expr` fills every column, which changes the ones of another dtype to one that fits both.
 
 Note: distinct from the `Expr`-level [`fill_null`](@ref) (fills nulls within one expression, for
 use inside [`select`](@ref)/[`with_columns`](@ref)) and from
@@ -240,17 +252,30 @@ use inside [`select`](@ref)/[`with_columns`](@ref)) and from
 Note: a string `value` is a literal, not a column name -- pass `col(name)` or a `Symbol` to fill
 from another column.
 """
-fill_null(df::LazyFrame, value) = _frame_fill_null!(clone(df), _fill_value(value))
-fill_null(df::DataFrame, value) = _frame_fill_null!(lazy(df), _fill_value(value)) |> collect
-# A `Symbol` (or a `Selector`, see expr/selectors.jl) names a column to fill from; anything else,
-# strings included, is a literal.
-_fill_value(x::Symbol) = _as_expr(x)
-_fill_value(x::AbstractString) = convert(Expr, String(x))
-_fill_value(x) = convert(Expr, x)
-function _frame_fill_null!(df::LazyFrame, value::Expr)
-    API.polars_lazy_frame_fill_null(df, value)
-    return df
+function fill_null(df::LazyFrame, value)
+    columns = _fillable(value)
+    if columns === nothing
+        out = clone(df)
+        # A `Symbol` names a column to fill from, and so does a `Selector` of one column.
+        value = value isa Union{Symbol, Selector} ? _as_expr(value) : convert(Expr, value)
+        API.polars_lazy_frame_fill_null(out, value)
+        return out
+    end
+    value isa AbstractString && (value = lit(value))
+    return with_columns(df, fill_null(Selectors.as_expr(columns), value))
 end
+fill_null(df::DataFrame, value) = fill_null(lazy(df), value) |> collect
+
+"""The columns of a frame that `fill_null` fills with a plain value like this one, or `nothing` if it
+is not restricted to some."""
+_fillable(::Any) = nothing
+_fillable(::Real) = Selectors.numeric()
+_fillable(::Bool) = Selectors.boolean()
+_fillable(::AbstractString) = Selectors.string() | Selectors.categorical()
+_fillable(::Dates.Date) = Selectors.date()
+_fillable(::Dates.Time) = Selectors.time()
+_fillable(::Dates.DateTime) = Selectors.datetime()
+_fillable(::Dates.Period) = Selectors.duration()
 
 """
     cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool=false)::LazyFrame
@@ -261,7 +286,7 @@ Cast the columns named in `dtypes` (a mapping of column name to Julia type, same
 unchanged, resulting in a new frame with updated dtypes.
 """
 function cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool = false)
-    exprs = Expr[cast(col(String(name)), dtype; strict) for (name, dtype) in dtypes]
+    exprs = Expr[cast(_exact_col(name), dtype; strict) for (name, dtype) in dtypes]
     return with_columns(df, exprs...)
 end
 cast(df::DataFrame, dtypes::AbstractDict; strict::Bool = false) = cast(lazy(df), dtypes; strict) |> collect
@@ -431,7 +456,7 @@ function Base.prod(df::LazyFrame)
     sch = collect_schema(df)
     exprs = Expr[]
     for (name, T) in zip(sch.names, sch.types)
-        e = nomissing(T) <: Real ? Base.prod(col(String(name))) : lit(missing)
+        e = nomissing(T) <: Real ? Base.prod(_exact_col(name)) : lit(missing)
         push!(exprs, alias(e, String(name)))
     end
     return select(df, exprs...)

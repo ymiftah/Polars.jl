@@ -210,11 +210,9 @@ end
     # inferring only the first `-1` matches upstream exactly, not a divergence
     @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x"), 2, -1), "r")))
 
-    # operations/test_reshape.py -- further upstream error-path fixtures, all raise cleanly here
-    # rather than aborting the process (Step 5): empty dims panics deep in polars-plan's own schema
-    # resolution (`range start index 1 out of range for slice of length 0`, live-observed), but
-    # `guard_error` catches it before it crosses the FFI boundary and surfaces a clean PolarsError
-    @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x")), "r")))
+    # operations/test_reshape.py -- further upstream error-path fixtures, all raise cleanly here.
+    # Without dimensions, polars would panic.
+    @test_throws ArgumentError Base.reshape(col("x"))
     @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x"), -1, -1), "r"))) # multiple inferred dims
     @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x"), 5, 1), "r"))) # size doesn't fit
     @test_throws PolarsError collect(select(lazy(df), alias(Base.reshape(col("x"), -1, 0), "r"))) # zero dim, non-empty array

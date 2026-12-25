@@ -790,6 +790,12 @@ const struct polars_expr_t *polars_expr_literal_f32(float value);
 
 const struct polars_expr_t *polars_expr_literal_f64(double value);
 
+/**
+ * An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the
+ * integer or float column it is combined with, or a wider one if it doesn't fit in there.
+ */
+const struct polars_expr_t *polars_expr_literal_untyped_int(int64_t value);
+
 const struct polars_expr_t *polars_expr_literal_null(void);
 
 const struct polars_expr_t *polars_expr_lit_series(const struct polars_series_t *series);
@@ -2379,6 +2385,11 @@ const struct polars_error_t *polars_cloud_options_new(const uint8_t *const *keys
                                                       struct polars_cloud_options_t **out);
 
 void polars_cloud_options_destroy(struct polars_cloud_options_t *ptr);
+
+/**
+ * The memory polars holds at the moment, in bytes.
+ */
+uintptr_t polars_memory_in_use(void);
 
 void polars_series_destroy(struct polars_series_t *series);
 

@@ -473,3 +473,32 @@ end
     s = select(DataFrame((; x = String[])), as_struct(cast_categorical(col("x"))) |> alias("x"))[:x]
     @test collect(s) isa Vector{eltype(s)}
 end
+
+@testset "128-bit integers can be read" begin
+    big1 = Int128(typemax(UInt64))
+    path = joinpath(mktempdir(), "big.csv")
+    write(path, "a,b\n$big1,1\n,2\n-3,3\n")
+    df = read_csv(path)
+    @test eltype(df[:a]) == Union{Missing, Int128}
+    @test isequal(collect(df[:a]), [big1, missing, -3])
+    @test df[:a][1] === big1
+    @test ismissing(df[:a][2])
+    @test isequal(collect(filter(df, col("b") > 2)[:a]), Int128[-3])
+    @test isequal(collect(select(df, col("a") * 2)[1]), [2big1, missing, -6])
+    @test occursin(string(big1), repr("text/plain", df))
+    nested = select(df, alias(as_struct("a", "b"), "s"), alias(over(implode(col("a")), "b"), "l"))
+    @test isequal(collect(nested[:s]), [(; a = big1, b = 1), (; a = missing, b = 2), (; a = Int128(-3), b = 3)])
+    @test isequal(nested[:s][1], (; a = big1, b = 1))
+    @test isequal(collect(nested[:l]), [[big1], [missing], [-3]])
+
+    # UInt64 values above typemax(Int64) come back from text formats as such a column.
+    ids = DataFrame((; id = [typemax(UInt64), UInt64(1)]))
+    for (writer, reader) in ((write_csv, read_csv), (write_ndjson, read_ndjson), (write_json, read_json))
+        file = joinpath(mktempdir(), "ids")
+        writer(file, ids)
+        @test collect(reader(file)[:id]) == collect(ids[:id])
+    end
+    parquet = joinpath(mktempdir(), "big.parquet")
+    write_parquet(parquet, df)
+    @test isequal(collect(read_parquet(parquet)[:a]), collect(df[:a]))
+end

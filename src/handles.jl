@@ -44,3 +44,39 @@ function _own_handle!(destroy, x)
         destroy(ptr)
     end
 end
+
+# The memory polars held after the last garbage collection asked for below, in bytes.
+const MEMORY_AFTER_GC = Threads.Atomic{Int}(0)
+# Whether a task is in the function below. Not a lock, because holding one keeps Julia from running
+# finalizers, and it is these that free the memory.
+const CHECKING_MEMORY = Threads.Atomic{Bool}(false)
+# How many more bytes are worth a collection. Asking for the memory of the machine reads files.
+const MEMORY_STEP = Base.OncePerProcess{Int}(() -> min(2^29, Int(Sys.total_memory() ÷ 16)))
+
+"""
+    _collect_garbage_if_memory_grew()
+
+Collects garbage if polars has come to hold a lot more memory than after the last time. To Julia's
+garbage collector a frame is a few bytes, however much memory polars holds for it. A loop that
+computes one large frame after another would run out of memory without a single collection.
+"""
+function _collect_garbage_if_memory_grew()
+    Threads.atomic_xchg!(CHECKING_MEMORY, true) && return
+    try
+        used = _memory_in_use()
+        before = MEMORY_AFTER_GC[] = min(MEMORY_AFTER_GC[], used)
+        # Growing in proportion as well keeps this rare for a program that needs the memory.
+        limit = before + max(before ÷ 2, MEMORY_STEP())
+        used > limit || return
+        GC.gc(false)
+        # What has survived a few of those takes a full collection.
+        _memory_in_use() > limit && GC.gc(true)
+        MEMORY_AFTER_GC[] = _memory_in_use()
+    finally
+        CHECKING_MEMORY[] = false
+    end
+    return
+end
+
+"""The memory polars holds at the moment, in bytes."""
+_memory_in_use() = Int(API.polars_memory_in_use())

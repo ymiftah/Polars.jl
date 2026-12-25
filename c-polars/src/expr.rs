@@ -57,6 +57,13 @@ gen_literal_get!(polars_expr_literal_u64, UInt64, u64);
 gen_literal_get!(polars_expr_literal_f32, Float32, f32);
 gen_literal_get!(polars_expr_literal_f64, Float64, f64);
 
+/// An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the
+/// integer or float column it is combined with, or a wider one if it doesn't fit in there.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_literal_untyped_int(value: i64) -> *const polars_expr_t {
+    make_expr(lit(value))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_literal_null() -> *const polars_expr_t {
     make_expr(Expr::Literal(LiteralValue::untyped_null()))

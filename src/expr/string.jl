@@ -21,7 +21,7 @@ module Strings
         gen_impl_expr_binary_str!(polars_expr_str_strip_suffix, StringNameSpace::strip_suffix, "Removes the literal suffix `b` from `a` if present (no-op otherwise).\n\n!!! note \"Has a curried form\"\n    `strip_suffix(suffix)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
         gen_impl_expr_binary_str!(polars_expr_str_split, StringNameSpace::split, "Splits each string of `a` on the literal (non-regex) substring `b`, returning a `List` of substrings (see [List](@ref expr-list)).\n\n!!! note \"Has a curried form\"\n    `split(by)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
         gen_impl_expr_binary_str!(polars_expr_str_extract_all, StringNameSpace::extract_all, "Extracts every non-overlapping match of the regex `b` from `a`, returning a `List` of matches per row (see [List](@ref expr-list)).\n\n!!! note \"Has a curried form\"\n    `extract_all(pat)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
-        gen_impl_expr_binary_str!(polars_expr_str_zfill, StringNameSpace::zfill, "Left-pads each string of `a` with `'0'` up to a total width of `b` characters (a leading `+`/`-` sign, if present, stays before the padding).\n\n!!! note \"Has a curried form\"\n    `zfill(width)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
+        gen_impl_expr_binary_str!(polars_expr_str_zfill, StringNameSpace::zfill, "Left-pads each string of `a` with `'0'` up to a total width of `b` (a leading `+`/`-` sign, if present, stays before the padding).\n\nNote: the width is in bytes of UTF-8, not characters, so a string with non-ASCII characters is padded less. Use `pad_start` with `'0'` to pad by characters.\n\n!!! note \"Has a curried form\"\n    `zfill(width)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     end
 
     # `head`/`tail` are pulled out of the `@wrap_simple_ops` block (rather than declared as
@@ -77,7 +77,7 @@ module Strings
     @wrap_expr_method contains(expr::Expr, pat::Expr; strict::Bool = true) polars_expr_str_contains "Check if the string contains a match for the regex `pat`. If `strict` is `true` (default), an invalid regex raises an error; if `false`, it returns `null` instead. For a plain substring (non-regex) check, use [`contains_literal`](@ref)."
     @curry contains(pat; strict::Bool = true)
 
-    @wrap_expr_method find(expr::Expr, pat::Expr; strict::Bool = true) polars_expr_str_find "Index of the start of the first match of the regex `pat` in each string of `expr` (`null` if there is no match). If `strict` is `true` (default), an invalid regex raises an error; if `false`, it returns `null` instead. For a plain substring (non-regex) search, build the literal-search equivalent via [`contains_literal`](@ref) instead."
+    @wrap_expr_method find(expr::Expr, pat::Expr; strict::Bool = true) polars_expr_str_find "Offset of the start of the first match of the regex `pat` in each string of `expr` (`null` if there is no match), counted in bytes from 0. That is the number of characters before the match only if they are all ASCII, so it does not go with [`slice`](@ref Polars.Strings.slice) for other text. If `strict` is `true` (default), an invalid regex raises an error; if `false`, it returns `null` instead. For a plain substring (non-regex) search, build the literal-search equivalent via [`contains_literal`](@ref) instead."
     @curry find(pat; strict::Bool = true)
 
     @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_str_slice "Extracts a substring starting at `offset` (0-indexed; negative indexes from the end) with the given `length` (extends to the end of the string if `length` is `null`)."
@@ -109,7 +109,7 @@ module Strings
     #     (`pat, value, n; literal`), and `n` needs `Int64`.
     #   - `splitn`/`split_exact`: `n` needs `Csize_t`.
     """
-        to_date(expr::Polars.Expr; format::Union{Nothing,String}=nothing, strict::Bool=true,
+        to_date(expr::Polars.Expr; format::Union{Nothing,AbstractString}=nothing, strict::Bool=true,
                 exact::Bool=true)::Polars.Expr
 
     Parses a String column into a `Date`. `format` is a `chrono`-style format string (e.g.
@@ -117,7 +117,7 @@ module Strings
     a value that fails to parse raises an error; if `false`, it becomes `null`. If `exact` is
     `true` (default), the entire string must match `format`.
     """
-    function to_date(expr::Expr; format::Union{Nothing, String} = nothing, strict::Bool = true, exact::Bool = true)
+    function to_date(expr::Expr; format::Union{Nothing, AbstractString} = nothing, strict::Bool = true, exact::Bool = true)
         out = Ref{Ptr{polars_expr_t}}()
         err = API.polars_expr_str_to_date(expr, _optional_string(format)..., strict, exact, out)
         polars_error(err)
@@ -125,23 +125,23 @@ module Strings
     end
 
     """
-        to_date(; format::Union{Nothing,String}=nothing, strict::Bool=true, exact::Bool=true)::Base.Callable
+        to_date(; format::Union{Nothing,AbstractString}=nothing, strict::Bool=true, exact::Bool=true)::Base.Callable
 
     Curried form of [`to_date`](@ref) for use with `|>`.
     """
-    function to_date(; format::Union{Nothing, String} = nothing, strict::Bool = true, exact::Bool = true)
+    function to_date(; format::Union{Nothing, AbstractString} = nothing, strict::Bool = true, exact::Bool = true)
         return expr -> to_date(expr; format, strict, exact)
     end
 
     """
-        to_datetime(expr::Polars.Expr; format::Union{Nothing,String}=nothing,
+        to_datetime(expr::Polars.Expr; format::Union{Nothing,AbstractString}=nothing,
                     time_unit::Symbol=:us, strict::Bool=true, exact::Bool=true)::Polars.Expr
 
     Parses a String column into a `Datetime`. `time_unit` is one of `:ns`, `:us` (default),
     `:ms`. See [`to_date`](@ref) for `format`/`strict`/`exact`.
     """
     function to_datetime(
-            expr::Expr; format::Union{Nothing, String} = nothing, time_unit::Symbol = :us,
+            expr::Expr; format::Union{Nothing, AbstractString} = nothing, time_unit::Symbol = :us,
             strict::Bool = true, exact::Bool = true
         )
         time_unit_enum = _time_unit_enum(time_unit)
@@ -154,13 +154,13 @@ module Strings
     end
 
     """
-        to_datetime(; format::Union{Nothing,String}=nothing, time_unit::Symbol=:us,
+        to_datetime(; format::Union{Nothing,AbstractString}=nothing, time_unit::Symbol=:us,
                     strict::Bool=true, exact::Bool=true)::Base.Callable
 
     Curried form of [`to_datetime`](@ref) for use with `|>`.
     """
     function to_datetime(
-            ; format::Union{Nothing, String} = nothing, time_unit::Symbol = :us,
+            ; format::Union{Nothing, AbstractString} = nothing, time_unit::Symbol = :us,
             strict::Bool = true, exact::Bool = true
         )
         return expr -> to_datetime(expr; format, time_unit, strict, exact)

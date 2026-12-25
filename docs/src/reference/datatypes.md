@@ -15,6 +15,7 @@ using Polars, Dates
 | `Boolean` | `Bool` | `Union{Bool,Missing}` |
 | `Int8`/`Int16`/`Int32`/`Int64` | `Int8`/`Int16`/`Int32`/`Int64` | `Union{...,Missing}` |
 | `UInt8`/`UInt16`/`UInt32`/`UInt64` | `UInt8`/`UInt16`/`UInt32`/`UInt64` | `Union{...,Missing}` |
+| `Int128`/`UInt128` | `Int128`/`UInt128` (only when reading) | `Union{...,Missing}` |
 | `Float32`/`Float64` | `Float32`/`Float64` | `Union{...,Missing}` |
 | `String`/`Utf8` | `String` | `Union{String,Missing}` |
 | `Binary` | `Vector{UInt8}` | `Union{Vector{UInt8},Missing}` |
@@ -71,8 +72,6 @@ can't know actual null counts and conservatively reports every column as nullabl
 - **`Decimal` columns can be cast/queried (`cast_decimal`, `Selectors.decimal()`) but not read back
   into Julia** — materializing one raises an "unknown schema format" error. See
   [Limitations](@ref).
-- **`Int128` columns can be computed with but not read back either**, and a file with a `UInt128`
-  column cannot be opened in this build.
 - **`Array` (fixed-size list) has no materialization path either**, and `Selectors.array()` raises
   an error in this build rather than selecting columns. See [Limitations](@ref) and
   [Selectors](@ref).

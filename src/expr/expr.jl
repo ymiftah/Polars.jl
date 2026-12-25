@@ -27,10 +27,28 @@ function Base.convert(::Type{Expr}, v::Int32)
     out = polars_expr_literal_i32(v)
     return Expr(out)
 end
-function Base.convert(::Type{Expr}, v::Int64)
-    out = polars_expr_literal_i64(v)
-    return Expr(out)
-end
+# Next to a UInt64 column, an Int64 literal makes polars compute in Float64, which can't tell integers
+# from 2^53 on apart. An untyped literal keeps to integers. It becomes an Int64 by itself or next to a
+# smaller integer type only if it is as large as these are, so smaller ones need to have the type.
+Base.convert(::Type{Expr}, v::Int64) =
+    v < 2^53 ? Expr(polars_expr_literal_i64(v)) : _untyped_literal(v)
+
+"""An integer literal that takes the type of the column it is combined with, if it fits in there. Not
+for negative ones: these turn a UInt64 column into an Int64 one, and its values above that into nulls."""
+_untyped_literal(v::Int64) = Expr(API.polars_expr_literal_untyped_int(v))
+
+_choice(v) = convert(Expr, v)
+_choice(v::Int64) = v < 0 ? convert(Expr, v) : _untyped_literal(v)
+
+"""
+    _choices(values)::Vector{Expr}
+
+Converts values of which an operation picks one per row. Integers among them must not change the type
+of the columns, which for a UInt64 column would be to an inexact Float64.
+"""
+_choices(values) = any(v -> v isa Expr, values) ?
+    Expr[_choice(v) for v in values] :
+    Expr[convert(Expr, v) for v in values]
 function Base.convert(::Type{Expr}, v::UInt32)
     out = polars_expr_literal_u32(v)
     return Expr(out)
@@ -103,9 +121,16 @@ function Base.convert(::Type{Expr}, dt::DateTime)
 end
 Base.convert(::Type{Expr}, p::Dates.Nanosecond) =
     cast_duration(convert(Expr, Dates.value(p)); time_unit = :ns)
-# Microseconds unless the type itself is finer, as for a `timedelta` in Python.
-Base.convert(::Type{Expr}, p::Dates.FixedPeriod) =
-    cast_duration(convert(Expr, Dates.value(_exact_period(Dates.Microsecond, p))); time_unit = :us)
+# In nanoseconds if they fit, like a `DateTime`. Polars computes in the coarser of two units, so a
+# literal in a coarser one would round the values of the column. A finer one is itself converted.
+function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
+    try
+        return convert(Expr, _exact_period(Dates.Nanosecond, p))
+    catch e
+        e isa InexactError || rethrow()
+    end
+    return cast_duration(convert(Expr, Dates.value(_exact_period(Dates.Microsecond, p))); time_unit = :us)
+end
 
 """
     _exact_period(P, p::Period)::P
@@ -533,8 +558,7 @@ Ternary conditional expression: evaluates to `then` for rows where `cond` is `tr
 via [`lit`](@ref)).
 """
 function when(cond::Expr, then, otherwise)
-    then = convert(Expr, then)
-    otherwise = convert(Expr, otherwise)
+    then, otherwise = _choices((then, otherwise))
     out = API.polars_expr_when_then_otherwise(cond, then, otherwise)
     return Expr(out)
 end
@@ -552,8 +576,8 @@ when(col("x") == 1 => "one", col("x") == 2 => "two"; otherwise = "other")
 """
 function when(pairs::Pair...; otherwise)
     conds = Expr[convert(Expr, first(p)) for p in pairs]
-    vals = Expr[convert(Expr, last(p)) for p in pairs]
-    otherwise = convert(Expr, otherwise)
+    vals = _choices((map(last, pairs)..., otherwise))
+    otherwise = pop!(vals)
     GC.@preserve conds vals begin
         cond_ptrs = Ptr{polars_expr_t}[_handle_ptr(c) for c in conds]
         val_ptrs = Ptr{polars_expr_t}[_handle_ptr(v) for v in vals]
@@ -815,6 +839,10 @@ is_in(expr::Expr, other::AbstractVector) = is_in(expr, implode(convert(Expr, oth
 # already-constructed `Expr`s, not bare literals -- defeating the ergonomic point of currying at
 # all, so it isn't worth doing either.
 
+# See `_choices`: the value fills in for a null, so it doesn't change the column's type.
+fill_null(expr::Expr, value::Int64) = fill_null(expr, _choice(value))
+fill_null(value::Int64) = Base.Fix2(fill_null, value)
+
 """
     fill_null(expr::Polars.Expr; strategy::Symbol, limit::Union{Nothing,Integer}=nothing)::Polars.Expr
     fill_null(; strategy::Symbol, limit::Union{Nothing,Integer}=nothing)
@@ -960,8 +988,8 @@ end
 """
     replace_strict(expr::Polars.Expr, old, new; default=nothing)::Polars.Expr
 
-Like [`replace`](@ref), but values not found in `old` become `null` unless `default` is given,
-in which case they take that value instead.
+Like [`replace`](@ref), but values not found in `old` take the value `default`. If that is not given,
+finding one raises an error when the query runs; pass `default = missing` to make them `null`.
 """
 function replace_strict(expr::Expr, old, new; default = nothing)
     old = convert(Expr, old)
@@ -1123,17 +1151,17 @@ Base.filter(expr::Expr, predicate::Union{SubString{String}, String}) =
     Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
 
 """
-    sort(expr::Polars.Expr; rev::Bool=false, nulls_last::Bool=false, multithreaded::Bool=true, maintain_order::Bool=false)::Polars.Expr
+    sort(expr::Polars.Expr; rev::Bool=false, nulls_last::Bool=false, multithreaded::Bool=true)::Polars.Expr
 
 Sorts `expr`'s own values, as opposed to [`sort_by`](@ref) (sorts by a different key) or `sort` on
 a `LazyFrame`/`DataFrame` (sorts whole rows).
 """
 function Base.sort(
         expr::Expr;
-        rev::Bool = false, nulls_last::Bool = false, multithreaded::Bool = true,
-        maintain_order::Bool = false
+        rev::Bool = false, nulls_last::Bool = false, multithreaded::Bool = true
     )
-    out = API.polars_expr_sort(expr, rev, nulls_last, multithreaded, maintain_order)
+    # polars rejects `maintain_order = true` here, where equal values can't be told apart anyway.
+    out = API.polars_expr_sort(expr, rev, nulls_last, multithreaded, false)
     return Expr(out)
 end
 
@@ -1281,10 +1309,8 @@ expression, a column name (`String` or `Symbol`), or a plain value to fall back 
 Note: a string is a column name here. Wrap it in [`lit`](@ref) to fall back to the string itself.
 """
 function Base.coalesce(first::Expr, rest...)
-    exprs = Expr[first]
-    for x in rest
-        push!(exprs, x isa Union{Expr, Selector, AbstractString, Symbol} ? _as_expr(x) : convert(Expr, x))
-    end
+    rest = map(x -> x isa Union{Selector, AbstractString, Symbol} ? _as_expr(x) : x, rest)
+    exprs = _choices((first, rest...))
     GC.@preserve exprs begin
         ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
         out = Ref{Ptr{polars_expr_t}}()
@@ -1363,8 +1389,19 @@ export concat_arr
 @wrap_multi_expr_function any_horizontal polars_expr_any_horizontal false "Row-wise (horizontal) boolean OR across `exprs`. The output column is named `\"any\"` unless [`alias`](@ref)ed."
 @wrap_multi_expr_function min_horizontal polars_expr_min_horizontal false "Row-wise (horizontal) minimum across `exprs`. The output column is named `\"min\"` unless [`alias`](@ref)ed."
 @wrap_multi_expr_function max_horizontal polars_expr_max_horizontal false "Row-wise (horizontal) maximum across `exprs`. The output column is named `\"max\"` unless [`alias`](@ref)ed."
-@wrap_multi_expr_function sum_horizontal polars_expr_sum_horizontal true "Row-wise (horizontal) sum across `exprs`. If `ignore_nulls` is `true` (default), nulls are treated as `0`; if `false`, any null in a row makes that row's sum `null`."
-@wrap_multi_expr_function mean_horizontal polars_expr_mean_horizontal true "Row-wise (horizontal) mean across `exprs`. If `ignore_nulls` is `true` (default), nulls are excluded from the average; if `false`, any null in a row makes that row's mean `null`."
+@wrap_multi_expr_function sum_horizontal polars_expr_sum_horizontal true "Row-wise (horizontal) sum across `exprs`. If `ignore_nulls` is `true` (default), nulls are treated as `0`; if `false`, any null in a row makes that row's sum `null`.\n\nNote: the values are added up in the type `exprs` have in common, like with `+`. Unlike with [`sum`](@ref), small integer types are not widened and can overflow."
+@wrap_multi_expr_function _mean_horizontal polars_expr_mean_horizontal true "polars' own, which overflows on small integers."
+
+# polars adds the values up in the type they have in common, and only then divides: the mean of two
+# UInt8 columns is wrong from a sum of 256 on. Dividing by 1 makes integers Float64s, and leaves floats
+# as they are.
+"""
+    mean_horizontal(exprs...; ignore_nulls::Bool=true)::Polars.Expr
+
+Row-wise (horizontal) mean across `exprs`. If `ignore_nulls` is `true` (default), nulls are excluded from the average; if `false`, any null in a row makes that row's mean `null`.
+"""
+mean_horizontal(exprs...; ignore_nulls::Bool = true) =
+    _mean_horizontal([e / _untyped_literal(1) for e in _expr_vector(exprs)]; ignore_nulls)
 
 export all_horizontal, any_horizontal, min_horizontal, max_horizontal, sum_horizontal, mean_horizontal
 

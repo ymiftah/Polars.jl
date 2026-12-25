@@ -8,7 +8,11 @@ const PhysicalDType = Union{
     Bool, Int8, Int16, Int32, Int64, UInt8,
     UInt16, UInt32, UInt64, Float32, Float64,
 }
-const ColId = Union{String, Symbol}
+# Types the C API has no function to get a single value of, neither on its own nor as a field of a
+# struct, so these are read in bulk instead: much slower for a single element, but the only way.
+const BulkOnlyType = Union{Float16, Int128, UInt128}
+
+const ColId = Union{AbstractString, Symbol}
 
 nomissing(::Type{Missing}) = Missing # the Null dtype
 nomissing(::Type{MaybeMissing{T}}) where {T} = T

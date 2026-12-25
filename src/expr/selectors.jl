@@ -32,7 +32,6 @@ struct Selector
 end
 
 _as_expr(s::Selector) = s.expr
-_fill_value(s::Selector) = _as_expr(s)
 
 """Builds the `Selector` produced by combining `a`/`b` through the raw `f`
 (`polars_expr_selector_union`/`_intersect`/`_difference`/`_exclusive_or`), which fail with a
@@ -86,8 +85,9 @@ and avoiding clobbering `Base.all`/`string`/`float`/`time`/`contains`, which sev
 would otherwise collide with.
 
 Every function here (except [`as_expr`](@ref Selectors.as_expr)) returns a [`Selector`](@ref), which
-can be passed to any function on frames that takes columns (`select`, `with_columns`, `sort`, ...) and
-combined with `|`/`&`/`-`/`⊻`. To compute with the selected columns, turn it into an expression first:
+can be passed to any function on frames that takes expressions (`select`, `with_columns`, `sort`, ...)
+and combined with `|`/`&`/`-`/`⊻`. For a function that takes column names (`drop`, `unique`, ...), pass
+`names(select(df, selector))`. To compute with the selected columns, turn it into an expression first:
 `as_expr(numeric()) * 2`.
 
 | Function | Selects |

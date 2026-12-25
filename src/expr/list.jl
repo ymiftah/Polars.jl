@@ -212,7 +212,7 @@ module Lists
 
     Converts a `List`-typed `expr` to a `Struct` column, one field per list position, named
     `names[i]`. `length(names)` fixes the field count (and so the schema) -- a row whose list is
-    shorter gets `missing` for the missing trailing fields; longer raises at collect time.
+    shorter gets `missing` for the missing trailing fields; the extra elements of a longer one are dropped.
     """
     function to_struct(expr::Expr, names::Vector{String})
         GC.@preserve names begin

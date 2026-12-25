@@ -117,6 +117,7 @@ const _NUMERIC_FORMATS = Dict{String, DataType}(
     "s" => Int16, "S" => UInt16,
     "i" => Int32, "I" => UInt32,
     "l" => Int64, "L" => UInt64,
+    "_pli128" => Int128, "_plu128" => UInt128,
     "e" => Float16, "f" => Float32, "g" => Float64,
 )
 

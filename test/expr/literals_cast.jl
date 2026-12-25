@@ -255,11 +255,61 @@ end
     for p in (Week(1), Day(2), Hour(3), Minute(4), Second(-5), Millisecond(6), Microsecond(7), Nanosecond(8))
         @test vals(lit(p))[1] == p
     end
+    # Nothing is rounded to the unit of the literal.
+    ns = DataFrame((; n = [Nanosecond(1500), Nanosecond(1000), missing]))
+    r(e) = collect(select(ns, alias(e, "r"))[1])
+    @test isequal(r(col("n") == Microsecond(1)), [false, true, missing])
+    @test isequal(r(col("n") > Microsecond(1)), [true, false, missing])
+    @test isequal(r(col("n") + Second(1)), [Nanosecond(1_000_001_500), Nanosecond(1_000_001_000), missing])
+    @test isequal(r(fill_null(col("n"), Second(1))), [Nanosecond(1500), Nanosecond(1000), Nanosecond(10^9)])
+    @test vals(lit(Day(200_000)))[1] == Day(200_000) # more than fits in nanoseconds
     @test_throws InexactError lit(Week(typemax(Int64)))
     @test_throws MethodError lit(Month(1)) # not a fixed length of time
     @test collect(select(DataFrame((; f = Float16[1, 2])), col("f") > Float16(1.5))[1]) == [false, true]
 end
 
-@testset "reshape needs a dimension" begin
-    @test_throws ArgumentError reshape(col("a"))
+@testset "An integer literal next to a UInt64 column is exact" begin
+    # Neighbours above 2^53, which are the same Float64
+    big1, big2 = UInt64(2)^53, UInt64(2)^53 + 1
+    df = DataFrame((; id = [big1, big2, UInt64(5), typemax(UInt64), missing], c = [true, false, true, false, true]))
+    vals(e) = collect(select(df, alias(e, "r"))[1])
+
+    @test isequal(vals(col("id") == Int(big1)), [true, false, false, false, missing])
+    @test isequal(vals(col("id") != Int(big2)), [true, false, true, true, missing])
+    @test isequal(vals(col("id") > Int(big1)), [false, true, false, true, missing])
+    @test isequal(vals(Int(big2) <= col("id")), [false, true, false, true, missing])
+    @test isequal(vals(is_between(col("id"), Int(big2), Int(big2))), [false, true, false, false, missing])
+    @test size(filter(df, col("id") == Int(big1))) == (1, 2)
+    @test isequal(vals(col("id") == -1), [false, false, false, false, missing])
+    @test isequal(vals(col("id") > typemin(Int)), [true, true, true, true, missing])
+
+    # Picking the literal for some of the rows leaves the others as they are.
+    @test isequal(vals(fill_null(col("id"), 0)), UInt64[big1, big2, 5, typemax(UInt64), 0])
+    @test eltype(vals(fill_null(col("id"), 0))) == UInt64
+    @test isequal(vals(col("id") |> fill_null(7)), UInt64[big1, big2, 5, typemax(UInt64), 7])
+    @test isequal(vals(fill_null(col("id"), -1)), [2.0^53, 2.0^53, 5, 2.0^64, -1]) # no integer type holds these
+    @test isequal(vals(coalesce(col("id"), 0)), UInt64[big1, big2, 5, typemax(UInt64), 0])
+    @test isequal(vals(when(col("c"), col("id"), 0)), [big1, 0, 5, 0, missing])
+    @test isequal(vals(when(col("c") => 1, col("id") == 5 => 2; otherwise = col("id"))), [1, big2, 1, typemax(UInt64), 1])
+end
+
+@testset "The type of an integer literal" begin
+    df = DataFrame((; a = Int8[1, 127], u = UInt32[1, 2], f = Float32[1, 2], c = [true, false], n = [missing, Int8(3)]))
+    r(e) = collect(select(df, alias(e, "r"))[1])
+    for v in (0, 1, -1, 2^53, -2^53, typemax(Int), typemin(Int))
+        @test r(lit(v)) == [v]
+        @test eltype(r(lit(v))) == Int64
+        # As in Julia, an Int64 widens smaller integers.
+        @test eltype(r(col("a") * 0 + v)) == Int64
+        @test r(when(col("c"), v, 0)) == [v, 0]
+        @test eltype(r(when(col("c"), v, 0))) == Int64
+    end
+    @test r(col("a") + 1) == [2, 128]
+    @test r(col("u") - 5) == [-4, -3]
+    # A value that stands in for another one doesn't change the column's type, unless it doesn't fit.
+    @test r(fill_null(col("n"), 0)) == Int8[0, 3]
+    @test eltype(r(fill_null(col("n"), 0))) == Int8
+    @test r(fill_null(col("n"), 1000)) == [1000, 3]
+    @test r(when(col("c"), col("f"), 0)) == Float32[1, 0]
+    @test r(coalesce(col("n"), 2^40)) == [2^40, 3]
 end

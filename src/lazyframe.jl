@@ -62,7 +62,9 @@ function Base.collect(df::LazyFrame; engine = :default)
     out = Ref{Ptr{polars_dataframe_t}}()
     err = polars_lazy_frame_collect(df, engine, out)
     polars_error(err)
-    return DataFrame(out[])
+    result = DataFrame(out[])
+    _collect_garbage_if_memory_grew()
+    return result
 end
 """
     clone(lf::LazyFrame)::LazyFrame

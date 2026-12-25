@@ -35,7 +35,7 @@ end
         InexactError => [typemax(DateTime)],
         ArgumentError => [big(1)],
         ArgumentError => [1, 2],
-        PolarsError => [:symbol],
+        PolarsError => [nothing],
     )
     for (E, bad) in failures
         ref = _shared_frame(1) do x

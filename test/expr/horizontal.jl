@@ -250,3 +250,14 @@ end
     lf0 = select(lazy(df0), alias(concat_arr(col("a"), col("b")), "arr"))
     @test size(collect(lf0)) == (0, 1)
 end
+
+@testset "mean_horizontal of small integers doesn't overflow" begin
+    mean_of(a, b; kw...) = collect(select(DataFrame((; a, b)), mean_horizontal("a", "b"; kw...))[1])
+    @test mean_of(UInt8[200, 1], UInt8[100, 2]) == [150, 1.5]
+    @test mean_of(Int8[-128], Int8[-1]) == [-64.5]
+    @test mean_of([typemax(Int64)], [typemax(Int64)]) == [2.0^63]
+    @test mean_of(Float32[0.5], Float32[1]) isa Vector{Float32}
+    @test mean_of([true, false], [true, true]) == [1, 0.5]
+    @test isequal(mean_of([0xc8, missing], UInt8[100, 2]), [150, 2])
+    @test isequal(mean_of([0xc8, missing], UInt8[100, 2]; ignore_nulls = false), [150, missing])
+end

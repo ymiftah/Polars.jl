@@ -384,3 +384,16 @@ end
     path = write_temp_parquet(df)
     @test names(read_parquet(path; row_index_name = "")) == ["", "i", "a", "b"]
 end
+
+@testset "Options that are strings can be any AbstractString" begin
+    s(x) = SubString("_" * x * "_", 2, ncodeunits(x) + 1)
+    df = DataFrame((; id = [1, 1], k = ["x", "y"], v = [1, 2], w = [3, 4]))
+    long = unpivot(df, ["id"]; on = ["v"], variable_name = s("var"), value_name = s("val"))
+    @test names(long) == ["id", "var", "val"]
+    @test names(pivot(df, "k", "id", ["v", "w"]; separator = s("-"))) == ["id", "v-x", "v-y", "w-x", "w-y"]
+    days = DataFrame((; t = [DateTime(2020), DateTime(2020, 1, 3)]))
+    @test size(upsample(days, "t"; every = s("1d"))) == (3, 1)
+    text = DataFrame((; t = ["03/02/2020"]))
+    @test collect(select(text, Strings.to_date(col("t"); format = s("%d/%m/%Y")))[1]) == [Date(2020, 2, 3)]
+    @test collect(select(text, col("t") |> Strings.to_datetime(; format = s("%d/%m/%Y")))[1]) == [DateTime(2020, 2, 3)]
+end

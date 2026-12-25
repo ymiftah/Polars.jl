@@ -21,6 +21,9 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   before collecting if you need the values in Julia). The rest of the frame is unaffected:
   `schema`/`collect_schema` give `Any` as the type of such a column, and `show` prints it.
 
+- **An `Int128` or `UInt128` column can be read into Julia, but not made from Julia values.** Such a
+  column comes from a file, or from integers too large for an `Int64` in a CSV or JSON file.
+
 - **An `Array` (fixed-size list)-typed column can be selected/built from an existing List column
   (`Selectors.array()`, `Lists.to_array`) but not materialized back into Julia**, same shape of gap
   as `Decimal` above — the Arrow schema decoder recognizes the format but has no read path for it
@@ -28,12 +31,22 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   collecting its values directly (e.g. write straight to parquet), or `explode(df, ["col"])` it to
   get its elements as rows.
 
-- **Scan a file again after replacing it.** A `LazyFrame` made by `scan_parquet` remembers the layout
-  of its file once it has been looked at (by `collect_schema`, or by collecting a query built on it).
-  Collecting it after the file has been replaced fails with an error from inside polars, because the
-  layout no longer fits. polars itself has this limitation, py-polars included.
+- **Scan a file again after replacing it.** A `LazyFrame` made by `scan_parquet` or `scan_ipc`
+  remembers the layout of its file once it has been looked at (by `collect_schema`, or by collecting a
+  query built on it). Collecting it after the file has been replaced can fail with an error from inside
+  polars, or give wrong values: those of another column, or integers made of the bytes of floats.
+  polars itself has this limitation, py-polars included.
+
+- **Polars trusts the sizes a file declares.** A damaged file normally raises an error, but one that
+  declares an absurd size can end the Julia process (see the next point).
+
+- **Polars ends the Julia process if it can't get the memory it asks for.** That is not an error Julia
+  could catch. A mistaken size is enough, such as the `10^12` in `Strings.pad_start(col("s"), 10^12)`.
 
 ## Date/time limitations
+
+- **A `DateTime` holds whole milliseconds.** The microseconds and nanoseconds of a column are rounded
+  down when it is read into Julia. `Dt.timestamp` gives them as integers.
 
 - **A `lit(dt::DateTime)` literal only covers the years 1678–2262.** It is built at nanosecond
   resolution, so that comparing it with a column of any resolution is exact, and
@@ -50,7 +63,20 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   `PolarsError` ("datatypes of join keys don't match") rather than silently producing wrong
   matches — cast one side to the other's resolution first (`cast_datetime(expr; time_unit)`).
 
+- **Datetime or Duration columns of two different units are compared, added and so on in the coarser
+  one.** `Nanosecond(1500)` in one column equals `Microsecond(1)` in another. A plain value next to a
+  column, as in `col("d") == Microsecond(1)`, never rounds the column, but is rounded itself if the
+  column is the coarser one.
+
 ## Expression/function limitations
+
+- **Computing with a `UInt64` column and a signed integer is done in `Float64`**, which is exact below
+  2^53 only: `col("id") + 1`, `col("hash") % 10`, or `col("id") == col("n")` with an `Int64` column
+  `n`. Write `col("hash") % UInt64(10)`, or cast one of the columns. Comparing with a plain integer, as
+  in `col("id") == 5`, is exact, and so are the values that `fill_null`, `coalesce` and `when` pick.
+
+- **The streaming engine's `arg_min` and `arg_max` can return any of several equal values**, not
+  always the first.
 
 - **Dividing an integer column by zero with `÷`, `%`, `fld` or `mod` gives `missing`**, where Julia
   throws a `DivideError`. `/` gives `Inf` or `NaN`, as in Julia.
