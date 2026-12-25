@@ -1,7 +1,3 @@
-# SCAFFOLD: set this to `false` once `map_batches` works. The expected values below were checked
-# against a prototype.
-const SKIP_UDF = true
-
 const ENGINES = (:in_memory, :streaming)
 
 """What `f()` raises, or `nothing`."""
@@ -17,19 +13,22 @@ end
 """The values of `expr` in a query on `table`."""
 udf_values(table, expr; engine) = collect(collect(select(lazy(DataFrame(table)), alias(expr, "out")); engine)["out"])
 
+struct UnshowableError <: Exception end
+Base.showerror(::IO, ::UnshowableError) = error("can't show this")
+
 @testset "map_batches: $engine" for engine in ENGINES
     values(table, expr) = udf_values(table, expr; engine)
     x = (; x = [1, 2, 3])
 
     @testset "inputs" begin
-        @test values(x, map_batches(s -> 2 .* collect(s), col("x"); return_type = Int64)) == [2, 4, 6] skip = SKIP_UDF
-        @test values(x, map_batches(s -> 2 .* collect(s), "x"; return_type = Int64)) == [2, 4, 6] skip = SKIP_UDF
-        @test values(x, col("x") |> map_batches(s -> 2 .* collect(s); return_type = Int64)) == [2, 4, 6] skip = SKIP_UDF
+        @test values(x, map_batches(s -> 2 .* collect(s), col("x"); return_type = Int64)) == [2, 4, 6]
+        @test values(x, map_batches(s -> 2 .* collect(s), "x"; return_type = Int64)) == [2, 4, 6]
+        @test values(x, col("x") |> map_batches(s -> 2 .* collect(s); return_type = Int64)) == [2, 4, 6]
         xy = (; x = [1, 2, 3], y = [10, 20, 30])
-        @test values(xy, map_batches((a, b) -> collect(a) .+ collect(b), [col("x"), "y"]; return_type = Int64)) == [11, 22, 33] skip = SKIP_UDF
-        @test isequal(values((; x = [1, missing, 3]), map_batches(s -> collect(s) .+ 1, col("x"); return_type = Int64)), [2, missing, 4]) skip = SKIP_UDF
-        @test isequal(values((; x = ["é", missing]), map_batches(s -> collect(s) .* "ß", col("x"); return_type = String)), ["éß", missing]) skip = SKIP_UDF
-        @test values((; x = Int[]), map_batches(s -> collect(s) .+ 1, col("x"); return_type = Int64)) == [] skip = SKIP_UDF
+        @test values(xy, map_batches((a, b) -> collect(a) .+ collect(b), [col("x"), "y"]; return_type = Int64)) == [11, 22, 33]
+        @test isequal(values((; x = [1, missing, 3]), map_batches(s -> collect(s) .+ 1, col("x"); return_type = Int64)), [2, missing, 4])
+        @test isequal(values((; x = ["é", missing]), map_batches(s -> collect(s) .* "ß", col("x"); return_type = String)), ["éß", missing])
+        @test values((; x = Int[]), map_batches(s -> collect(s) .+ 1, col("x"); return_type = Int64)) == []
     end
 
     @testset "results: $T" for (T, result) in [
@@ -38,61 +37,93 @@ udf_values(table, expr; engine) = collect(collect(select(lazy(DataFrame(table)),
             Vector{Int64} => [[1], [2, 2], Int[]], @NamedTuple{a::Int64, b::String} => [(a = i, b = "$i") for i in 1:3],
             Int64 => [missing, missing, missing],
         ]
-        @test isequal(values(x, map_batches(s -> result, col("x"); return_type = T)), result) skip = SKIP_UDF
+        @test isequal(values(x, map_batches(s -> result, col("x"); return_type = T)), result)
+    end
+
+    @testset "results that aren't a plain Vector" begin
+        returning(result) = values(x, map_batches(s -> result, col("x"); return_type = Int64))
+        @test returning(1:3) == [1, 2, 3]
+        @test returning(Any[1, 2, 3]) == [1, 2, 3]
+        @test returning(Series("another name", [1, 2, 3])) == [1, 2, 3]
+        @test returning(7) == [7]
+        @test isequal(returning(missing), [missing])
+        @test returning(Union{}[]) == []
+        @test values(x, map_batches(s -> s .> 1, col("x"); return_type = Bool)) == [false, true, true]
+        @test values(x, map_batches(identity, col("x"))) == [1, 2, 3]
+        @test occursin("returned `nothing`", raised(() -> returning(nothing)).message)
+    end
+
+    @testset "the column keeps its name" begin
+        for f in (s -> Series("another name", collect(s)), collect), elementwise in (false, true)
+            lf = select(lazy(DataFrame(x)), map_batches(f, col("x"); return_type = Int64, elementwise))
+            @test names(collect(lf; engine)) == ["x"]
+        end
     end
 
     @testset "return_type" begin
         # Another type than the declared one is an error, even if it could be converted.
-        @test raised(() -> values(x, map_batches(s -> string.(collect(s)), col("x"); return_type = Int64))) isa PolarsError skip = SKIP_UDF
-        @test raised(() -> values(x, map_batches(s -> Int32.(collect(s)), col("x"); return_type = Int64))) isa PolarsError skip = SKIP_UDF
+        @test raised(() -> values(x, map_batches(s -> string.(collect(s)), col("x"); return_type = Int64))) isa PolarsError
+        @test raised(() -> values(x, map_batches(s -> Int32.(collect(s)), col("x"); return_type = Int64))) isa PolarsError
         # Left out: found by calling the function.
-        @test values(x, map_batches(s -> string.(collect(s)), col("x"))) == ["1", "2", "3"] skip = SKIP_UDF
-        @test collect_schema(select(lazy(DataFrame(x)), map_batches(s -> string.(collect(s)), col("x")))).types == (Union{Missing, String},) skip = SKIP_UDF
+        @test values(x, map_batches(s -> string.(collect(s)), col("x"))) == ["1", "2", "3"]
+        @test collect_schema(select(lazy(DataFrame(x)), map_batches(s -> string.(collect(s)), col("x")))).types == (Union{Missing, String},)
+        # One expression can be used on columns of several types.
+        same = map_batches(identity, col("x"))
+        @test values(x, same) == [1, 2, 3]
+        @test values((; x = ["a", "é"]), same) == ["a", "é"]
     end
 
     @testset "elementwise promises one value per row" begin
-        @test raised(() -> values(x, map_batches(s -> repeat(collect(s), 2), col("x"); return_type = Int64, elementwise = true))) isa PolarsError skip = SKIP_UDF
+        @test raised(() -> values(x, map_batches(s -> repeat(collect(s), 2), col("x"); return_type = Int64, elementwise = true))) isa PolarsError
     end
 
     @testset "groups, windows and filters" begin
         lf = lazy(DataFrame((; g = [1, 1, 2, 2, 3], x = [1, 2, 3, 4, 5])))
         by_group(expr) = collect(collect(sort(agg(group_by(lf, "g"), alias(expr, "out")), "g"); engine)["out"])
-        @test by_group(map_batches(s -> sum(collect(s)), col("x"); return_type = Int64, returns_scalar = true)) == [3, 7, 5] skip = SKIP_UDF
-        @test by_group(map_batches(s -> cumsum(collect(s)), col("x"); return_type = Int64)) == [[1, 3], [3, 7], [5]] skip = SKIP_UDF
-        @test collect(collect(select(lf, over(map_batches(s -> cumsum(collect(s)), col("x"); return_type = Int64), col("g"))); engine)["x"]) == [1, 3, 3, 7, 5] skip = SKIP_UDF
-        @test collect(collect(filter(lf, map_batches(s -> collect(s) .> 3, col("x"); return_type = Bool)); engine)["x"]) == [4, 5] skip = SKIP_UDF
+        @test by_group(map_batches(s -> sum(collect(s)), col("x"); return_type = Int64, returns_scalar = true)) == [3, 7, 5]
+        @test by_group(map_batches(s -> cumsum(collect(s)), col("x"); return_type = Int64)) == [[1, 3], [3, 7], [5]]
+        @test collect(collect(select(lf, over(map_batches(s -> cumsum(collect(s)), col("x"); return_type = Int64), col("g"))); engine)["x"]) == [1, 3, 3, 7, 5]
+        @test collect(collect(filter(lf, map_batches(s -> collect(s) .> 3, col("x"); return_type = Bool)); engine)["x"]) == [4, 5]
     end
 
     @testset "a function that reuses its output buffer" begin
         # One buffer per thread. Its results must be copied, or later calls change the earlier ones.
         reuse(s) = (buffer = get!(() -> Int[], task_local_storage(), :buffer)::Vector{Int}; resize!(buffer, length(s)); buffer .= collect(s))
         lf = lazy(DataFrame((; g = repeat(1:1000; inner = 2), x = 1:2000)))
-        @test reduce(vcat, collect(collect(sort(agg(group_by(lf, "g"), map_batches(reuse, col("x"); return_type = Int64)), "g"); engine)["x"])) == 1:2000 skip = SKIP_UDF
+        @test reduce(vcat, collect(collect(sort(agg(group_by(lf, "g"), map_batches(reuse, col("x"); return_type = Int64)), "g"); engine)["x"])) == 1:2000
     end
 
     @testset "errors" begin
         failing() = map_batches(s -> throw(DomainError(-1, "désolé")), col("x"); return_type = Int64)
-        @test occursin("désolé", raised(() -> values(x, failing())).message) skip = SKIP_UDF
+        @test occursin("désolé", raised(() -> values(x, failing())).message)
         @test values(x, col("x")) == [1, 2, 3] # and the next query works
+        # Even if the exception can't be shown.
+        unshowable() = map_batches(s -> throw(UnshowableError()), col("x"); return_type = Int64)
+        @test occursin("UnshowableError", raised(() -> values(x, unshowable())).message)
+        # A type that has no Julia counterpart, before one that has.
+        decimals = [cast_decimal(col("x"), 10, 2), col("x")]
+        @test occursin("unknown schema format", raised(() -> values(x, map_batches((a, b) -> b, decimals; return_type = Int64))).message)
     end
 
     @testset "a query inside the function" begin
         inner(s) = only(collect(select(DataFrame((; q = collect(s))), sum(col("q")))["q"]))
         lf = lazy(DataFrame((; g = repeat(1:50, 20), x = 1:1000)))
-        @test sum(collect(collect(agg(group_by(lf, "g"), map_batches(inner, col("x"); return_type = Int64, returns_scalar = true)); engine)["x"])) == sum(1:1000) skip = SKIP_UDF
+        @test sum(collect(collect(agg(group_by(lf, "g"), map_batches(inner, col("x"); return_type = Int64, returns_scalar = true)); engine)["x"])) == sum(1:1000)
     end
 
     @testset "sinks" begin
         mktempdir() do dir
             path = joinpath(dir, "out.parquet")
             doubled() = map_batches(s -> 2 .* collect(s), col("x"); return_type = Int64, elementwise = true)
-            @test (sink_parquet(select(lazy(DataFrame(x)), doubled()), path); collect(read_parquet(path)["x"])) == [2, 4, 6] skip = SKIP_UDF
+            @test (sink_parquet(select(lazy(DataFrame(x)), doubled()), path); collect(read_parquet(path)["x"])) == [2, 4, 6]
         end
     end
 end
 
-@testset "map_batches needs an expression" begin
+@testset "wrong arguments of map_batches" begin
     @test_throws ArgumentError map_batches(identity, [])
+    @test_throws ArgumentError map_batches(identity, "x"; return_type = Integer)
+    @test_throws PolarsError map_batches(identity, "x"; elementwise = true, returns_scalar = true)
 end
 
 @testset "a function lives as long as something refers to it" begin
@@ -105,7 +136,7 @@ end
         GC.gc()
         return isempty(Polars.LIVE_UDFS)
     end
-    @test none_left() skip = SKIP_UDF
+    @test none_left()
 end
 
 # A mistake in what follows hangs or kills the process, so each case runs in one of its own.
@@ -116,6 +147,7 @@ function run_udf_script(script; limit = 180)
     using Polars
     lf = lazy(DataFrame((; g = repeat(1:100, 100), x = 1:10_000)))
     run_with(f; engine) = collect(agg(group_by(lf, "g"), map_batches(f, col("x"); return_type = Int64, returns_scalar = true)); engine)
+    calls, started = Threads.Atomic{Int}(0), Threads.Atomic{Bool}(false)
     """
     out, err = IOBuffer(), IOBuffer()
     cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no --threads=2 -e $(setup * script)`
@@ -148,26 +180,64 @@ end
             wait(query)
             print("done")
             """,
-        "an interrupt" => """
-            main = current_task()
-            @async (sleep(0.5); schedule(main, InterruptException(); error = true))
+        "Ctrl-C" => """
+            Base.exit_on_sigint(false)
+            function interrupted(s)
+                # From here, as Julia might interrupt a task that sends it instead of the query.
+                Threads.atomic_xchg!(started, true) || ccall(:kill, Cint, (Cint, Cint), getpid(), Base.SIGINT)
+                sleep(0.01)
+                Threads.atomic_add!(calls, 1)
+                return sum(collect(s))
+            end
             try
-                run_with(s -> (sleep(0.05); sum(collect(s))); engine = :in_memory)
+                run_with(interrupted; engine = :in_memory)
             catch err
-                err isa InterruptException && print("done")
+                # Not before the query is over, since Rust writes its result to memory of Julia's.
+                err isa InterruptException && calls[] == 100 && print("done")
             end
             """,
+        "exceptions thrown into the waiting task" => """
+            thrown = Base.Event()
+            function waits(s)
+                started[] = true
+                wait(thrown)
+                Threads.atomic_add!(calls, 1)
+                return sum(collect(s))
+            end
+            main = current_task()
+            @async begin
+                timedwait(() -> started[], 100)
+                for i in 1:3
+                    schedule(main, ErrorException("number \$i"); error = true)
+                    sleep(0.1)
+                end
+                notify(thrown)
+            end
+            try
+                run_with(waits; engine = :in_memory)
+            catch err
+                err == ErrorException("number 1") && calls[] == 100 && print("done")
+            end
+            """,
+        "the exit hook after a signal" => """
+            # Waiting would hang there, as the queries can't go on.
+            Polars.RUNNING_QUERIES[] = 1
+            (@elapsed Polars._wait_for_queries_at_exit(128)) < 1 && print("done")
+            Polars.RUNNING_QUERIES[] = 0
+            """,
     ]
-    @test (r = run_udf_script(script); r.ok && r.out == "done") skip = SKIP_UDF
+    @test (r = run_udf_script(script); r.ok && r.out == "done")
 end
 
 @testset "leaving Julia while a function runs" begin
-    # The exit code was 0 even when Julia crashed at exit, so look at what it printed as well.
+    # Without waiting, that crashed about one time in four. The exit code was 0 even then, so look at
+    # what it printed as well. The exit hook of this script runs last, as it is registered first.
     script = """
+    atexit(() -> print(Polars.RUNNING_QUERIES[]))
     busy(s) = (for _ in 1:40; [rand(10) for _ in 1:200]; sleep(0.001); end; sum(collect(s)))
     @async run_with(busy; engine = :in_memory)
     sleep(0.5)
-    print("leaving")
+    print("left with ", Polars.RUNNING_QUERIES[], ", then ")
     """
-    @test (r = run_udf_script(script); r.ok && r.out == "leaving" && !occursin("signal", r.err)) skip = SKIP_UDF
+    @test (r = run_udf_script(script); r.ok && r.out == "left with 1, then 0" && !occursin("signal", r.err))
 end
