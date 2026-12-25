@@ -85,6 +85,12 @@ did not create can deadlock with the garbage collector on Julia 1.12 and 1.13. T
 observed here: every buffer was released on a Julia thread in several thousand concurrent
 queries on both engines. Keep it in mind if a process ever hangs in a release callback.
 
+Every call into Rust is made with `gc_safe = true` (`gen/generate.jl` adds it to all the generated
+bindings), so Julia can collect garbage while one runs. Otherwise a long query would make every other
+Julia thread wait at its next collection. The other side of this is that an object can be freed in the
+middle of a call that uses it, unless something keeps it alive: `@ccall` does that for the objects it is
+passed, but a raw pointer to one needs a `GC.@preserve` around the whole call.
+
 polars' own parallelism (rayon) is independent of Julia's thread pool: it's hard-enabled on the
 Rust side for the operations that support it, runs on rayon's own pool sized by
 `POLARS_MAX_THREADS` (or the CPU count if unset), and is unaffected by `JULIA_NUM_THREADS`. Running

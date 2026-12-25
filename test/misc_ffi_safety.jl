@@ -405,3 +405,32 @@ end
     GC.gc()
     @test Polars._memory_in_use() - before < 16_000_000
 end
+
+@testset "Julia can collect garbage while a query runs" begin
+    # A named pipe can't be opened for writing before something reads it, so this query can't end
+    # before the collection has. In a process of its own, because a failure is a hang, and because it
+    # takes a second Julia thread.
+    Sys.iswindows() || mktempdir() do dir
+        script = """
+        using Polars
+        lf = lazy(DataFrame((; x = [1, 2])))
+        sink_csv(lf, joinpath(ARGS[1], "compiled.csv"))
+        pipe = joinpath(ARGS[1], "pipe.csv")
+        run(`mkfifo \$pipe`)
+        query = Threads.@spawn sink_csv(lf, pipe)
+        sleep(1)
+        istaskdone(query) && error("the query didn't wait for a reader")
+        GC.gc()
+        print(read(`cat \$pipe`, String))
+        wait(query)
+        """
+        output = IOBuffer()
+        cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no --threads=2 -e $script $dir`
+        process = run(pipeline(ignorestatus(cmd); stdout = output, stderr = stderr); wait = false)
+        ended = timedwait(() -> process_exited(process), 180) === :ok
+        ended || kill(process, Base.SIGKILL)
+        wait(process)
+        @test ended
+        @test String(take!(output)) == "x\n1\n2\n"
+    end
+end
