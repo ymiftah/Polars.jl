@@ -93,6 +93,9 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
 - **Joining two sorted frames on a `Float` key loses the rows where it is `NaN`** in the in-memory
   engine.
 
+- **`sort_by` with several keys raises an error in the in-memory engine if one of them is a column of
+  lists or structs.** Use a single key, `sort` the frame, or collect with `engine = :streaming`.
+
 - **`pct_change` on a column of structs ends the Julia process.** Apply it to the fields.
 
 - **`Lists.contains` and `is_in` raise an error for lists of lists or lists of structs if a whole list
@@ -142,6 +145,10 @@ engine of polars. It is newer than the in-memory engine, which `collect` uses by
   `lit(100) > shift(col("x"), 3)`, loses rows. Write `shift(col("x"), 3) < 100`.
 - `cum_min` and `cum_max` of a categorical column start over several times.
 - `is_in(x, col("l"))` is `false`, not missing, where the list is missing.
+- `Lists.head` and `Lists.slice` with a column of lengths can return the whole rest of the list where the
+  length is missing, not missing. `Lists.tail`, and a missing offset, can raise an error instead. Fill
+  the missing values first.
+- `to_physical` of a categorical column doesn't number the categories in the order they appear.
 - `Polars.item` in a `group_by` accepts a group with missing values next to the one value.
 - An expression of one row next to longer ones is repeated, where the in-memory engine raises an error.
 - `arg_min` and `arg_max` can return any of several equal values, not always the first, and missing if
