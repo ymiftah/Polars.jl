@@ -28,7 +28,7 @@ use crate::{
     value::{polars_closed_window_t, polars_time_unit_t, polars_value_type_t},
 };
 
-fn make_expr(expr: Expr) -> *const polars_expr_t {
+pub(crate) fn make_expr(expr: Expr) -> *const polars_expr_t {
     polars_expr_t { inner: expr }.into_handle().cast_const()
 }
 

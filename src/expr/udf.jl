@@ -1,8 +1,5 @@
 # Julia functions inside a query: `map_batches`.
 #
-# SCAFFOLD: the signatures, the docstring and the tests (test/expr/udf.jl) are in place. The bodies
-# marked `TODO` are not written yet.
-#
 # polars calls the function from its own threads, several at once, while `collect` waits. If `collect`
 # waited inside a plain call into Rust, a function that prints, sleeps or takes a contended lock could
 # hang: only Julia's main thread runs its event loop. So while any such function is alive, `collect`
@@ -18,6 +15,25 @@ end
 # that waits by switching tasks.
 const LIVE_UDFS = IdDict{UDF, Nothing}()
 const LIVE_UDFS_LOCK = Threads.SpinLock()
+
+# Leaving Julia while polars is calling a function can crash. So an exit hook waits for the queries that
+# `_collect_waiting` has started, and `EXITING` makes further calls fail, which ends them soon.
+const RUNNING_QUERIES = Threads.Atomic{Int}(0)
+const EXITING = Threads.Atomic{Bool}(false)
+
+function _wait_for_queries_at_exit(exitcode)
+    EXITING[] = true
+    # Here a function itself called `exit`, and its query can't end before the function does.
+    Threads.threadpool() === :foreign && return nothing
+    # Ctrl-C in a script, or another signal. Julia then calls this in the middle of whatever its main
+    # thread was doing, where any kind of waiting can hang.
+    exitcode == 128 && return nothing
+    # Not forever, since the function may be waiting for something that won't happen anymore.
+    timedwait(() -> RUNNING_QUERIES[] == 0, 10; pollint = 0.01)
+    return nothing
+end
+
+const REGISTER_EXIT_HOOK = Base.OncePerProcess{Nothing}(() -> atexit(_wait_for_queries_at_exit))
 
 """
     _must_wait_as_task()
@@ -37,22 +53,135 @@ end
 Runs the query on a thread of Rust's, and lets other Julia tasks run until it is done.
 """
 function _collect_waiting(lf::LazyFrame, engine::API.polars_engine_t, out::Ref{Ptr{polars_dataframe_t}})
-    # TODO: `polars_lazy_frame_collect_async`, with `uv_async_send` and a `Base.AsyncCondition`.
-    # - Never stop waiting early: Rust writes to `out` when the query ends. After an
-    #   `InterruptException`, wait for that, free the result, then rethrow.
-    # - Count the running queries and wait for them in an `atexit` hook. Leaving while a function runs
-    #   crashes Julia at exit. Later calls of a function should fail at once, to keep `exit()` quick.
-    return error("collecting a query that calls a Julia function is not implemented yet")
+    out[] = C_NULL
+    out_err = Ref{Ptr{polars_error_t}}(C_NULL)
+    try
+        # A Ctrl-C from meanwhile is raised at the end of `disable_sigint`.
+        interruption = disable_sigint(() -> _run_to_the_end(lf, engine, out, out_err))
+        interruption === nothing || throw(interruption)
+    catch
+        # Null pointers are fine here.
+        polars_dataframe_destroy(out[])
+        polars_error_destroy(out_err[])
+        rethrow()
+    end
+    polars_error(out_err[])
+    return nothing
 end
 
-# TODO: the callback for `API.polars_expr_map_batches`.
-# - One `@cfunction` for all functions, made at run time: a pointer in a `const` would not survive
-#   precompilation.
-# - Catch everything, `InterruptException` included, and return it through `API.polars_error_new`.
-# - Return numbers and Booleans through `API.polars_series_new_primitive`, which copies them, and
-#   everything else through `Series(name, values)`. That one can share the memory of a `Vector`, so a
-#   function that reuses its output buffer would change earlier results.
-# - A `Vector{Missing}` also matches `Vector{Union{Missing, T}} where T`: give it its own method.
+"""
+    _run_to_the_end(lf, engine, out, out_err)
+
+Runs the query and returns once Rust is done with `out` and `out_err`, whatever else happens. If an
+exception is thrown into this task meanwhile, returns it. Otherwise returns `nothing`.
+"""
+function _run_to_the_end(lf, engine, out, out_err)
+    interruption = nothing
+    done = Base.AsyncCondition()
+    Threads.atomic_add!(RUNNING_QUERIES, 1)
+    try
+        GC.@preserve out out_err done begin
+            err = API.polars_lazy_frame_collect_async(
+                lf, engine, cglobal(:uv_async_send), done.handle, out, out_err
+            )
+            polars_error(err)
+            while true
+                try
+                    wait(done)
+                    break
+                catch err
+                    interruption = something(interruption, err)
+                end
+            end
+        end
+    finally
+        close(done)
+        Threads.atomic_sub!(RUNNING_QUERIES, 1)
+    end
+    return interruption
+end
+
+"""
+    _call_udf(udf, inputs, n, out)
+
+What Rust calls instead of the function itself: the `UdfCallback` of `c-polars/src/udf.rs`. An
+exception must not leave it, since that would unwind through Rust.
+"""
+function _call_udf(
+        udf::Ptr{Cvoid}, inputs::Ptr{Ptr{polars_series_t}}, n::Csize_t, out::Ptr{Ptr{polars_series_t}}
+    )::Ptr{polars_error_t}
+    return try
+        series = _own_inputs(inputs, n)
+        EXITING[] && error("Julia is exiting")
+        # The latest version of the function, in case it was redefined.
+        result = Base.invokelatest((unsafe_pointer_to_objref(udf)::UDF).f, series...)
+        unsafe_store!(out, _result_ptr(result))
+        Ptr{polars_error_t}(C_NULL)
+    catch err
+        message = try
+            sprint(showerror, err)
+        catch
+            "$(typeof(err))" # and showing it fails too
+        end
+        polars_error_new(message, ncodeunits(message))
+    end
+end
+
+"""Wraps the handles that Rust has given away. If that fails for one, the others are freed."""
+function _own_inputs(inputs, n)
+    series = Series[]
+    for i in 1:n
+        try
+            push!(series, Series(unsafe_load(inputs, i)))
+        catch
+            foreach(j -> polars_series_destroy(unsafe_load(inputs, j)), (i + 1):n)
+            rethrow()
+        end
+    end
+    return series
+end
+
+"""The `UdfRelease` of `c-polars/src/udf.rs`: polars holds no reference to `udf` anymore."""
+function _release_udf(udf::Ptr{Cvoid})::Cvoid
+    @lock LIVE_UDFS_LOCK delete!(LIVE_UDFS, unsafe_pointer_to_objref(udf)::UDF)
+    return nothing
+end
+
+const CopiedType = Union{
+    Bool, Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float32, Float64,
+}
+
+"""
+    _result_ptr(result)
+
+A handle, for Rust to own, on a series of what a function returned.
+
+The name of the series doesn't matter: polars gives the column the name of the first input.
+
+`Series(name, values)` can share the memory of a `Vector` of numbers. A function that reuses its
+output buffer would then change its earlier results, so those are copied. That is also much faster for
+the short vectors of an aggregation.
+"""
+_result_ptr(series::Series) = polars_series_slice(series, 0, length(series))
+_result_ptr(values::Vector{T}) where {T <: CopiedType} = _copy_to_series(values, C_NULL)
+function _result_ptr(values::Vector{Union{Missing, T}}) where {T <: CopiedType}
+    valid = Bool[!ismissing(value) for value in values]
+    return _copy_to_series(T[coalesce(value, zero(T)) for value in values], valid)
+end
+# These would match the methods above, with `T = Union{}`.
+_result_ptr(values::Vector{Missing}) = _result_ptr(Series("result", values))
+_result_ptr(::Vector{Union{}}) = _result_ptr(Missing[])
+_result_ptr(values::Vector) = _result_ptr(Series("result", values))
+_result_ptr(values::AbstractVector) = _result_ptr(collect(values))
+_result_ptr(::Nothing) = error("the function returned `nothing`. Return `missing` for a null.")
+_result_ptr(value) = _result_ptr([value])
+
+function _copy_to_series(values::Vector{T}, valid) where {T}
+    out = Ref{Ptr{polars_series_t}}()
+    err = polars_series_new_primitive(_plain_value_type_code(T), values, valid, length(values), out)
+    polars_error(err)
+    return out[]
+end
 
 """
     map_batches(f, expr; return_type=nothing, elementwise=false, returns_scalar=false)::Polars.Expr
@@ -73,13 +202,14 @@ error, even one that could be converted, such as `Int32` instead of `Int64`.
 - `returns_scalar`: `f` returns a single value for its input. In [`agg`](@ref), `f` is called once per
   group, and this makes the result a plain column instead of a column of lists.
 
-Note: if you leave `return_type` out, polars finds it by calling `f` on made-up data whenever it needs
-the schema. Pass it if `f` is slow, has side effects or can't handle any input.
+Note: if you leave `return_type` out, polars finds it by calling `f` on made-up data first. Pass it if
+`f` is slow, has side effects or can't handle any input.
 
 Note: polars calls `f` on its own threads, several at once. Use a lock for anything that the calls
 share, and return a new array each time.
 
-Note: an error in `f` is raised as a [`PolarsError`](@ref) that contains its message.
+Note: an error in `f` is raised as a [`PolarsError`](@ref) that contains its message. Ctrl-C takes
+effect when the query ends.
 
 ```julia
 df = DataFrame((; g = ["a", "a", "b"], x = [1, 2, 3]))
@@ -92,9 +222,31 @@ function map_batches(
         elementwise::Bool = false, returns_scalar::Bool = false
     )
     isempty(exprs) && throw(ArgumentError("map_batches needs at least one expression"))
-    # TODO: add a `UDF` to `LIVE_UDFS`, then call `API.polars_expr_map_batches`. A zero-length
-    # `Series` with elements of type `Union{Missing, return_type}` carries the dtype to Rust.
-    return error("map_batches is not implemented yet")
+    exprs = Expr[_as_expr(expr) for expr in exprs]
+    expr_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
+    # An empty series is how Rust learns the dtype. Its name shows up if the type is not supported.
+    empty_result = return_type === nothing ? nothing : Series("return_type", Union{Missing, return_type}[])
+    out = Ref{Ptr{polars_expr_t}}()
+
+    REGISTER_EXIT_HOOK()
+    udf = UDF(f)
+    @lock LIVE_UDFS_LOCK LIVE_UDFS[udf] = nothing
+    # Not in a `const`, which would keep the addresses of another process when precompiled.
+    call = @cfunction(
+        _call_udf, Ptr{polars_error_t},
+        (Ptr{Cvoid}, Ptr{Ptr{polars_series_t}}, Csize_t, Ptr{Ptr{polars_series_t}})
+    )
+    release = @cfunction(_release_udf, Cvoid, (Ptr{Cvoid},))
+    # From here on it is Rust that calls `release`, also if this fails.
+    GC.@preserve exprs empty_result udf begin
+        dtype_ptr = empty_result === nothing ? Ptr{polars_series_t}(C_NULL) : _handle_ptr(empty_result)
+        err = polars_expr_map_batches(
+            expr_ptrs, length(expr_ptrs), call, release, pointer_from_objref(udf), dtype_ptr,
+            elementwise, returns_scalar, out
+        )
+    end
+    polars_error(err)
+    return Expr(out[])
 end
 map_batches(f, expr; kwargs...) = map_batches(f, [_as_expr(expr)]; kwargs...)
 map_batches(f; kwargs...) = expr -> map_batches(f, expr; kwargs...)
