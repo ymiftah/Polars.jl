@@ -421,8 +421,10 @@ end
         sleep(1)
         istaskdone(query) && error("the query didn't wait for a reader")
         GC.gc()
-        print(read(`cat \$pipe`, String))
+        # polars opens the file twice, so the pipe needs a reader that stays until the query is done.
+        reader = Base.Filesystem.open(pipe, Base.JL_O_RDONLY | Base.JL_O_NONBLOCK)
         wait(query)
+        print(String(read!(reader, zeros(UInt8, 6))))
         """
         output = IOBuffer()
         cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no --threads=2 -e $script $dir`
