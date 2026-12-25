@@ -80,6 +80,7 @@ mod memory;
 mod series;
 mod sink_file;
 mod types;
+mod udf;
 mod value;
 
 #[cfg(test)]

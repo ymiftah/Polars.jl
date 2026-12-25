@@ -7,6 +7,7 @@
 #![allow(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use polars::prelude::*;
 use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
@@ -22,6 +23,7 @@ use crate::ffi_util::{
     read_bool_mask, read_exprs, read_names, read_opt_str, read_str, UserIOCallback,
 };
 use crate::types::*;
+use crate::udf::{polars_error_new, polars_expr_map_batches};
 use crate::value::polars_value_type_t;
 use crate::{guard_error, make_error, polars_error_message, polars_error_t};
 
@@ -508,4 +510,83 @@ fn cloud_options_handle_is_a_no_op_for_local_paths() {
         crate::dataframe::polars_dataframe_destroy(out);
         let _ = std::fs::remove_file(&path);
     }
+}
+
+// Julia functions (`udf.rs`). A Rust `extern "C"` function stands in for Julia here.
+
+#[test]
+fn error_new_round_trips_through_the_accessor() {
+    unsafe {
+        for (msg, want) in [
+            ("d\u{e9}sol\u{e9}".as_bytes(), "d\u{e9}sol\u{e9}"),
+            (b"\xff", "\u{fffd}"),
+        ] {
+            let err = polars_error_new(msg.as_ptr(), msg.len());
+            assert_eq!(error_message(err), want);
+            crate::polars_error_destroy(err);
+        }
+        let empty = polars_error_new(std::ptr::null(), 0);
+        assert_eq!(error_message(empty), "");
+        crate::polars_error_destroy(empty);
+    }
+}
+
+/// Counts its calls in the `AtomicUsize` passed as `user`.
+unsafe extern "C" fn count_release(user: *const c_void) {
+    (*user.cast::<AtomicUsize>()).fetch_add(1, Ordering::SeqCst);
+}
+
+/// Returns its first input unchanged.
+unsafe extern "C" fn identity_udf(
+    _user: *const c_void,
+    inputs: *const *mut polars_series_t,
+    n: usize,
+    out: *mut *mut polars_series_t,
+) -> *const polars_error_t {
+    let inputs = std::slice::from_raw_parts(inputs, n);
+    *out = inputs[0];
+    inputs[1..].iter().for_each(|&s| Opaque::destroy(s));
+    std::ptr::null()
+}
+
+#[test]
+fn map_batches_releases_the_function_once_when_it_fails() {
+    let released = AtomicUsize::new(0);
+    let mut out = std::ptr::null();
+    unsafe {
+        let err = polars_expr_map_batches(
+            std::ptr::null(),
+            0,
+            identity_udf,
+            count_release,
+            (&raw const released).cast(),
+            std::ptr::null(),
+            false,
+            false,
+            &mut out,
+        );
+        assert!(!err.is_null());
+        crate::polars_error_destroy(err);
+    }
+    assert_eq!(released.load(Ordering::SeqCst), 1);
+}
+
+macro_rules! todo_tests {
+    ($($name:ident)*) => { $(#[test] #[ignore = "not written yet"] fn $name() { todo!() })* };
+}
+
+todo_tests! {
+    map_batches_runs_on_both_engines
+    map_batches_passes_the_callbacks_error_on
+    map_batches_reports_a_callback_that_returns_nothing
+    map_batches_rejects_a_wrong_dtype
+    map_batches_rejects_a_wrong_length_when_elementwise
+    map_batches_calls_the_function_once_per_group
+    map_batches_releases_the_function_once_when_the_last_plan_is_dropped
+    series_new_primitive_copies_every_type_with_and_without_nulls
+    series_new_primitive_accepts_null_pointers_for_an_empty_series
+    series_new_primitive_rejects_other_types
+    collect_async_notifies_once_after_writing_its_result
+    collect_async_notifies_once_after_writing_its_error
+    collect_async_reuses_its_threads
 }

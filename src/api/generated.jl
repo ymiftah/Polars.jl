@@ -352,6 +352,24 @@ struct polars_cast_columns_policy_t
     extra_struct_fields_raise::Bool
 end
 
+# typedef const struct polars_error_t * ( * UdfCallback ) ( const void * user , struct polars_series_t * const * inputs , uintptr_t n , struct polars_series_t * * out )
+"""
+Calls the user's function on `n` series. Takes ownership of every handle in `inputs`, on failure too. On success it writes an owned handle to `out` and returns null, otherwise it returns an owned error.
+"""
+const UdfCallback = Ptr{Cvoid}
+
+# typedef void ( * UdfRelease ) ( const void * user )
+"""
+Tells the owner of `user` that polars holds no reference to it any more. Runs on any thread, possibly inside a Julia finalizer, so it must not wait for a lock.
+"""
+const UdfRelease = Ptr{Cvoid}
+
+# typedef int32_t ( * CollectNotify ) ( void * handle )
+"""
+Wakes whoever waits for a query. Has the signature of libuv's `uv_async_send`.
+"""
+const CollectNotify = Ptr{Cvoid}
+
 function polars_version(out)
     return @ccall gc_safe = true libpolars.polars_version(out::Ptr{Ptr{UInt8}})::Csize_t
 end
@@ -2519,6 +2537,50 @@ end
 
 function polars_series_get_f64(series, index, out)
     return @ccall gc_safe = true libpolars.polars_series_get_f64(series::Ptr{polars_series_t}, index::Csize_t, out::Ptr{Cdouble})::Ptr{polars_error_t}
+end
+
+"""
+    polars_error_new(msg, len)
+
+An error to return from a [`UdfCallback`](@ref). Invalid UTF-8 in `msg` is replaced.
+"""
+function polars_error_new(msg, len)
+    return @ccall gc_safe = true libpolars.polars_error_new(msg::Ptr{UInt8}, len::Csize_t)::Ptr{polars_error_t}
+end
+
+"""
+    polars_expr_map_batches(exprs, n, call, release, user, return_type, elementwise, returns_scalar, out)
+
+An expression that calls a Julia function on whole columns, batches or groups of them.
+
+`return_type` is a borrowed series whose dtype is the one the function returns. If it is null, polars calls the function on dummy data to find out. `elementwise` promises that rows are independent, `returns_scalar` that the function returns one value per group.
+
+`release(user)` is called exactly once, whether this succeeds or not.
+"""
+function polars_expr_map_batches(exprs, n, call, release, user, return_type, elementwise, returns_scalar, out)
+    return @ccall gc_safe = true libpolars.polars_expr_map_batches(exprs::Ptr{Ptr{polars_expr_t}}, n::Csize_t, call::UdfCallback, release::UdfRelease, user::Ptr{Cvoid}, return_type::Ptr{polars_series_t}, elementwise::Bool, returns_scalar::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t}
+end
+
+"""
+    polars_series_new_primitive(value_type, values, valid, len, out)
+
+A numeric or Boolean series copied from the caller's memory. `valid` has one byte per value, zero for a null; it is itself null if there are no nulls.
+
+This exists because an aggregation calls the function once per group, and a round trip through Arrow costs far more than copying a few values.
+"""
+function polars_series_new_primitive(value_type, values, valid, len, out)
+    return @ccall gc_safe = true libpolars.polars_series_new_primitive(value_type::polars_value_type_t, values::Ptr{Cvoid}, valid::Ptr{Bool}, len::Csize_t, out::Ptr{Ptr{polars_series_t}})::Ptr{polars_error_t}
+end
+
+"""
+    polars_lazy_frame_collect_async(df, engine, notify, handle, out, out_err)
+
+Starts `df` on another thread and returns at once. When the query is done, writes its result to `out` or its error to `out_err`, then calls `notify(handle)`.
+
+If this returns an error, the query was not started and `notify` is never called. Otherwise `out`, `out_err` and `handle` must stay valid until `notify` is called.
+"""
+function polars_lazy_frame_collect_async(df, engine, notify, handle, out, out_err)
+    return @ccall gc_safe = true libpolars.polars_lazy_frame_collect_async(df::Ptr{polars_lazy_frame_t}, engine::polars_engine_t, notify::CollectNotify, handle::Ptr{Cvoid}, out::Ptr{Ptr{polars_dataframe_t}}, out_err::Ptr{Ptr{polars_error_t}})::Ptr{polars_error_t}
 end
 
 function polars_value_time_unit(value)
