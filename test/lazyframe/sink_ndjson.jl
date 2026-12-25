@@ -52,3 +52,31 @@ end
         @test_throws Exception sink_ndjson(df, missing_dir_path)
     end
 end
+
+@testset "sink_ndjson of nulls inside of lists" begin
+    # Enough rows for the sink to cut the columns up, after which polars 0.55 mixed up the nulls of
+    # lists of structs, and panicked for lists of categoricals.
+    n = 60_000
+    word(i) = i % 3 == 0 ? missing : "w,\"$(i % 5)\"\n"
+    words = [i % 7 == 0 ? missing : [word(i + j) for j in 1:(i % 4)] for i in 1:n]
+    structs = [w === missing ? missing : [x === missing ? missing : (; x) for x in w] for w in words]
+    df = with_columns(
+        DataFrame((; i = 1:n, words, structs, inside = [(; l = coalesce(s, eltype(s)[])) for s in structs])),
+        alias(Lists.apply(col("words"), cast_categorical(element())), "categories")
+    )
+    json(::Missing) = "null"
+    json(x::Int) = string(x)
+    json(x::String) = "\"" * replace(x, "\"" => "\\\"", "\n" => "\\n") * "\""
+    json(x::AbstractVector) = "[" * join(json.(x), ",") * "]"
+    json(x::NamedTuple) = "{" * join(("\"$k\":$(json(v))" for (k, v) in pairs(x)), ",") * "}"
+    want(i) = json(
+        (; i, words = words[i], structs = structs[i], inside = (; l = coalesce(structs[i], [])), categories = words[i])
+    )
+    path = joinpath(mktempdir(), "f")
+    sink_ndjson(df, path)
+    lines = readlines(path)
+    @test length(lines) == n
+    @test all(i -> lines[i] == want(i), eachindex(lines))
+    sink_ndjson(filter(df, col("i") < 0), path)
+    @test filesize(path) == 0
+end

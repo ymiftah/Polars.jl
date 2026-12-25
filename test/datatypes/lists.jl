@@ -449,3 +449,38 @@ end
     arrays = select(DataFrame((; x = 1:4)), alias(reshape(col("x"), 2, 2) * 10, "r"))
     @test collect(explode(arrays, ["r"])[1]) == [10, 20, 30, 40]
 end
+
+@testset "contains and is_in look into the right lists, wherever these begin" begin
+    # polars 0.55 looked at the wrong elements of lists that don't begin at the start of their buffer.
+    n = 40
+    word(i) = i % 9 == 0 ? missing : "w$(i % 5)"
+    l = [i % 11 == 0 ? missing : [word(i * j) for j in 1:(i % 4)] for i in 1:n]
+    k = [word(i + 1) for i in 1:n]
+    df = DataFrame((; i = 1:n, l, k))
+    as_ints(e) = cast(Strings.strip_prefix(e, "w"), Int64)
+    ints = select(df, col("i"), alias(Lists.apply(col("l"), as_ints(element())), "l"), as_ints(col("k")))
+    odd = col("i") % 2 == 1
+    for (kind, df) in (("strings", df), ("integers", ints)),
+            (part, f) in (
+                ("filter", filter(df, odd)), ("slice", slice(df, 7, 20)), ("tail", tail(df, 3)),
+                ("chunks", concat([filter(df, odd), slice(df, 11, 9)])),
+            ),
+            engine in (:in_memory, :streaming)
+
+        @testset "$kind, $part, $engine" begin
+            r = collect(
+                select(
+                    lazy(f), col("i"), alias(Lists.contains(col("l"), col("k")), "contains"),
+                    alias(is_in(col("k"), col("l")), "is_in"),
+                    alias(Lists.contains(col("l"), Base.first(col("k"))), "first")
+                ); engine
+            )
+            rows = collect(r[:i])
+            found(k, i) = l[i] === missing ? missing : any(isequal(k), l[i])
+            @test isequal(collect(r[:contains]), [found(k[i], i) for i in rows])
+            @test isequal(collect(r[:first]), [found(k[rows[1]], i) for i in rows])
+            there = [i for i in rows if k[i] !== missing]
+            @test isequal(collect(r[:is_in])[k[rows] .!== missing], [found(k[i], i) for i in there])
+        end
+    end
+end

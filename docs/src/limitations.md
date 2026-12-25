@@ -31,6 +31,9 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   collecting its values directly (e.g. write straight to parquet), or `explode(df, ["col"])` it to
   get its elements as rows.
 
+- **The rows of `slice(scan_ndjson(path), offset, length)` are off if the file has blank lines**, which
+  polars counts as rows there.
+
 - **Scan a file again after replacing it.** A `LazyFrame` made by `scan_parquet` or `scan_ipc`
   remembers the layout of its file once it has been looked at (by `collect_schema`, or by collecting a
   query built on it). Collecting it after the file has been replaced can fail with an error from inside
@@ -42,6 +45,8 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
 
 - **Polars ends the Julia process if it can't get the memory it asks for.** That is not an error Julia
   could catch. A mistaken size is enough, such as the `10^12` in `Strings.pad_start(col("s"), 10^12)`.
+  With the streaming engine, so is a `top_k` of 10^9 rows, or a `head` of as many after a `sort`, however
+  few there are.
 
 ## Date/time limitations
 
@@ -75,15 +80,26 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   `n`. Write `col("hash") % UInt64(10)`, or cast one of the columns. Comparing with a plain integer, as
   in `col("id") == 5`, is exact, and so are the values that `fill_null`, `coalesce` and `when` pick.
 
-- **The streaming engine's `arg_min` and `arg_max` can return any of several equal values**, not
-  always the first.
-
 - **Dividing an integer column by zero with `÷`, `%`, `fld` or `mod` gives `missing`**, where Julia
   throws a `DivideError`. `/` gives `Inf` or `NaN`, as in Julia.
 
 - **On `Float` columns, `÷`, `%`, `fld` and `mod` start from the rounded quotient**, where Julia computes
   the exact remainder. They can differ where the quotient is within rounding error of a whole number:
   `1.0 ÷ 0.1` is `10.0` on a column and `9.0` in Julia. `÷` and `fld` by `0.0` give `Inf`, not `NaN`.
+
+- **`over` within `over` shuffles the values if the inner one is given a plain column**, as in
+  `over(over(col("x"), col("g")), col("h"))`. Compute the inner one in a `with_columns` of its own.
+
+- **Joining two sorted frames on a `Float` key loses the rows where it is `NaN`** in the in-memory
+  engine.
+
+- **`sort_by` with several keys raises an error in the in-memory engine if one of them is a column of
+  lists or structs.** Use a single key, `sort` the frame, or collect with `engine = :streaming`.
+
+- **`pct_change` on a column of structs ends the Julia process.** Apply it to the fields.
+
+- **`Lists.contains` and `is_in` raise an error for lists of lists or lists of structs if a whole list
+  is missing.** Remove these rows first.
 
 - **`Strings.titlecase` is broken.** The binding exists but errors at runtime. See
   [Developer](@ref) for why.
@@ -100,6 +116,51 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   integer literal rather than a genuine `Literal` node (see [Literals & casting](@ref)), so
   `is_literal` correctly reports what the expression tree actually contains. This is cosmetic
   only and has no effect on query results or performance.
+
+## Streaming engine limitations
+
+`collect(lf; engine = :streaming)`, and **every `sink_*` function**, runs the query in the streaming
+engine of polars. It is newer than the in-memory engine, which `collect` uses by default. In polars
+0.55 the two don't always agree.
+
+**The rows can come in another order.** Sort them if it matters, also within the query: before a
+`group_by_dynamic`, a `rolling`, a `join_asof`, or a `shift` or `cum_sum`.
+
+- `innerjoin`, `crossjoin` and `unpivot` don't follow the order of the in-memory engine.
+- `leftjoin` doesn't keep the order of the left frame, unless called with `maintain_order = :left`.
+- `rightjoin` and `outerjoin` with `maintain_order` put the rows without a match in any order.
+
+**These give another result, without an error:**
+
+- `group_by_dynamic` and `join_asof` on a column that isn't sorted. The in-memory engine raises an
+  error, the streaming engine computes something.
+- `join_asof` misses matches if the key of the right frame has missing values at its end. Remove them
+  first.
+- `Strings.to_date` and `Strings.to_datetime` without a `format` guess it for one part of the column at
+  a time. If that fails for a part, all of it becomes missing, even with `strict = true`. Give the
+  `format`.
+- `group_by`, `unique` and joins by the keys of a preceding `rolling(lf, index_column, keys)` can return
+  a key more than once.
+- A comparison with the literal on the left of a `shift` or `forward_fill`, such as
+  `lit(100) > shift(col("x"), 3)`, loses rows. Write `shift(col("x"), 3) < 100`.
+- `cum_min` and `cum_max` of a categorical column start over several times.
+- `is_in(x, col("l"))` is `false`, not missing, where the list is missing.
+- `Lists.head` and `Lists.slice` with a column of lengths can return the whole rest of the list where the
+  length is missing, not missing. `Lists.tail`, and a missing offset, can raise an error instead. Fill
+  the missing values first.
+- `to_physical` of a categorical column doesn't number the categories in the order they appear.
+- `Polars.item` in a `group_by` accepts a group with missing values next to the one value.
+- An expression of one row next to longer ones is repeated, where the in-memory engine raises an error.
+- `arg_min` and `arg_max` can return any of several equal values, not always the first, and missing if
+  all of them are `NaN` or the largest (smallest) value of an integer type.
+- `max_horizontal` with `NaN`, `nan_max` and `nan_min` of nothing but infinite values, `entropy` in a
+  `group_by`, and the covariance of a single pair of values.
+- `-0.0` can become `0.0` in the keys of a `group_by` or `unique`.
+
+**These raise an error, though they work in memory:** `std` and `var` of durations; `cov` and `cor` of
+`Bool`, decimal and date or time columns; `join_asof` with `by` and missing values in the key; and
+`Lists.diff`, or `Lists.head`, `tail` and `slice` by a column, where many lists in a row are missing.
+Collect the query up to there with the default engine.
 
 ## Exports
 
@@ -145,6 +206,9 @@ See [Developer](@ref) for the full API-design rationale behind these choices.
   frames — the optimizer only sees the outer `lazy()` call and the final `collect`, not the
   intermediate steps. For performance-critical workflows, construct the full query on `LazyFrame`
   before collecting.
+
+- `top_k` and `bottom_k` with the streaming engine hold on to more and more memory the more rows they
+  go through. They don't with `stable = false`.
 
 ## Concurrency
 

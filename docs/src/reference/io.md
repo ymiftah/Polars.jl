@@ -110,7 +110,8 @@ take no format-specific keywords.
 result in memory. This is the write-side counterpart to `scan_*`: the pair together lets a
 pipeline stay entirely out-of-core, reading and writing datasets larger than RAM. All four accept
 either a `LazyFrame` or a `DataFrame` (the `DataFrame` form just wraps `lazy(df)` internally) and
-return `nothing`. (Plain JSON has no streaming sink, matching upstream — only NDJSON does.)
+return `nothing`. (Plain JSON has no streaming sink, matching upstream — only NDJSON does.) A query
+can give another result here than with `collect`: see [Streaming engine limitations](@ref).
 
 ```@example io
 df = DataFrame((; x = [1, 2, 3, 4, 5], y = ["a", "b", "c", "d", "e"]))

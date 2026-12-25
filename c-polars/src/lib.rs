@@ -78,6 +78,7 @@ mod ffi_util;
 mod io;
 mod memory;
 mod series;
+mod sink_file;
 mod types;
 mod value;
 

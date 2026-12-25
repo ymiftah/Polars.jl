@@ -93,3 +93,22 @@ end
 @testset "read_json has no lazy scan_json counterpart" begin
     @test !isdefined(Polars, :scan_json)
 end
+
+@testset "write_json / write_ndjson of a frame in parts" begin
+    json(write_, df) = (io = IOBuffer(); write_(io, df); String(take!(io)))
+    df = DataFrame((; a = 1:6))
+    # an empty chunk in the middle, where polars 0.55 stopped
+    parts = concat([filter(df, col("a") < 3), filter(df, col("a") > 10), filter(df, col("a") > 4)])
+    @test json(write_ndjson, parts) == "{\"a\":1}\n{\"a\":2}\n{\"a\":5}\n{\"a\":6}\n"
+    @test json(write_json, parts) == "[{\"a\":1},{\"a\":2},{\"a\":5},{\"a\":6}]"
+    @test json(write_ndjson, filter(df, col("a") > 10)) == ""
+
+    # lists that don't begin at the start of their buffer, where it mixed up the nulls
+    rows = [[(; x = 1)], [(; x = 2), missing], missing, [missing, (; x = 5)], [(; x = 6)]]
+    lines = ["[{\"x\":1}]", "[{\"x\":2},null]", "null", "[null,{\"x\":5}]", "[{\"x\":6}]"]
+    for offset in 0:4
+        part = slice(DataFrame((; l = rows)), offset, 5)
+        @test split(chomp(json(write_ndjson, part)), "\n") == "{\"l\":" .* lines[(offset + 1):5] .* "}"
+        @test json(write_json, part) == "[" * join("{\"l\":" .* lines[(offset + 1):5] .* "}", ",") * "]"
+    end
+end

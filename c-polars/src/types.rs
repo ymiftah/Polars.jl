@@ -3,6 +3,8 @@ use polars_core::frame::PivotColumnNaming;
 use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
 use polars_utils::compression::ZstdLevel;
 
+use crate::sink_file::SinkState;
+
 /// Pins the memory layout of the two Arrow C Data Interface structs that cross this boundary.
 ///
 /// Unlike every other type here, `ArrowSchema`/`ArrowArray` are **not** ours -- they come from
@@ -57,6 +59,8 @@ pub struct polars_dataframe_t {
 
 pub struct polars_lazy_frame_t {
     pub(crate) inner: LazyFrame,
+    /// For a query that writes to files, as the `polars_lazy_frame_sink_*` functions make them.
+    pub(crate) sink: Option<SinkState>,
 }
 
 pub struct polars_lazy_group_by_t {
@@ -123,7 +127,19 @@ pub(crate) fn make_dataframe(df: DataFrame) -> *mut polars_dataframe_t {
 }
 
 pub(crate) fn make_lazy_frame(lf: LazyFrame) -> *mut polars_lazy_frame_t {
-    polars_lazy_frame_t { inner: lf }.into_handle()
+    polars_lazy_frame_t {
+        inner: lf,
+        sink: None,
+    }
+    .into_handle()
+}
+
+pub(crate) fn make_sink(lf: LazyFrame, state: SinkState) -> *mut polars_lazy_frame_t {
+    polars_lazy_frame_t {
+        inner: lf,
+        sink: Some(state),
+    }
+    .into_handle()
 }
 
 pub(crate) fn make_lazy_group_by(gb: LazyGroupBy) -> *mut polars_lazy_group_by_t {
