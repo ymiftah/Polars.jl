@@ -278,8 +278,11 @@ end
     # `s.to_physical().dtype == pl.UInt32`, series/test_series.py::test_to_physical); this
     # package has no `Enum` dtype (upstream's other to_physical case, Enum -> UInt8), so that half
     # of the upstream test doesn't port -- see the parity note's Step 8 divergence entry
-    df_cat = DataFrame((; c = ["cat1"]))
+    df_cat = DataFrame((; c = ["cat1", "cat2", "cat1"]))
     r_cat = select(df_cat, alias(cast_categorical(col("c")) |> to_physical, "p"))
-    @test collect(r_cat[:p]) isa AbstractVector{UInt32}
-    @test only(collect(r_cat[:p])) == 0x00000000
+    codes = collect(r_cat[:p])
+    @test codes isa AbstractVector{UInt32}
+    # The numbers themselves depend on which other categorical columns are still alive: all of them
+    # share one table of categories.
+    @test codes[1] == codes[3] != codes[2]
 end
