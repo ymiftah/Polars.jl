@@ -223,7 +223,7 @@ _unit(fmt::String) = fmt[3] == 'n' ? Dates.Nanosecond : fmt[3] == 'u' ? Dates.Mi
 # a variable would dispatch dynamically, and allocate, for every single row.
 _read_periods(::Type{P}, ca, bufs) where {P} = _read_transformed(P, Int64, ca, bufs, v -> P(v))
 _read_datetimes(::Type{P}, ca, bufs) where {P} =
-    _read_transformed(DateTime, Int64, ca, bufs, v -> DateTime(1970, 1, 1) + P(v))
+    _read_transformed(DateTime, Int64, ca, bufs, v -> _since_epoch(P(v)))
 
 function _read_numeric(
         ::Type{T}, ca::CArrowArray, bufs::Vector, zerocopy::Bool,
@@ -506,7 +506,7 @@ function _read_tree(schema::CArrowSchema, ca::CArrowArray)
         NT = nomissing(parse_format(schema))
         return _read_struct(NT, Tuple(_read_children(schema, ca)), ca)
     elseif fmt == "n" # has no buffers at all, not even a validity bitmap
-        return Vector{Union{Missing, Nothing}}(missing, Int(ca.length))
+        return Vector{Missing}(missing, Int(ca.length))
     end
     ca, bufs = _buffers(ca)
     return _read_view_dispatch(fmt, ca, bufs, false, nothing)

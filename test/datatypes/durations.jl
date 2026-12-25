@@ -110,3 +110,12 @@ end
     # A Period without a fixed length is an error that names it, not a struct column.
     @test_throws "Dates.Month" DataFrame((; d = [Month(1)]))
 end
+
+@testset "Periods that don't fit raise instead of wrapping around" begin
+    fits = [Second(typemax(Int64) ÷ 1000), missing]
+    @test isequal(collect(DataFrame((; a = fits))[:a]), fits)
+    for p in (Second(10^16), Minute(10^15), Hour(-10^13), Day(10^12), Week(10^12))
+        @test_throws InexactError DataFrame((; a = [p]))
+        @test_throws InexactError DataFrame((; a = [[p]]))
+    end
+end

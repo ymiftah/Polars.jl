@@ -36,6 +36,9 @@ import Tables
 Tables.schema(df)
 ```
 
+A `DateTime` holds whole milliseconds, so a finer `Datetime` is rounded down when it is read. Use
+`Dt.timestamp` to get its microseconds or nanoseconds as integers.
+
 ## Building a column from Julia values
 
 `DataFrame(table)` accepts the Julia types above, plus these:
@@ -45,6 +48,7 @@ Tables.schema(df)
 | `DateTime` | `Datetime` at microsecond resolution |
 | `ZonedDateTime` (one zone per column) | `Datetime` in that zone |
 | `Dates.Second`, `Minute`, `Hour`, `Day`, `Week` | `Duration` in milliseconds |
+| `Symbol`, `Char` | `String` |
 | `Tuple` | `Struct` with fields `"1"`, `"2"`, ... |
 | a plain `struct` | `Struct` with its fields |
 | `AbstractDict` | `List` of `Struct`s with fields `key` and `value` |
@@ -52,8 +56,8 @@ Tables.schema(df)
 | a `Series` | that same column, dtype included |
 | any other pooled column | its values, not a `Categorical` |
 
-A column of an abstract element type such as `Any` gets its dtype from its values, and raises an
-error if they have no type in common.
+A column of an abstract element type such as `Any` gets its dtype from its values: the type Julia
+promotes them to, so `Any[1, 2.5]` becomes `Float64`. It raises an error if they have no type in common.
 
 ## Nullability
 
@@ -67,6 +71,8 @@ can't know actual null counts and conservatively reports every column as nullabl
 - **`Decimal` columns can be cast/queried (`cast_decimal`, `Selectors.decimal()`) but not read back
   into Julia** — materializing one raises an "unknown schema format" error. See
   [Limitations](@ref).
+- **`Int128` columns can be computed with but not read back either**, and a file with a `UInt128`
+  column cannot be opened in this build.
 - **`Array` (fixed-size list) has no materialization path either**, and `Selectors.array()` raises
   an error in this build rather than selecting columns. See [Limitations](@ref) and
   [Selectors](@ref).

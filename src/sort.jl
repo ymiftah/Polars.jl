@@ -58,24 +58,32 @@ Base.sort(df::LazyFrame, exprs...; rev = false, stable = true, nulls_last = true
 Base.sort(df::DataFrame, exprs...; rev = false, stable = true, nulls_last = true) =
     _sort!(lazy(df), collect(exprs)::Vector, rev, stable, nulls_last) |> collect
 
+"""
+    _descending(rev, n_keys::Int)::Vector{Bool}
+
+A `rev` argument as one flag per sort key.
+
+Always a fresh `Vector{Bool}`: it crosses the ccall as a `Ptr{Bool}`, and Julia converts an array of
+any other element type to that without complaint, so Rust would read its raw bytes as the flags.
+"""
+function _descending(rev, n_keys::Int)
+    descending = rev isa Bool ? fill(rev, n_keys) : collect(Bool, rev)
+    length(descending) == n_keys || throw(
+        ArgumentError(
+            "rev must have one entry per key expression (got $n_keys expressions and " *
+                "$(length(descending)) rev)"
+        )
+    )
+    return descending
+end
+
 function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
     # `_expr_vector` flattens a vector argument, so the key count is only known after it runs --
     # `nexprs` is also the array length handed to the ccall, and a stale one would silently sort
     # by a prefix of the keys.
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
-    # Always a fresh `Vector{Bool}`: it crosses the ccall as a `Ptr{Bool}`, and any other element
-    # type (a `Vector{Int}`, a `Vector{Any}`) would hand Rust its raw bytes instead of the flags.
-    descending = rev isa Bool ? fill(rev, nexprs) : collect(Bool, rev)
-    # A real exception, not an `@assert`: this validates a user-supplied argument, which the Julia
-    # manual explicitly says assertions (removable, and semantically "this cannot happen") must
-    # not be used for.
-    length(descending) == nexprs || throw(
-        ArgumentError(
-            "rev must have one entry per sort expression (got $nexprs expressions and " *
-                "$(length(descending)) rev)"
-        )
-    )
+    descending = _descending(rev, nexprs)
 
     maintain_order = stable
 
@@ -128,15 +136,7 @@ function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable
     # the pre-flattening argument count, since it is also the ccall's array length.
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
-    # Always a fresh `Vector{Bool}`: it crosses the ccall as a `Ptr{Bool}`, and any other element
-    # type (a `Vector{Int}`, a `Vector{Any}`) would hand Rust its raw bytes instead of the flags.
-    descending = rev isa Bool ? fill(rev, nexprs) : collect(Bool, rev)
-    length(descending) == nexprs || throw(
-        ArgumentError(
-            "rev must have one entry per key expression (got $nexprs expressions and " *
-                "$(length(descending)) rev)"
-        )
-    )
+    descending = _descending(rev, nexprs)
 
     maintain_order = stable
 

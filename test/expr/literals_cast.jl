@@ -34,10 +34,9 @@ end
     @test collect(select(df, col("a"), lit(1.5) |> alias("k"))[:k]) == fill(1.5, 3)
     @test collect(select(df, col("a"), lit("hi") |> alias("k"))[:k]) == fill("hi", 3)
 
-    # missing -> null literal: the resulting column has Julia eltype Union{Missing,Nothing}
-    # (the Null dtype)
+    # missing -> null literal: the resulting column has the Null dtype
     r_missing = select(df, col("a"), lit(missing) |> alias("k"))
-    @test eltype(r_missing[:k]) == Union{Missing, Nothing}
+    @test eltype(r_missing[:k]) == Missing
     @test all(ismissing, collect(r_missing[:k]))
 
     # AbstractVector -> a Series-backed literal (distinct code path: builds a throwaway
@@ -244,4 +243,23 @@ end
     @test vals(col("i") % 4) == [3, -3]
     @test vals(rem(col("i"), 4)) == vals(col("i") % lit(4)) == rem.([7, -7], 4)
     @test vals(10 % col("i")) == rem.(10, [7, -7])
+end
+
+@testset "Period and Float16 literals" begin
+    df = DataFrame((; d = [Second(1), Second(3)], us = [Microsecond(1), Microsecond(2_000_001)]))
+    vals(e) = collect(select(df, alias(e, "r"))[1])
+    @test vals(col("d") > Second(2)) == [false, true]
+    @test vals(col("us") > Second(2)) == [false, true] # not rounded to the seconds of the literal
+    @test vals(col("d") + Minute(1)) == [Second(61), Second(63)]
+    @test vals(Hour(1) - col("d")) == [Second(3599), Second(3597)]
+    for p in (Week(1), Day(2), Hour(3), Minute(4), Second(-5), Millisecond(6), Microsecond(7), Nanosecond(8))
+        @test vals(lit(p))[1] == p
+    end
+    @test_throws InexactError lit(Week(typemax(Int64)))
+    @test_throws MethodError lit(Month(1)) # not a fixed length of time
+    @test collect(select(DataFrame((; f = Float16[1, 2])), col("f") > Float16(1.5))[1]) == [false, true]
+end
+
+@testset "reshape needs a dimension" begin
+    @test_throws ArgumentError reshape(col("a"))
 end

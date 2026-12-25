@@ -20,7 +20,9 @@ it at some depth.
 - `DateTime`: `WireDateTime`.
 - A `Tuple`: a `NamedTuple` with fields `"1"`, `"2"`, ..., because Arrow.jl maps one to a fixed-size
   list or to an extension type, and this package can read back neither.
-- `Day` (the difference of two `Date`s), `Week`, `Hour` or `Minute`, for which Arrow has no unit: `Second`.
+- `Week`, `Day` (the difference of two `Date`s), `Hour`, `Minute`, for which Arrow has no unit, or
+  `Second`, for which polars has none: `Millisecond`.
+- `Symbol` or `Char`, which Arrow.jl marks as an extension type that polars doesn't know: `String`.
 - An irrational number such as `pi`: `Float64`.
 
 `outer` holds the struct types `T` was reached through. A type that contains itself has no Arrow
@@ -31,15 +33,17 @@ _wiretype(::Type{Missing}, outer::Tuple = ()) = Missing
 function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     Missing <: T && T !== Any && return Union{Missing, _wiretype(nonmissingtype(T), outer)}
     T === DateTime && return WireDateTime
-    T <: Union{Week, Day, Hour, Minute} && return Second
+    T <: Union{Week, Day, Hour, Minute, Second} && return Millisecond
+    T <: Union{Symbol, Char} && return String
     T <: AbstractIrrational && return Float64
     isconcretetype(T) || return Any
     if T <: AbstractVector
         W = _wiretype(eltype(T), outer)
         return W === Any ? Any : W === eltype(T) ? T : Vector{W}
     elseif T <: AbstractDict
-        W = _wiretype(valtype(T), outer)
-        return W === Any ? Any : W === valtype(T) ? T : Vector{@NamedTuple{key::keytype(T), value::W}}
+        K, W = _wiretype(keytype(T), outer), _wiretype(valtype(T), outer)
+        (K === Any || W === Any) && return Any
+        return K === keytype(T) && W === valtype(T) ? T : Vector{@NamedTuple{key::K, value::W}}
     elseif T <: Tuple || T <: NamedTuple || _is_plain_struct(T)
         T in outer && return T
         types = map(F -> _wiretype(F, (outer..., T)), fieldtypes(T))
@@ -65,11 +69,14 @@ Converts one value to `W`, the `_wiretype` of a type `x` belongs to.
 _wirevalue(::Type{W}, x::W) where {W} = x
 _wirevalue(::Type{W}, x) where {W} = _wirenonmissing(nonmissingtype(W), x)
 _wirenonmissing(::Type{WireDateTime}, x::DateTime) = WireDateTime(x)
-_wirenonmissing(::Type{Second}, x::Period) = Second(x)
-_wirenonmissing(::Type{Float64}, x::AbstractIrrational) = Float64(x)
+_wirenonmissing(::Type{WireDateTime}, x::Date) = WireDateTime(DateTime(x))
+_wirenonmissing(::Type{P}, x::Period) where {P <: Period} = _exact_period(P, x)
+_wirenonmissing(::Type{String}, x::Union{Symbol, Char}) = string(x)
+_wirenonmissing(::Type{W}, x::Number) where {W <: Number} = convert(W, x)
+_wirenonmissing(::Type{String}, x::AbstractString) = String(x)
 _wirenonmissing(::Type{Vector{W}}, x::AbstractVector) where {W} = W[_wirevalue(W, e) for e in x]
 _wirenonmissing(::Type{Vector{W}}, x::AbstractDict) where {W} =
-    W[W((k, _wirevalue(fieldtype(W, 2), v))) for (k, v) in x]
+    W[W((_wirevalue(fieldtype(W, 1), k), _wirevalue(fieldtype(W, 2), v))) for (k, v) in x]
 _wirenonmissing(::Type{W}, x) where {W <: NamedTuple} =
     W(ntuple(i -> _wirevalue(fieldtype(W, i), getfield(x, i)), Val(fieldcount(W))))
 
@@ -92,9 +99,17 @@ function _wirecolumn(v::AbstractVector)
     end
     T = eltype(v)
     W = _wiretype(T)
-    # No single type to convert to: go value by value, and leave it to Arrow.jl to find a common type
-    # for the result (or to report that there is none).
-    W === Any && return [_wireany(x) for x in v]
+    if W === Any
+        W = _wiretypeof_all(v)
+        W === Any && throw(
+            ArgumentError(
+                "a column needs a single element type, but the values of this one, of type " *
+                    "$(join(unique(typeof(x) for x in v if x !== missing), ", ", " and ")), have none in common"
+            )
+        )
+        W === Union{} && return v # no values to tell the type from, which Arrow.jl reports
+        return W[_wirevalue(W, x) for x in v]
+    end
     W === T || return W[_wirevalue(W, x) for x in v]
     return isbitstype(T) && _borrows_memory(v) ? copy(v) : v
 end
@@ -123,14 +138,55 @@ function _borrows_memory(v::Array)
     end
 end
 
-"""Converts a value whose column has no single `_wiretype`, by the types of what it contains."""
-function _wireany(x::T) where {T}
+"""
+    _wiretypeof(x)::Type
+
+The type to send `x` as where its own type doesn't settle that (`_wiretype` is `Any`), judged by
+the values it contains. `Any` if those have no type in common.
+"""
+function _wiretypeof(x::T) where {T}
     W = _wiretype(T)
-    W === Any || return _wirevalue(W, x)
-    x isa AbstractVector && return _wirecolumn(x)
-    x isa AbstractDict && return [(; key, value = _wireany(value)) for (key, value) in x]
+    W === Any || return W
+    if x isa AbstractVector
+        E = _wiretypeof_all(x)
+        return E === Any ? Any : Vector{E}
+    elseif x isa AbstractDict
+        K, V = _wiretypeof_all(keys(x)), _wiretypeof_all(values(x))
+        return K === Any || V === Any ? Any : Vector{@NamedTuple{key::K, value::V}}
+    end
     # Only a composite of abstractly typed fields is left.
-    return NamedTuple{map(Symbol, fieldnames(T))}(ntuple(i -> _wireany(getfield(x, i)), fieldcount(T)))
+    types = ntuple(i -> _wiretypeof(getfield(x, i)), fieldcount(T))
+    any(==(Any), types) && return Any
+    return NamedTuple{map(Symbol, fieldnames(T)), Tuple{types...}}
+end
+_wiretypeof_all(xs) = mapfoldl(_wiretypeof, _commontype, xs; init = Union{})
+
+"""
+    _commontype(A::Type, B::Type)::Type
+
+The type that values of the `_wiretype`s `A` and `B` can both be sent as, or `Any` if there is
+none: as `promote_type`, but also inside vectors and named tuples.
+"""
+function _commontype(::Type{A}, ::Type{B}) where {A, B}
+    (A === B || B === Union{}) && return A
+    A === Union{} && return B
+    (A === Any || B === Any) && return Any
+    if Missing <: A || Missing <: B
+        T = _commontype(nonmissingtype(A), nonmissingtype(B))
+        return T === Any ? Any : Union{Missing, T}
+    end
+    A <: AbstractDict && return _commontype(Vector{@NamedTuple{key::keytype(A), value::valtype(A)}}, B)
+    B <: AbstractDict && return _commontype(B, A)
+    if A <: AbstractVector && B <: AbstractVector
+        T = _commontype(eltype(A), eltype(B))
+        return T === Any ? Any : Vector{T}
+    elseif A <: NamedTuple && B <: NamedTuple && fieldnames(A) === fieldnames(B)
+        types = map(_commontype, fieldtypes(A), fieldtypes(B))
+        return any(==(Any), types) ? Any : NamedTuple{fieldnames(A), Tuple{types...}}
+    end
+    A <: AbstractString && B <: AbstractString && return String
+    T = promote_type(A, B)
+    return isconcretetype(T) ? T : Any
 end
 
 """Extension hook: whether a pooled column should become a polars Categorical."""

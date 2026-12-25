@@ -10,6 +10,7 @@ const PhysicalDType = Union{
 }
 const ColId = Union{String, Symbol}
 
+nomissing(::Type{Missing}) = Missing # the Null dtype
 nomissing(::Type{MaybeMissing{T}}) where {T} = T
 nomissing(::Type{T}) where {T} = T
 

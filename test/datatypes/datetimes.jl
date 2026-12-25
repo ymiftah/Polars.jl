@@ -537,3 +537,19 @@ end
     @test_throws PolarsError select(df, alias(Dt.replace(in_ns; year = 9), "x"))
     @test select(df, alias(Dt.replace(col("a"); year = 9), "x"))[:x][1] == DateTime(9, 2, 2)
 end
+
+@testset "Reading a Datetime rounds down to a millisecond, never into the next day" begin
+    # 2023-12-31T23:59:59.9996, 1969-12-31T23:59:59.9996, exactly 1970, and 1.0006 s before it
+    df = DataFrame((; n = [1_704_067_199_999_600, -400, 0, -1_000_600, missing]))
+    expected = [
+        DateTime(2023, 12, 31, 23, 59, 59, 999), DateTime(1969, 12, 31, 23, 59, 59, 999),
+        DateTime(1970), DateTime(1969, 12, 31, 23, 59, 58, 999), missing,
+    ]
+    for (unit, scale) in ((:us, 1), (:ns, 1000))
+        t = select(df, alias(cast_datetime(col("n") * scale; time_unit = unit), "t"))
+        @test isequal(collect(t[:t]), expected)
+        @test isequal([t[:t][i] for i in 1:5], expected)
+        @test isequal(collect(select(t, Dt.year(col("t")))[1]), [2023, 1969, 1970, 1969, missing])
+        @test isequal(collect(select(t, implode(col("t")))[1])[1], expected)
+    end
+end

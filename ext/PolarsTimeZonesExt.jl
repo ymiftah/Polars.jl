@@ -38,11 +38,11 @@ function Polars.load_value(value::Polars.Value{ZonedDateTime})
 
     tu = Polars.polars_value_time_unit(value)
     naive_utc = if tu == Polars.PolarsTimeUnitNanosecond
-        Dates.DateTime(1970, 1, 1) + Dates.Nanosecond(v[])
+        Polars._since_epoch(Dates.Nanosecond(v[]))
     elseif tu == Polars.PolarsTimeUnitMicrosecond
-        Dates.DateTime(1970, 1, 1) + Dates.Microsecond(v[])
+        Polars._since_epoch(Dates.Microsecond(v[]))
     elseif tu == Polars.PolarsTimeUnitMillisecond
-        Dates.DateTime(1970, 1, 1) + Dates.Millisecond(v[])
+        Polars._since_epoch(Dates.Millisecond(v[]))
     else
         error("invalid datetime")
     end

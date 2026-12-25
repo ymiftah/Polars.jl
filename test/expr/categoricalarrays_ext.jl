@@ -43,3 +43,12 @@ end
     @test collect(DataFrame((; x = Any[c[1], c[2]]))[:x]) == ["b", "a"]
     @test isequal(collect(DataFrame((; x = Any[c[1], missing]))[:x]), ["b", missing])
 end
+
+@testset "A categorical column without a value in use stays Categorical" begin
+    sliced = CategoricalArray(Union{Missing, String}["a", missing])[2:2]
+    for v in (categorical(String[]), CategoricalArray(Union{Missing, String}[missing]), sliced, categorical(["a"])[1:0])
+        df = DataFrame((; a = v))
+        @test isequal(collect(df[:a]), collect(v))
+        @test names(select(df, Selectors.categorical())) == ["a"]
+    end
+end

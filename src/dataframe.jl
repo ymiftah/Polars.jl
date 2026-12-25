@@ -77,6 +77,8 @@ cloned, not consumed. Column names are each series' own `name`; a series with an
 assigned `"column_i"` (0-based) instead. Duplicate resulting names raise an error.
 """
 function DataFrame(series::AbstractVector{<:Series})
+    # Indexing the argument may create the series on the fly, so keep the series, not just the argument.
+    series = collect(Series, series)
     GC.@preserve series begin
         ptrs = Ptr{polars_series_t}[_handle_ptr(s) for s in series]
         out = Ref{Ptr{polars_dataframe_t}}()

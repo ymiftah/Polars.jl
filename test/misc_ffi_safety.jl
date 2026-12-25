@@ -377,3 +377,17 @@ end
         @test sort(names(select(df, Selectors.by_name("a", "c")))) == ["a", "c"]
     end
 end
+
+# Creates each `Series` when it is indexed, so that nothing but the callee refers to it.
+struct LazySeries <: AbstractVector{Series}
+    n::Int
+end
+Base.size(v::LazySeries) = (v.n,)
+Base.getindex(::LazySeries, i::Int) = (GC.gc(false); Series("c$i", collect(1:1000) .+ i))
+
+@testset "DataFrame(series) keeps series alive that only exist while it runs" begin
+    for _ in 1:5
+        df = DataFrame(LazySeries(4))
+        @test [sum(collect(df["c$i"])) for i in 1:4] == [500_500 + 1000i for i in 1:4]
+    end
+end

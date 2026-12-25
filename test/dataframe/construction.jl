@@ -135,7 +135,7 @@ end
     df = DataFrame((; x = Vector{Missing}(missing, 2)))
     @test size(df) == (2, 1)
     @test isequal(collect(df[:x]), [missing, missing])
-    @test Polars.schema(df).types == (Union{Missing, Nothing},)
+    @test Polars.schema(df).types == (Missing,)
 
     # a bare untyped literal, which infers as `Vector{Missing}`, works the same way
     df_lit = DataFrame((; x = [missing, missing]))
@@ -223,8 +223,8 @@ end
 @testset "an unmappable column type raises a catchable error" begin
     # No Arrow type at all, one polars has no dtype for, and two types in one column.
     @test_throws ArgumentError DataFrame((; x = [big(1)]))
-    @test_throws PolarsError DataFrame((; x = [:symbol]))
-    @test_throws PolarsError DataFrame((; x = Any[1, "two"]))
+    @test_throws PolarsError DataFrame((; x = [nothing]))
+    @test_throws ArgumentError DataFrame((; x = Any[1, "two"]))
     @test_throws ArgumentError DataFrame((; x = Any[])) # nothing to infer a type from
 
     # A struct is a struct column, mutable or not: its fields are copied at construction.
@@ -367,4 +367,51 @@ end
     @test occursin("2×3 DataFrame", shown)
     @test occursin("1.00", shown) # polars' own text for a Decimal
     @test occursin("(not readable)", shown) # polars can't cast an Array to a String
+end
+
+@testset "Null columns are `Missing`, and can be stored again" begin
+    df = DataFrame((; a = [missing, missing]))
+    @test eltype(df[:a]) == Missing
+    @test collect(df[:a]) isa Vector{Missing}
+    @test ismissing(df[:a][2])
+    @test Tables.schema(df).types == (Missing,)
+    @test size(DataFrame((; a = collect(df[:a])))) == (2, 1)
+    @test size(DataFrame(Tables.rowtable(df))) == (2, 1)
+    @test collect(DataFrame((; a = Missing[]))[:a]) isa Vector{Missing}
+    nested = [[missing], Missing[]]
+    @test isequal(collect(DataFrame((; a = nested))[:a]), nested)
+    @test isequal(collect(DataFrame((; a = [(; x = missing, y = 1)]))[:a]), [(; x = missing, y = 1)])
+end
+
+@testset "Symbols and characters are stored as strings" begin
+    stored(v) = collect(DataFrame((; a = v))[:a])
+    @test stored([:x, :é]) == ["x", "é"]
+    @test isequal(stored(['a', missing, '∀']), ["a", missing, "∀"])
+    @test stored([[:x], Symbol[]]) == [["x"], String[]]
+    @test stored([(; s = :x)]) == [(; s = "x")]
+    @test stored([Dict(:k => 1)]) == [[(; key = "k", value = 1)]]
+end
+
+@testset "A column of mixed types gets the type they have in common" begin
+    stored(v) = collect(DataFrame((; a = v))[:a])
+    @test stored(Any[1, 2.5]) == stored(Real[1, 2.5]) == [1.0, 2.5]
+    @test eltype(stored(Any[Int8(1), Int16(2)])) == Int16
+    @test isequal(stored(Any[true, missing, 2]), [1, missing, 2])
+    @test stored(Any[SubString("abc", 1, 2), "q", :z]) == ["ab", "q", "z"]
+    @test stored(Any[Date(2020), DateTime(2021)]) == [DateTime(2020), DateTime(2021)]
+    @test stored(Any[Second(1), Microsecond(5)]) == [Second(1), Microsecond(5)]
+    @test isequal(stored([Any[1, 2.5], Any[missing], Any[]]), [[1.0, 2.5], [missing], []])
+    @test stored(Any[view([1, 2], 1:1), [2.5], 1:2]) == [[1.0], [2.5], [1.0, 2.0]]
+    # rows whose fields differ in type
+    @test stored([(; a = 1), (; a = 2.5)]) == [(; a = 1.0), (; a = 2.5)]
+    @test isequal(stored([(; a = [1]), (; a = [missing]), (; a = missing)]), [(; a = [1]), (; a = [missing]), (; a = missing)])
+    @test stored([Dict("a" => 1), Dict("b" => 2.5)]) == [[(; key = "a", value = 1.0)], [(; key = "b", value = 2.5)]]
+    for bad in (Any[1, "a"], [(; a = 1), (; b = 2)], Any[(; a = Any[1, "x"])], [Dict{String, Any}("a" => 1, "b" => "x")])
+        e = try
+            DataFrame((; a = bad))
+        catch e
+            e
+        end
+        @test e isa ArgumentError && occursin("in common", e.msg)
+    end
 end

@@ -57,7 +57,7 @@ function load_value(value::Value{T}) where {T <: PhysicalDType}
     return out[]
 end
 
-load_value(::Value{Nothing}) = missing # the Null dtype, e.g. of a struct field
+load_value(::Value{Missing}) = missing # the Null dtype, e.g. of a struct field
 
 function load_value(value::Value{String})
     polars_value_type(value) == PolarsValueTypeNull && return missing
@@ -147,6 +147,15 @@ function load_value(value::Value{TT}) where {TT <: Dates.Period}
     error("invalid duration")
 end
 
+"""
+The `DateTime` that is `p` after 1970-01-01, rounded down to a whole millisecond. `DateTime + p`
+rounds to the nearest one, which can land in the next day, or year.
+"""
+function _since_epoch(p::P) where {P <: Union{Dates.Nanosecond, Dates.Microsecond, Dates.Millisecond}}
+    per_ms = Dates.value(convert(P, Dates.Millisecond(1)))
+    return DateTime(Dates.UTM(Dates.UNIXEPOCH + fld(Dates.value(p), per_ms)))
+end
+
 function load_value(value::Value{Dates.DateTime})
     # See the matching comment on the `Dates.Period` method above.
     polars_value_type(value) == PolarsValueTypeNull && return missing
@@ -157,11 +166,11 @@ function load_value(value::Value{Dates.DateTime})
 
     tu = polars_value_time_unit(value)
     if tu == API.PolarsTimeUnitNanosecond
-        return DateTime(1970, 01, 01) + Dates.Nanosecond(v[])
+        return _since_epoch(Dates.Nanosecond(v[]))
     elseif tu == API.PolarsTimeUnitMicrosecond
-        return DateTime(1970, 01, 01) + Dates.Microsecond(v[])
+        return _since_epoch(Dates.Microsecond(v[]))
     elseif tu == API.PolarsTimeUnitMillisecond
-        return DateTime(1970, 01, 01) + Dates.Millisecond(v[])
+        return _since_epoch(Dates.Millisecond(v[]))
     end
 
     error("invalid datetime")

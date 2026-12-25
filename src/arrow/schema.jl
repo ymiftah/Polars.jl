@@ -51,7 +51,7 @@ function parse_format(schema)
 
     fmt = unsafe_string(schema.format)
 
-    fmt == "n" && return MaybeMissing{Nothing}
+    fmt == "n" && return Missing
     fmt == "b" && return MaybeMissing{Bool}
     fmt == "c" && return MaybeMissing{Int8}
     fmt == "C" && return MaybeMissing{UInt8}

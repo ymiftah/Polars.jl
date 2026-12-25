@@ -51,6 +51,8 @@ function Base.convert(::Type{Expr}, f::Float32)
     out = polars_expr_literal_f32(f)
     return Expr(out)
 end
+# There is no C function for a Float16 literal, nor for a cast to it. A Float32 holds the same value.
+Base.convert(::Type{Expr}, f::Float16) = convert(Expr, Float32(f))
 function Base.convert(::Type{Expr}, f::Float64)
     out = polars_expr_literal_f64(f)
     return Expr(out)
@@ -99,6 +101,19 @@ function Base.convert(::Type{Expr}, dt::DateTime)
     ns = Dates.Nanosecond(dt - DateTime(1970, 01, 01)).value
     return cast_datetime(convert(Expr, ns); time_unit = :ns, time_zone = nothing)
 end
+Base.convert(::Type{Expr}, p::Dates.Nanosecond) =
+    cast_duration(convert(Expr, Dates.value(p)); time_unit = :ns)
+# Microseconds unless the type itself is finer, as for a `timedelta` in Python.
+Base.convert(::Type{Expr}, p::Dates.FixedPeriod) =
+    cast_duration(convert(Expr, Dates.value(_exact_period(Dates.Microsecond, p))); time_unit = :us)
+
+"""
+    _exact_period(P, p::Period)::P
+
+`P(p)` for a finer `P`, but raises an `InexactError` where `P(p)` silently wraps around.
+"""
+_exact_period(::Type{P}, p::T) where {P <: Dates.FixedPeriod, T <: Dates.FixedPeriod} =
+    P(Int64(Int128(Dates.value(p)) * Dates.value(convert(P, oneunit(T)))))
 
 # Derived comparison DSL primitives -- polars' C ABI only wraps `eq`/`lt`/`gt` directly (see
 # `@wrap_simple_ops` below); `<=`/`>=`/`!=` compose them with `not`, which preserves polars' null
@@ -693,6 +708,7 @@ indexing the resulting `DataFrame` with the column raises an error, and [`schema
 as its type. [`explode`](@ref) the column to get its elements as rows.
 """
 function Base.reshape(expr::Expr, dims::Integer...)
+    isempty(dims) && throw(ArgumentError("reshape needs at least one dimension"))
     dims_vec = Int64[Int64(d) for d in dims]
     out = GC.@preserve dims_vec API.polars_expr_reshape(expr, pointer(dims_vec), length(dims_vec))
     return Expr(out)
@@ -1039,14 +1055,7 @@ own values -- typically used inside [`over`](@ref)/[`agg`](@ref) for "most recen
 function sort_by(expr::Expr, by...; rev = false, nulls_last::Bool = false, maintain_order::Bool = false)
     by = _expr_vector(by)
     n_by = length(by)
-    descending = rev isa Bool ? fill(rev, n_by) : rev
-    # See `_sort!` in sort.jl: user-argument validation gets a real exception, not an `@assert`.
-    length(descending) == n_by || throw(
-        ArgumentError(
-            "rev must have one entry per by expression (got $n_by by expressions and " *
-                "$(length(descending)) rev)"
-        )
-    )
+    descending = _descending(rev, n_by)
     GC.@preserve by begin
         by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
         out = API.polars_expr_sort_by(expr, by_ptrs, n_by, descending, nulls_last, maintain_order)
@@ -1217,13 +1226,7 @@ function top_k_by(expr::Expr, k, by...; rev = false)
     k = convert(Expr, k)
     by = _expr_vector(by)
     n_by = length(by)
-    descending = rev isa Bool ? fill(rev, n_by) : rev
-    length(descending) == n_by || throw(
-        ArgumentError(
-            "rev must have one entry per by expression (got $n_by by expressions and " *
-                "$(length(descending)) rev)"
-        )
-    )
+    descending = _descending(rev, n_by)
     GC.@preserve by begin
         by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
         out = API.polars_expr_top_k_by(expr, k, by_ptrs, n_by, descending)
@@ -1243,13 +1246,7 @@ function bottom_k_by(expr::Expr, k, by...; rev = false)
     k = convert(Expr, k)
     by = _expr_vector(by)
     n_by = length(by)
-    descending = rev isa Bool ? fill(rev, n_by) : rev
-    length(descending) == n_by || throw(
-        ArgumentError(
-            "rev must have one entry per by expression (got $n_by by expressions and " *
-                "$(length(descending)) rev)"
-        )
-    )
+    descending = _descending(rev, n_by)
     GC.@preserve by begin
         by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
         out = API.polars_expr_bottom_k_by(expr, k, by_ptrs, n_by, descending)
