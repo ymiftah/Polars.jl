@@ -25,6 +25,19 @@ function Polars._wirecolumn(v::AbstractVector{T}) where {T <: Union{Missing, Zon
         Union{Missing, W}[x === missing ? missing : utc(x) for x in values] : W[utc(x) for x in values]
 end
 
+# For `map_batches` and `map_elements`. The zone is part of a column's type in polars.
+Polars._empty_nullable_series(::Type{ZonedDateTime}) = throw(
+    ArgumentError(
+        "`return_type = ZonedDateTime` doesn't say which time zone the column has. Leave `return_type` " *
+            "out, and polars finds it by calling the function on made-up data."
+    )
+)
+function Polars._result_ptr(values::Vector{T}) where {T <: Union{Missing, ZonedDateTime}}
+    # Without a value there is no zone, and Arrow.jl would pick UTC. Nulls fit any column.
+    all(ismissing, values) && return Polars._result_ptr(Series("result", fill(missing, length(values))))
+    return Polars._result_ptr(Series("result", copy(values)))
+end
+
 function Polars.load_value(value::Polars.Value{ZonedDateTime})
     # Same guard every `load_value` method in src/value.jl carries, and required for the same
     # reason (see the comment on the `Dates.Period` method there): a null in a schema-typed slot

@@ -147,9 +147,10 @@ function _release_udf(udf::Ptr{Cvoid})::Cvoid
     return nothing
 end
 
-const CopiedType = Union{
+# What `polars_series_new_primitive` takes.
+const COPIED_TYPES = (
     Bool, Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float32, Float64,
-}
+)
 
 """
     _result_ptr(result)
@@ -158,31 +159,51 @@ A handle, for Rust to own, on a series of what a function returned.
 
 The name of the series doesn't matter: polars gives the column the name of the first input.
 
-`Series(name, values)` can share the memory of a `Vector` of numbers. A function that reuses its
-output buffer would then change its earlier results, so those are copied. That is also much faster for
-the short vectors of an aggregation.
+`Series(name, values)` can share the memory of `values`. A function that reuses its output buffer would
+then change its earlier results, so this copies. For the short vectors of an aggregation,
+`_copy_to_series` is also much faster than going through Arrow.jl.
 """
 _result_ptr(series::Series) = polars_series_slice(series, 0, length(series))
-_result_ptr(values::Vector{T}) where {T <: CopiedType} = _copy_to_series(values, C_NULL)
-function _result_ptr(values::Vector{Union{Missing, T}}) where {T <: CopiedType}
-    valid = Bool[!ismissing(value) for value in values]
-    return _copy_to_series(T[coalesce(value, zero(T)) for value in values], valid)
+function _result_ptr(values::Vector)
+    T = nonmissingtype(eltype(values))
+    # Not `T <: Union{COPIED_TYPES...}`, as that includes `Union{Int64, Float64}`.
+    T in COPIED_TYPES && return _copy_to_series(T, values)
+    return _result_ptr(Series("result", copy(values)))
 end
-# These would match the methods above, with `T = Union{}`.
-_result_ptr(values::Vector{Missing}) = _result_ptr(Series("result", values))
 _result_ptr(::Vector{Union{}}) = _result_ptr(Missing[])
-_result_ptr(values::Vector) = _result_ptr(Series("result", values))
-_result_ptr(values::AbstractVector) = _result_ptr(collect(values))
+function _result_ptr(values::AbstractVector)
+    collected = collect(values)
+    # Not always a `Vector`: a `CategoricalArray` stays one.
+    return _result_ptr(collected isa Vector ? collected : Series("result", collected))
+end
 _result_ptr(::Nothing) = _returned_nothing()
 _result_ptr(value) = _result_ptr([value])
 
 _returned_nothing() = error("the function returned `nothing`. Return `missing` for a null.")
 
-function _copy_to_series(values::Vector{T}, valid) where {T}
+function _copy_to_series(::Type{T}, values::Vector{Union{Missing, T}}) where {T}
+    valid = Bool[!ismissing(value) for value in values]
+    return _copy_to_series(T, T[coalesce(value, zero(T)) for value in values], valid)
+end
+function _copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T}
     out = Ref{Ptr{polars_series_t}}()
     err = polars_series_new_primitive(_plain_value_type_code(T), values, valid, length(values), out)
     polars_error(err)
     return out[]
+end
+
+"""An empty series of the type that `return_type` becomes in polars."""
+_empty_series(return_type::Type) =
+    return_type === Missing ? Series("return_type", Missing[]) : _empty_nullable_series(nonmissingtype(return_type))
+function _empty_nullable_series(::Type{T}) where {T}
+    isconcretetype(T) || throw(
+        ArgumentError("`return_type` must be a concrete type such as `Float64` or `Vector{Int64}`, not `$T`")
+    )
+    return try
+        Series("return_type", Union{Missing, T}[])
+    catch err
+        throw(ArgumentError("`return_type = $T` has no counterpart in polars: $(sprint(showerror, err))"))
+    end
 end
 
 """
@@ -198,17 +219,23 @@ error, even one that could be converted, such as `Int32` instead of `Int64`.
 
 `map_batches(f; kwargs...)` returns a function of the expression, for use with `|>`.
 
-- `elementwise`: `f` treats every row independently of the others, as `multiply * 2` does and `sum`
+- `elementwise`: `f` treats every row independently of the others, as `x -> 2x` does and `sum`
   doesn't. The streaming engine then calls `f` on batches of the column, several at once, and polars
-  can move a filter ahead of `f`.
-- `returns_scalar`: `f` returns a single value for its input. In [`agg`](@ref), `f` is called once per
-  group, and this makes the result a plain column instead of a column of lists.
+  can move a filter ahead of `f`. If `f` isn't like that, the result is wrong without an error.
+- `returns_scalar`: `f` returns a single value for its input. It is repeated where a value for each row
+  is needed. In [`agg`](@ref), `f` is called once per group, and this makes the result a plain column
+  instead of a column of lists. A vector counts as several values: to give one list per group, return
+  `[v]` and pass `return_type = Vector{T}`.
 
 Note: if you leave `return_type` out, polars finds it by calling `f` on made-up data first. Pass it if
 `f` is slow, has side effects or can't handle any input.
 
 Note: polars calls `f` on its own threads, several at once. Use a lock for anything that the calls
 share, and return a new array each time.
+
+Note: the column is named after the first expression, whatever the name of a `Series` that `f` returns.
+Some columns have a type that no `return_type` stands for: a `Datetime` with a time zone or in
+milliseconds, and a `Categorical`. To return one of those, leave `return_type` out.
 
 Note: an error in `f` is raised as a [`PolarsError`](@ref) that contains its message. Ctrl-C takes
 effect when the query ends.
@@ -226,8 +253,8 @@ function map_batches(
     isempty(exprs) && throw(ArgumentError("map_batches needs at least one expression"))
     exprs = Expr[_as_expr(expr) for expr in exprs]
     expr_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
-    # An empty series is how Rust learns the dtype. Its name shows up if the type is not supported.
-    empty_result = return_type === nothing ? nothing : Series("return_type", Union{Missing, return_type}[])
+    # How Rust learns the dtype.
+    empty_result = return_type === nothing ? nothing : _empty_series(return_type)
     out = Ref{Ptr{polars_expr_t}}()
 
     REGISTER_EXIT_HOOK()
@@ -285,6 +312,12 @@ function map_elements(f, expr; return_type::Union{Type, Nothing} = nothing, skip
     on_batch(series) = _map_values(f, collect(series), return_type, skip_nulls)
     return map_batches(on_batch, expr; return_type, elementwise = true)
 end
+map_elements(f, ::AbstractVector; kwargs...) = throw(
+    ArgumentError(
+        "`map_elements` takes a single expression. For several, pass `as_struct` of them, which gives " *
+            "the function a `NamedTuple`, or use `map_batches`."
+    )
+)
 map_elements(f; kwargs...) = expr -> map_elements(f, expr; kwargs...)
 
 """

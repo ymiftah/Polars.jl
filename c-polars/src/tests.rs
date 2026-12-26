@@ -769,6 +769,23 @@ fn map_batches_rejects_a_wrong_dtype() {
 }
 
 #[test]
+fn map_batches_says_so_if_made_up_data_gave_only_nulls() {
+    // The made-up data has two rows, and the real data three.
+    let udf = || {
+        TestUdf::new(|s| {
+            let nulls = Series::full_null("".into(), 2, &DataType::Null);
+            Ok(Some(if s[0].len() == 2 { nulls } else { s[0].clone() }))
+        })
+    };
+    for engine in ENGINES {
+        let err = try_select(udf().on(&["x"], None, false, false), engine).unwrap_err();
+        assert!(err.contains("only nulls"), "{err}");
+        let int = Some(DataType::Int64);
+        assert!(try_select(udf().on(&["x"], int, false, false), engine).is_ok());
+    }
+}
+
+#[test]
 fn map_batches_turns_nulls_into_the_declared_dtype() {
     let int = DataType::Int64;
     let field = Field::new("a".into(), int.clone());

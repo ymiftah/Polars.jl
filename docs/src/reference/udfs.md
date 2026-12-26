@@ -44,17 +44,33 @@ smallest = map_batches(closest_to_zero, col("change"); return_type = Int64, retu
 collect(sort(agg(group_by(lazy(df), "account"), smallest), "account"))
 ```
 
+**Several columns:** `map_batches` with a vector of expressions, or `map_elements` with
+[`as_struct`](@ref), which gives the function a `NamedTuple`.
+
+```@example udfs
+df = DataFrame((; name = ["ada", "grace"], year = [1815, 1906]))
+label = map_elements(row -> "$(row.name) ($(row.year))", as_struct([col("name"), col("year")]); return_type = String)
+select(df, alias(label, "label"))
+```
+
 ## What to keep in mind
 
-- **Your function runs on several threads at once**, and they are polars' threads, not Julia's. Use a
-  lock for anything the calls share. Don't index a buffer by `Threads.threadid()`: the number can be
-  larger than `Threads.nthreads()`.
+- **Your function can run on several threads at once**, even if Julia was started with one. They are
+  polars' threads, not Julia's. Use a lock for anything the calls share. Don't index a buffer by
+  `Threads.threadid()`: the number can be larger than `Threads.nthreads()`.
+- **Return a new array from each call.** If calls share a buffer, one can overwrite it before polars has
+  copied the result of another, even if the function uses a lock.
+- **Don't run a query while holding a lock that its function takes.** The function runs on another
+  thread, so it would wait forever. This includes a query that a function runs itself.
+- **It doesn't see the state of the task that runs the query**: not its random seed, its logger, its
+  scoped values or its task-local storage.
+- **Deep recursion fails earlier than elsewhere**, with a `ReadOnlyMemoryError`, because polars' threads
+  have a small stack.
 - **Don't count on when or how often it is called.** polars can split a column into batches, call the
   function on no rows at all, or leave out a call whose result it doesn't need.
-- **Don't hold a lock while running another query** in the function, if another call can be waiting for
-  that lock.
-- **An error ends the query**, and comes out as a [`PolarsError`](@ref) with the original message.
-- **Ctrl-C takes effect when the query has ended**, not at once.
+- **An error ends the query**, and comes out as a [`PolarsError`](@ref) with the original message, but
+  without the stack trace.
+- **Ctrl-C in the REPL takes effect when the query has ended**, not at once.
 
 ## Speed
 

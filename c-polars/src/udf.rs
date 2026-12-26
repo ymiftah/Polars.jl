@@ -164,6 +164,9 @@ impl ColumnsUdf for JuliaUdf {
         if *out.dtype() == expected {
             return Ok(out);
         }
+        polars_ensure!(self.return_type.is_some() || !expected.is_null(), SchemaMismatch:
+            "the Julia function returned values of type {:?}, but only nulls when polars called it on \
+            made-up data to find that type; pass `return_type`", out.dtype());
         polars_ensure!(can_become(out.dtype(), &expected), SchemaMismatch:
             "the Julia function returned values of type {:?} instead of {:?}; pass the right \
             `return_type`", out.dtype(), expected);

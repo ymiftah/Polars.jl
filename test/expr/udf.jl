@@ -1,3 +1,5 @@
+using CategoricalArrays, TimeZones
+
 const ENGINES = (:in_memory, :streaming)
 
 """What `f()` raises, or `nothing`."""
@@ -51,6 +53,12 @@ Base.showerror(::IO, ::UnshowableError) = error("can't show this")
         @test values(x, map_batches(s -> s .> 1, col("x"); return_type = Bool)) == [false, true, true]
         @test values(x, map_batches(identity, col("x"))) == [1, 2, 3]
         @test occursin("returned `nothing`", raised(() -> returning(nothing)).message)
+        floats(result) = values(x, map_batches(s -> result, col("x"); return_type = Float64))
+        @test floats(Union{Int64, Float64}[1, 2.5, 3]) == [1, 2.5, 3]
+        @test isequal(floats(Union{Missing, Int64, Float64}[1, 2.5, missing]), [1, 2.5, missing])
+        # `collect` doesn't make a `Vector` of this one.
+        labels = categorical(["a", "b", "a"])
+        @test values(x, map_batches(s -> labels, col("x"))) == labels
     end
 
     @testset "the column keeps its name" begin
@@ -86,11 +94,32 @@ Base.showerror(::IO, ::UnshowableError) = error("can't show this")
         @test collect(collect(filter(lf, map_batches(s -> collect(s) .> 3, col("x"); return_type = Bool)); engine)["x"]) == [4, 5]
     end
 
+    @testset "a value for each row or group" begin
+        lf = lazy(DataFrame((; g = [1, 1, 2], x = [1, 2, 3])))
+        total = map_batches(s -> sum(collect(s)), col("x"); return_type = Int64, returns_scalar = true)
+        repeated(expr) = collect(collect(with_columns(lf, alias(expr, "out")); engine)["out"])
+        @test repeated(total) == [6, 6, 6]
+        @test repeated(over(total, col("g"))) == [3, 3, 3]
+        # A vector counts as several values, so a list needs another one around it.
+        reversed(s) = [reverse(collect(s))]
+        lists = map_batches(reversed, col("x"); return_type = Vector{Int64}, returns_scalar = true)
+        @test collect(collect(sort(agg(group_by(lf, "g"), lists), "g"); engine)["x"]) == [[2, 1], [3]]
+    end
+
     @testset "a function that reuses its output buffer" begin
         # One buffer per thread. Its results must be copied, or later calls change the earlier ones.
-        reuse(s) = (buffer = get!(() -> Int[], task_local_storage(), :buffer)::Vector{Int}; resize!(buffer, length(s)); buffer .= collect(s))
-        lf = lazy(DataFrame((; g = repeat(1:1000; inner = 2), x = 1:2000)))
-        @test reduce(vcat, collect(collect(sort(agg(group_by(lf, "g"), map_batches(reuse, col("x"); return_type = Int64)), "g"); engine)["x"])) == 1:2000
+        # `Series` shares the memory of `Float16` as well, though `polars_series_new_primitive` can't take it.
+        for T in (Int64, Float16, Bool, Date, String, Vector{Int64})
+            column = T === Date ? Date(2024) .+ Day.(1:2000) : T === String ? string.(1:2000) :
+                T === Vector{Int64} ? [[i] for i in 1:2000] : T === Bool ? isodd.(cld.(1:2000, 3)) : T.(1:2000)
+            function reuse(s)
+                buffer = get!(() -> T[], task_local_storage(), (:buffer, T))::Vector{T}
+                return copyto!(resize!(buffer, length(s)), collect(s))
+            end
+            lf = lazy(DataFrame((; g = repeat(1:1000; inner = 2), x = column)))
+            groups = agg(group_by(lf, "g"), map_batches(reuse, col("x"); return_type = T))
+            @test reduce(vcat, collect(collect(sort(groups, "g"); engine)["x"])) == column
+        end
     end
 
     @testset "errors" begin
@@ -122,7 +151,10 @@ end
 
 @testset "wrong arguments of map_batches" begin
     @test_throws ArgumentError map_batches(identity, [])
-    @test_throws ArgumentError map_batches(identity, "x"; return_type = Integer)
+    for T in (Integer, Any, NamedTuple, Tuple, Vector, Union{Int64, String})
+        @test occursin("must be a concrete type", raised(() -> map_batches(identity, "x"; return_type = T)).msg)
+    end
+    @test occursin("no counterpart in polars", raised(() -> map_batches(identity, "x"; return_type = BigFloat)).msg)
     @test_throws PolarsError map_batches(identity, "x"; elementwise = true, returns_scalar = true)
 end
 
@@ -183,6 +215,31 @@ end
             @test isempty(collect(collect(lf; engine)["x"]))
         end
         @test_throws ArgumentError map_elements(identity, "x"; return_type = Integer)
+        # polars' made-up value is 1.
+        unlucky(; kwargs...) = map_elements(x -> x == 1 ? missing : x, col("x"); kwargs...)
+        @test isequal(values([1, 2], unlucky(; return_type = Int64)), [missing, 2])
+        @test occursin("only nulls", raised(() -> values([1, 2], unlucky())).message)
+    end
+
+    @testset "several columns" begin
+        xy = (; x = [1, 2, 3], y = [4, missing, 6])
+        product = map_elements(row -> row.x * row.y, as_struct([col("x"), col("y")]); return_type = Int64)
+        @test isequal(udf_values(xy, product; engine), [4, missing, 18])
+        @test_throws ArgumentError map_elements(*, [col("x"), col("y")]; return_type = Int64)
+    end
+
+    @testset "time zones" begin
+        # `return_type` can't say which one.
+        @test_throws ArgumentError map_elements(identity, "x"; return_type = ZonedDateTime)
+        noon = ZonedDateTime(2024, 1, 1, 12, tz"Europe/Paris")
+        later = map_elements(x -> x + Hour(1), col("x"))
+        @test isequal(values([noon, missing], later), [noon + Hour(1), missing])
+        # Without a value, a column's type doesn't say either.
+        table = lazy(DataFrame((; x = [noon, missing])))
+        for f in (is_null(col("x")), is_null(col("x")) & is_not_null(col("x")))
+            lf = select(filter(table, f), map_batches(s -> collect(s) .+ Hour(1), col("x")))
+            @test all(ismissing, collect(collect(lf; engine)["x"]))
+        end
     end
 
     @testset "in groups" begin
