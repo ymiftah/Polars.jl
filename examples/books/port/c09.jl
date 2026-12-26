@@ -131,7 +131,7 @@ filled = with_columns(upsampled, interpolate(col("humidity")))
 check("c09-25", head(filled, 10))
 ran("c09-26", filter(filled, is_between(Dt.date(col("datetime")), DateTime(2012, 10, 1), DateTime(2012, 10, 31)))) # plot data
 
-gaps_lf = filter(lf, not(is_in(Dt.hour(col("datetime")), [13, 15, 16, 19])))
+gaps_lf = filter(lf, !is_in(Dt.hour(col("datetime")), [13, 15, 16, 19]))
 check("c09-27", head(select(upsample(collect(gaps_lf), "datetime"; every = "1h", stable = true), "datetime", col("humidity")), 10))
 
 start = collect(select(lf, min(col("datetime"))))[:datetime][1]

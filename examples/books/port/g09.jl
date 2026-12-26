@@ -52,15 +52,15 @@ p, q = col("p"), col("q")
 check(
     "g09-16", with_columns(
         DataFrame((; p = [true, true, false, false], q = [true, false, true, false])),
-        (p & q) |> alias("p & q"), (p | q) |> alias("p | q"), not(p) |> alias("~p"), xor(p, q) |> alias("p ^ q"),
-        not(p & q) |> alias("p ↑ q"), not(Polars.or(p, q)) |> alias("p ↓ q")
+        (p & q) |> alias("p & q"), (p | q) |> alias("p | q"), ~p |> alias("~p"), xor(p, q) |> alias("p ^ q"),
+        ~(p & q) |> alias("p ↑ q"), ~(p | q) |> alias("p ↓ q")
     )
 )
 value("g09-17", Polars.item(select(DataFrame((;)), lit(10) | lit(34))), 42)
 x, y = col("x"), col("y")
 bits = with_columns(
     DataFrame((; x = UInt8[1, 1, 0, 0, 7, 10], y = UInt8[1, 0, 1, 0, 2, 34])),
-    (x & y) |> alias("x & y"), (x | y) |> alias("x | y"), not(x) |> alias("~x"), xor(x, y) |> alias("x ^ y")
+    (x & y) |> alias("x & y"), (x | y) |> alias("x | y"), ~x |> alias("~x"), xor(x, y) |> alias("x ^ y")
 )
 check("g09-18", bits)
 check("g09-19", select(bits, map_elements(v -> string(v; base = 2, pad = 8), col("*"); return_type = String)))

@@ -11,10 +11,9 @@ check("g07-04", with_columns(fruit, lit(true) |> alias("is_fruit"), Strings.ends
 
 check("g07-05", filter(fruit, (col("weight") > 1000) & col("is_round")))
 
-gap("g07-06", "group_by on a DataFrame (only a LazyFrame has it)"; workaround = "group_by(lazy(df), ...)")
 check(
     "g07-06", agg(
-        group_by(lazy(fruit), Lists.last(Strings.split(col("origin"), " "))),
+        group_by(fruit, Lists.last(Strings.split(col("origin"), " "))),
         len(),
         mean(col("weight")) |> alias("average_weight"),
     )
@@ -28,7 +27,7 @@ value("g07-09", Polars.Meta.has_multiple_outputs(col("*") * 10 |> suffix("_times
 is_orange = (col("color") == "orange") |> alias("is_orange")
 check("g07-10", with_columns(fruit, is_orange))
 check("g07-11", filter(fruit, is_orange))
-check("g07-12", agg(group_by(lazy(fruit), is_orange), len()))
+check("g07-12", agg(group_by(fruit, is_orange), len()))
 
 flowers = DataFrame(
     (;

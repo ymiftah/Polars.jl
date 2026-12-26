@@ -103,7 +103,7 @@ check(
 
 check("g08-19", with_columns(DataFrame((; x = [33, 33, 27, 33, 60, 60, 60, 33, 60])), rle_id(col("x")) |> alias("rle_id")))
 check("g08-20", with_columns(DataFrame((; x = [1, 3, 3, 7])), mean(col("x")) |> alias("mean")))
-check("g08-21", agg(group_by(lazy(DataFrame((; cluster = ["a", "a", "b", "b"], x = [1, 3, 3, 7]))), "cluster"), mean(col("x")) |> alias("mean")))
+check("g08-21", agg(group_by(DataFrame((; cluster = ["a", "a", "b", "b"], x = [1, 3, 3, 7])), "cluster"), mean(col("x")) |> alias("mean")))
 
 df = DataFrame((; x = [true, false, false], y = [true, true, true], z = [false, false, false]))
 show(stdout, MIME"text/plain"(), df); println()

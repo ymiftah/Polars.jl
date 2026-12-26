@@ -28,7 +28,7 @@ value("c05-19", names(drop(df, cols_to_drop)), ["date"])
 cols_to_drop = [c for c in names(df) if Polars.item(select(df, any(is_null(col(c)))))]
 value("c05-20", names(drop(df, cols_to_drop)), ["date"])
 check("c05-21", select(df, sum(is_nan(drop_nans(t)))))
-check("c05-22", filter(df, not(is_nan(t))); note = "no is_not_nan: not(is_nan(x))")
+check("c05-22", filter(df, !is_nan(t)); note = "no is_not_nan: !is_nan(x)")
 cols_to_drop = names(select(df, any(is_nan(Selectors.as_expr(Selectors.float())))))
 value("c05-23", names(drop(df, cols_to_drop)), ["date"])
 value("c05-24", names(select(df, exclude(cols_to_drop...))), ["date"])

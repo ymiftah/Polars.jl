@@ -32,10 +32,10 @@ check("c08-11", head(long_df))
 check("c08-12", pivot(long_df, "student_type", "academic_year", "count"))
 
 sumof(t) = sum(filter(col("count"), col("student_type") == t)) |> alias(t)
-check("c08-13", collect(agg(group_by(lazy(long_df), col("academic_year"); maintain_order = true), sumof.(types)...)))
+check("c08-13", agg(group_by(long_df, col("academic_year"); maintain_order = true), sumof.(types)...))
 
 student_types = collect(select(long_df, unique(col("student_type")))["student_type"])
-check("c08-14", collect(agg(group_by(lazy(long_df), col("academic_year"); maintain_order = true), sumof.(student_types)...)); note = "column order follows unique(), undefined")
+check("c08-14", agg(group_by(long_df, col("academic_year"); maintain_order = true), sumof.(student_types)...); note = "column order follows unique(), undefined")
 
 gap("c08-15", "DataFrame.unstack"; workaround = "hstack of renamed slices")
 parts = [slice(select(long_df, col("count") |> alias("count_$i")), 5i, 5) for i in 0:5]
@@ -45,16 +45,12 @@ dups = concat([head(df, 1), df])
 check("c08-16", dups)
 long_dups = unpivot(dups, ["academic_year"]; on = types, variable_name = "student_type", value_name = "count")
 ran("c08-17")
-# Python raises here (the default aggregation is item()). Does Polars.jl?
-let r = pivot(long_dups, "student_type", "academic_year", "count")
-    println("c08-18 default pivot with duplicates gives:\n", head(r, 2))
-end
 fails("c08-18") do
     pivot(long_dups, "student_type", "academic_year", "count")
 end
 check("c08-19", pivot(long_dups, "student_type", "academic_year", "count"; agg = min(element())))
 check("c08-20", pivot(long_dups, "student_type", "academic_year", "count"; agg = element()))
-check("c08-21", collect(agg(group_by(lazy(long_dups), col("academic_year"); maintain_order = true), [filter(col("count"), col("student_type") == t) |> alias(t) for t in student_types]...)); note = "column order follows unique()")
+check("c08-21", agg(group_by(long_dups, col("academic_year"); maintain_order = true), [filter(col("count"), col("student_type") == t) |> alias(t) for t in student_types]...); note = "column order follows unique()")
 
 academic_df = prep(read_csv("../data/academic.csv"))
 ran("c08-22")
@@ -101,9 +97,7 @@ df1 = vstack(vstack(df1, df2), df3)
 check("c08-39", df1)
 check("c08-40", df1)
 
-gap("c08-41", "DataFrame.partition_by"; workaround = "[filter(df, col(k) == v) for v in unique values]")
-partsy = [filter(academic_df, col("academic_year") == y) for y in collect(academic_df["academic_year"])]
-ran("c08-41", map(size, partsy))
+value("c08-41", map(size, partition_by(academic_df, "academic_year")), fill((1, size(academic_df, 2)), size(academic_df, 1)))
 
 try
     check("c08-42", transpose(academic_df; include_header = true))
@@ -119,10 +113,4 @@ try
     println("c08-43 r[:students] = ", r["students"])
 catch e
     println("c08-43 read Array column: ", first(sprint(showerror, e), 300))
-end
-try
-    pivot(long_dups, "student_type", "academic_year", "count"; agg = Polars.item(element()))
-    println("item agg: no error")
-catch e
-    println("c08-18 item(element()) raises: ", first(sprint(showerror, e), 120))
 end

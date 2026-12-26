@@ -15,7 +15,7 @@ check("g16-06", trips_speed)
 for id in ["g16-07", "g16-08", "g16-09"]
     skip(id, "plotting", "altair")
 end
-trips_type_counts = collect(agg(group_by(lazy(trips), "rider_type", "bike_type"), len()))
+trips_type_counts = agg(group_by(trips, "rider_type", "bike_type"), len())
 check("g16-10", trips_type_counts)
 for id in ["g16-11", "g16-12", "g16-13"]
     skip(id, "plotting", "no data preparation beyond trips_speed[\"distance\"]")
@@ -30,7 +30,7 @@ check("g16-14", trips_hour_num_speed)
 for id in ["g16-15", "g16-16", "g16-17"]
     skip(id, "plotting", "hvplot/altair")
 end
-trips_per_day_hour = collect(agg(group_by_dynamic(lazy(sort(trips, "datetime_start")), "datetime_start"; every = "1h"), len()))
+trips_per_day_hour = agg(group_by_dynamic(sort(trips, "datetime_start"), "datetime_start"; every = "1h"), len())
 ran("g16-18", trips_per_day_hour)
 skip("g16-19", "plotting", "hvplot error")
 heat = select(trips_per_day_hour, Dt.day(col("datetime_start")) |> alias("day"), Dt.hour(col("datetime_start")) |> alias("hour"), "len")

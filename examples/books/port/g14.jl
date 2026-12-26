@@ -33,21 +33,8 @@ check("g14-16", join_asof(df_left, with_columns(df_right, col("int_id") |> alias
 check("g14-17", join_asof(df_left, rename(df_right, ["int_id"], ["int_id_right"]), "int_id", "int_id_right"))
 show(stdout, MIME"text/plain"(), df_left); println(); show(stdout, MIME"text/plain"(), df_right); println()
 ran("g14-18")
-for (id, s) in (("g14-19", :backward), ("g14-20", :forward), ("g14-21", :nearest))
-    try
-        println(id, " with tolerance=\"3i\": "); show(stdout, MIME"text/plain"(), join_asof(df_left, df_right, "int_id"; tolerance = "3i", strategy = s)); println()
-    catch e
-        println(id, " tolerance 3i: ", first(sprint(showerror, e), 200))
-    end
-    try
-        join_asof(df_left, df_right, "int_id"; tolerance = 3, strategy = s)
-    catch e
-        println(id, " tolerance 3: ", first(sprint(showerror, e), 80))
-    end
-    gap(id, "join_asof tolerance for numeric keys (only a duration string)"; workaround = "join without it, then null the right columns where the key distance is above 3")
-    r = join_asof(df_left, rename(df_right, ["int_id", "value"], ["rid", "value_right"]), "int_id", "rid"; strategy = s)
-    near = abs(col("int_id") - col("rid")) <= 3
-    check(id, select(r, "int_id", "value", when(near, col("value_right"), lit(missing)) |> alias("value_right")); note = "workaround")
+for (id, strategy) in (("g14-19", :backward), ("g14-20", :forward), ("g14-21", :nearest))
+    check(id, join_asof(df_left, df_right, "int_id"; tolerance = 3, strategy))
 end
 campaigns = scan_csv("data/campaigns.csv")
 check("g14-22", collect(head(campaigns, 1)))
@@ -56,7 +43,7 @@ transactions = scan_csv("data/transactions.csv")
 check("g14-24", collect(head(transactions, 1)))
 transactions = with_columns(transactions, Strings.to_datetime(col("Sale Date"); format = "%Y-%m-%d %H:%M:%S%.f") |> cast(DateTime))
 campaigns = with_columns(campaigns, Strings.to_datetime(col("Campaign Date"); format = "%Y-%m-%d %H:%M:%S"))
-sales_with_campaign_df = collect(join_asof(sort(transactions, "Sale Date"), sort(campaigns, "Campaign Date"), "Sale Date", "Campaign Date"; by_left = ["Product Type"], by_right = ["Product Type"], strategy = :backward, tolerance = "60d", check_sortedness = false))
+sales_with_campaign_df = collect(join_asof(sort(transactions, "Sale Date"), sort(campaigns, "Campaign Date"), "Sale Date", "Campaign Date"; by = "Product Type", strategy = :backward, tolerance = "60d", check_sortedness = false))
 check("g14-25", sales_with_campaign_df)
 check("g14-26", collect(sort(agg(group_by(lazy(sales_with_campaign_df), "Product Type", "Campaign Name"), mean(col("Quantity"))), "Product Type", "Campaign Name")))
 check("g14-27", collect(filter(campaigns, col("Product Type") == "Books")))
@@ -70,7 +57,7 @@ df2 = DataFrame((; value = ["d", "e"], value2 = ["x", "y"]))
 check("g14-31", concat([df1, df2]; how = :diagonal))
 df2 = DataFrame((; value = ["a", "c", "d"], value2 = ["x", "y", "z"]))
 gap("g14-32", "concat(how=\"align\")"; workaround = "full join on the common columns (coalesced), then sort")
-check("g14-32", sort(outerjoin(df1, df2, "value"; coalesce = :coalesce_columns), "id", "value"; nulls_last = false); note = "workaround")
+check("g14-32", sort(outerjoin(df1, df2, "value"; coalesce = :coalesce_columns), "id", "value"); note = "workaround")
 df1 = DataFrame((; id = [1, 2, 2], value = ["a", "c", "b"]))
 df2 = DataFrame((; id = [2, 2], value = ["x", "y"]))
 gap("g14-33", "align_frames"; workaround = "none short of joining by hand")

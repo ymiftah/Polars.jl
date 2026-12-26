@@ -16,11 +16,11 @@ function scale(s)
     x = collect(s); m = mean(x); sd = std(x; corrected = false)
     return (x .- m) ./ sd
 end
-gap("g17-05", "group_by(...).map_groups"; workaround = "map_batches inside over (keeps row order; one column at a time)")
+gap("g17-05", "group_by(...).map_groups"; workaround = "concat of what a loop over the groups gives, or map_batches inside over")
+check("g17-05", concat([hstack(group, [Series("scaled_feature", scale(group["temperature"]))]) for (_, group) in group_by(temperatures, "country"; maintain_order = true)]))
 check("g17-05", with_columns(temperatures, over(map_batches(scale, col("temperature"); return_type = Float64), "country") |> alias("scaled_feature")))
-gap("g17-06", "iterating over the groups of a group_by"; workaround = "one filter per unique key")
-for c in collect(select(temperatures, unique(col("country"); maintain_order = true))[:country])
-    println(c, ":"); show(stdout, MIME"text/plain"(), filter(temperatures, col("country") == c)); println()
+for (key, group) in group_by(temperatures, "country"; maintain_order = true)
+    println(key.country, ":"); show(stdout, MIME"text/plain"(), group); println()
 end
 ran("g17-06")
 cache = Dict{String, Float64}()

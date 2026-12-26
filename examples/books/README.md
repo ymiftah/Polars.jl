@@ -11,16 +11,16 @@ The original cells run in Python Polars 1.43.2, and every table is compared with
 
 ## Result
 
-Run on 2026-12-26 with Polars.jl 0.8.0 (Rust Polars 0.55.2) and Julia 1.13.5.
+Run on 2026-12-26 with the Polars.jl of this repository (newer than 0.8.0, Rust Polars 0.55.2) and Julia 1.13.5.
 
 | Cells | |
 |--:|---|
 | 1,052 | in both books |
 | 116 | left out: plotting, pandas and other packages, cloud services, shell commands |
 | **936** | **about Polars** |
-| 777 (83 %) | work with what Polars.jl has |
-| 120 (13 %) | work another way, which ran here; the port says how |
-| 39 (4 %) | have no alternative that was tested |
+| 797 (85 %) | work with what Polars.jl has |
+| 101 (11 %) | work another way, which ran here; the port says how |
+| 38 (4 %) | have no alternative that was tested |
 
 No cell crashed Julia. Of the tables and values that Python also gives, none has wrong numbers. These differ:
 
@@ -29,20 +29,14 @@ No cell crashed Julia. Of the tables and values that Python also gives, none has
   the categories that a column could have against those it has (g12-13).
 - 32 cells, nearly all in c07, match after a change to the Python side: they show the first rows of a `group_by` whose order isn't
   defined, need more rows to find the types of a file, or mark a column as sorted that isn't (`Adj` in `runref.py`).
-- c08-18 should fail: see `pivot` below.
 
 Where a default differs from Python's (see below), the port passes the argument, so those cells count as the same.
 
-14 cells give the same values with other types, such as Int64 for Int32. About 160 cells only define something, print or write a file. They ran, but there's no result to compare.
+15 cells give the same values with other types, such as Int64 for Int32. About 160 cells only define something, print or write a file. They ran, but there's no result to compare.
 
 ## Behaviour that can surprise
 
-- `pivot` with several values for one cell keeps the first without a word. Python raises an error; `agg = Polars.item(element())` does too.
-- `sort` of a frame puts missing values last, and `sort` of an expression puts them first. Python puts them first in both.
 - `rank` defaults to `:dense` and `ewm_mean` to `ignore_nulls = true`, as in Rust. Python has `average` and `False`.
-- `map_elements` turns the whole column into Julia values first. A point and a polygon in each of 670,000 rows needed over 8 GB,
-  against 2 GB in Polars (g01-18).
-- `join_asof` takes no numeric tolerance. `tolerance = "1i"` on integers ends in "internal panic in polars", caught as an error.
 - `Strings.strip_chars(col("x"))` returns a function, not an expression. Write `Strings.strip_chars(col("x"), lit(missing))`.
 - `sum("x")`, `max("x")` and `first("x")` with the name of a column fail with an error about characters or methods.
 
@@ -50,16 +44,10 @@ Where a default differs from Python's (see below), the port passes the argument,
 
 **Every day**
 
-- Types for some columns of a CSV (`schema_overrides`). Without it, a file whose ids look like numbers at first can only be read by
-  looking at all of it (`infer_schema_length = nothing`); with `try_parse_dates` that took 26 s for 300,000 rows,
-  against 0.4 s in Python with the types given.
-  Column names for a file without a header, and encodings other than UTF-8.
-- `group_by` on a `DataFrame` (only `lazy(df)` has it), its shortcuts (`sum`, `head`, `len`), and going through the groups:
-  `partition_by`, `map_groups`, `for (name, group) in …`.
-- `!` and `~` on an expression or a selector; `not(…)` works on expressions. Selectors in arithmetic or aggregations need
-  `Selectors.as_expr`.
-- One name where a list is expected (`drop(df, "a")`), several columns in one `col("a", "b")`, several conditions in `filter`,
-  `when` without `otherwise`, and new columns as keywords (`select(df; y = …)`).
+- Column names for a CSV file without a header, and encodings other than UTF-8.
+- The shortcuts of `group_by` (`sum`, `head`, `len`) and `map_groups`.
+- `when` without `otherwise`, and new columns as keywords (`select(df; y = …)`).
+- Selectors in arithmetic or aggregations need `Selectors.as_expr`.
 - `DataFrame` versions of `sample`, `gather_every`, `is_duplicated`, `is_unique` and `n_unique`; `hstack` of two frames; `rename` with a function.
 - `infer_schema_length` for `read_json`, which its own error message recommends.
 
@@ -93,6 +81,8 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ./setup.sh <guide clone> <cookbook clone>   # makes the Python results in build/, about 3 minutes
 ./run.sh                                    # all chapters, or ./run.sh g04 c02
 ```
+
+The ports need the library of the release after 0.8.0. Until then, build it with `cargo build` in `c-polars`.
 
 `setup.sh` also downloads the bike trips of chapter g01. The Rust plugin of that chapter is replaced by the same formulas in
 `support/polars_geo.py`. `run.sh` prints every cell that isn't plainly the same, and keeps the output of each chapter in `build/jl`.

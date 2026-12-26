@@ -15,8 +15,7 @@ value("c07-05", nonmissingtype(sc.types[findfirst(==(:trending_date), sc.names)]
 
 check("c07-06", head(select(df, "tags", Strings.split(col("tags"), "|") |> alias("tags in list"))))
 
-gap("c07-07", "group_by on a DataFrame (only a LazyFrame has it)"; workaround = "group_by(lazy(df), ...) |> collect")
-check("c07-07", head(sort(agg(group_by(lazy(df), col("trending_date"); maintain_order = true), col("video_id")), col("trending_date"); rev = true), 5))
+check("c07-07", head(sort(agg(group_by(df, col("trending_date"); maintain_order = true), col("video_id")), col("trending_date"); rev = true), 5))
 
 check("c07-08", head(select(df, concat_list(col("views"), col("likes"), col("dislikes"), col("comment_count")) |> alias("engagement"))))
 
@@ -41,7 +40,7 @@ ran("c07-13")
 df = with_columns(read_csv("../data/us_videos.csv"; try_parse_dates = true), Strings.to_date(col("trending_date"); format = "%y.%d.%m"))
 check("c07-14", head(df))
 
-agg_df = sort(collect(agg(group_by(lazy(df), col("trending_date"); maintain_order = true), col("views"), col("likes"), col("dislikes"), col("comment_count"))), col("trending_date"); rev = true)
+agg_df = sort(agg(group_by(df, col("trending_date"); maintain_order = true), col("views"), col("likes"), col("dislikes"), col("comment_count")), col("trending_date"); rev = true)
 check("c07-15", head(agg_df))
 
 check(
@@ -59,14 +58,14 @@ check(
     )
 )
 
-t = collect(agg(group_by(lazy(df), col("trending_date"); maintain_order = true), col("channel_title")))
+t = agg(group_by(df, col("trending_date"); maintain_order = true), col("channel_title"))
 check("c07-17", head(sort(with_columns(t, Lists.join(col("channel_title"), lit(":"))), col("trending_date"); rev = true)))
 
 check("c07-18", head(select(agg_df, "trending_date", Lists.lengths(col("views")) |> alias("item_cnt"))))
 
 ran("c07-19")
 
-trending = with_columns(collect(agg(group_by(lazy(df), col("channel_title"); maintain_order = true), col("trending_date"))), Lists.sort(col("trending_date")))
+trending = with_columns(agg(group_by(df, col("channel_title"); maintain_order = true), col("trending_date")), Lists.sort(col("trending_date")))
 ran("c07-20")
 # group_by has no defined order: sort by channel so that the same rows are shown on both sides
 check("c07-21", head(trending); note = "which channels come first is not defined")
@@ -99,7 +98,7 @@ check(
     )
 )
 
-t = collect(agg(group_by(lazy(df), col("trending_date"); maintain_order = true), col("category_id")))
+t = agg(group_by(df, col("trending_date"); maintain_order = true), col("category_id"))
 t = with_columns(t, Lists.sort(col("category_id")))
 check(
     "c07-29", head(
@@ -115,7 +114,7 @@ check(
 
 check("c07-30", head(with_columns(bychannel, Lists.sample_n(col("trending_date"), 3; with_replacement = true, seed = 0) |> alias("samples"))))
 
-agg_df = collect(agg(group_by(lazy(df), col("trending_date"); maintain_order = true), col("views"), col("channel_title")))
+agg_df = agg(group_by(df, col("trending_date"); maintain_order = true), col("views"), col("channel_title"))
 ran("c07-31")
 check("c07-32", head(agg_df))
 
@@ -207,7 +206,7 @@ check("c07-46", head(select(ga, "totals", "trafficSource", "customDimensions")))
 ga = with_columns(ga, as_struct(col("visitId"), col("date"), col("channelGrouping")) |> alias("structFromCols"))
 ran("c07-47")
 check("c07-48", head(select(ga, "visitId", "date", "channelGrouping", as_struct(col("visitId"), col("date"), col("channelGrouping")) |> alias("structFromCols"))))
-t = collect(agg(group_by(lazy(ga), col("channelGrouping"); maintain_order = true), col("visitId"), count(col("visitId")) |> alias("numVisits")))
+t = agg(group_by(ga, col("channelGrouping"); maintain_order = true), col("visitId"), count(col("visitId")) |> alias("numVisits"))
 n = maximum(skipmissing(select(t, Lists.lengths(col("visitId")) |> alias("n"))["n"]))
 gap("c07-49", "expr.len() (only count(), which skips nulls); list.to_struct without field names"; workaround = "count(x); names field_0:n-1 from the longest list")
 check("c07-49", with_columns(sort(t, col("numVisits")), Lists.to_struct(col("visitId"), ["field_$i" for i in 0:(n - 1)]) |> alias("struct_from_list")))

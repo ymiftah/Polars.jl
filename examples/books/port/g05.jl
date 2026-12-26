@@ -10,7 +10,7 @@ function top_three_vendors()
     trips = scan_parquet("data/taxi/yellow_tripdata_*.parquet")
     sum_per_vendor = agg(group_by(trips, col("VendorID")), sum(Selectors.as_expr(Selectors.numeric())))
     income = select(sum_per_vendor, col("VendorID"), (col("total_amount") / col("trip_distance")) |> alias("income_per_distance"))
-    return head(sort(income, col("income_per_distance"); rev = true, nulls_last = false), 3)
+    return head(sort(income, col("income_per_distance"); rev = true), 3)
 end
 check("g05-02", collect(top_three_vendors()))
 
