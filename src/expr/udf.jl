@@ -112,8 +112,10 @@ function _call_udf(
     return try
         series = _own_inputs(inputs, n)
         EXITING[] && error("Julia is exiting")
-        # The latest version of the function, in case it was redefined.
-        result = Base.invokelatest((unsafe_pointer_to_objref(udf)::UDF).f, series...)
+        result = _nested() do
+            # The latest version of the function, in case it was redefined.
+            Base.invokelatest((unsafe_pointer_to_objref(udf)::UDF).f, series...)
+        end
         unsafe_store!(out, _result_ptr(result))
         Ptr{polars_error_t}(C_NULL)
     catch err
@@ -122,7 +124,29 @@ function _call_udf(
         catch
             "$(typeof(err))" # and showing it fails too
         end
+        # Each level would add to this one.
+        occursin(TOO_DEEP, message) && (message = TOO_DEEP)
         polars_error_new(message, ncodeunits(message))
+    end
+end
+
+const TOO_DEEP = "too many nested calls of Julia functions: does one use a query that calls it again?"
+
+"""
+Calls `f`, unless it is the 100th such call inside each other. A function that shows its own frame does
+that, for example, if polars has to call it to find the schema. polars gets itself more stack whenever
+it needs it, so without a limit that would take all the memory instead of overflowing the stack.
+"""
+function _nested(f)
+    # Per task and not per thread, since a function that waits lets other tasks run on its thread.
+    storage = task_local_storage()
+    depth = get(storage, :polars_udf_depth, 0)::Int
+    depth < 100 || error(TOO_DEEP)
+    storage[:polars_udf_depth] = depth + 1
+    try
+        return f()
+    finally
+        storage[:polars_udf_depth] = depth
     end
 end
 

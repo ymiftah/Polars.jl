@@ -100,6 +100,10 @@ skips this. A query that a function runs itself, on a thread of polars', is the 
 plain call, because waiting as a task there hangs. So does a query in a finalizer, which can't wait as a
 task at all.
 
+The threads that run these queries are never ended, as Julia never frees the slot of a thread it has seen.
+So there are as many as queries ran at once at the busiest moment. A limit could hang, if the functions of
+the running queries wait for a query that has to wait for its turn.
+
 polars also calls the function to find the schema, if there is no `return_type`. Upstream's
 `collect_schema` holds a lock meanwhile that all clones of a frame share, so it could block the thread
 that the function needs. Call it on `with_own_lock(...)` (`c-polars/src/dataframe.rs`).

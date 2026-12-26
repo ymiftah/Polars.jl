@@ -367,6 +367,26 @@ end
             end
             print("done")
             """,
+        "a function that calls itself through its own frame" => """
+            # polars would take all the memory for its stack.
+            for (use, return_type) in (collect_schema => nothing, collect => Int64, collect => nothing)
+                itself = Ref{Any}()
+                function f(s)
+                    # Far more than allowed, but not enough to do harm.
+                    Threads.atomic_add!(calls, 1) > 2000 && exit(1)
+                    isassigned(itself) && use(itself[])
+                    return s
+                end
+                itself[] = select(lf, map_batches(f, col("x"); return_type))
+                message = try; use(itself[]); catch err; err.message; end
+                occursin("nested calls", message) && length(message) < 500 || exit(1)
+            end
+            # `show` leaves out what it can't find.
+            itself = Ref{Any}()
+            itself[] = select(lf, map_batches(s -> (isassigned(itself) && sprint(show, itself[]); s), col("x")))
+            sprint(show, itself[])
+            print("done")
+            """,
         "a query of many steps" => """
             unrelated = map_batches(identity, col("x"))
             for i in 1:90
