@@ -480,6 +480,24 @@ function polars_dataframe_upsample(df, by_names, by_lens, n_by, time_column, tim
 end
 
 """
+    polars_dataframe_partition_by(df, names, lens, n, maintain_order, include_key, out, out_len)
+
+Splits `df` into one frame per distinct value of the `names` columns. `out` receives an array of `out_len` frames. Each is the caller's, and the array itself is freed by [[`polars_dataframe_array_free`](@ref)].
+"""
+function polars_dataframe_partition_by(df, names, lens, n, maintain_order, include_key, out, out_len)
+    return @ccall gc_safe = true libpolars.polars_dataframe_partition_by(df::Ptr{polars_dataframe_t}, names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, maintain_order::Bool, include_key::Bool, out::Ptr{Ptr{Ptr{polars_dataframe_t}}}, out_len::Ptr{Csize_t})::Ptr{polars_error_t}
+end
+
+"""
+    polars_dataframe_array_free(frames, n)
+
+Frees an array of [[`polars_dataframe_partition_by`](@ref)], but not the frames in it.
+"""
+function polars_dataframe_array_free(frames, n)
+    return @ccall gc_safe = true libpolars.polars_dataframe_array_free(frames::Ptr{Ptr{polars_dataframe_t}}, n::Csize_t)::Cvoid
+end
+
+"""
     polars_dataframe_hstack(df, series, n, out)
 
 Attaches loose `Series` as new columns. A length mismatch between `series` and `df`'s existing height, or a name collision with an existing column (or between two of the given `series` themselves), raises a `PolarsError`.
@@ -663,8 +681,13 @@ function polars_lazy_frame_join(a, b, exprs_a, exprs_a_len, exprs_b, exprs_b_len
     return @ccall gc_safe = true libpolars.polars_lazy_frame_join(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, exprs_a::Ptr{Ptr{polars_expr_t}}, exprs_a_len::Csize_t, exprs_b::Ptr{Ptr{polars_expr_t}}, exprs_b_len::Csize_t, how::polars_join_type_t, suffix::Ptr{UInt8}, suffix_len::Csize_t, coalesce::polars_join_coalesce_t, validate::polars_join_validation_t, nulls_equal::Bool, maintain_order::polars_maintain_order_join_t, slice_offset::Ptr{Int64}, slice_len::Ptr{Csize_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t}
 end
 
-function polars_lazy_frame_join_asof(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, maintain_order, out)
-    return @ccall gc_safe = true libpolars.polars_lazy_frame_join_asof(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, on_a::Ptr{polars_expr_t}, on_b::Ptr{polars_expr_t}, by_a::Ptr{Ptr{UInt8}}, by_a_lens::Ptr{Csize_t}, by_a_len::Csize_t, by_b::Ptr{Ptr{UInt8}}, by_b_lens::Ptr{Csize_t}, by_b_len::Csize_t, strategy::polars_asof_strategy_t, tolerance::Ptr{UInt8}, tolerance_len::Csize_t, allow_eq::Bool, check_sortedness::Bool, suffix::Ptr{UInt8}, suffix_len::Csize_t, nulls_equal::Bool, maintain_order::polars_maintain_order_join_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t}
+"""
+    polars_lazy_frame_join_asof(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, maintain_order, out)
+
+At most one of `tolerance` (a duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the keys) may be given; the others are null.
+"""
+function polars_lazy_frame_join_asof(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, maintain_order, out)
+    return @ccall gc_safe = true libpolars.polars_lazy_frame_join_asof(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, on_a::Ptr{polars_expr_t}, on_b::Ptr{polars_expr_t}, by_a::Ptr{Ptr{UInt8}}, by_a_lens::Ptr{Csize_t}, by_a_len::Csize_t, by_b::Ptr{Ptr{UInt8}}, by_b_lens::Ptr{Csize_t}, by_b_len::Csize_t, strategy::polars_asof_strategy_t, tolerance::Ptr{UInt8}, tolerance_len::Csize_t, tolerance_int::Ptr{Int64}, tolerance_float::Ptr{Cdouble}, allow_eq::Bool, check_sortedness::Bool, suffix::Ptr{UInt8}, suffix_len::Csize_t, nulls_equal::Bool, maintain_order::polars_maintain_order_join_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t}
 end
 
 function polars_lazy_frame_unique(lf, names, lens, n, keep, maintain_order, out)
@@ -774,6 +797,15 @@ end
 
 function polars_expr_col(name, len, out)
     return @ccall gc_safe = true libpolars.polars_expr_col(name::Ptr{UInt8}, len::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t}
+end
+
+"""
+    polars_expr_cols(names, lens, n, out)
+
+Several columns at once. As in [`polars_expr_col`](@ref), a name that starts with `^` is a regex.
+"""
+function polars_expr_cols(names, lens, n, out)
+    return @ccall gc_safe = true libpolars.polars_expr_cols(names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t}
 end
 
 function polars_expr_nth(n, out)
@@ -2381,8 +2413,13 @@ function polars_lazy_frame_scan_parquet(path, pathlen, n_rows, row_index_name, r
     return @ccall gc_safe = true libpolars.polars_lazy_frame_scan_parquet(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, parallel::polars_parquet_parallel_strategy_t, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, use_statistics::Bool, allow_missing_columns::Bool, allow_extra_columns::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, hive_partitioning::Ptr{Bool}, cast_policy::Ptr{polars_cast_columns_policy_t}, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t}
 end
 
-function polars_lazy_frame_scan_csv(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, cloud_options, out)
-    return @ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t}
+"""
+    polars_lazy_frame_scan_csv(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, cloud_options, out)
+
+`schema_overrides`: a frame whose columns have the names and types to read the file's columns as, or null. Its rows don't matter.
+"""
+function polars_lazy_frame_scan_csv(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, cloud_options, out)
+    return @ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, schema_overrides::Ptr{polars_dataframe_t}, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t}
 end
 
 function polars_lazy_frame_scan_ipc(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, rechunk, cache, glob, include_file_paths, include_file_paths_len, hive_partitioning, allow_missing_columns, allow_extra_columns, cloud_options, out)

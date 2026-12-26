@@ -16,6 +16,10 @@ _name_ptrs(names::Vector{String}) =
     (names, Ptr{UInt8}[pointer(s) for s in names], Csize_t[ncodeunits(s) for s in names])
 _name_ptrs(names::AbstractVector{<:ColId}) = _name_ptrs(String[String(name) for name in names])
 
+"""The names in an argument that takes either one name or a vector of them."""
+_name_vector(name::ColId) = [name]
+_name_vector(names::AbstractVector{<:ColId}) = names
+
 """
     _exact_col(name)::Expr
 
@@ -70,6 +74,7 @@ Base.unique(df::DataFrame, subset::Vararg{ColId}; keep::Symbol = :any, maintain_
 """
     drop(lf::LazyFrame, columns::Vector{String}; strict::Bool=true)::LazyFrame
     drop(df::DataFrame, columns::Vector{String}; strict::Bool=true)::DataFrame
+    drop(df, column, columns...; strict::Bool=true)
 
 Removes the given columns from the frame. It's better to only [`select`](@ref) the columns you
 need and let projection pushdown optimize away the unneeded columns.
@@ -78,6 +83,8 @@ If `strict` is `true` (the default), any given column not in the schema raises a
 [`PolarsError`](@ref); otherwise unknown names are silently ignored, matching [`rename`](@ref)'s
 own `strict` convention.
 """
+drop(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...; strict::Bool = true) =
+    drop(df, ColId[column, columns...]; strict)
 drop(df::DataFrame, columns::Vector{<:ColId}; strict::Bool = true) =
     drop(lazy(df), columns; strict) |> collect
 function drop(lf::LazyFrame, columns::Vector{<:ColId}; strict::Bool = true)
@@ -130,6 +137,7 @@ end
 """
     drop_nulls(lf::LazyFrame, subset::Vector{String}=String[])::LazyFrame
     drop_nulls(df::DataFrame, subset::Vector{String}=String[])::DataFrame
+    drop_nulls(df, column, columns...)
 
 Drop rows containing one or more `null` values, considering only `subset` columns (all columns if
 not provided).
@@ -139,6 +147,8 @@ than py-polars' `subset=[]`, which checks zero columns and is therefore a no-op 
 no way to distinguish "not provided" from "provided empty" once both collapse to an empty
 `Vector`.
 """
+drop_nulls(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...) =
+    drop_nulls(df, ColId[column, columns...])
 drop_nulls(df::DataFrame, subset::Vector{<:ColId} = String[]) = drop_nulls(lazy(df), subset) |> collect
 function drop_nulls(lf::LazyFrame, subset::Vector{<:ColId} = String[])
     owned_names, ptrs, lens = _name_ptrs(subset)

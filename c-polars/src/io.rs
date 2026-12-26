@@ -235,6 +235,8 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_parquet(
     })
 }
 
+/// `schema_overrides`: a frame whose columns have the names and types to read the file's columns as,
+/// or null. Its rows don't matter.
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_scan_csv(
     path: *const u8,
@@ -264,6 +266,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv(
     include_file_paths: *const u8,
     include_file_paths_len: usize,
     allow_missing_columns: bool,
+    schema_overrides: *const polars_dataframe_t,
     cloud_options: *const polars_cloud_options_t,
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
@@ -306,6 +309,11 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv(
             } else {
                 MissingColumnsPolicy::Raise
             }))
+            .with_dtype_overwrite(
+                schema_overrides
+                    .as_ref()
+                    .map(|df| df.inner.schema().clone()),
+            )
             .with_cloud_options(cloud_options);
 
         let lf = tri!(reader.finish());

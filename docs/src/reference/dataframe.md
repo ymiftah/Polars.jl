@@ -129,7 +129,7 @@ sort(orders, col("qty"); rev = true)
 
 `rev` also accepts a `Bool` vector (one entry per sort expression) for mixed ascending/descending
 multi-column sorts. `stable` (default `true`) preserves the relative order of ties; `nulls_last`
-(default `true`) controls where `missing` values land.
+controls where `missing` values land: first by default, also with `rev`, or last if it is `true`.
 
 ```@docs
 head
@@ -175,7 +175,7 @@ with_row_index
 ```
 
 ```@example dataframe
-rename(drop(orders, ["price"]), ["qty"], ["quantity"])
+rename(drop(orders, "price"), ["qty"], ["quantity"])
 ```
 
 `drop_nulls(df, subset=String[])` drops whole **rows** containing a `null` in any of the `subset`
@@ -199,22 +199,33 @@ null_count(orders)
 
 ## Aggregation & group-by
 
-`group_by` alone returns a `LazyGroupBy` (see [LazyFrame](@ref)) — not useful until passed to
-`agg`, which evaluates the aggregation expressions per group:
+`group_by` returns a `GroupBy`, or a `LazyGroupBy` for a `LazyFrame` (see [LazyFrame](@ref)). Pass it
+to `agg`, which evaluates the aggregation expressions per group:
 
 ```@docs
 group_by
 agg
+Polars.GroupBy
+partition_by
 ```
 
 ```@example dataframe
 @chain orders begin
-    lazy
     group_by("store")
     agg(sum(col("qty") * col("price")) |> alias("revenue"))
-    collect
 end
 ```
+
+To do something else with each group, loop over a `GroupBy`:
+
+```@example dataframe
+for (key, group) in group_by(orders, "store"; maintain_order = true)
+    println(key.store, " sold ", sum(group["qty"]), " items in ", size(group, 1), " orders")
+end
+```
+
+An aggregation is much faster than such a loop. `partition_by(orders, "store")` gives the groups as a
+vector of frames.
 
 `group_by(...; maintain_order = true)` preserves each group's row order, and the order groups
 first appear in, through `agg`'s output (the default, `false`, allows more optimization but gives
@@ -222,8 +233,8 @@ no order guarantee).
 
 ### Time-window variants
 
-Both bucket rows by a time-indexed column instead of by equality, and both return a `LazyGroupBy`
-for `agg` just like `group_by`:
+Both bucket rows by a time-indexed column instead of by equality, and both return the same as
+`group_by`, for `agg` or for a loop:
 
 ```@docs
 group_by_dynamic
@@ -320,7 +331,7 @@ vstack(orders, orders)
 
 ## Reshaping
 
-`explode(df, columns::Vector{String})` turns each element of a list-typed column into its own row
+`explode(df, columns...)` turns each element of a list-typed column into its own row
 (other columns are repeated to match) — the natural inverse of `implode` inside a `group_by` +
 `agg`:
 
@@ -335,7 +346,7 @@ per_store = @chain orders begin
     agg(implode(col("product")) |> alias("products"))
     collect
 end
-explode(per_store, ["products"])
+explode(per_store, "products")
 ```
 
 ```@docs
@@ -349,16 +360,15 @@ the plan can be built.
 
 ```@example dataframe
 wide = DataFrame((; id = [1, 2], a = [10, 20], b = [100, 200]))
-unpivot(wide, ["id"])
+unpivot(wide, "id")
 ```
 
 ```@example dataframe
 pivot(orders, "product", "store", "qty"; agg = Base.sum(element()))
 ```
 
-Without an explicit `agg`, duplicate `(on, index)` pairs collapse to the *first* matching value
-rather than erroring — pass `agg` explicitly whenever more than one row can share the same
-`on`/`index` combination.
+Without an explicit `agg`, several rows with the same `on`/`index` combination are an error. Pass
+`agg = Base.first(element())` to keep the first one.
 
 ```@docs
 unnest
@@ -370,7 +380,7 @@ column per struct field, in place of the original column — the read-side inver
 
 ```@example dataframe
 people = DataFrame((; id = [1, 2], info = [(name = "Alice", age = 30), (name = "Bob", age = 25)]))
-unnest(people, ["info"])
+unnest(people, "info")
 ```
 
 ```@docs

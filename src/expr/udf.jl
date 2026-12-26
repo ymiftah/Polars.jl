@@ -215,17 +215,17 @@ function _copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T}
     return out[]
 end
 
-"""An empty series of the type that `return_type` becomes in polars."""
-_empty_series(return_type::Type) =
-    return_type === Missing ? Series("return_type", Missing[]) : _empty_nullable_series(nonmissingtype(return_type))
-function _empty_nullable_series(::Type{T}) where {T}
+"""An empty series of the type that `type` becomes in polars. `option` is where the caller got it."""
+_empty_series(type::Type, name = "return_type"; option = "return_type") =
+    type === Missing ? Series(name, Missing[]) : _empty_nullable_series(nonmissingtype(type), name, option)
+function _empty_nullable_series(::Type{T}, name, option) where {T}
     isconcretetype(T) || throw(
-        ArgumentError("`return_type` must be a concrete type such as `Float64` or `Vector{Int64}`, not `$T`")
+        ArgumentError("`$option` must be a concrete type such as `Float64` or `Vector{Int64}`, not `$T`")
     )
     return try
-        Series("return_type", Union{Missing, T}[])
+        Series(name, Union{Missing, T}[])
     catch err
-        throw(ArgumentError("`return_type = $T` has no counterpart in polars: $(sprint(showerror, err))"))
+        throw(ArgumentError("`$option = $T` has no counterpart in polars: $(sprint(showerror, err))"))
     end
 end
 
@@ -340,7 +340,7 @@ select(df, map_elements(uppercasefirst, col("name"); return_type = String))
 ```
 """
 function map_elements(f, expr; return_type::Union{Type, Nothing} = nothing, skip_nulls::Bool = true)
-    on_batch(series) = _map_values(f, collect(series), return_type, skip_nulls)
+    on_batch(series) = _map_series(f, series, return_type, skip_nulls)
     return map_batches(on_batch, expr; return_type, elementwise = true)
 end
 map_elements(f, ::AbstractVector; kwargs...) = throw(
@@ -351,22 +351,40 @@ map_elements(f, ::AbstractVector; kwargs...) = throw(
 )
 map_elements(f; kwargs...) = expr -> map_elements(f, expr; kwargs...)
 
-"""
-    _map_values(f, values, return_type, skip_nulls)
+# As Julia values, a column of lists or strings can take many times the memory it does in polars.
+const MAP_BLOCK = 16_384
 
-What `f` returns for each of `values`, as a new vector. Assigning to it is what converts the results.
 """
-function _map_values(f::F, values, ::Type{T}, skip_nulls) where {F, T}
-    results = Vector{Union{Missing, T}}(undef, length(values))
-    for (i, value) in enumerate(values)
-        results[i] = _map_value(f, value, skip_nulls)
+    _map_series(f, series, return_type, skip_nulls)
+
+What `f` returns for each value of `series`, as a new vector. Only `MAP_BLOCK` values at a time exist as
+Julia values.
+"""
+function _map_series(f, series, ::Type{T}, skip_nulls) where {T}
+    results = Vector{Union{Missing, T}}(undef, length(series))
+    for rows in _blocks(series)
+        _map_values!(results, first(rows), f, collect(series[rows]), skip_nulls)
     end
     return results
 end
-function _map_values(f::F, values, ::Nothing, skip_nulls) where {F}
+function _map_series(f, series, ::Nothing, skip_nulls)
     # The element type would only be a guess, which can be `Any`. Nulls fit every type.
-    isempty(values) && return Missing[]
-    return [_map_value(f, value, skip_nulls) for value in values]
+    isempty(series) && return Missing[]
+    blocks = [_map_values(f, collect(series[rows]), skip_nulls) for rows in _blocks(series)]
+    # The type of a block depends on what `f` returned there. This is the type of all results together.
+    return allequal(eltype.(blocks)) ? reduce(vcat, blocks) : [value for block in blocks for value in block]
+end
+
+_blocks(series) = Iterators.partition(1:length(series), MAP_BLOCK)
+
+# Function barriers: the type of `values` is only known at run time.
+_map_values(f::F, values, skip_nulls) where {F} = [_map_value(f, value, skip_nulls) for value in values]
+function _map_values!(results, first, f::F, values, skip_nulls) where {F}
+    for (i, value) in enumerate(values)
+        # The assignment is what converts to the type of the results.
+        results[first + i - 1] = _map_value(f, value, skip_nulls)
+    end
+    return
 end
 
 function _map_value(f::F, value, skip_nulls) where {F}

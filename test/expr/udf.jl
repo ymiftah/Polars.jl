@@ -221,6 +221,21 @@ end
         @test occursin("only nulls", raised(() -> values([1, 2], unlucky())).message)
     end
 
+    @testset "a column of many rows" begin
+        # These are converted in blocks. The results must not depend on it.
+        n = 2 * Polars.MAP_BLOCK + 3
+        x = collect(1:n)
+        nulls = [i == n - 1 ? missing : i for i in x]
+        for return_type in (Int64, nothing)
+            @test values(x, map_elements(x -> x + 1, col("x"); return_type)) == x .+ 1
+            @test isequal(values(nulls, map_elements(x -> x + 1, col("x"); return_type)), nulls .+ 1)
+            @test values([[i, i] for i in x], map_elements(sum, col("x"); return_type)) == 2 .* x
+        end
+        # only the last block has another type
+        @test isequal(values(x, map_elements(x -> x == n ? missing : x, col("x"))), [x[1:(end - 1)]; missing])
+        @test values(x, map_elements(x -> x == n ? 0.5 : float(x), col("x"))) == [x[1:(end - 1)]; 0.5]
+    end
+
     @testset "several columns" begin
         xy = (; x = [1, 2, 3], y = [4, missing, 6])
         product = map_elements(row -> row.x * row.y, as_struct([col("x"), col("y")]); return_type = Int64)

@@ -87,3 +87,19 @@ end
     @test size(r) == (2, 1)
     @test isequal(collect(r[:a]), [missing, missing])
 end
+
+@testset "filter with several expressions" begin
+    df = DataFrame((; x = [1, 2, 3, 4, missing], y = ["a", "b", "a", "b", "a"], ok = [true, true, false, true, true]))
+    for frame in (df, lazy(df)), engine in (:in_memory, :streaming)
+        rows(args...) = collect(collect(lazy(filter(frame, args...)); engine)[:x])
+        @test isequal(rows(col("y") == "a"), [1, 3, missing])
+        @test rows(col("x") > 1, col("y") == "b") == [2, 4]
+        @test rows(col("x") > 1, "ok", :ok) == [2, 4]
+        @test rows(col("x") > 1, col("x") < 4, col("y") == "b") == [2]
+        @test rows([col("x") > 1, col("x") < 4]) == rows(col("x") > 1, col("x") < 4) == [2, 3]
+        @test rows([col("x") > 3]) == [4]
+        @test isequal(rows("ok", :ok), [1, 2, 4, missing])
+        @test isequal(rows(["ok", :ok]), [1, 2, 4, missing])
+        @test_throws ArgumentError filter(frame, [])
+    end
+end

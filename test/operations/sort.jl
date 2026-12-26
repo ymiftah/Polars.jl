@@ -1,21 +1,23 @@
 @testset "sort" begin
     df = DataFrame((; letters = ["c", "a", "b", missing, "a"], idx = [1, 2, 3, 4, 5]))
 
-    # ascending, nulls_last=true (default), stable ties keep original relative order
+    # ascending, nulls first (the default), stable ties keep original relative order
     s1 = sort(df, col("letters"))
-    @test collect(skipmissing(s1[:letters])) == ["a", "a", "b", "c"]
-    @test ismissing(s1[:letters][end])
-    @test s1[:idx] == [2, 5, 3, 1, 4]  # the two "a" rows (idx 2, 5) keep their relative order
+    @test isequal(collect(s1[:letters]), [missing, "a", "a", "b", "c"])
+    @test s1[:idx] == [4, 2, 5, 3, 1]  # the two "a" rows (idx 2, 5) keep their relative order
 
-    # descending
+    # descending: the nulls still come first
     s2 = sort(df, col("letters"); rev = true)
-    @test collect(skipmissing(s2[:letters])) == ["c", "b", "a", "a"]
-    @test ismissing(s2[:letters][end])  # nulls_last=true still applies regardless of rev
+    @test isequal(collect(s2[:letters]), [missing, "c", "b", "a", "a"])
 
-    # nulls_last=false
-    s3 = sort(df, col("letters"); nulls_last = false)
-    @test ismissing(s3[:letters][1])
-    @test collect(skipmissing(s3[:letters])) == ["a", "a", "b", "c"]
+    for rev in (true, false)
+        s3 = sort(df, col("letters"); rev, nulls_last = true)
+        @test isequal(collect(s3[:letters]), [sort(["c", "a", "b", "a"]; rev); missing])
+        # a frame and an expression put them in the same place
+        letters(; options...) = collect(select(df, sort(col("letters"); rev, options...))[:letters])
+        @test isequal(letters(), collect(sort(df, "letters"; rev)[:letters]))
+        @test isequal(letters(; nulls_last = true), collect(s3[:letters]))
+    end
 
     # multi-column sort with a per-column rev vector
     df2 = DataFrame((; g = ["a", "a", "b", "b"], v = [2, 1, 4, 3]))

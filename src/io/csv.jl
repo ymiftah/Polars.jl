@@ -33,6 +33,19 @@ function _csv_compression_enum(compression::Symbol)
 end
 
 """
+    _schema_frame(schema, option)
+
+An empty frame with the columns and types of `schema`, a mapping from names to Julia types. It is how
+Rust learns the dtypes. `nothing` if there are none. `option` is what the caller calls `schema`.
+"""
+function _schema_frame(schema::AbstractDict, option)
+    isempty(schema) && return nothing
+    return DataFrame(
+        Series[_empty_series(T, String(name); option = "$option[$(repr(name))]") for (name, T) in schema]
+    )
+end
+
+"""
     scan_csv(path::String;
              n_rows::Union{Nothing,Integer}=nothing,
              row_index_name::Union{Nothing,AbstractString}=nothing,
@@ -55,6 +68,7 @@ end
              glob::Bool=true,
              include_file_paths::Union{Nothing,AbstractString}=nothing,
              allow_missing_columns::Bool=false,
+             schema_overrides::AbstractDict=Dict{String,Type}(),
              storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
 Lazily scans a CSV file, glob pattern, or directory of CSV files, without reading it into memory.
@@ -72,6 +86,9 @@ Lazily scans a CSV file, glob pattern, or directory of CSV files, without readin
 - `truncate_ragged_lines`: truncate lines longer than the schema instead of erroring.
 - `try_parse_dates`: attempt to parse date/datetime/time columns automatically.
 - `infer_schema_length`: rows to sample for schema inference (`nothing` does a full scan).
+- `schema_overrides`: the types of some columns, as in `Dict("id" => String, "price" => Float64)`,
+  which overwrite the inferred ones. The other columns are still inferred. Without a header, the
+  names are `"column_1"`, `"column_2"`, ...
 - `ignore_errors`: continue with the next batch when a parse error is encountered.
 - `low_memory`: trade speed for lower peak memory use.
 - `rechunk`: rechunk each file's columns into contiguous memory after reading.
@@ -111,8 +128,10 @@ function scan_csv(
         glob::Bool = true,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         allow_missing_columns::Bool = false,
+        schema_overrides::AbstractDict = Dict{String, Type}(),
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
+    overrides = _schema_frame(schema_overrides, "schema_overrides")
     n_rows_ref = n_rows === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(n_rows))
     row_index_name_arg = row_index_name === nothing ? Ptr{UInt8}(C_NULL) : row_index_name
     row_index_name_len = row_index_name === nothing ? 0 : ncodeunits(row_index_name)
@@ -127,7 +146,7 @@ function scan_csv(
 
     out = Ref{Ptr{polars_lazy_frame_t}}()
     err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve n_rows_ref quote_char_ref infer_schema_length_ref begin
+        GC.@preserve n_rows_ref quote_char_ref infer_schema_length_ref overrides begin
             polars_lazy_frame_scan_csv(
                 path, ncodeunits(path), n_rows_ref, row_index_name_arg, row_index_name_len,
                 UInt32(row_index_offset), has_header, _csv_byte(separator, :separator), quote_char_ref,
@@ -135,7 +154,7 @@ function scan_csv(
                 Csize_t(skip_rows_after_header), null_value_arg, null_value_len, missing_is_null,
                 truncate_ragged_lines, try_parse_dates, infer_schema_length_ref, ignore_errors,
                 low_memory, rechunk, cache, glob, include_file_paths_arg, include_file_paths_len,
-                allow_missing_columns, cloud_options, out
+                allow_missing_columns, overrides === nothing ? C_NULL : _handle_ptr(overrides), cloud_options, out
             )
         end
     end

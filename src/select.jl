@@ -105,12 +105,15 @@ function _filter!(df::LazyFrame, expr)
 end
 
 """
-    filter(lf::LazyFrame, expr)
-    filter(df::DataFrame, expr)
+    filter(lf::LazyFrame, exprs...)
+    filter(df::DataFrame, exprs...)
 
-Filter the rows of the frame based on `expr`: a `String`/`Symbol` column name, an `Expr`, or a
-`Selector` (each treated as a boolean-dtype column reference). `expr` must yield boolean values;
+Filter the rows of the frame based on an expression: a `String`/`Symbol` column name, an `Expr`, or a
+`Selector` (each treated as a boolean-dtype column reference). It must yield boolean values;
 rows where it resolves to `missing` are not included in the result.
+
+Given several expressions, also as a single vector, only the rows where all of them are `true` are
+included: `filter(df, col("x") > 1, col("y") == "a")`.
 """
 Base.filter(df::LazyFrame, expr) = _filter!(clone(df), expr)
 Base.filter(df::DataFrame, expr) = _filter!(lazy(df), expr) |> collect
@@ -124,3 +127,13 @@ Base.filter(df::DataFrame, expr) = _filter!(lazy(df), expr) |> collect
 # `SubString{String}` half of Base's `Union`).
 Base.filter(df::LazyFrame, expr::Union{SubString{String}, String}) = _filter!(clone(df), expr)
 Base.filter(df::DataFrame, expr::Union{SubString{String}, String}) = _filter!(lazy(df), expr) |> collect
+
+Base.filter(df::LazyFrame, exprs::Vector) = _filter!(clone(df), _all_of(exprs))
+Base.filter(df::DataFrame, exprs::Vector) = _filter!(lazy(df), _all_of(exprs)) |> collect
+Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) =
+    filter(df, _expr_vector((first, second, rest...)))
+
+function _all_of(exprs::Vector)
+    isempty(exprs) && throw(ArgumentError("filter needs at least one expression"))
+    return reduce(&, _expr_vector(exprs))
+end

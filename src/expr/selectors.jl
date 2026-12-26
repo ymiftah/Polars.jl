@@ -78,6 +78,16 @@ Exclusive or: columns matched by exactly one of `a`/`b`. Note this is Julia's `x
 Base.xor(a::Selector, b::Selector) = _combine_selectors(polars_expr_selector_exclusive_or, a, b)
 
 """
+    ~selector
+    !selector
+
+Complement: the columns that `selector` does not match. `~Selectors.numeric()` selects every
+non-numeric column.
+"""
+Base.:~(selector::Selector) = Selectors.all() - selector
+Base.:!(selector::Selector) = ~selector
+
+"""
     Selectors
 
 Column selectors, used qualified -- `Selectors.numeric()` -- matching `Structs`/`Dt`/`Lists`/`Strings`
@@ -86,7 +96,7 @@ would otherwise collide with.
 
 Every function here (except [`as_expr`](@ref Selectors.as_expr)) returns a [`Selector`](@ref), which
 can be passed to any function on frames that takes expressions (`select`, `with_columns`, `sort`, ...)
-and combined with `|`/`&`/`-`/`⊻`. For a function that takes column names (`drop`, `unique`, ...), pass
+and combined with `|`/`&`/`-`/`⊻`/`~`. For a function that takes column names (`drop`, `unique`, ...), pass
 `names(select(df, selector))`. To compute with the selected columns, turn it into an expression first:
 `as_expr(numeric()) * 2`.
 
@@ -132,8 +142,7 @@ module Selectors
         all()::Selector
 
     Selects every column (`Selector::Wildcard` upstream) -- the identity element for
-    [`Base.:&`](@ref)/[`Base.xor`](@ref), and `all() - s` is how you'd complement any other selector
-    `s` (e.g. `all() - numeric()` selects every non-numeric column).
+    [`Base.:&`](@ref)/[`Base.xor`](@ref), and `all() - s`, or `~s`, is the complement of any other selector `s`.
     """
     all() = _wrap(API.polars_expr_selector_all())
 

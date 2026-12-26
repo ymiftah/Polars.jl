@@ -1,12 +1,15 @@
 """
     explode(lf::LazyFrame, columns::Vector{String}; empty_as_null::Bool=true, keep_nulls::Bool=true)::LazyFrame
     explode(df::DataFrame, columns::Vector{String}; empty_as_null::Bool=true, keep_nulls::Bool=true)::DataFrame
+    explode(df, column, columns...; empty_as_null::Bool=true, keep_nulls::Bool=true)
 
 Explode `df` to long format by exploding list-typed `columns`, turning each list element into its
 own row (other columns are repeated to match). `empty_as_null`: an empty list produces one `null`
 row when `true` (default), rather than disappearing. `keep_nulls`: a `null` list entry produces
 one `null` row when `true` (default), rather than disappearing.
 """
+explode(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...; kwargs...) =
+    explode(df, ColId[column, columns...]; kwargs...)
 explode(df::DataFrame, columns::Vector{<:ColId}; kwargs...) = explode(lazy(df), columns; kwargs...) |> collect
 function explode(
         lf::LazyFrame, columns::Vector{<:ColId};
@@ -30,22 +33,22 @@ end
 Unpivot `df` from wide to long format: `on` columns (all non-`index` columns if not provided) are
 melted, `index` columns are repeated, and the melted columns become two new columns —
 `variable_name` (default `"variable"`) holding the original column name, and `value_name`
-(default `"value"`) holding its value.
+(default `"value"`) holding its value. `index` and `on` may each also be a single column name.
 """
 function unpivot(
-        df::DataFrame, index::Vector{<:ColId};
-        on::Vector{<:ColId} = String[], variable_name::Union{Nothing, AbstractString} = nothing,
+        df::DataFrame, index::Union{ColId, Vector{<:ColId}};
+        on::Union{ColId, Vector{<:ColId}} = String[], variable_name::Union{Nothing, AbstractString} = nothing,
         value_name::Union{Nothing, AbstractString} = nothing
     )
     return unpivot(lazy(df), index; on, variable_name, value_name) |> collect
 end
 function unpivot(
-        lf::LazyFrame, index::Vector{<:ColId};
-        on::Vector{<:ColId} = String[], variable_name::Union{Nothing, AbstractString} = nothing,
+        lf::LazyFrame, index::Union{ColId, Vector{<:ColId}};
+        on::Union{ColId, Vector{<:ColId}} = String[], variable_name::Union{Nothing, AbstractString} = nothing,
         value_name::Union{Nothing, AbstractString} = nothing
     )
-    index_names, index_ptrs, index_lens = _name_ptrs(index)
-    on_names, on_ptrs, on_lens = _name_ptrs(on)
+    index_names, index_ptrs, index_lens = _name_ptrs(_name_vector(index))
+    on_names, on_ptrs, on_lens = _name_ptrs(_name_vector(on))
     GC.@preserve index_names on_names begin
         out = Ref{Ptr{polars_lazy_frame_t}}()
         err = polars_lazy_frame_unpivot(
@@ -60,6 +63,7 @@ end
 """
     unnest(lf::LazyFrame, columns::Vector{String}; separator::Union{Nothing,AbstractString}=nothing)::LazyFrame
     unnest(df::DataFrame, columns::Vector{String}; separator::Union{Nothing,AbstractString}=nothing)::DataFrame
+    unnest(df, column, columns...; separator::Union{Nothing,AbstractString}=nothing)
 
 Unnest the given struct-typed `columns`: the fields of the struct type are inserted as columns, in
 field order, in place of the original column. Unnesting a column name that doesn't exist in the
@@ -68,6 +72,10 @@ each new field is named `"<column><separator><field>"`; without it (the default)
 name is used as-is, so two unnested fields sharing a name -- or a field name colliding with an
 existing column -- errors rather than silently overwriting.
 """
+unnest(
+    df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...;
+    separator::Union{Nothing, AbstractString} = nothing
+) = unnest(df, ColId[column, columns...]; separator)
 function unnest(
         df::DataFrame, columns::Vector{<:ColId};
         separator::Union{Nothing, AbstractString} = nothing
@@ -92,8 +100,8 @@ function unnest(
 end
 
 """
-    pivot(df::DataFrame, on, index, values; agg=Base.first(element()), maintain_order::Bool=true,
-          separator::AbstractString="_", column_naming::Symbol=:auto)::DataFrame
+    pivot(df::DataFrame, on, index, values; agg=Polars.item(element(); allow_empty=true),
+          maintain_order::Bool=true, separator::AbstractString="_", column_naming::Symbol=:auto)::DataFrame
 
 Reshapes `df` from long to wide format: creates one new column per distinct value of `on`
 (named after that value, or `"\$(value_col)\$(separator)\$(on_value)"` when there's more than one
@@ -101,6 +109,9 @@ Reshapes `df` from long to wide format: creates one new column per distinct valu
 aggregating each group's `values` column via `agg` -- an expression built from [`element`](@ref),
 a placeholder for "the values in this group", e.g. `Base.sum(element())`. `on`/`index`/`values`
 may each be a single column name or a `Vector` of names.
+
+Without `agg`, several `values` for the same `index` and `on` are an error. Pass
+`agg = Base.first(element())` to keep the first one.
 
 !!! note
     Eager-only (no `LazyFrame` method): the distinct `on` values must be computed upfront.
@@ -110,7 +121,7 @@ may each be a single column name or a `Vector` of names.
     deterministic.
 """
 function pivot(
-        df::DataFrame, on, index, values; agg::Expr = Base.first(element()),
+        df::DataFrame, on, index, values; agg::Expr = item(element(); allow_empty = true),
         maintain_order::Bool = true, separator::AbstractString = "_", column_naming::Symbol = :auto
     )
     on = on isa AbstractVector ? String.(on) : [String(on)]

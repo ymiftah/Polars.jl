@@ -107,6 +107,21 @@ pub unsafe extern "C" fn polars_expr_col(
     })
 }
 
+/// Several columns at once. As in `polars_expr_col`, a name that starts with `^` is a regex.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_cols(
+    names: *const *const u8,
+    lens: *const usize,
+    n: usize,
+    out: *mut *const polars_expr_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let names = tri!(read_names(names, lens, n));
+        *out = make_expr(cols(names).as_expr());
+        std::ptr::null()
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_nth(
     n: i64,

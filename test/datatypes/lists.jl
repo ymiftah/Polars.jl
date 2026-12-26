@@ -484,3 +484,24 @@ end
         end
     end
 end
+
+@testset "a part of a List or Struct column reads only its own rows" begin
+    n = 1000
+    rows = Any[
+        [collect(1:(i % 4)) for i in 1:n], [i % 5 == 0 ? missing : collect(1:(i % 4)) for i in 1:n],
+        [(a = i, b = i % 3 == 0 ? missing : string(i)) for i in 1:n], [i % 5 == 0 ? missing : (a = i,) for i in 1:n],
+        [[(a = i, b = [string(i), "é"])] for i in 1:n], [(l = [i, missing], s = (t = [[i]],)) for i in 1:n],
+    ]
+    for values in rows
+        s = DataFrame((; s = [values; missing]))["s"]
+        whole = collect(s)
+        for part in (1:0, 1:1, 4:6, 7:7, 500:900, 995:1001, 1001:1001)
+            @test isequal(collect(s[part]), whole[part])
+            @test isequal(collect(s[part][1:min(2, end)]), whole[part][1:min(2, end)])
+        end
+    end
+    # not the rows before it, nor after it
+    s = DataFrame((; s = [collect(1:1000) for _ in 1:2000]))["s"]
+    collect(s[5:6])
+    @test @allocated(collect(s[1500:1501])) < 10^6
+end

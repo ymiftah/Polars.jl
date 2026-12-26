@@ -418,6 +418,46 @@ pub unsafe extern "C" fn polars_dataframe_upsample(
     })
 }
 
+/// Splits `df` into one frame per distinct value of the `names` columns. `out` receives an array of
+/// `out_len` frames. Each is the caller's, and the array itself is freed by
+/// [`polars_dataframe_array_free`].
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_partition_by(
+    df: *mut polars_dataframe_t,
+    names: *const *const u8,
+    lens: *const usize,
+    n: usize,
+    maintain_order: bool,
+    include_key: bool,
+    out: *mut *mut *mut polars_dataframe_t,
+    out_len: *mut usize,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let names = tri!(read_names(names, lens, n));
+        let df = &(*df).inner;
+        let frames = tri!(if maintain_order {
+            df.partition_by_stable(names, include_key)
+        } else {
+            df.partition_by(names, include_key)
+        });
+        let handles: Box<[_]> = frames.into_iter().map(make_dataframe).collect();
+        *out_len = handles.len();
+        *out = Box::into_raw(handles).cast();
+        std::ptr::null()
+    })
+}
+
+/// Frees an array of [`polars_dataframe_partition_by`], but not the frames in it.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_array_free(
+    frames: *mut *mut polars_dataframe_t,
+    n: usize,
+) {
+    if !frames.is_null() {
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(frames, n)));
+    }
+}
+
 /// Attaches loose `Series` as new columns. A length mismatch between `series` and `df`'s existing
 /// height, or a name collision with an existing column (or between two of the given `series`
 /// themselves), raises a `PolarsError`.
@@ -1136,6 +1176,8 @@ pub unsafe extern "C" fn polars_lazy_frame_join(
     })
 }
 
+/// At most one of `tolerance` (a duration string, for temporal keys), `tolerance_int` and
+/// `tolerance_float` (in the unit of the keys) may be given; the others are null.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn polars_lazy_frame_join_asof(
@@ -1152,6 +1194,8 @@ pub unsafe extern "C" fn polars_lazy_frame_join_asof(
     strategy: polars_asof_strategy_t,
     tolerance: *const u8,
     tolerance_len: usize,
+    tolerance_int: *const i64,
+    tolerance_float: *const f64,
     allow_eq: bool,
     check_sortedness: bool,
     suffix: *const u8,
@@ -1164,11 +1208,16 @@ pub unsafe extern "C" fn polars_lazy_frame_join_asof(
         let left_by = tri!(read_names(by_a, by_a_lens, by_a_len));
         let right_by = tri!(read_names(by_b, by_b_lens, by_b_len));
         let tolerance_str = tri!(read_opt_str(tolerance, tolerance_len));
+        let tolerance = match (tolerance_int.as_ref(), tolerance_float.as_ref()) {
+            (Some(int), _) => Some(Scalar::from(*int)),
+            (None, Some(float)) => Some(Scalar::from(*float)),
+            (None, None) => None,
+        };
         let suffix = tri!(read_opt_str(suffix, suffix_len));
 
         let asof_options = AsOfOptions {
             strategy: strategy.to_asof_strategy(),
-            tolerance: None,
+            tolerance,
             tolerance_str,
             left_by: if left_by.is_empty() {
                 None
