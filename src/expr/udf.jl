@@ -256,6 +256,9 @@ Note: if you leave `return_type` out, polars finds it by calling `f` on made-up 
 Note: polars calls `f` on its own threads, several at once. Use a lock for anything that the calls
 share, and return a new array each time.
 
+Note: with several expressions, polars calls `f` for one group at a time in [`agg`](@ref). Combine them
+into one with [`as_struct`](@ref), and it works on several groups at once.
+
 Note: the column is named after the first expression, whatever the name of a `Series` that `f` returns.
 Some columns have a type that no `return_type` stands for: a `Datetime` with a time zone or in
 milliseconds, and a `Categorical`. To return one of those, leave `return_type` out.

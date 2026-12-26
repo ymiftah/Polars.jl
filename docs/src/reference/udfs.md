@@ -54,6 +54,45 @@ label = map_elements(row -> "$(row.name) ($(row.year))", as_struct([col("name"),
 select(df, alias(label, "label"))
 ```
 
+## Fitting a curve per group
+
+A fit needs several columns. Pass them as one [`as_struct`](@ref) column, and polars fits several groups
+at once. With a vector of expressions, it does one group after the other.
+
+Here each sensor's signal decays as ``a e^{-k t}``. The function gets the rows of one sensor, and returns
+both parameters as a `NamedTuple`, which [`unnest`](@ref) turns into columns:
+
+```@example udfs
+t = repeat(0.0:0.5:3.0, 2)
+signal = [5 .* exp.(-0.8 .* t[1:7]); 2 .* exp.(-0.3 .* t[8:14])]
+df = DataFrame((; sensor = repeat(["a", "b"], inner = 7), t, signal))
+
+function fit(series)
+    rows = collect(series)
+    t, signal = [row.t for row in rows], [row.signal for row in rows]
+    # A straight line through the logarithms. This is the place to call a package such as LsqFit.
+    intercept, slope = [ones(length(t)) t] \ log.(signal)
+    return (; a = exp(intercept), k = -slope)
+end
+
+Decay = @NamedTuple{a::Float64, k::Float64}
+fits = map_batches(fit, as_struct([col("t"), col("signal")]); return_type = Decay, returns_scalar = true)
+collect(sort(unnest(agg(group_by(lazy(df), "sensor"), alias(fits, "fit")), ["fit"]), "sensor"))
+```
+
+Training a model for each group works the same way. If a fit can fail, catch the error in the function and
+return `missing`, as an error ends the whole query.
+
+To apply a trained model to many rows, use `map_batches` with a vector of columns and
+`elementwise = true`. The streaming engine then predicts several batches at once. If the package doesn't
+allow that with one model, use a lock around `predict`.
+
+```julia
+predict_rows(columns...) = predict(model, reduce(hcat, collect.(columns)))
+prediction = map_batches(predict_rows, [col("x"), col("y")]; return_type = Float64, elementwise = true)
+sink_parquet(with_columns(scan_parquet("rows.parquet"), alias(prediction, "prediction")), "predicted.parquet")
+```
+
 ## What to keep in mind
 
 - **Your function can run on several threads at once**, even if Julia was started with one. They are
@@ -87,3 +126,7 @@ select(df, alias(label, "label"))
 - Set `elementwise = true` in `map_batches` if each row is independent of the others. The streaming
   engine then works on several batches at once. `map_elements` always does this.
 - Many small groups cost more than a few large ones, as each group is one call.
+- Pass several columns as one `as_struct` column in [`agg`](@ref), so that polars works on several groups
+  at once.
+- Returning a number is much cheaper than returning a string, a list or a `NamedTuple`. This only matters
+  for thousands of quick calls.
