@@ -50,7 +50,10 @@ roots, and the `Ref` allocation every call site makes before its ccall is a live
 **Generation pipeline — never hand-edit either end.** Rust → (cbindgen) `c-polars/include/polars.h`
 → (Clang.jl) `src/api/generated.jl`. Regenerate with `c-polars/regen_header.sh`, then
 `julia --project=gen gen/generate.jl`, then `runic -i src/api/generated.jl`; if output looks wrong,
-fix the Rust or `gen/generator.toml`. A symbol missing
+fix the Rust or `gen/generator.toml`. `gen/generate.jl` makes every binding `gc_safe`: Julia collects
+garbage *during* a call, so a raw pointer must be under `GC.@preserve` until the call returns, and a
+plain `ccall` to polars can hang the process -- write any new hand-made one with `gc_safe = true` too.
+A symbol missing
 from Rust is silently invisible to Julia, not a build error — `python3 c-polars/check_header_drift.py`
 is the fast pre-check, and `--lib PATH` verifies a built library exports what the header declares
 (the `artifact` CI job does this, since the `Artifacts.toml` binary is versioned separately: **any

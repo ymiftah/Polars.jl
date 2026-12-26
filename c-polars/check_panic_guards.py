@@ -22,7 +22,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parent / "src"
 # `tests.rs` defines no entry points; `ffi_util.rs`/`types.rs` hold helpers, not `extern "C"` fns.
-FILES = ["lib.rs", "dataframe.rs", "expr.rs", "io.rs", "series.rs", "value.rs"]
+FILES = ["lib.rs", "dataframe.rs", "expr.rs", "io.rs", "series.rs", "udf.rs", "value.rs"]
 
 # Matches both plain definitions and the ones inside `macro_rules!` bodies, whose name is a
 # metavariable (`fn $n(`) rather than an identifier -- those expand into real entry points too, and

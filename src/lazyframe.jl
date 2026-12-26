@@ -72,8 +72,11 @@ function Base.collect(df::LazyFrame; engine = :default)
         error("unknown engine $engine, expected one of (:default, :in_memory, :streaming)")
     end
     out = Ref{Ptr{polars_dataframe_t}}()
-    err = polars_lazy_frame_collect(df, engine, out)
-    polars_error(err)
+    if _must_wait_as_task() # see expr/udf.jl
+        _collect_waiting(df, engine, out)
+    else
+        polars_error(polars_lazy_frame_collect(df, engine, out))
+    end
     result = DataFrame(out[])
     _collect_garbage_if_memory_grew()
     return result

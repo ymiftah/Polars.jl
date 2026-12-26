@@ -117,6 +117,10 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   `is_literal` correctly reports what the expression tree actually contains. This is cosmetic
   only and has no effect on query results or performance.
 
+- **`Polars.Meta.tree_format` and `Polars.Meta.show_graph` fail for `map_batches` and `map_elements` on
+  a column**, with "unable to find column". polars asks for the type of the function's input there, and
+  these two don't know any types.
+
 ## Streaming engine limitations
 
 `collect(lf; engine = :streaming)`, and **every `sink_*` function**, runs the query in the streaming

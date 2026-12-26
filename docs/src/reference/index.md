@@ -21,6 +21,8 @@ tutorials instead.
   (row-wise) reductions.
 - [Selectors](@ref) — select columns by dtype, name, position, or pattern instead of one `col(...)`
   at a time.
+- [Julia functions in queries](@ref) — `map_batches` and `map_elements`, for what no
+  expression can do.
 
 ## Expression namespaces
 

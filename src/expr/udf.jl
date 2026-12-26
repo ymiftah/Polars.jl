@@ -1,0 +1,379 @@
+# Julia functions inside a query: `map_batches`.
+#
+# polars calls the function from its own threads, several at once, while `collect` waits. If `collect`
+# waited inside a plain call into Rust, a function that prints, sleeps or takes a contended lock could
+# hang: only Julia's main thread runs its event loop. So while any such function is alive, `collect`
+# runs the query on a thread of Rust's and waits for it as a Julia task (`_collect_waiting`).
+
+"""A function that polars may call. Its address is what Rust gets, so it must not move or be freed."""
+mutable struct UDF
+    const f::Any
+end
+
+# Keeps every function alive that an expression or a query plan still refers to. Rust says when the
+# last of them is gone, from any thread and also from inside a finalizer, so this must not be a lock
+# that waits by switching tasks.
+const LIVE_UDFS = IdDict{UDF, Nothing}()
+const LIVE_UDFS_LOCK = Threads.SpinLock()
+
+# Leaving Julia while polars is calling a function can crash. So an exit hook waits for the queries that
+# `_collect_waiting` has started, and `EXITING` makes further calls fail, which ends them soon.
+const RUNNING_QUERIES = Threads.Atomic{Int}(0)
+const EXITING = Threads.Atomic{Bool}(false)
+
+function _wait_for_queries_at_exit(exitcode)
+    EXITING[] = true
+    # Here a function itself called `exit`, and its query can't end before the function does.
+    Threads.threadpool() === :foreign && return nothing
+    # Ctrl-C in a script, or another signal. Julia then calls this in the middle of whatever its main
+    # thread was doing, where any kind of waiting can hang.
+    exitcode == 128 && return nothing
+    # Not forever, since the function may be waiting for something that won't happen anymore.
+    timedwait(() -> RUNNING_QUERIES[] == 0, 10; pollint = 0.01)
+    return nothing
+end
+
+"""
+    _must_wait_as_task()
+
+Whether `collect` has to keep Julia's event loop running because the query may call a Julia function.
+Not on one of polars' own threads, where a function is running a query of its own: waiting as a task
+there can hang, and the event loop runs elsewhere. Nor in a finalizer, which can't wait as a task.
+"""
+function _must_wait_as_task()
+    (Threads.threadpool() === :foreign || GC.in_finalizer()) && return false
+    return @lock LIVE_UDFS_LOCK !isempty(LIVE_UDFS)
+end
+
+"""
+    _collect_waiting(lf, engine, out)
+
+Runs the query on a thread of Rust's, and lets other Julia tasks run until it is done.
+"""
+function _collect_waiting(lf::LazyFrame, engine::API.polars_engine_t, out::Ref{Ptr{polars_dataframe_t}})
+    out[] = C_NULL
+    out_err = Ref{Ptr{polars_error_t}}(C_NULL)
+    try
+        # A Ctrl-C from meanwhile is raised at the end of `disable_sigint`.
+        interruption = disable_sigint(() -> _run_to_the_end(lf, engine, out, out_err))
+        interruption === nothing || throw(interruption)
+    catch
+        # Null pointers are fine here.
+        polars_dataframe_destroy(out[])
+        polars_error_destroy(out_err[])
+        rethrow()
+    end
+    polars_error(out_err[])
+    return nothing
+end
+
+"""
+    _run_to_the_end(lf, engine, out, out_err)
+
+Runs the query and returns once Rust is done with `out` and `out_err`, whatever else happens. If an
+exception is thrown into this task meanwhile, returns it. Otherwise returns `nothing`.
+"""
+function _run_to_the_end(lf, engine, out, out_err)
+    interruption = nothing
+    done = Base.AsyncCondition()
+    Threads.atomic_add!(RUNNING_QUERIES, 1)
+    try
+        GC.@preserve out out_err done begin
+            err = API.polars_lazy_frame_collect_async(
+                lf, engine, cglobal(:uv_async_send), done.handle, out, out_err
+            )
+            polars_error(err)
+            while true
+                try
+                    wait(done)
+                    break
+                catch err
+                    interruption = something(interruption, err)
+                end
+            end
+        end
+    finally
+        # First, as `close` waits too, and an exception thrown into this task would end that.
+        Threads.atomic_sub!(RUNNING_QUERIES, 1)
+        close(done)
+    end
+    return interruption
+end
+
+"""
+    _call_udf(udf, inputs, n, out)
+
+What Rust calls instead of the function itself: the `UdfCallback` of `c-polars/src/udf.rs`. An
+exception must not leave it, since that would unwind through Rust.
+"""
+function _call_udf(
+        udf::Ptr{Cvoid}, inputs::Ptr{Ptr{polars_series_t}}, n::Csize_t, out::Ptr{Ptr{polars_series_t}}
+    )::Ptr{polars_error_t}
+    return try
+        series = _own_inputs(inputs, n)
+        EXITING[] && error("Julia is exiting")
+        result = _nested() do
+            # The latest version of the function, in case it was redefined.
+            Base.invokelatest((unsafe_pointer_to_objref(udf)::UDF).f, series...)
+        end
+        unsafe_store!(out, _result_ptr(result))
+        Ptr{polars_error_t}(C_NULL)
+    catch err
+        message = try
+            sprint(showerror, err)
+        catch
+            "$(typeof(err))" # and showing it fails too
+        end
+        # Each level would add to this one.
+        occursin(TOO_DEEP, message) && (message = TOO_DEEP)
+        polars_error_new(message, ncodeunits(message))
+    end
+end
+
+const TOO_DEEP = "too many nested calls of Julia functions: does one use a query that calls it again?"
+
+"""
+Calls `f`, unless it is the 100th such call inside each other. A function that shows its own frame does
+that, for example, if polars has to call it to find the schema. polars gets itself more stack whenever
+it needs it, so without a limit that would take all the memory instead of overflowing the stack.
+"""
+function _nested(f)
+    # Per task and not per thread, since a function that waits lets other tasks run on its thread.
+    storage = task_local_storage()
+    depth = get(storage, :polars_udf_depth, 0)::Int
+    depth < 100 || error(TOO_DEEP)
+    storage[:polars_udf_depth] = depth + 1
+    try
+        return f()
+    finally
+        storage[:polars_udf_depth] = depth
+    end
+end
+
+"""Wraps the handles that Rust has given away. If that fails for one, the others are freed."""
+function _own_inputs(inputs, n)
+    series = Series[]
+    for i in 1:n
+        try
+            push!(series, Series(unsafe_load(inputs, i)))
+        catch
+            foreach(j -> polars_series_destroy(unsafe_load(inputs, j)), (i + 1):n)
+            rethrow()
+        end
+    end
+    return series
+end
+
+"""The `UdfRelease` of `c-polars/src/udf.rs`: polars holds no reference to `udf` anymore."""
+function _release_udf(udf::Ptr{Cvoid})::Cvoid
+    @lock LIVE_UDFS_LOCK delete!(LIVE_UDFS, unsafe_pointer_to_objref(udf)::UDF)
+    return nothing
+end
+
+# What `polars_series_new_primitive` takes.
+const COPIED_TYPES = (
+    Bool, Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float32, Float64,
+)
+
+"""
+    _result_ptr(result)
+
+A handle, for Rust to own, on a series of what a function returned.
+
+The name of the series doesn't matter: polars gives the column the name of the first input.
+
+`Series(name, values)` can share the memory of `values`. A function that reuses its output buffer would
+then change its earlier results, so this copies. For the short vectors of an aggregation,
+`_copy_to_series` is also much faster than going through Arrow.jl.
+"""
+_result_ptr(series::Series) = polars_series_slice(series, 0, length(series))
+function _result_ptr(values::Vector)
+    T = nonmissingtype(eltype(values))
+    # Not `T <: Union{COPIED_TYPES...}`, as that includes `Union{Int64, Float64}`.
+    T in COPIED_TYPES && return _copy_to_series(T, values)
+    return _result_ptr(Series("result", copy(values)))
+end
+_result_ptr(::Vector{Union{}}) = _result_ptr(Missing[])
+function _result_ptr(values::AbstractVector)
+    collected = collect(values)
+    # Not always a `Vector`: a `CategoricalArray` stays one.
+    return _result_ptr(collected isa Vector ? collected : Series("result", collected))
+end
+_result_ptr(::Nothing) = _returned_nothing()
+_result_ptr(value) = _result_ptr([value])
+
+_returned_nothing() = error("the function returned `nothing`. Return `missing` for a null.")
+
+function _copy_to_series(::Type{T}, values::Vector{Union{Missing, T}}) where {T}
+    valid = Bool[!ismissing(value) for value in values]
+    return _copy_to_series(T, T[coalesce(value, zero(T)) for value in values], valid)
+end
+function _copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T}
+    out = Ref{Ptr{polars_series_t}}()
+    err = polars_series_new_primitive(_plain_value_type_code(T), values, valid, length(values), out)
+    polars_error(err)
+    return out[]
+end
+
+"""An empty series of the type that `return_type` becomes in polars."""
+_empty_series(return_type::Type) =
+    return_type === Missing ? Series("return_type", Missing[]) : _empty_nullable_series(nonmissingtype(return_type))
+function _empty_nullable_series(::Type{T}) where {T}
+    isconcretetype(T) || throw(
+        ArgumentError("`return_type` must be a concrete type such as `Float64` or `Vector{Int64}`, not `$T`")
+    )
+    return try
+        Series("return_type", Union{Missing, T}[])
+    catch err
+        throw(ArgumentError("`return_type = $T` has no counterpart in polars: $(sprint(showerror, err))"))
+    end
+end
+
+"""
+    map_batches(f, expr; return_type=nothing, elementwise=false, returns_scalar=false)::Polars.Expr
+    map_batches(f, exprs::AbstractVector; kwargs...)::Polars.Expr
+
+Apply a function/closure once the logical plan get executed. `f` gets one [`Series`](@ref) for each
+expression, and returns a `Series`, an `AbstractVector` or a single value.
+
+It is the responsibility of the caller that the schema is correct by giving the correct
+`return_type`, a Julia type such as `Float64`. A result of another type is an
+error, even one that could be converted, such as `Int32` instead of `Int64`.
+
+`map_batches(f; kwargs...)` returns a function of the expression, for use with `|>`.
+
+- `elementwise`: `f` treats every row independently of the others, as `x -> 2x` does and `sum`
+  doesn't. The streaming engine then calls `f` on batches of the column, several at once, and polars
+  can move a filter ahead of `f`. If `f` isn't like that, the result is wrong without an error.
+- `returns_scalar`: `f` returns a single value for its input. It is repeated where a value for each row
+  is needed. In [`agg`](@ref), `f` is called once per group, and this makes the result a plain column
+  instead of a column of lists. A vector counts as several values: to give one list per group, return
+  `[v]` and pass `return_type = Vector{T}`.
+
+Note: if you leave `return_type` out, polars finds it by calling `f` on made-up data first. Pass it if
+`f` is slow, has side effects or can't handle any input.
+
+Note: polars calls `f` on its own threads, several at once. Use a lock for anything that the calls
+share, and return a new array each time.
+
+Note: with several expressions, polars calls `f` for one group at a time in [`agg`](@ref). Combine them
+into one with [`as_struct`](@ref), and it works on several groups at once.
+
+Note: the column is named after the first expression, whatever the name of a `Series` that `f` returns.
+Some columns have a type that no `return_type` stands for: a `Datetime` with a time zone or in
+milliseconds, and a `Categorical`. To return one of those, leave `return_type` out.
+
+Note: an error in `f` is raised as a [`PolarsError`](@ref) that contains its message. Ctrl-C takes
+effect when the query ends.
+
+```julia
+df = DataFrame((; g = ["a", "a", "b"], x = [1, 2, 3]))
+select(df, map_batches(s -> cumsum(collect(s)), col("x"); return_type = Int64))
+collect(agg(group_by(lazy(df), "g"), map_batches(s -> maximum(collect(s)), col("x"); return_type = Int64, returns_scalar = true)))
+```
+"""
+function map_batches(
+        f, exprs::AbstractVector; return_type::Union{Type, Nothing} = nothing,
+        elementwise::Bool = false, returns_scalar::Bool = false
+    )
+    isempty(exprs) && throw(ArgumentError("map_batches needs at least one expression"))
+    exprs = Expr[_as_expr(expr) for expr in exprs]
+    expr_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
+    # How Rust learns the dtype.
+    empty_result = return_type === nothing ? nothing : _empty_series(return_type)
+    out = Ref{Ptr{polars_expr_t}}()
+
+    udf = UDF(f)
+    # Not in a `const`, which would keep the addresses of another process when precompiled.
+    call = @cfunction(
+        _call_udf, Ptr{polars_error_t},
+        (Ptr{Cvoid}, Ptr{Ptr{polars_series_t}}, Csize_t, Ptr{Ptr{polars_series_t}})
+    )
+    release = @cfunction(_release_udf, Cvoid, (Ptr{Cvoid},))
+    if ccall(:jl_generating_output, Cint, ()) == 1
+        # Precompiling a package never ends once a thread that Julia didn't start has run Julia code and
+        # lives on, as polars' threads do. With these, a query fails instead.
+        call = release = C_NULL
+    else
+        @lock LIVE_UDFS_LOCK LIVE_UDFS[udf] = nothing
+    end
+    # From here on it is Rust that calls `release`, also if this fails.
+    GC.@preserve exprs empty_result udf begin
+        dtype_ptr = empty_result === nothing ? Ptr{polars_series_t}(C_NULL) : _handle_ptr(empty_result)
+        err = polars_expr_map_batches(
+            expr_ptrs, length(expr_ptrs), call, release, pointer_from_objref(udf), dtype_ptr,
+            elementwise, returns_scalar, out
+        )
+    end
+    polars_error(err)
+    return Expr(out[])
+end
+map_batches(f, expr; kwargs...) = map_batches(f, [_as_expr(expr)]; kwargs...)
+map_batches(f; kwargs...) = expr -> map_batches(f, expr; kwargs...)
+
+export map_batches
+
+"""
+    map_elements(f, expr; return_type=nothing, skip_nulls=true)::Polars.Expr
+
+Calls `f` on each value of `expr`, one at a time.
+
+Each result is converted to `return_type`, a Julia type such as `Float64`. One that can't be, such as
+`1.5` to `Int64`, is an error.
+
+`map_elements(f; kwargs...)` returns a function of the expression, for use with `|>`.
+
+- `skip_nulls`: give `missing` for a `missing` value, without calling `f`.
+
+Note: if you leave `return_type` out, polars finds it by calling `f` on a made-up value first. Pass it if
+`f` is slow, has side effects, can't handle any input, or doesn't always return the same type.
+
+Note: polars calls `f` on its own threads, several at once. Use a lock for anything that the calls
+share.
+
+Note: an error in `f` is raised as a [`PolarsError`](@ref) that contains its message. Ctrl-C takes
+effect when the query ends.
+
+```julia
+df = DataFrame((; name = ["ada", missing, "grace"]))
+select(df, map_elements(uppercasefirst, col("name"); return_type = String))
+```
+"""
+function map_elements(f, expr; return_type::Union{Type, Nothing} = nothing, skip_nulls::Bool = true)
+    on_batch(series) = _map_values(f, collect(series), return_type, skip_nulls)
+    return map_batches(on_batch, expr; return_type, elementwise = true)
+end
+map_elements(f, ::AbstractVector; kwargs...) = throw(
+    ArgumentError(
+        "`map_elements` takes a single expression. For several, pass `as_struct` of them, which gives " *
+            "the function a `NamedTuple`, or use `map_batches`."
+    )
+)
+map_elements(f; kwargs...) = expr -> map_elements(f, expr; kwargs...)
+
+"""
+    _map_values(f, values, return_type, skip_nulls)
+
+What `f` returns for each of `values`, as a new vector. Assigning to it is what converts the results.
+"""
+function _map_values(f::F, values, ::Type{T}, skip_nulls) where {F, T}
+    results = Vector{Union{Missing, T}}(undef, length(values))
+    for (i, value) in enumerate(values)
+        results[i] = _map_value(f, value, skip_nulls)
+    end
+    return results
+end
+function _map_values(f::F, values, ::Nothing, skip_nulls) where {F}
+    # The element type would only be a guess, which can be `Any`. Nulls fit every type.
+    isempty(values) && return Missing[]
+    return [_map_value(f, value, skip_nulls) for value in values]
+end
+
+function _map_value(f::F, value, skip_nulls) where {F}
+    skip_nulls && ismissing(value) && return missing
+    result = f(value)
+    result === nothing && _returned_nothing()
+    return result
+end
+
+export map_elements

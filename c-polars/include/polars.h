@@ -313,6 +313,27 @@ typedef struct polars_cast_columns_policy_t {
   bool extra_struct_fields_raise;
 } polars_cast_columns_policy_t;
 
+/**
+ * Calls the user's function on `n` series. Takes ownership of every handle in `inputs`, on failure
+ * too. On success it writes an owned handle to `out` and returns null, otherwise it returns an
+ * owned error.
+ */
+typedef const struct polars_error_t *(*UdfCallback)(const void *user,
+                                                    struct polars_series_t *const *inputs,
+                                                    uintptr_t n,
+                                                    struct polars_series_t **out);
+
+/**
+ * Tells the owner of `user` that polars holds no reference to it any more. Runs on any thread,
+ * possibly inside a Julia finalizer, so it must not wait for a lock.
+ */
+typedef void (*UdfRelease)(const void *user);
+
+/**
+ * Wakes whoever waits for a query. Has the signature of libuv's `uv_async_send`.
+ */
+typedef int32_t (*CollectNotify)(void *handle);
+
 uintptr_t polars_version(const uint8_t **out);
 
 /**
@@ -2477,6 +2498,63 @@ const struct polars_error_t *polars_series_get_f32(struct polars_series_t *serie
 const struct polars_error_t *polars_series_get_f64(struct polars_series_t *series,
                                                    uintptr_t index,
                                                    double *out);
+
+/**
+ * An error to return from a `UdfCallback`. Invalid UTF-8 in `msg` is replaced.
+ */
+const struct polars_error_t *polars_error_new(const uint8_t *msg, uintptr_t len);
+
+/**
+ * An expression that calls a Julia function on whole columns, batches or groups of them.
+ *
+ * `return_type` is a borrowed series whose dtype is the one the function returns. If it is null,
+ * polars calls the function on dummy data to find out. `elementwise` promises that rows are
+ * independent, `returns_scalar` that the function returns one value per group.
+ *
+ * `release(user)` is called exactly once, whether this succeeds or not.
+ *
+ * If `call` is null, a query fails instead of calling the function. Julia needs that while it
+ * precompiles a package, which never ends once a thread of polars' has run Julia code. `release`
+ * can be null too, for the same reason.
+ */
+const struct polars_error_t *polars_expr_map_batches(const struct polars_expr_t *const *exprs,
+                                                     uintptr_t n,
+                                                     UdfCallback call,
+                                                     UdfRelease release,
+                                                     const void *user,
+                                                     const struct polars_series_t *return_type,
+                                                     bool elementwise,
+                                                     bool returns_scalar,
+                                                     const struct polars_expr_t **out);
+
+/**
+ * A numeric or Boolean series copied from the caller's memory. `valid` has one byte per value, zero
+ * for a null; it is itself null if there are no nulls.
+ *
+ * It has to be a copy, because a function may reuse its output buffer for the next call.
+ *
+ * This exists because an aggregation calls the function once per group, and a round trip through
+ * Arrow costs far more than copying a few values.
+ */
+const struct polars_error_t *polars_series_new_primitive(enum polars_value_type_t value_type,
+                                                         const void *values,
+                                                         const bool *valid,
+                                                         uintptr_t len,
+                                                         struct polars_series_t **out);
+
+/**
+ * Starts `df` on another thread and returns at once. When the query is done, writes its result to
+ * `out` and null to `out_err`, or its error to `out_err`, then calls `notify(handle)`.
+ *
+ * If this returns an error, the query was not started and `notify` is never called. Otherwise
+ * `out`, `out_err` and `handle` must stay valid until `notify` is called.
+ */
+const struct polars_error_t *polars_lazy_frame_collect_async(struct polars_lazy_frame_t *df,
+                                                             enum polars_engine_t engine,
+                                                             CollectNotify notify,
+                                                             void *handle,
+                                                             struct polars_dataframe_t **out,
+                                                             const struct polars_error_t **out_err);
 
 enum polars_time_unit_t polars_value_time_unit(struct polars_value_t *value);
 

@@ -39,6 +39,7 @@ makedocs(;
             "reference/expressions.md",
             "reference/functions.md",
             "reference/selectors.md",
+            "reference/udfs.md",
             "reference/expr-list.md",
             "reference/expr-string.md",
             "reference/expr-datetime.md",

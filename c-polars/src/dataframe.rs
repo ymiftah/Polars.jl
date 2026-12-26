@@ -936,6 +936,15 @@ pub unsafe extern "C" fn polars_lazy_frame_collect(
     })
 }
 
+/// A copy of `lf` to call upstream's `collect_schema` on.
+///
+/// Upstream holds a lock meanwhile that all clones of a frame share. Finding the schema can call a Julia
+/// function, to learn what it returns. If that lets another task run, the task may ask for the schema of
+/// the same frame, and would then block the thread that the function needs.
+pub(crate) fn with_own_lock(lf: &LazyFrame) -> LazyFrame {
+    LazyFrame::from_logical_plan(lf.logical_plan.clone(), lf.get_current_optimizations())
+}
+
 /// Resolves the lazy frame's schema (without collecting it) and returns it as an ArrowSchema
 /// according to the Arrow C Data interface, wrapping the columns in a struct field the same way
 /// `polars_dataframe_schema` does. Unlike that function, this one is fallible (schema resolution
@@ -947,8 +956,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_schema(
     out: *mut ArrowSchema,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let mut df = (*df).inner.clone();
-        let schema = tri!(df.collect_schema());
+        let schema = tri!(with_own_lock(&(*df).inner).collect_schema());
         let arrow_schema = schema.to_arrow(CompatLevel::newest());
         let structfield = arrow::datatypes::Field::new(
             "polars.dataframe".into(),
@@ -1032,10 +1040,11 @@ pub unsafe extern "C" fn polars_lazy_frame_group_by_dynamic(
             start_by: start_by.to_start_by(),
         };
 
-        let gb = (*df)
-            .inner
-            .clone()
-            .group_by_dynamic((*index_expr).inner.clone(), &group_by, opts);
+        let gb = with_own_lock(&(*df).inner).group_by_dynamic(
+            (*index_expr).inner.clone(),
+            &group_by,
+            opts,
+        );
         *out = make_lazy_group_by(gb);
         std::ptr::null()
     })
@@ -1072,10 +1081,7 @@ pub unsafe extern "C" fn polars_lazy_frame_rolling(
             closed_window: closed_window.to_closed_window(),
         };
 
-        let gb = (*df)
-            .inner
-            .clone()
-            .rolling((*index_expr).inner.clone(), &group_by, opts);
+        let gb = with_own_lock(&(*df).inner).rolling((*index_expr).inner.clone(), &group_by, opts);
         *out = make_lazy_group_by(gb);
         std::ptr::null()
     })
