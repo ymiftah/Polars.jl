@@ -367,6 +367,24 @@ end
             end
             print("done")
             """,
+        "two tasks write the same frame to files" => """
+            # polars asks for the schema there as well.
+            dir = mktempdir()
+            frame = with_columns(head(lf, 3), map_batches(s -> (sleep(0.1); s), col("x")))
+            in_parts(lf, path) = sink_parquet(lf, PartitionByKey(path; by = "g"))
+            read_parts(path) = read_parquet(joinpath(path, "**", "*.parquet"))
+            for (write_to, read_from) in (
+                    sink_parquet => read_parquet, sink_csv => read_csv, sink_ipc => read_ipc,
+                    sink_ndjson => read_ndjson, in_parts => read_parts,
+                )
+                paths = [joinpath(dir, string(write_to, i)) for i in 1:2]
+                @sync for path in paths
+                    @async write_to(frame, path)
+                end
+                all(path -> sort(collect(read_from(path)["x"])) == 1:3, paths) || exit(1)
+            end
+            print("done")
+            """,
         "a function that calls itself through its own frame" => """
             # polars would take all the memory for its stack.
             for (use, return_type) in (collect_schema => nothing, collect => Int64, collect => nothing)
