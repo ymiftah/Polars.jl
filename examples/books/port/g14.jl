@@ -1,0 +1,96 @@
+# Guide chapter 14: joining and concatenating
+value("g14-01", string(Polars.version()), string(Polars.version()))
+df_left = DataFrame((; key = ["A", "B", "C", "D"], value = [1, 2, 3, 4]))
+df_right = DataFrame((; key = ["B", "C", "D", "E"], value = [5, 6, 7, 8]))
+ran("g14-02")
+check("g14-03", innerjoin(df_left, df_right, "key"))
+check("g14-04", outerjoin(df_left, df_right, "key"; suffix = "_other"))
+check("g14-05", leftjoin(df_left, df_right, "key"))
+check("g14-06", rightjoin(df_left, df_right, "key"))
+check("g14-07", crossjoin(df_left, df_right))
+check("g14-08", semijoin(df_left, df_right, "key"))
+check("g14-09", antijoin(df_left, df_right, "key"))
+residences_left = DataFrame((; name = ["Alice", "Bob", "Charlie", "Dave"], city = ["NY", "LA", "NY", "SF"], age = [25, 30, 35, 40]))
+departments_right = DataFrame((; name = ["Alice", "Bob", "Charlie", "Dave"], city = ["NY", "LA", "NY", "Chicago"], department = ["Finance", "Marketing", "Engineering", "Operations"]))
+check("g14-10", innerjoin(residences_left, departments_right, ["name", "city"]))
+employees = DataFrame((; employee_id = [1, 2, 3, 4], name = ["Alice", "Bob", "Charlie", "Dave"], department_id = [10, 10, 30, 10]))
+departments = DataFrame((; department_id = [10, 20, 30], department_name = ["Information Technology", "Finance", "Human Resources"]))
+check("g14-11", leftjoin(employees, departments, "department_id"; validate = :many_to_one))
+fails("g14-12") do
+    d = DataFrame((; department_id = [10, 20, 10], department_name = ["Information Technology", "Finance", "Human Resources"]))
+    leftjoin(employees, d, "department_id"; validate = :many_to_one)
+end
+df_left = DataFrame((; int_id = [10, 5], value = ["b", "a"]))
+df_right = DataFrame((; int_id = [4, 7, 12], value = [1, 2, 3]))
+ran("g14-13")
+fails("g14-14") do
+    join_asof(df_left, df_right, "int_id")
+end
+df_left = sort(df_left, "int_id")
+check("g14-15", join_asof(df_left, df_right, "int_id"))
+gap("g14-16", "join_asof(coalesce=False)"; workaround = "copy the right key under another name before the join")
+check("g14-16", join_asof(df_left, with_columns(df_right, col("int_id") |> alias("int_id_right")), "int_id"); note = "workaround; column order may differ")
+check("g14-17", join_asof(df_left, rename(df_right, ["int_id"], ["int_id_right"]), "int_id", "int_id_right"))
+show(stdout, MIME"text/plain"(), df_left); println(); show(stdout, MIME"text/plain"(), df_right); println()
+ran("g14-18")
+for (id, s) in (("g14-19", :backward), ("g14-20", :forward), ("g14-21", :nearest))
+    try
+        println(id, " with tolerance=\"3i\": "); show(stdout, MIME"text/plain"(), join_asof(df_left, df_right, "int_id"; tolerance = "3i", strategy = s)); println()
+    catch e
+        println(id, " tolerance 3i: ", first(sprint(showerror, e), 200))
+    end
+    try
+        join_asof(df_left, df_right, "int_id"; tolerance = 3, strategy = s)
+    catch e
+        println(id, " tolerance 3: ", first(sprint(showerror, e), 80))
+    end
+    gap(id, "join_asof tolerance for numeric keys (only a duration string)"; workaround = "join without it, then null the right columns where the key distance is above 3")
+    r = join_asof(df_left, rename(df_right, ["int_id", "value"], ["rid", "value_right"]), "int_id", "rid"; strategy = s)
+    near = abs(col("int_id") - col("rid")) <= 3
+    check(id, select(r, "int_id", "value", when(near, col("value_right"), lit(missing)) |> alias("value_right")); note = "workaround")
+end
+campaigns = scan_csv("data/campaigns.csv")
+check("g14-22", collect(head(campaigns, 1)))
+check("g14-23", collect(select(campaigns, unique(col("Product Type")))))
+transactions = scan_csv("data/transactions.csv")
+check("g14-24", collect(head(transactions, 1)))
+transactions = with_columns(transactions, Strings.to_datetime(col("Sale Date"); format = "%Y-%m-%d %H:%M:%S%.f") |> cast(DateTime))
+campaigns = with_columns(campaigns, Strings.to_datetime(col("Campaign Date"); format = "%Y-%m-%d %H:%M:%S"))
+sales_with_campaign_df = collect(join_asof(sort(transactions, "Sale Date"), sort(campaigns, "Campaign Date"), "Sale Date", "Campaign Date"; by_left = ["Product Type"], by_right = ["Product Type"], strategy = :backward, tolerance = "60d", check_sortedness = false))
+check("g14-25", sales_with_campaign_df)
+check("g14-26", collect(sort(agg(group_by(lazy(sales_with_campaign_df), "Product Type", "Campaign Name"), mean(col("Quantity"))), "Product Type", "Campaign Name")))
+check("g14-27", collect(filter(campaigns, col("Product Type") == "Books")))
+check("g14-28", collect(filter(transactions, (col("Product Type") == "Books") & (col("Sale Date") > Strings.to_datetime(lit("2023-12-31 21:00:00"))))))
+df1 = DataFrame((; id = [1, 2, 3], value = ["a", "b", "c"]))
+df2 = DataFrame((; id = [4, 5], value = ["d", "e"]))
+check("g14-29", concat([df1, df2]; how = :vertical))
+df2 = DataFrame((; value2 = ["x", "y"]))
+check("g14-30", concat([df1, df2]; how = :horizontal))
+df2 = DataFrame((; value = ["d", "e"], value2 = ["x", "y"]))
+check("g14-31", concat([df1, df2]; how = :diagonal))
+df2 = DataFrame((; value = ["a", "c", "d"], value2 = ["x", "y", "z"]))
+gap("g14-32", "concat(how=\"align\")"; workaround = "full join on the common columns (coalesced), then sort")
+check("g14-32", sort(outerjoin(df1, df2, "value"; coalesce = :coalesce_columns), "id", "value"; nulls_last = false); note = "workaround")
+df1 = DataFrame((; id = [1, 2, 2], value = ["a", "c", "b"]))
+df2 = DataFrame((; id = [2, 2], value = ["x", "y"]))
+gap("g14-33", "align_frames"; workaround = "none short of joining by hand")
+fails("g14-34") do
+    concat([DataFrame((; id = [1, 2, 3], value = ["a", "b", "c"])), DataFrame((; id = [4.0, 5.0], value = [1, 2]))]; how = :vertical)
+end
+check("g14-35", concat([df1, df2]; how = :vertical_relaxed))
+df1 = DataFrame((; id = [1, 2], value = ["a", "b"]))
+df2 = DataFrame((; id = [3, 4], value = ["c", "d"]))
+check("g14-36", vstack(df1, df2))
+df2h = DataFrame((; value2 = ["x", "y"]))
+try
+    hstack(df1, df2h)
+catch e
+    println("hstack(df, df): ", first(sprint(showerror, e), 200))
+end
+check("g14-37", hstack(df1, [df2h[:value2]]))
+series_a = Series("a", [1, 2])
+series_b = Series("b", [3, 4])
+gap("g14-38", "Series.append"; workaround = "concat of one-column frames")
+check("g14-38", concat([DataFrame([series_a]), rename(DataFrame([series_b]), ["b"], ["a"])]))
+gap("g14-39", "DataFrame.extend (in-place)"; workaround = "vstack (a new frame)")
+check("g14-39", vstack(df1, df2))
