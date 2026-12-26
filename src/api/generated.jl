@@ -2556,6 +2556,8 @@ An expression that calls a Julia function on whole columns, batches or groups of
 `return_type` is a borrowed series whose dtype is the one the function returns. If it is null, polars calls the function on dummy data to find out. `elementwise` promises that rows are independent, `returns_scalar` that the function returns one value per group.
 
 `release(user)` is called exactly once, whether this succeeds or not.
+
+If `call` is null, a query fails instead of calling the function. Julia needs that while it precompiles a package, which never ends once a thread of polars' has run Julia code. `release` can be null too, for the same reason.
 """
 function polars_expr_map_batches(exprs, n, call, release, user, return_type, elementwise, returns_scalar, out)
     return @ccall gc_safe = true libpolars.polars_expr_map_batches(exprs::Ptr{Ptr{polars_expr_t}}, n::Csize_t, call::UdfCallback, release::UdfRelease, user::Ptr{Cvoid}, return_type::Ptr{polars_series_t}, elementwise::Bool, returns_scalar::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t}

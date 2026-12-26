@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::thread::ThreadId;
 use std::time::Duration;
@@ -564,8 +564,8 @@ fn map_batches_releases_the_function_once_when_it_fails() {
         let err = polars_expr_map_batches(
             std::ptr::null(),
             0,
-            identity_udf,
-            count_release,
+            Some(identity_udf),
+            Some(count_release),
             (&raw const released).cast(),
             std::ptr::null(),
             false,
@@ -576,6 +576,34 @@ fn map_batches_releases_the_function_once_when_it_fails() {
         crate::polars_error_destroy(err);
     }
     assert_eq!(released.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn map_batches_without_a_callback_fails_when_the_query_runs() {
+    let mut out = std::ptr::null();
+    let input = polars_expr_t { inner: col("x") };
+    let int = polars_series_t {
+        inner: Series::new_empty("".into(), &DataType::Int64),
+    };
+    let expr = unsafe {
+        let err = polars_expr_map_batches(
+            [std::ptr::from_ref(&input)].as_ptr(),
+            1,
+            None,
+            None,
+            std::ptr::null(),
+            &int,
+            false,
+            false,
+            &mut out,
+        );
+        assert!(err.is_null());
+        Box::from_raw(out.cast_mut()).inner
+    };
+    for engine in ENGINES {
+        let err = try_select(expr.clone(), engine).unwrap_err();
+        assert!(err.contains("being precompiled"), "{err}");
+    }
 }
 
 /// A Rust function to call through the C ABI, as Julia's would be.
@@ -650,8 +678,8 @@ impl TestUdf {
             let err = polars_expr_map_batches(
                 inputs.as_ptr(),
                 inputs.len(),
-                Self::call,
-                Self::release,
+                Some(Self::call),
+                Some(Self::release),
                 std::ptr::from_ref(self).cast(),
                 return_type.as_ref().map_or(std::ptr::null(), |s| s),
                 elementwise,
@@ -837,8 +865,8 @@ fn map_batches_rejects_a_wrong_length() {
         let err = polars_expr_map_batches(
             [std::ptr::from_ref(&input)].as_ptr(),
             1,
-            TestUdf::call,
-            TestUdf::release,
+            Some(TestUdf::call),
+            Some(TestUdf::release),
             std::ptr::from_ref(udf).cast(),
             std::ptr::null(),
             true,
@@ -896,6 +924,40 @@ fn map_batches_finds_the_dtype_for_each_use_of_an_expression() {
     }
     // Once per type on made-up data, and once per query.
     assert_eq!(same.calls.load(Ordering::SeqCst), 6);
+}
+
+#[test]
+fn map_batches_can_ask_for_the_schema_of_its_own_frame() {
+    unsafe fn ask(lf: *mut polars_lazy_frame_t) -> bool {
+        let mut schema = std::mem::MaybeUninit::uninit();
+        let err = crate::dataframe::polars_lazy_frame_collect_schema(lf, schema.as_mut_ptr());
+        if err.is_null() {
+            schema.assume_init_drop();
+        }
+        err.is_null()
+    }
+
+    // As when two Julia tasks do so on the same thread. That would wait forever for a lock.
+    static FRAME: AtomicPtr<polars_lazy_frame_t> = AtomicPtr::new(std::ptr::null_mut());
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let udf = TestUdf::new(|s| {
+            // Only the first time, since that calls the function again.
+            let lf = FRAME.swap(std::ptr::null_mut(), Ordering::SeqCst);
+            Ok((lf.is_null() || unsafe { ask(lf) }).then(|| s[0].clone()))
+        });
+        let lf = df!("x" => [1i64, 2, 3]).unwrap().lazy();
+        let lf = lf.select([udf.on(&["x"], None, false, false)]);
+        let lf = Box::into_raw(Box::new(polars_lazy_frame_t {
+            inner: lf,
+            sink: None,
+        }));
+        FRAME.store(lf, Ordering::SeqCst);
+        done.send(unsafe { ask(lf) }).unwrap();
+        unsafe { crate::dataframe::polars_lazy_frame_destroy(lf) };
+    });
+    let answer = wait.recv_timeout(std::time::Duration::from_secs(20));
+    assert!(answer.expect("it hangs"));
 }
 
 #[test]
@@ -1093,6 +1155,19 @@ fn collect_async_notifies_once_after_writing_its_error() {
     assert!(result.unwrap_err().contains("no luck"));
     // The query is gone by now, and with it the function.
     assert_eq!(failing.released.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn collect_async_runs_a_query_of_many_steps() {
+    let mut lf = df!("x" => [1i64, 2, 3]).unwrap().lazy();
+    for _ in 0..90 {
+        lf = lf.with_columns([col("x") + lit(1i64)]);
+    }
+    // Making and dropping this is recursive as well, and tests have small stacks.
+    let run = std::thread::Builder::new().stack_size(64 << 20);
+    let run = run.spawn(move || Waiting::collect(lf).0.unwrap());
+    let out = run.unwrap().join().unwrap();
+    assert_eq!(out, df!("x" => [91i64, 92, 93]).unwrap());
 }
 
 #[test]

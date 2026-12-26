@@ -28,16 +28,18 @@ use crate::{
 /// Calls the user's function on `n` series. Takes ownership of every handle in `inputs`, on failure
 /// too. On success it writes an owned handle to `out` and returns null, otherwise it returns an owned
 /// error.
-pub type UdfCallback = unsafe extern "C" fn(
-    user: *const c_void,
-    inputs: *const *mut polars_series_t,
-    n: usize,
-    out: *mut *mut polars_series_t,
-) -> *const polars_error_t;
+pub type UdfCallback = Option<
+    unsafe extern "C" fn(
+        user: *const c_void,
+        inputs: *const *mut polars_series_t,
+        n: usize,
+        out: *mut *mut polars_series_t,
+    ) -> *const polars_error_t,
+>;
 
 /// Tells the owner of `user` that polars holds no reference to it any more. Runs on any thread,
 /// possibly inside a Julia finalizer, so it must not wait for a lock.
-pub type UdfRelease = unsafe extern "C" fn(user: *const c_void);
+pub type UdfRelease = Option<unsafe extern "C" fn(user: *const c_void)>;
 
 /// Wakes whoever waits for a query. Has the signature of libuv's `uv_async_send`.
 pub type CollectNotify = unsafe extern "C" fn(handle: *mut c_void) -> i32;
@@ -55,18 +57,24 @@ unsafe impl Sync for Callback {}
 
 impl Drop for Callback {
     fn drop(&mut self) {
-        unsafe { (self.release)(self.user) }
+        if let Some(release) = self.release {
+            unsafe { release(self.user) }
+        }
     }
 }
 
 impl Callback {
     fn call(&self, inputs: &[Column]) -> PolarsResult<Column> {
+        let Some(call) = self.call else {
+            polars_bail!(InvalidOperation:
+                "a query can't call a Julia function while a package is being precompiled");
+        };
         let inputs: Vec<_> = inputs
             .iter()
             .map(|column| make_series(column.as_materialized_series().clone()))
             .collect();
         let mut out = std::ptr::null_mut();
-        let err = unsafe { (self.call)(self.user, inputs.as_ptr(), inputs.len(), &mut out) };
+        let err = unsafe { call(self.user, inputs.as_ptr(), inputs.len(), &mut out) };
         if !err.is_null() {
             let err = unsafe { Box::from_raw(err.cast_mut()) };
             return Err(PolarsError::ComputeError(err.msg.into()));
@@ -210,6 +218,10 @@ pub unsafe extern "C" fn polars_error_new(msg: *const u8, len: usize) -> *const 
 /// independent, `returns_scalar` that the function returns one value per group.
 ///
 /// `release(user)` is called exactly once, whether this succeeds or not.
+///
+/// If `call` is null, a query fails instead of calling the function. Julia needs that while it
+/// precompiles a package, which never ends once a thread of polars' has run Julia code. `release` can be
+/// null too, for the same reason.
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_map_batches(
     exprs: *const *const polars_expr_t,
@@ -320,6 +332,11 @@ pub unsafe extern "C" fn polars_series_new_primitive(
     })
 }
 
+/// For a thread that runs queries. polars plans them recursively, so a query of many steps needs a deep
+/// stack. This is well above the usual 8 MiB of Julia's main thread, where a query runs if there are no
+/// Julia functions. The memory is only taken as it is used.
+const QUERY_STACK: usize = 64 << 20;
+
 /// A query for another thread, and where to put its result.
 struct Query {
     frame: polars_lazy_frame_t,
@@ -368,6 +385,7 @@ impl Query {
         let (thread, queries) = channel::<Query>();
         std::thread::Builder::new()
             .name("polars-jl-query".into())
+            .stack_size(QUERY_STACK)
             .spawn(move || {
                 unsafe { self.run(&thread) };
                 for query in queries {

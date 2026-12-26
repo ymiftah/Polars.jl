@@ -33,17 +33,15 @@ function _wait_for_queries_at_exit(exitcode)
     return nothing
 end
 
-const REGISTER_EXIT_HOOK = Base.OncePerProcess{Nothing}(() -> atexit(_wait_for_queries_at_exit))
-
 """
     _must_wait_as_task()
 
 Whether `collect` has to keep Julia's event loop running because the query may call a Julia function.
 Not on one of polars' own threads, where a function is running a query of its own: waiting as a task
-there can hang, and the event loop runs elsewhere.
+there can hang, and the event loop runs elsewhere. Nor in a finalizer, which can't wait as a task.
 """
 function _must_wait_as_task()
-    Threads.threadpool() === :foreign && return false
+    (Threads.threadpool() === :foreign || GC.in_finalizer()) && return false
     return @lock LIVE_UDFS_LOCK !isempty(LIVE_UDFS)
 end
 
@@ -95,8 +93,9 @@ function _run_to_the_end(lf, engine, out, out_err)
             end
         end
     finally
-        close(done)
+        # First, as `close` waits too, and an exception thrown into this task would end that.
         Threads.atomic_sub!(RUNNING_QUERIES, 1)
+        close(done)
     end
     return interruption
 end
@@ -257,15 +256,20 @@ function map_batches(
     empty_result = return_type === nothing ? nothing : _empty_series(return_type)
     out = Ref{Ptr{polars_expr_t}}()
 
-    REGISTER_EXIT_HOOK()
     udf = UDF(f)
-    @lock LIVE_UDFS_LOCK LIVE_UDFS[udf] = nothing
     # Not in a `const`, which would keep the addresses of another process when precompiled.
     call = @cfunction(
         _call_udf, Ptr{polars_error_t},
         (Ptr{Cvoid}, Ptr{Ptr{polars_series_t}}, Csize_t, Ptr{Ptr{polars_series_t}})
     )
     release = @cfunction(_release_udf, Cvoid, (Ptr{Cvoid},))
+    if ccall(:jl_generating_output, Cint, ()) == 1
+        # Precompiling a package never ends once a thread that Julia didn't start has run Julia code and
+        # lives on, as polars' threads do. With these, a query fails instead.
+        call = release = C_NULL
+    else
+        @lock LIVE_UDFS_LOCK LIVE_UDFS[udf] = nothing
+    end
     # From here on it is Rust that calls `release`, also if this fails.
     GC.@preserve exprs empty_result udf begin
         dtype_ptr = empty_result === nothing ? Ptr{polars_series_t}(C_NULL) : _handle_ptr(empty_result)

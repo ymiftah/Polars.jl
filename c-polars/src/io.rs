@@ -14,7 +14,7 @@ use polars_utils::compression::{BrotliLevel, GzipLevel, ZstdLevel};
 use polars_utils::pl_path::CloudScheme;
 use polars_utils::slice_enum::Slice;
 
-use crate::dataframe::for_json;
+use crate::dataframe::{for_json, with_own_lock};
 use crate::ffi_util::*;
 use crate::sink_file::{file_provider, sink_target, SinkState};
 use crate::types::*;
@@ -488,7 +488,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet(
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
         let file_format = FileWriteFormat::Parquet(Arc::new(options));
         *out = tri!(sink_to_file(
-            (*lf).inner.clone(),
+            with_own_lock(&(*lf).inner),
             path,
             file_format,
             mkdir,
@@ -547,7 +547,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet_partitioned(
         };
         let approximate_bytes_per_file = approximate_bytes_per_file.as_ref().copied().unwrap_or(0);
 
-        let mut lf = (*lf).inner.clone();
+        let mut lf = with_own_lock(&(*lf).inner);
         tri!(lf.collect_schema()); // see `sink_to_file`
         let state = SinkState::default();
         let sink_type = SinkDestination::Partitioned {
@@ -705,7 +705,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_csv(
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
         let file_format = FileWriteFormat::Csv(options);
         *out = tri!(sink_to_file(
-            (*lf).inner.clone(),
+            with_own_lock(&(*lf).inner),
             path,
             file_format,
             mkdir,
@@ -739,7 +739,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ipc(
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
         let file_format = FileWriteFormat::Ipc(options);
         *out = tri!(sink_to_file(
-            (*lf).inner.clone(),
+            with_own_lock(&(*lf).inner),
             path,
             file_format,
             mkdir,
@@ -786,7 +786,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson(
     guard_error(|| {
         let path = tri!(read_str(path, pathlen));
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
-        let mut lf = (*lf).inner.clone();
+        let mut lf = with_own_lock(&(*lf).inner);
         let mut file_format = FileWriteFormat::NDJson(NDJsonWriterOptions::default());
         // The JSON sink cuts up the columns before it writes them, see `for_json`.
         if tri!(lf.collect_schema()).iter_values().any(needs_for_json) {

@@ -2512,6 +2512,10 @@ const struct polars_error_t *polars_error_new(const uint8_t *msg, uintptr_t len)
  * independent, `returns_scalar` that the function returns one value per group.
  *
  * `release(user)` is called exactly once, whether this succeeds or not.
+ *
+ * If `call` is null, a query fails instead of calling the function. Julia needs that while it
+ * precompiles a package, which never ends once a thread of polars' has run Julia code. `release`
+ * can be null too, for the same reason.
  */
 const struct polars_error_t *polars_expr_map_batches(const struct polars_expr_t *const *exprs,
                                                      uintptr_t n,

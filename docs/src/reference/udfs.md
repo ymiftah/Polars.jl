@@ -45,7 +45,8 @@ collect(sort(agg(group_by(lazy(df), "account"), smallest), "account"))
 ```
 
 **Several columns:** `map_batches` with a vector of expressions, or `map_elements` with
-[`as_struct`](@ref), which gives the function a `NamedTuple`.
+[`as_struct`](@ref), which gives the function a `NamedTuple`. An expression that stands for several
+columns, such as a [selector](@ref Selectors), means one call for each of them.
 
 ```@example udfs
 df = DataFrame((; name = ["ada", "grace"], year = [1815, 1906]))
@@ -62,6 +63,8 @@ select(df, alias(label, "label"))
   copied the result of another, even if the function uses a lock.
 - **Don't run a query while holding a lock that its function takes.** The function runs on another
   thread, so it would wait forever. This includes a query that a function runs itself.
+- **Don't wait in it for another task that runs a query.** If all of polars' threads wait like that, none
+  is left for those queries. The function can run a query itself.
 - **It doesn't see the state of the task that runs the query**: not its random seed, its logger, its
   scoped values or its task-local storage.
 - **Deep recursion fails earlier than elsewhere**, with a `ReadOnlyMemoryError`, because polars' threads
@@ -71,6 +74,8 @@ select(df, alias(label, "label"))
 - **An error ends the query**, and comes out as a [`PolarsError`](@ref) with the original message, but
   without the stack trace.
 - **Ctrl-C in the REPL takes effect when the query has ended**, not at once.
+- **It can't run while a package is being precompiled**, so leave such queries out of a precompile
+  workload.
 
 ## Speed
 

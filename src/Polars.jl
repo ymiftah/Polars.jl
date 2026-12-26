@@ -197,6 +197,10 @@ export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
     drop, rename, drop_nulls, with_row_index, explode, unpivot, unnest, nth,
     describe, pivot, upsample, hstack, vstack, transpose, get_column
 
+# Exit hooks run in reverse order. Registered here, this one comes after those of whoever uses Polars, which
+# can still run queries.
+__init__() = atexit(_wait_for_queries_at_exit)
+
 # Precompilation to reduce TTFX.
 PrecompileTools.@compile_workload begin
     df = DataFrame(

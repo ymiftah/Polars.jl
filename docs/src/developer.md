@@ -97,7 +97,15 @@ for it as a Julia task (`src/expr/udf.jl`, `c-polars/src/udf.rs`). polars calls 
 threads, and it hangs if it prints, sleeps or waits for a lock while Julia's main thread is inside a call
 into Rust, since only that thread runs the event loop. So don't add another way to run a query that
 skips this. A query that a function runs itself, on a thread of polars', is the exception: it makes the
-plain call, because waiting as a task there hangs.
+plain call, because waiting as a task there hangs. So does a query in a finalizer, which can't wait as a
+task at all.
+
+polars also calls the function to find the schema, if there is no `return_type`. Upstream's
+`collect_schema` holds a lock meanwhile that all clones of a frame share, so it could block the thread
+that the function needs. Call it on `with_own_lock(...)` (`c-polars/src/dataframe.rs`).
+
+Julia never ends precompiling a package if a thread that it didn't start has run Julia code and lives on.
+That is why `map_batches` passes no callback then, and its queries fail.
 
 polars' own parallelism (rayon) is independent of Julia's thread pool: it's hard-enabled on the
 Rust side for the operations that support it, runs on rayon's own pool sized by

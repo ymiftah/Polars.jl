@@ -259,16 +259,20 @@ end
 
 # A mistake in what follows hangs or kills the process, so each case runs in one of its own.
 
-"""Runs `script` in a new Julia process, and kills it if it takes longer than `limit` seconds."""
-function run_udf_script(script; limit = 180)
-    setup = """
-    using Polars
-    lf = lazy(DataFrame((; g = repeat(1:100, 100), x = 1:10_000)))
-    run_with(f; engine) = collect(agg(group_by(lf, "g"), map_batches(f, col("x"); return_type = Int64, returns_scalar = true)); engine)
-    calls, started = Threads.Atomic{Int}(0), Threads.Atomic{Bool}(false)
-    """
+"""
+Runs `script` in a new Julia process, and kills it if it takes longer than `limit` seconds. `before` is
+code to run before Polars is loaded.
+"""
+function run_udf_script(script; before = "", threads = 2, limit = 180)
+    setup = before * """
+
+        using Polars
+        lf = lazy(DataFrame((; g = repeat(1:100, 100), x = 1:10_000)))
+        run_with(f; engine) = collect(agg(group_by(lf, "g"), map_batches(f, col("x"); return_type = Int64, returns_scalar = true)); engine)
+        calls, started = Threads.Atomic{Int}(0), Threads.Atomic{Bool}(false)
+        """
     out, err = IOBuffer(), IOBuffer()
-    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no --threads=2 -e $(setup * script)`
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no --threads=$threads -e $(setup * script)`
     process = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err); wait = false)
     finished = timedwait(() -> process_exited(process), limit) === :ok
     finished || kill(process, Base.SIGKILL)
@@ -337,6 +341,73 @@ end
                 err == ErrorException("number 1") && calls[] == 100 && print("done")
             end
             """,
+        "exceptions thrown all the time" => """
+            main = current_task()
+            stop = Ref(false)
+            @async while !stop[]
+                schedule(main, ErrorException("again"); error = true)
+                sleep(0.001)
+            end
+            for i in 1:20
+                try
+                    run_with(s -> sum(collect(s)); engine = :in_memory)
+                catch err
+                    err == ErrorException("again") || rethrow()
+                end
+            end
+            stop[] = true
+            # Else leaving Julia takes 10 s each time.
+            Polars.RUNNING_QUERIES[] == 0 && print("done")
+            """,
+        "two tasks ask for the schema" => """
+            # polars calls the function to find it, and holds a lock meanwhile.
+            schema = select(lf, map_batches(s -> (sleep(0.1); s), col("x")))
+            @sync for ask in (collect_schema, collect_schema, lf -> sprint(show, lf))
+                @async ask(schema)
+            end
+            print("done")
+            """,
+        "a query of many steps" => """
+            unrelated = map_batches(identity, col("x"))
+            for i in 1:90
+                global lf = with_columns(lf, col("x") + 1)
+            end
+            collect(collect(lf)["x"]) == 91:10_090 && print("done")
+            """,
+        "a query in a finalizer" => """
+            unrelated = map_batches(identity, col("x"))
+            result = Ref{Any}()
+            mutable struct Finalized end
+            query(_) = (result[] = try; collect(collect(lf)["x"]) == 1:10_000; catch err; err; end)
+            make() = (finalizer(query, Finalized()); nothing)
+            make()
+            GC.gc()
+            GC.gc()
+            # With a single thread, it is the main task that ran it.
+            result[] === true && print("done")
+            """,
+        "precompiling a package" => """
+            # That never ends once polars' threads have run Julia code, so it has to be an error.
+            packages = mktempdir()
+            write(
+                joinpath(packages, "RunsAQuery.jl"), \"""
+                module RunsAQuery
+                using Polars
+                const lf = lazy(DataFrame((; x = [1, 2])))
+                const message = try
+                    collect(select(lf, map_batches(identity, col("x"); return_type = Int64)))
+                catch err
+                    err.message
+                end
+                collect(select(lf, col("x"))) # this works
+                end
+                \"""
+            )
+            push!(LOAD_PATH, packages)
+            pushfirst!(DEPOT_PATH, mktempdir())
+            using RunsAQuery
+            occursin("being precompiled", RunsAQuery.message) && print("done")
+            """,
         "the exit hook after a signal" => """
             # Waiting would hang there, as the queries can't go on.
             Polars.RUNNING_QUERIES[] = 1
@@ -344,18 +415,29 @@ end
             Polars.RUNNING_QUERIES[] = 0
             """,
     ]
-    @test (r = run_udf_script(script); r.ok && r.out == "done")
+    threads = name == "a query in a finalizer" ? 1 : 2
+    @test (r = run_udf_script(script; threads); r.ok && r.out == "done")
 end
 
 @testset "leaving Julia while a function runs" begin
     # Without waiting, that crashed about one time in four. The exit code was 0 even then, so look at
-    # what it printed as well. The exit hook of this script runs last, as it is registered first.
+    # what it printed as well. Exit hooks run in reverse order, so this one is the last.
+    before = "atexit(() -> print(Polars.RUNNING_QUERIES[]))"
     script = """
-    atexit(() -> print(Polars.RUNNING_QUERIES[]))
     busy(s) = (for _ in 1:40; [rand(10) for _ in 1:200]; sleep(0.001); end; sum(collect(s)))
     @async run_with(busy; engine = :in_memory)
     sleep(0.5)
     print("left with ", Polars.RUNNING_QUERIES[], ", then ")
     """
-    @test (r = run_udf_script(script); r.ok && r.out == "left with 1, then 0" && !occursin("signal", r.err))
+    r = run_udf_script(script; before)
+    @test r.ok && r.out == "left with 1, then 0" && !occursin("signal", r.err)
+
+    # An exit hook of the user's can still run a query.
+    script = """
+    query() = size(run_with(s -> sum(collect(s)); engine = :in_memory))
+    atexit(() -> print(query()))
+    query()
+    """
+    r = run_udf_script(script)
+    @test r.ok && r.out == "(100, 2)"
 end
