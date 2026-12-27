@@ -103,6 +103,6 @@ This is mostly helpful for development to test C-API changes with the Julia vers
 ## License
 
 Polars.jl is under the [MIT license](LICENSE). The text of many docstrings comes from the documentation of
-Polars, which is under the MIT license too: see [LICENSE-POLARS](LICENSE-POLARS). The licenses of what is compiled
-into the native library are in [c-polars/THIRD_PARTY_LICENSES](c-polars/THIRD_PARTY_LICENSES), and some of the
+Polars, which is under the MIT license too: see [LICENSE-POLARS](LICENSE-POLARS). The archives of the
+native library have the licenses of what is compiled into it in `share/licenses`, and some of the
 [examples](examples) have notices of their own.
