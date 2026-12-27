@@ -103,3 +103,30 @@ end
         @test_throws ArgumentError filter(frame, [])
     end
 end
+
+@testset "is_in doesn't keep a filter from the scan of a file" begin
+    mktempdir() do dir
+        path = joinpath(dir, "t.parquet")
+        write_parquet(path, DataFrame((; day = Int32.(0:9), x = 0:9, s = string.('a':'j'))))
+        # The condition on the column that isn't in the file as it is has to stay behind.
+        lf = with_columns(scan_parquet(path), cast(col("day"), Date))
+        recent = col("day") >= Date(1970, 1, 3)
+        for member in (is_in(col("x"), [1, 4, 7]), is_in(col("x"), Int8[1, 4, 7]), is_in(col("s"), ["b", "e", "h"]), col("x") |> is_in([1, 4, 7]))
+            query = filter(lf, recent & member)
+            @test occursin(r"SELECTION: .*is_in", explain(query))
+            @test collect(collect(query)[:x]) == collect(collect(query; engine = :streaming)[:x]) == [4, 7]
+        end
+    end
+end
+
+@testset "is_in with a vector" begin
+    df = DataFrame((; x = [1, 2, missing], s = ["a", "é", missing], g = [1, 1, 2]))
+    found(expr) = collect(select(df, expr |> alias("found"))[:found])
+    @test isequal(found(is_in(col("x"), Int[])), [false, false, missing])
+    @test isequal(found(is_in(col("x"), [1, missing])), [true, false, missing])
+    @test isequal(found(is_in(col("x"), [2.0, 2.5])), [false, true, missing])
+    @test isequal(found(is_in(col("s"), ["é"])), [false, true, missing])
+    @test isequal(found(over(is_in(col("x"), [2]), "g")), [false, true, missing])
+    @test collect(sort(agg(group_by(lazy(df), "g"), sum(is_in(col("x"), [1, 2])) |> alias("n")), "g"))[:n] == [2, 0]
+    @test_throws PolarsError found(is_in(col("s"), [1]))
+end
