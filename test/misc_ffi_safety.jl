@@ -436,3 +436,10 @@ end
         @test String(take!(output)) == "x\n1\n2\n"
     end
 end
+
+@testset "a Series without a name is an error, not a crash" begin
+    # the vector was taken for a pointer
+    for values in ([1, 2], [[1, 2], [3, 4]], ["a"])
+        @test_throws MethodError Polars.Series(values)
+    end
+end

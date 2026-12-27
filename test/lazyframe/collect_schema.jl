@@ -57,3 +57,11 @@ end
     lf_twice = lazy(DataFrame(NamedTuple()))
     @test_throws PolarsError collect_schema(with_row_index(with_row_index(lf_twice)))
 end
+
+@testset "unpivot name collision surfaces at collect_schema" begin
+    # py-polars: lazyframe/test_collect_schema.py::test_collect_schema_unpivot_duplicate
+    for name in (:variable, :value)
+        lf = lazy(DataFrame(NamedTuple{(name, :a)}((Int[], Int[]))))
+        @test_throws PolarsError collect_schema(unpivot(lf, String[]; on = "a"))
+    end
+end

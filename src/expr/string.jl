@@ -67,7 +67,7 @@ module Strings
     @wrap_expr_method find(expr::Expr, pat::Expr; strict::Bool = true) polars_expr_str_find "Offset of the start of the first match of the regex `pat` in each string of `expr` (`null` if there is no match), counted in bytes from 0. That is the number of characters before the match only if they are all ASCII, so it does not go with [`slice`](@ref Polars.Strings.slice) for other text. If `strict` is `true` (default), an invalid regex raises an error; if `false`, it returns `null` instead. For a plain substring (non-regex) search, build the literal-search equivalent via [`contains_literal`](@ref) instead."
     @curry find(pat; strict::Bool = true)
 
-    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_str_slice "Extracts a substring starting at `offset` (0-indexed; negative indexes from the end) with the given `length` (extends to the end of the string if `length` is `null`)."
+    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_str_slice "Extracts a substring starting at `offset` (0-indexed; negative indexes from the end) with the given `length` (extends to the end of the string if `length` is `missing`)."
     @curry slice(offset, length)
 
     @wrap_expr_method pad_start(expr::Expr, length::Expr; fill_char::Char = ' ') polars_expr_str_pad_start "Pads each string of `expr` on the left with `fill_char` until it reaches `length` characters (no-op for a string already at least that long). `length` is an integer literal or an expression (e.g. another column), giving a per-row target length."

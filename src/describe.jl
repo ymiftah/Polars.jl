@@ -8,8 +8,8 @@ column.
 
 Every value is returned as a string. `mean`/`std`/percentile rows are `missing` for non-numeric
 columns (only `count`/`null_count`/`min`/`max` apply there); `min`/`max` are themselves `missing`
-for columns whose dtype has no natural ordering (e.g. `List`/`Struct`). A `df` that has a column
-named `"statistic"` itself is an error.
+for columns whose dtype has no natural ordering (e.g. `List`/`Struct`) and `Categorical` ones. A `df` without
+columns, or with one named `"statistic"`, is an error.
 """
 function describe(df::DataFrame; percentiles::AbstractVector{<:Real} = [0.25, 0.5, 0.75])
     sch = schema(df)
@@ -17,9 +17,14 @@ function describe(df::DataFrame; percentiles::AbstractVector{<:Real} = [0.25, 0.
     "statistic" in names_ && throw(
         ArgumentError("cannot describe a frame that has a column named \"statistic\", rename it first")
     )
-    # Decimals have no Julia type (see `schema`), but all the statistics of numbers.
+    isempty(names_) && throw(ArgumentError("cannot describe a frame that has no columns"))
+    # Decimals have no Julia type (see `schema`), but all the statistics of numbers. Categoricals are
+    # `String`s in Julia, but have no order that says anything about the values.
     decimals = names(select(df, Selectors.decimal()))
-    types_ = map((name, T) -> name in decimals ? Real : nomissing(T), names_, sch.types)
+    categoricals = names(select(df, Selectors.categorical()))
+    types_ = map(names_, sch.types) do name, T
+        name in decimals ? Real : name in categoricals ? Any : nomissing(T)
+    end
 
     is_numeric(T) = T <: Real && T != Bool
     is_orderable(T) = T <: Real || T <: AbstractString || T <: Dates.AbstractTime

@@ -494,3 +494,293 @@ end
     r = run_udf_script(script)
     @test r.ok && r.out == "(100, 2)"
 end
+
+@testset "map_batches: ports of py-polars" begin
+    column(df, name = "a") = collect(df[name])
+
+    # py-polars: operations/map/test_map_batches.py::test_map_return_py_object
+    ab = DataFrame((; A = [1, 2, 3], B = [4, 5, 6]))
+    total = map_batches(s -> sum(collect(s)), col("*"); returns_scalar = true)
+    @test Tables.columntable(select(ab, total)) == (; A = [6], B = [15])
+
+    # py-polars: operations/map/test_map_batches.py::test_map_no_dtype_set_8531
+    doubled = map_batches(x -> collect(x) .* 2, col("a"))
+    @test column(with_columns(DataFrame((; a = [1])), shift_and_fill(doubled, 0, 0))) == [2]
+
+    # py-polars: operations/map/test_map_batches.py::test_error_on_reducing_map
+    df = DataFrame((; id = [0, 0, 0, 1, 1, 1], t = [2, 4, 5, 10, 11, 14], y = [0, 1, 1, 2, 3, 4]))
+    average(t, y) = mean([collect(t); collect(y)])
+    out = sort(agg(group_by(df, "id"), map_batches(average, [col("t"), col("y")]; return_type = Float64, returns_scalar = true)), "id")
+    @test names(out) == ["id", "t"]
+    @test column(out, "t") ≈ [13 / 6, 22 / 3]
+    xg = DataFrame((; x = [1, 2, 3, 4], group = [1, 2, 1, 2]))
+    shorter = map_batches(s -> collect(s)[1:1], col("x"); return_type = Int64, elementwise = true)
+    @test_throws PolarsError select(xg, over(shorter, "group"))
+
+    # py-polars: operations/map/test_map_batches.py::test_map_batches_group
+    added(; kwargs...) = sort(agg(group_by(df, "id"), map_batches(s -> sum(collect(s)), col("t"); return_type = Int64, kwargs...)), "id")
+    # A single value is allowed here without `returns_scalar`, as a list of one value.
+    @test column(added(), "t") == [[11], [35]]
+    @test Tables.columntable(added(; returns_scalar = true)) == (; id = [0, 1], t = [11, 35])
+
+    # py-polars: operations/map/test_map_batches.py::test_ufunc_args
+    ab = DataFrame((; a = [1, 2, 3], b = [2, 4, 6]))
+    plus(x, y) = collect(x) .+ collect(y)
+    @test column(select(ab, alias(map_batches(plus, [col("a"), col("b")]), "z")), "z") == [3, 6, 9]
+    @test column(select(ab, alias(map_batches(x -> 2 .+ collect(x), col("a")), "z")), "z") == [3, 4, 5]
+
+    # py-polars: operations/map/test_map_batches.py::test_map_batches_collect_schema_17327
+    lf = lazy(DataFrame((; a = [1, 1, 1], b = [2, 3, 4])))
+    q = agg(group_by(lf, "a"), map_batches(identity, col("b"); return_type = Int64))
+    @test collect_schema(q).types == (Union{Missing, Int64}, Union{Missing, Vector{Union{Missing, Int64}}})
+
+    # py-polars: operations/map/test_map_batches.py::test_map_batches_no_return_dtype_25601
+    for (data, literal, expected) in (
+            ([0, 1, 2, 3], 10, [10, 11, 12, 13]), ([0.0, 1.0, 2.0, 3.0], 10.5, [10.5, 11.5, 12.5, 13.5]),
+            (["hello", "world"], " there", ["hello there", "world there"]),
+        )
+        combine(x, y) = eltype(x) <: Union{Missing, String} ? collect(x) .* collect(y) : collect(x) .+ collect(y)
+        out = select(DataFrame((; colx = data)), map_batches(combine, [col("colx"), lit(literal)]))
+        @test names(out) == ["colx"]
+        @test column(out, "colx") == expected
+    end
+end
+
+@testset "map_elements: ports of py-polars" begin
+    column(df, name = "a") = collect(df[name])
+    mapped(values, f; kwargs...) = collect(select(DataFrame((; a = values)), map_elements(f, col("a"); kwargs...))["a"])
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_infer_list
+    df = DataFrame((; int = [1, 2], str = ["a", "b"], bool = [true, missing]))
+    out = select(df, map_elements(x -> [x], col("*")))
+    @test all(name -> nonmissingtype(eltype(out[name])) <: Vector, names(out))
+    @test column(out, "int") == [[1], [2]]
+    @test column(out, "str") == [["a"], ["b"]]
+    @test isequal(column(out, "bool"), [[true], missing])
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_upcast_null_dtype_empty_list
+    empties = mapped([1, 2], _ -> []; return_type = Vector{Int64})
+    @test empties == [Int64[], Int64[]]
+    @test nonmissingtype(eltype(empties)) == Vector{Union{Missing, Int64}}
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_arithmetic_consistency
+    df = DataFrame((; A = ["a", "a"], B = [2, 3]))
+    out = agg(group_by(df, "A"), map_elements(x -> x .+ 1.0, implode(col("B")); return_type = Vector{Float64}))
+    @test column(out, "B") == [[3.0, 4.0]]
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_struct
+    df = DataFrame(
+        (;
+            A = ["a", "a", missing], B = [2, 3, missing], C = [true, false, missing], D = [12.0, missing, missing],
+            E = [missing, [1], [2, 3]],
+        )
+    )
+    s = with_columns(df, alias(as_struct([col(k) for k in names(df)]), "struct"))
+    out = select(s, (alias(map_elements(x -> x[Symbol(k)], col("struct")), k * "_field") for k in names(df))...)
+    for k in names(df)
+        @test isequal(column(out, k * "_field"), column(df, k))
+        @test nonmissingtype(eltype(out[k * "_field"])) == nonmissingtype(eltype(df[k]))
+    end
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_numpy_int_out
+    @test mapped([2, 4, 8, 16], x -> x << 8) == [512, 1024, 2048, 4096]
+    df = DataFrame((; col1 = [2, 4, 8, 16], shift = [1, 1, 2, 2]))
+    shifted = map_elements(c -> c.col1 << c.shift, as_struct([col("col1"), col("shift")]))
+    @test column(select(df, alias(shifted, "result")), "result") == [4, 8, 32, 64]
+
+    # py-polars: operations/map/test_map_elements.py::test_datelike_identity
+    for value in (DateTime(2000, 1, 1), Millisecond(Hour(2)), Date(2000, 1, 1))
+        @test mapped([value], identity) == [value]
+    end
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_list_any_value_fallback
+    XY = @NamedTuple{x::Int64, y::Int64}
+    parsed = Dict("[]" => [], "one" => [(x = 1, y = 2)], "two" => [(x = 1, y = 2), (x = 3, y = 4)])
+    for keys_ in (["two"], ["[]", "two", "one"])
+        @test mapped(keys_, k -> parsed[k]; return_type = Vector{XY}) == [parsed[k] for k in keys_]
+    end
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_all_types
+    for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float16, Float32, Float64)
+        @test mapped(T[1, 2, 3, 4, 5], identity) == T[1, 2, 3, 4, 5]
+    end
+    numbers = DataFrame((; a = [1, 2, 3, 4, 5]))
+    for T in (Date, Dates.Time, DateTime, Millisecond, Microsecond, Nanosecond)
+        typed = select(numbers, cast(col("a"), T))
+        @test isequal(column(select(typed, map_elements(identity, col("a")))), column(typed))
+    end
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_type_propagation
+    CD = @NamedTuple{c::Union{Missing, Int64}, d::Union{Missing, Int64}}
+    df = DataFrame((; a = [1, 2, 3], b = CD[(c = 1, d = 2), (c = 2, d = 3), (c = missing, d = missing)]))
+    first_c(s) = ismissing(s[1].c) ? missing : Float64(s[1].c)
+    mapped_c = map_elements(first_c, implode(col("b")); return_type = Float64)
+    out = agg(group_by(df, "a"; maintain_order = true), when(!has_nulls(col("b")), mapped_c, missing))
+    @test column(out) == [1, 2, 3]
+    @test isequal(column(out, "b"), [1.0, 2.0, missing])
+
+    # py-polars: operations/map/test_map_elements.py::test_empty_list_in_map_elements
+    df = DataFrame((; a = [[1], [1, 2], [3, 4], [5, 6]], b = [[3], [1, 2], [1, 2], [4, 5]]))
+    common = map_elements(row -> intersect(row.a, row.b), as_struct([col("a"), col("b")]))
+    @test column(select(df, common)) == [Int64[], [1, 2], Int64[], [5]]
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_skip_nulls
+    values_ = (1, true, "abc", [1, 2], (a = 1,))
+    for value in values_, result in values_
+        @test isequal(mapped([value, missing], _ -> result), [result, missing])
+        @test mapped([value, missing], _ -> result; skip_nulls = false) == [result, result]
+    end
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_explicit_list_output_type
+    df = DataFrame((; str = ["a", "b"]))
+    for result in ([1, 2, 3], Series("", [1, 2, 3]))
+        out = with_columns(df, map_elements(_ -> result, col("str"); return_type = Vector{Int64}))
+        @test column(out, "str") == [[1, 2, 3], [1, 2, 3]]
+        @test nonmissingtype(eltype(out["str"])) == Vector{Union{Missing, Int64}}
+    end
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_dict
+    AB = @NamedTuple{A::Union{Missing, String}, B::Union{Missing, String}}
+    for (keys_, rows) in (
+            (["a", "b"], [(A = "Value1", B = missing), (A = missing, B = "Value2")]),
+            (["a", "b"], [(A = "Value1", B = "Value2"), (A = missing, B = "Value3")]),
+        )
+        lookup = Dict(zip(keys_, rows))
+        @test isequal(mapped(keys_, k -> lookup[k]; return_type = AB), rows)
+    end
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_binary
+    blobs = select(DataFrame((; a = ["\x11"^12, "\x22"^12, "aa"])), cast(col("a"), Vector{UInt8}))
+    @test column(select(blobs, map_elements(bytes2hex, col("a")))) == ["11"^12, "22"^12, "6161"]
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_set_datetime_output_8984
+    @test mapped([""], _ -> DateTime(2001, 1, 1); return_type = DateTime) == [DateTime(2001, 1, 1)]
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_dict_order_10128
+    result = only(collect(select(DataFrame((; a = [1])), map_elements(x -> (c = 1, b = 2, a = 3), lit("")))["literal"]))
+    @test keys(result) == (:c, :b, :a)
+    @test values(result) == (1, 2, 3)
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_10237
+    @test mapped([1, 2, 3], x -> x > 50) == [false, false, false]
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_on_empty_col_10639
+    df = DataFrame((; A = Float32[], B = Float32[]))
+    out = agg(group_by(df, "B"), alias(map_elements(identity, col("A"); return_type = Int32), "Foo"))
+    @test names(out) == ["B", "Foo"]
+    @test size(out) == (0, 2)
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_chunked_14390
+    chunked = vstack(DataFrame((; a = [1])), DataFrame((; a = [1])))
+    @test column(select(chunked, map_elements(string, col("a"); return_type = String))) == ["1", "1"]
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_list_dtype_18472
+    strings = Vector{Union{Missing, String}}[[missing], ["abc  ", missing]]
+    stripped = mapped(strings, s -> [ismissing(x) ? missing : String(strip(x)) for x in s])
+    @test isequal(stripped, [[missing], ["abc", missing]])
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_list_return_dtype
+    out = mapped([[1], [2, 3]], s -> [x + 1 for x in s]; return_type = Vector{UInt16})
+    @test out == [[2], [3, 4]]
+    @test nonmissingtype(eltype(out)) == Vector{Union{Missing, UInt16}}
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_list_of_named_tuple_15425
+    X = @NamedTuple{x::Int64}
+    out = mapped([0, 1, 2], n -> X[(x = i,) for i in 0:(n - 1)]; return_type = Vector{X})
+    @test out == [X[], [(x = 0,)], [(x = 0,), (x = 1,)]]
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_list_dtype_24006
+    lists = [missing, [1, 2], [2, 3]]
+    for kwargs in ((;), (; return_type = Vector{Int64}))
+        out = mapped([0, 1, 2], i -> lists[i + 1]; kwargs...)
+        @test isequal(out, lists)
+        @test nonmissingtype(eltype(out)) == Vector{Union{Missing, Int64}}
+    end
+
+    # py-polars: operations/map/test_map_elements.py::test_map_elements_reentrant_mutable_no_deadlock
+    shared = DataFrame((; a = [1, 2, 3]))
+    @test mapped([1, 2, 3], _ -> first(collect(select(shared, col("a"))["a"]))) == [1, 1, 1]
+end
+
+# `group_by(..).map_groups(f)` of py-polars is a loop over the groups here, and `pl.map_groups` is
+# `map_batches` inside `agg`.
+@testset "map_groups: ports of py-polars" begin
+    column(df, name) = collect(df[name])
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups
+    df = DataFrame((; a = ["a", "b", "a", "b", "b", "c"], b = [1, 2, 3, 4, 5, 6], c = [6, 5, 4, 3, 2, 1]))
+    out = concat([sum(select(group, "c")) for (_, group) in group_by(df, "a")])
+    @test sort(column(out, "c")) == [1, 10, 10]
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups_rolling
+    df = DataFrame((; a = [1, 2, 3, 4, 5], b = [1, 2, 3, 4, 5]))
+    out = concat([select(group, min(col("a")), max(col("b"))) for (_, group) in rolling(df, "a"; period = "2i")])
+    @test Tables.columntable(out) == (; a = [1, 1, 2, 3, 4], b = [1, 2, 3, 4, 5])
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups_group_by_list_26672
+    df = DataFrame((; a = [1, 1, 2], b = [4, 4, 5], x = [1, 2, 3], y = [4, 5, 6]))
+    out = concat([group for (_, group) in group_by(df, "a", "b"; maintain_order = true)])
+    @test Tables.columntable(out) == Tables.columntable(df)
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups_none
+    df = DataFrame((; g = [1, 1, 1, 2, 2, 2, 5], a = [2, 4, 5, 190, 1, 4, 1], b = [1, 3, 2, 1, 43, 3, 1]))
+    inputs = [col("a"), col("b")^4, col("a") / 4]
+    per_group(expr) = column(agg(group_by(df, "g"; maintain_order = true), alias(expr, "multiple")), "multiple")
+    f(x, y, z) = collect(x) .* collect(y) .+ sum(collect(z))
+    out = per_group(map_batches(f, inputs; return_type = Float64))
+    @test out[1] == [4.75, 326.75, 82.75]
+    @test out[2] == [238.75, 3418849.75, 372.75]
+    product = map_batches((a, b) -> collect(a) .* collect(b), [col("a"), col("b")])
+    @test column(select(df, product), "a") == [2, 12, 10, 190, 43, 12, 1]
+    nothing_for_190(x, y, z) = x[1] == 190 ? missing : [collect(x)]
+    out = per_group(map_batches(nothing_for_190, inputs; return_type = Vector{Int64}, returns_scalar = true))
+    @test isequal(out, [[2, 4, 5], missing, [1]])
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups_numpy_output_3057
+    df = DataFrame((; id = [0, 0, 0, 1, 1, 1], t = [2.0, 4.3, 5, 10, 11, 14], y = [0.0, 1, 1.3, 2, 3, 4]))
+    average = map_batches((y, t) -> mean([collect(y); collect(t)]), [col("y"), col("t")]; returns_scalar = true, return_type = Float64)
+    out = agg(group_by(df, "id"; maintain_order = true), alias(average, "result"))
+    @test column(out, "id") == [0, 1]
+    @test column(out, "result") ≈ [13.6 / 6, 44 / 6]
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups_return_all_null_15260
+    df = DataFrame((; key = [0, 0, 1], a = [missing, missing, missing]))
+    out = sort(agg(group_by(df, "key"), map_batches(x -> x[1:1], col("a"); returns_scalar = true)), "key")
+    @test column(out, "key") == [0, 1]
+    @test isequal(column(out, "a"), [missing, missing])
+    @test eltype(out["a"]) == Missing
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups_multiple_all_literal
+    lf = lazy(DataFrame((; g = [10, 10, 20], a = [1, 2, 3], b = [2, 3, 4])))
+    literals = [cast(lit(42), Int64), cast(lit(43), Int64)]
+    for maintain_order in (true, false),
+            (f, expected) in (((x, y) -> collect(x) .+ collect(y), [85]), ((x, y) -> [1, 2, 3], [1, 2, 3]))
+        q = agg(group_by(lf, "g"; maintain_order), alias(map_batches(f, literals; return_type = Int64), "out"))
+        out = collect(q)
+        maintain_order || (out = sort(out, "g"))
+        @test column(out, "g") == [10, 20]
+        @test column(out, "out") == [expected, expected]
+    end
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups_multiple_all_literal_elementwise_raises
+    three = map_batches((x, y) -> [1, 2, 3], [lit(42), lit(43)]; return_type = Int64, elementwise = true)
+    for engine in ENGINES
+        @test_throws PolarsError collect(agg(group_by(lf, "g"), alias(three, "out")); engine)
+    end
+
+    # py-polars: operations/map/test_map_groups.py::test_nested_query_with_streaming_dispatch_25172
+    mktempdir() do dir
+        function sinks(s)
+            sink_parquet(lazy(DataFrame(NamedTuple())), tempname(dir))
+            return 1
+        end
+        lf = lazy(DataFrame((; a = repeat(["A", "B"], 1000), b = fill(1, 2000))))
+        q = agg(group_by(lf, "a"), map_batches(sinks, col("b"); return_type = Int64, returns_scalar = true))
+        out = sort(collect(q; engine = :in_memory), "a")
+        @test Tables.columntable(out) == (; a = ["A", "B"], b = [1, 1])
+    end
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups_udf_error_does_not_panic_26647
+    two_arguments = map_batches((x, y) -> x, col("x"); return_type = Int64)
+    @test_throws PolarsError agg(group_by(DataFrame((; x = [1])), "y"), two_arguments)
+end

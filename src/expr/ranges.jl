@@ -113,9 +113,9 @@ Base.time(
 export time
 
 """
-    from_epoch(expr::Polars.Expr, time_unit::Symbol=:s)::Polars.Expr
+    from_epoch(column, time_unit::Symbol=:s)::Polars.Expr
 
-Interprets `expr` (a numeric column) as a count of `time_unit`s since the Unix epoch and
+Interprets `column` (the name or an expression of a numeric column) as a count of `time_unit`s since the Unix epoch and
 constructs the corresponding `Date`/`DateTime` column -- the inverse of `Dt.epoch`. Mirrors
 upstream `pl.from_epoch`'s own scaling exactly (`py-polars/src/polars/functions/lazy.py`): `:ns`/
 `:us` are a direct physical cast to `Datetime` at that same resolution; `:s`/`:ms` are scaled up
@@ -137,6 +137,7 @@ function from_epoch(expr::Expr, time_unit::Symbol = :s)
         error("unknown time_unit $time_unit, expected one of (:ns, :us, :ms, :s, :d)")
     end
 end
+from_epoch(column::Union{AbstractString, Symbol}, time_unit::Symbol = :s) = from_epoch(_as_expr(column), time_unit)
 
 export from_epoch
 

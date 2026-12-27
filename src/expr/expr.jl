@@ -571,8 +571,8 @@ end
     cast_categorical(expr::Polars.Expr)::Polars.Expr
 
 Casts `expr` to `Categorical`, using the global category registry shared by every Categorical
-column in the session; there is no per-column category set. Reading a Categorical column back already materializes
-it as `String` with no extra step (see the `Strings` namespace for string operations on it).
+column in the session; there is no per-column category set. The values of a Categorical column are
+read as `String`s. Cast it to `String` first for the functions of `Strings`.
 """
 function cast_categorical(expr::Expr)
     out = API.polars_expr_cast_categorical(expr)

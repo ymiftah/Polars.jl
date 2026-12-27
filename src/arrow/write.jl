@@ -205,6 +205,13 @@ Tables.getcolumn(t::WireTable, name::Symbol) =
     getfield(t, :columns)[findfirst(==(name), getfield(t, :names))::Int]
 
 function WireTable(table)
+    if table isa NamedTuple
+        # Tables.jl would take its values for the rows of the table.
+        for (name, column) in pairs(table)
+            column isa AbstractVector ||
+                throw(ArgumentError("column `$name` must be a vector, not a `$(nameof(typeof(column)))`: `collect` an iterator, and `fill` a column with a single value"))
+        end
+    end
     # Through the `AbstractColumns` interface rather than by iterating the columns object, which
     # only happens to work for a `NamedTuple`.
     columns = Tables.columns(table)

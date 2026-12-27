@@ -12,7 +12,7 @@ mutable struct Series{T} <: AbstractVector{T}
     # and re-parsing the schema via `polars_series_schema` on every `collect`/`copy`.
     fmt::String
 
-    function Series(ptr)
+    function Series(ptr::Ptr{polars_series_t})
         ptr == C_NULL && error("cannot build a Series from a null pointer")
 
         # No finalizer is registered yet at this point, so an error anywhere below (e.g.
@@ -40,7 +40,7 @@ mutable struct Series{T} <: AbstractVector{T}
     end
 end
 
-function Series(name, values)
+function Series(name::Union{AbstractString, Symbol}, values)
     name = Symbol(name)
     table = NamedTuple((name => values,))
     df = DataFrame(table)
