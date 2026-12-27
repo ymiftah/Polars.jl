@@ -243,3 +243,38 @@ end
     @test_throws PolarsError select(df, col("a", "nope"))
     @test size(select(df, col(String[]))) == (0, 0)
 end
+
+@testset "extend_constant: every dtype, scalar and expression arguments" begin
+    # py-polars: operations/test_extend_constant.py::test_extend_constant
+    cases = [
+        (Int8(1), e -> cast(e, Int8), Int8),
+        (UInt32(4), e -> cast(e, UInt32), UInt32),
+        (4.5f0, e -> cast(e, Float32), Float32),
+        (missing, e -> cast(e, Float64), Float64),
+        ("白鵬翔", identity, String),
+        (Date(2024, 3, 1), e -> cast(e, Date), Date),
+        (DateTime(2024, 3, 1, 12, 30, 5), e -> cast_datetime(e; time_unit = :ns), DateTime),
+        (Time(23, 59, 59), e -> cast(e, Time), Time),
+        (Millisecond(Second(7 * 3600 + 123)), e -> cast_duration(e; time_unit = :ms), Millisecond),
+    ]
+    for (value, typed, T) in cases
+        S = value === missing ? Float64 : typeof(value)
+        df = select(DataFrame((; a = Union{Missing, S}[missing])), alias(typed(col("a")), "a"))
+        for (v, n) in ((value, 3), (value, lit(2)), (typed(lit(value)), 3))
+            r = select(df, extend_constant(col("a"), v, n))
+            @test isequal(collect(r[:a]), [missing; fill(value, n === 3 ? 3 : 2)])
+            @test nonmissingtype(only(Tables.schema(r).types)) == T
+        end
+
+        # py-polars: operations/test_extend_constant.py::test_extend_constant_arr
+        lists = select(DataFrame((; a = [Union{Missing, S}[value]])), Lists.apply(col("a"), typed(element())))
+        r = select(lists, Lists.apply(col("a"), extend_constant(element(), value, 3)))
+        @test isequal(collect(only(r[:a])), fill(value, 4))
+        @test nonmissingtype(eltype(only(r[:a]))) == T
+    end
+
+    # py-polars: operations/test_extend_constant.py::test_extend_by_not_uint_expr
+    df = DataFrame((; s = [1]))
+    @test_throws PolarsError select(df, extend_constant(col("s"), lit(Series("v", [2, 3])), 3))
+    @test_throws PolarsError select(df, extend_constant(col("s"), 2, lit(Series("n", [3, 4]))))
+end
