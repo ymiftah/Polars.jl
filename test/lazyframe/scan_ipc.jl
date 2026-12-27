@@ -1,4 +1,4 @@
-@testset "scan_ipc / read_ipc / write_ipc basic" begin
+@testset "read_ipc / write_ipc basic" begin
     df = DataFrame(
         (;
             id = [1, 2, 3, 4, 5],

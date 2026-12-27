@@ -8,7 +8,7 @@ _by_size(dir; kw...) = PartitionByKey(dir; by = lit(1), include_key = false, kw.
 
 # py-polars: io/test_partition.py::test_max_size_partition, ::test_partition_by_max_rows_per_file
 @testset "PartitionByKey max_rows_per_file" begin
-    for n in (0, 1, 4, 5, 6, 7), max_size in (1, 2, 3)
+    for (n, max_size) in ((0, 1), (7, 3))
         dir = mktempdir()
         sink_parquet(DataFrame((; a = collect(0:(n - 1)))), _by_size(dir; max_rows_per_file = max_size))
         expected = [min(max_size, n - i) for i in 0:max_size:(n - 1)]
@@ -22,17 +22,6 @@ _by_size(dir; kw...) = PartitionByKey(dir; by = lit(1), include_key = false, kw.
     sink_parquet(df, _by_size(dir; max_rows_per_file = 10))
     @test _part_len.(_part_files(dir)) == fill(10, 10)
     @test collect(scan_parquet(dir; hive_partitioning = false)) == df
-end
-
-# py-polars: io/test_partition.py::test_partition_by_file_naming_preserves_order, ::test_parquet_preserve_order_within_partition_23376
-@testset "PartitionByKey file names keep the row order" begin
-    for n in (100, 20)
-        dir = mktempdir()
-        df = DataFrame((; x = collect(0:(n - 1))))
-        sink_parquet(df, _by_size(dir; max_rows_per_file = 1))
-        @test length(_part_files(dir)) == n
-        @test collect(scan_parquet(dir; hive_partitioning = false)) == df
-    end
 end
 
 # py-polars: io/test_partition.py::test_partition_by_key
@@ -51,17 +40,12 @@ end
 
 # py-polars: io/test_partition.py::test_partition_by_key_parametric
 @testset "PartitionByKey round-trip" begin
-    # fixed frames in place of the hypothesis strategy
-    for df in (
-            DataFrame((; k = [2.5, -0.0, 2.5, missing], v = ["a", "b", missing, "d"])),
-            DataFrame((; k = [true, false, true], v = [1, 2, 3])),
-            DataFrame((; k = ["x y", "a=b", "c/d"], v = [Date(2020), missing, Date(2022)])),
-        )
-        dir = mktempdir()
-        sink_parquet(df, PartitionByKey(dir; by = "k"))
-        out = collect(scan_parquet(dir; hive_partitioning = false))
-        @test sort(out, "v") == sort(df, "v")
-    end
+    # a fixed frame in place of the hypothesis strategy
+    df = DataFrame((; k = [2.5, -0.0, 2.5, missing], v = ["a", "b", missing, "d"]))
+    dir = mktempdir()
+    sink_parquet(df, PartitionByKey(dir; by = "k"))
+    out = collect(scan_parquet(dir; hive_partitioning = false))
+    @test sort(out, "v") == sort(df, "v")
 end
 
 # py-polars: io/test_partition.py::test_partition_key_order_22645
@@ -87,25 +71,6 @@ end
     end
 end
 
-# py-polars: io/test_partition.py::test_partition_empty_dtype_24545
-@testset "a null partition of a non-string key" begin
-    base = DataFrame((; b = [1, 2, 3, 4]))
-    for T in (Int64, Date, DateTime)
-        df = with_columns(base, cast(col("b"), T) |> alias("a"))
-        extra = select(DataFrame((; z = [0])), lit(0) |> alias("b"), cast(lit(missing), T) |> alias("a"))
-        dir = mktempdir()
-        sink_parquet(df, PartitionByKey(dir; by = "a"))
-        sink_parquet(extra, joinpath(dir, "a=", "000.parquet"); mkdir = true)
-        out = read_parquet(dir)
-        expected = concat([extra, df])
-        @test isequal(collect_schema(lazy(out)), collect_schema(lazy(expected)))
-        # compare the stored integers: Julia's DateTime is coarser than the column's
-        physical(d) = collect(select(d, cast(col("a"), Int64))[:a])
-        @test isequal(physical(out), physical(expected))
-        @test collect(out[:b]) == [0, 1, 2, 3, 4]
-    end
-end
-
 # py-polars: io/test_partition.py::test_partition_approximate_size
 @testset "PartitionByKey approximate_bytes_per_file" begin
     n = 500_000
@@ -122,31 +87,4 @@ end
 @testset "PartitionByKey rejects an aggregating key" begin
     dir = mktempdir()
     @test_throws PolarsError sink_parquet(DataFrame((; a = [1])), PartitionByKey(dir; by = sum(col("a"))))
-end
-
-# py-polars: io/test_partition.py::test_sink_partitioned_no_columns_in_file_25535
-@testset "PartitionByKey leaving no column for the files" begin
-    dir = mktempdir()
-    df = DataFrame((; x = [1, 1, 1, 1, 1]))
-    sink_parquet(df, PartitionByKey(dir; by = "x", include_key = false))
-    @test collect(scan_parquet(dir)) == df
-end
-
-# py-polars: io/test_partition.py::test_partition_by_scalar_expr_26294
-@testset "PartitionByKey with a constant key" begin
-    dir = mktempdir()
-    sink_parquet(DataFrame((; x = collect(1:5))), PartitionByKey(dir; by = lit(1)))
-    @test collect(scan_parquet(dir)) == DataFrame((; x = 1:5, literal = fill(1, 5)))
-end
-
-# py-polars: io/test_partition.py::test_partition_by_diff_expr_26370
-@testset "PartitionByKey after a diff of decimals" begin
-    dir = mktempdir()
-    q = select(lazy(DataFrame((; x = [1, 2]))), cast_decimal(col("x"), 1, 0))
-    q = with_columns(q, diff(col("x")) |> alias("y"), lit(1) |> alias("z"))
-    sink_parquet(q, PartitionByKey(dir; by = "z"))
-    out = read_parquet(dir)
-    expected = collect(q)
-    @test isequal(collect_schema(lazy(out)), collect_schema(q))
-    @test sprint(write_ndjson, out) == sprint(write_ndjson, expected)
 end

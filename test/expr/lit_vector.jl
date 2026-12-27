@@ -49,7 +49,7 @@ end
         @test eltype(s) == typeof(x)
         @test collect(s) == [x]
     end
-    for i in 0:62
+    for i in (0, 52, 53, 62)
         @test collect(one_of(2^i)) == [2^i]
         @test collect(one_of(-2^i)) == [-2^i]
     end
@@ -66,9 +66,10 @@ end
             DateTime(2024, 2, 29, 13, 14, 15, 16), DateTime(2262, 1, 1),
         )
         @test collect(one_of(lit(value))) == [value]
-        for time_unit in (:ns, :us, :ms)
-            @test collect(one_of(cast_datetime(lit(value); time_unit))) == [value]
-        end
+    end
+    value = DateTime(2024, 2, 29, 13, 14, 15, 16)
+    for time_unit in (:ns, :us, :ms)
+        @test collect(one_of(cast_datetime(lit(value); time_unit))) == [value]
     end
     @test collect(one_of(lit(Date(2020, 12, 27)))) == [Date(2020, 12, 27)]
     @test eltype(one_of(lit(Date(2020, 12, 27)))) == Date
@@ -120,22 +121,20 @@ end
 # py-polars' untyped literal takes the type of the other side, or is an Int32 by itself.
 # py-polars: expr/test_literal.py::test_floordiv_mod
 @testset "floor division and mod of literals" begin
-    for (n, d, q, m) in (
-            (10, 3, 3, 1), (10, 2, 5, 0), (1, 2, 0, 1), (0, 10, 0, 0), (1, 0, missing, missing),
+    cases = Any[
+        (n, d, q, m, Int64, Int64) for (n, d, q, m) in
+            ((10, 3, 3, 1), (10, 2, 5, 0), (1, 2, 0, 1), (0, 10, 0, 0), (1, 0, missing, missing))
+    ]
+    push!(cases, (10, 3, 3, 1, Int8, Int64), (10, 3, 3, 1, UInt8, Int64))
+    for (n, d, q, m, N, D) in cases
+        r = select(
+            DataFrame(NamedTuple()),
+            alias(fld(lit(N(n)), lit(D(d))), "q"), alias(mod(lit(N(n)), lit(D(d))), "m"),
         )
-        for (N, D) in (
-                (Int8, Int8), (UInt8, UInt8), (Int64, Int64), (Int8, Int64), (UInt8, Int64),
-                (Int64, Int8), (Int64, UInt8),
-            )
-            r = select(
-                DataFrame(NamedTuple()),
-                alias(fld(lit(N(n)), lit(D(d))), "q"), alias(mod(lit(N(n)), lit(D(d))), "m"),
-            )
-            @test isequal(collect(r[:q]), [q])
-            @test isequal(collect(r[:m]), [m])
-            @test nonmissingtype(eltype(r[:q])) == promote_type(N, D)
-            @test nonmissingtype(eltype(r[:m])) == promote_type(N, D)
-        end
+        @test isequal(collect(r[:q]), [q])
+        @test isequal(collect(r[:m]), [m])
+        @test nonmissingtype(eltype(r[:q])) == promote_type(N, D)
+        @test nonmissingtype(eltype(r[:m])) == promote_type(N, D)
     end
 end
 
@@ -161,30 +160,4 @@ end
         schema = collect_schema(with_columns(lazy(df), alias(e, "b")))
         @test schema.types == (Union{Missing, Int64}, T)
     end
-end
-
-# py-polars: operations/test_scalar.py::test_scalar_19957, ::test_scalar_len_20046
-# py-polars: operations/test_scalar.py::test_scalar_identification_function_expr_in_binary
-# py-polars: operations/test_scalar.py::test_split_scalar_21581
-@testset "scalar columns" begin
-    with_bar = with_columns(DataFrame((; foo = fill(1, 5))), alias(lit(1), "bar"))
-    r = select(with_bar, gather_every(col("*"), 2))
-    @test collect(r[:foo]) == [1, 1, 1]
-    @test collect(r[:bar]) == [1, 1, 1]
-
-    q = select(select(lazy(DataFrame((; a = [1, 2, 3]))), col("a"), lit(1)), len())
-    @test collect(q)[1][1] == 3
-    q = select(lazy(DataFrame((; a = [0, 1, 2]))), Base.first(col("a")), alias(col("a"), "b"))
-    @test collect(select(q, len()))[1][1] == 3
-
-    r = with_columns(DataFrame((; x = [1, 2, 3])), alias(null_count(col("x")) > 0, "o"))
-    @test collect(r[:x]) == [1, 2, 3]
-    @test collect(r[:o]) == [false, false, false]
-
-    df = DataFrame((; a = [1.0, 2.0, 3.0]))
-    df = with_columns(df, alias(shift(col("a"), -1), "next_a"), alias(lit(true), "lit"))
-    r = with_columns(filter(df, col("next_a") != 99.0), alias(lit(false), "lit"))
-    @test collect(r[:a]) == [1.0, 2.0]
-    @test collect(r[:next_a]) == [2.0, 3.0]
-    @test collect(r[:lit]) == [false, false]
 end

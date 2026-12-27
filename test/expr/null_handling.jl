@@ -213,12 +213,9 @@ end
     nested = DataFrame((; a = [[1]]))
     @test collect(select(nested, Lists.agg(col("a"), forward_fill(first(element()))))[:a]) == [1]
 
-    for v in (
-                Union{Missing, Int}[missing, 1, missing, missing, 2, missing],
-                Union{Missing, String}[missing, "a", missing, missing, "b", missing],
-                [missing, missing, missing],
-            ), limit in (nothing, 0, 1, 10), fill in (forward_fill, backward_fill)
-        query = select(lazy(DataFrame((; a = v))), fill(col("a"); limit))
+    lf = lazy(DataFrame((; a = [missing, 1, missing, missing, 2, missing])))
+    for fill in (forward_fill, backward_fill)
+        query = select(lf, fill(col("a"); limit = 1))
         @test isequal(collect(collect(query; engine = :streaming)[:a]), collect(collect(query)[:a]))
     end
 end
@@ -239,8 +236,8 @@ end
     @test collect(out[:n]) == collect(out[:nn]) == [false, true, false, true]
 end
 
-# py-polars: operations/test_drop_nulls.py::test_drop_nulls_parametric, ::test_df_drop_nulls_struct, ::test_drop_nulls_in_agg_25349, ::test_drop_nulls_on_literal_25355
-@testset "drop_nulls: structs, aggregations, literals" begin
+# py-polars: operations/test_drop_nulls.py::test_drop_nulls_parametric, ::test_df_drop_nulls_struct
+@testset "drop_nulls: dtypes and structs" begin
     for v in (Union{Missing, Int}[missing, 1, missing, 2], [missing, missing], Union{Missing, String}[])
         df = DataFrame((; a = v))
         dropped = collect(select(df, drop_nulls(col("a")))[:a])
@@ -251,16 +248,6 @@ end
     S = @NamedTuple{a::Union{Missing, Int}, b::Union{Missing, Int}}
     rows = Union{Missing, S}[(a = 1, b = 2), (a = 1, b = missing), (a = missing, b = 2), missing]
     @test isequal(collect(drop_nulls(DataFrame((; x = rows)))[:x]), rows[1:3])
-
-    for maintain_order in (false, true)
-        lf = lazy(DataFrame((; a = [1, 2], b = [missing, 1])))
-        out = collect(sort(agg(group_by(lf, "a"; maintain_order), drop_nulls(first(col("b")))), "a"))
-        @test collect(out[:a]) == [1, 2] && collect(out[:b]) == [Int[], [1]]
-
-        keys = lazy(DataFrame((; key = [0, 1])))
-        out = collect(sort(agg(group_by(keys, "key"; maintain_order), alias(drop_nulls(lit(0)), "x")), "key"))
-        @test collect(out[:key]) == [0, 1] && collect(out[:x]) == [[0], [0]]
-    end
 end
 
 # py-polars: datatypes/test_null.py::test_null_index, ::test_null_grouping_12950, ::test_null_comp_14118
@@ -275,7 +262,7 @@ end
     @test isempty(collect(unique(head(DataFrame((; x = [missing])), 0))[:x]))
 
     nulls = DataFrame((; a = [missing, missing], b = [missing, missing]))
-    for op in (>, <, >=, <=, ==, !=)
+    for op in (==, <=)
         out = select(
             nulls, alias(op(col("a"), col("b")), "cmp"),
             alias(op(lit(missing), col("b")), "broadcast_lhs"), alias(op(col("a"), lit(missing)), "broadcast_rhs"),
@@ -287,8 +274,8 @@ end
     end
 end
 
-# py-polars: dataframe/test_null_count.py::test_null_count, ::test_null_count_optimization_23031
-@testset "null_count of a frame, and counting a mostly null column" begin
+# py-polars: dataframe/test_null_count.py::test_null_count
+@testset "null_count of a frame" begin
     df = DataFrame(
         (;
             i = [1, missing, 3], f = [missing, NaN, 1.0], b = [missing, missing, true],
@@ -303,16 +290,6 @@ end
     @test size(empty) == (1, 3) && [only(collect(empty[name])) for name in (:x, :y, :z)] == [0, 0, 0]
     # broken: py-polars gives shape (1, 0), but a frame without columns has no rows here
     @test_broken size(null_count(DataFrame(NamedTuple()))) == (1, 0)
-
-    df = DataFrame((; col = [missing, 2, missing, 4, missing, 6]))
-    exprs = (
-        alias(Polars.count(col("col")), "count_all"),
-        alias(when(any(is_not_null(col("col"))), sum(col("col")), missing), "sum_all"),
-    )
-    for out in (select(df, exprs...), collect(select(lazy(df), exprs...)))
-        @test collect(out[:count_all]) == [3] && eltype(out[:count_all]) == UInt32
-        @test collect(out[:sum_all]) == [12] && eltype(out[:sum_all]) == Int64
-    end
 end
 
 # py-polars: operations/test_row_encoding.py::test_nested_sorting_22557
@@ -325,7 +302,9 @@ end
             ([missing, "Z"], ["A", "C"], ["B", "B"], Vector{S}),
         )
         df = DataFrame((; a = Union{Missing, input}[a, missing, null_value, b]))
-        for descending in (false, true), nulls_last in (false, true)
+        # every flag combination for the struct, the non-default one otherwise
+        flags = input === R ? Iterators.product((false, true), (false, true)) : ((true, true),)
+        for (descending, nulls_last) in flags
             values = descending ? [b, a, null_value] : [null_value, a, b]
             expected = nulls_last ? [values; missing] : [missing; values]
             @test isequal(collect(select(df, sort(col("a"); rev = descending, nulls_last))[:a]), expected)

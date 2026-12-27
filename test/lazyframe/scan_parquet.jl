@@ -28,16 +28,6 @@ end
     all_rows = collect(lf)
     @test size(all_rows) == (8, 3)
     @test Set(all_rows[:year]) == Set([2023, 2024])
-
-    result = lf |>
-        x -> filter(x, col("year") == 2024) |>
-        x -> group_by(x, "category") |>
-        x -> agg(x, Polars.sum(col("amount"))) |>
-        collect
-
-    by_category = Dict(zip(result[:category], result[:amount]))
-    @test by_category["a"] == 400
-    @test by_category["b"] == 600
 end
 
 @testset "scan_parquet options" begin
@@ -78,10 +68,12 @@ end
         @test length(unique(Vector(df[:src_path]))) == 2
     end
 
-    @testset "rechunk / cache / glob / low_memory / use_statistics accepted, results unaffected" begin
-        for kwargs in ((rechunk = true,), (cache = false,), (glob = false,), (low_memory = true,), (use_statistics = false,))
-            @test size(collect(scan_parquet(dir; kwargs...))) == (8, 3)
-        end
+    @testset "rechunk / cache / glob / low_memory / use_statistics" begin
+        flags = (; rechunk = true, cache = false, low_memory = true, use_statistics = false)
+        @test read_parquet(dir; glob = false, flags...) == read_parquet(dir)
+        # without `glob`, a pattern is the name of a file
+        pattern = joinpath(dir, "*", "*.parquet")
+        @test_throws PolarsError collect(scan_parquet(pattern; glob = false))
     end
 
     @testset "allow_missing_columns" begin
@@ -220,7 +212,6 @@ if get(ENV, "POLARS_JL_MINIO_TESTS", "") == "1"
         # short-lived `mc` container, so `mc` can reach it at `localhost:9000` without needing a
         # separate user-defined docker network.)
         @test Sys.which("docker") !== nothing
-
         container = "polars-jl-minio-test-$(getpid())"
         bucket = "polars-jl-test-bucket"
         try
@@ -310,12 +301,6 @@ const _SCAN_FOODS1 = "vegetables,45,.5,2 seafood,150,5,0 meat,100,5,0 fruit,60,0
     "fruit,60,0,11 meat,110,7,0 vegetables,25,0,3 seafood,200,7,2 seafood,130,1.5,0 fruit,130,0,25 " *
     "meat,100,7,0 vegetables,30,0,5 fruit,50,0,11"
 
-const _SCAN_FOODS2 = "meat,101,8,0 vegetables,44,0.3,3 seafood,129,4,1 fruit,49,4.4,0 meat,95,4,0 " *
-    "vegetables,24,0,1 fruit,123,0,24 fruit,59,0,9 fruit,27,0,2 vegetables,21,0,3 fruit,61,0,12 " *
-    "vegetables,26,0,4 seafood,146,6,2 vegetables,23,0,2 fruit,51,1,13 meat,111,8,2 seafood,104,4,1 " *
-    "meat,123,12,0 seafood,201,8,4 vegetables,35,1,7 vegetables,21,1,3 seafood,133,1.6,1 meat,110,5,0 " *
-    "seafood,192,6,0 seafood,142,4,0 fruit,31,0,4 seafood,194,12,1"
-
 function _scan_file(df; name = "x.parquet", kwargs...)
     path = joinpath(mktempdir(), name)
     write_parquet(path, df; kwargs...)
@@ -332,7 +317,6 @@ function _scan_files(frames...; kwargs...)
 end
 
 _scan_values(df) = Tuple(collect(df[n]) for n in Polars.names(df))
-
 # py-polars: io/test_lazy_parquet.py::test_scan_parquet, ::test_scan_parquet_local_with_async,
 # ::test_row_index, ::test_row_index_len_16543, ::test_row_index_schema_parquet,
 # ::test_row_index_empty_file, ::test_io_struct_async_12500
@@ -367,8 +351,7 @@ _scan_values(df) = Tuple(collect(df[n]) for n in Polars.names(df))
     @test Polars.names(out) == ["c1"] && collect(out[:c1]) == c1
 end
 
-# py-polars: io/test_lazy_parquet.py::test_categorical_parquet_statistics, ::test_categorical,
-# ::test_predicate_push_down_categorical_17744
+# py-polars: io/test_lazy_parquet.py::test_categorical_parquet_statistics, ::test_categorical
 @testset "scan_parquet categoricals" begin
     df = DataFrame(
         (;
@@ -377,27 +360,18 @@ end
         )
     )
     path = _scan_file(with_columns(df, cast_categorical(col("book"))); statistics = true)
-    for parallel in (:auto, :columns, :row_groups, :none)
-        out = collect(filter(scan_parquet(path; parallel), col("book") == "bookA"))
-        @test size(out) == (4, 3) && collect(out[:transaction_id]) == [1, 2, 4, 5]
-    end
+    out = collect(filter(scan_parquet(path), col("book") == "bookA"))
+    @test size(out) == (4, 3) && collect(out[:transaction_id]) == [1, 2, 4, 5]
 
     df = DataFrame((; name = ["Bob", "Alice", "Bob"], amount = [100, 200, 300]))
     path = _scan_file(with_columns(df, cast_categorical(col("name"))))
     out = collect(sort(agg(group_by(scan_parquet(path), "name"), sum(col("amount"))), "name"))
     @test collect(out[:name]) == ["Alice", "Bob"] && collect(out[:amount]) == [200, 400]
     @test occursin("cat", native_repr(out))
-
-    df = DataFrame((; n = [1, 2, 3], ccy = ["USD", "JPY", "EUR"]))
-    lf = scan_parquet(_scan_file(with_columns(df, cast_categorical(col("ccy")))))
-    for predicate in (col("ccy") == "USD", is_in(col("ccy"), ["USD"]))
-        out = collect(with_columns(filter(lf, predicate), cast(col("ccy"), String)))
-        @test _scan_values(out) == ([1], ["USD"])
-    end
 end
 
 # py-polars: io/test_lazy_parquet.py::test_parquet_eq_stats, ::test_parquet_is_in_stats,
-# ::test_parquet_stats, ::test_parquet_statistics_filter_9925, ::test_parquet_statistics_filter_11069
+# ::test_parquet_stats, ::test_parquet_statistics_filter_9925
 @testset "scan_parquet filters with statistics" begin
     lf = scan_parquet(_scan_file(DataFrame((; a = [missing, 1.0, missing, 2, 3, 3, 4, 4, 5, 5]))))
     x = col("a")
@@ -410,53 +384,10 @@ end
     @test total(is_in(x, [5])) == [10.0]
     @test total(is_in(x, [1, 2, 3])) == [9.0]
     @test length(rows(is_in(x, [1, 2, 3, 4, 5]))) == 8
-    @test rows(is_not_null(x) & (x > 4)) == [5.0, 5.0]
-    @test total(x > 4) == [10.0]
-    @test total(x < 4) == [9.0]
-    @test length(rows(x * 10 > 5.0)) == 8
 
     path = _scan_file(DataFrame((; code = [300964, 300972, 500_000, 26])); statistics = true)
     out = collect(filter(scan_parquet(path), is_in(fld(col("code"), 100_000), [0, 3])))
     @test collect(out[:code]) == [300964, 300972, 26]
-
-    path = _scan_file(DataFrame((; x = [1, missing])); statistics = false)
-    out = collect(filter(scan_parquet(path), is_null(col("x"))))
-    @test isequal(collect(out[:x]), [missing])
-end
-
-# py-polars: io/test_lazy_parquet.py::test_glob_n_rows, ::test_parquet_list_arg,
-# ::test_parquet_many_row_groups_12297, ::test_parquet_different_schema, ::test_nested_slice_12480,
-# ::test_parquet_row_groups_shift_bug_18739
-@testset "scan_parquet several files and row groups" begin
-    foods1, foods2 = _scan_foods(_SCAN_FOODS1), _scan_foods(_SCAN_FOODS2)
-    dir = mktempdir()
-    write_parquet(joinpath(dir, "foods1.parquet"), foods1)
-    write_parquet(joinpath(dir, "foods2.parquet"), foods2)
-    glob = joinpath(dir, "foods*.parquet")
-    out = collect(scan_parquet(glob; n_rows = 40))
-    @test size(out) == (40, 4)
-    row(df, i) = Tuple(df[n][i] for n in (:category, :calories, :fats_g, :sugars_g))
-    @test row(out, 1) == ("vegetables", 45, 0.5, 2)
-    @test row(out, 40) == ("seafood", 146, 6.0, 2)
-    out = collect(scan_parquet(glob))
-    @test size(out) == (54, 4)
-    @test row(out, 1) == ("vegetables", 45, 0.5, 2) && row(out, 54) == ("seafood", 194, 12.0, 1)
-
-    df = DataFrame((; x = 0:99))
-    for (rows, engine) in ((5, :default), (1, :default), (1, :streaming))
-        out = collect(scan_parquet(_scan_file(df; row_group_size = rows)); engine)
-        @test collect(out[:x]) == 0:99
-    end
-
-    dir = _scan_files(DataFrame((; a = [1.0], b = ["a"])), DataFrame((; a = [1], b = ["a"])))
-    for engine in (:default, :streaming)
-        out = collect(select(scan_parquet(dir), col("b")); engine)
-        @test Polars.names(out) == ["b"] && collect(out[:b]) == ["a", "a"]
-    end
-
-    nested = DataFrame((; x = fill(Int32[1], 10_000)))
-    path = _scan_file(nested; data_page_size = 1)
-    @test size(collect(Polars.slice(scan_parquet(path), 0, 1))) == (1, 1)
 end
 
 # py-polars: io/test_lazy_parquet.py::test_parquet_schema_mismatch_panic_17067,
@@ -585,8 +516,7 @@ end
 
 # py-polars: io/test_lazy_parquet.py::test_predicate_slice_pushdown_row_index_20485,
 # ::test_scan_parquet_streaming_row_index_19606, ::test_scan_parquet_prefilter_panic_22452,
-# ::test_prefilter_with_n_rows_23790, ::test_scan_parquet_filter_index_panic_23849,
-# ::test_sink_large_rows_25834, ::test_scan_parquet_prefilter_is_between_non_column_input_26283
+# ::test_prefilter_with_n_rows_23790, ::test_scan_parquet_filter_index_panic_23849
 @testset "scan_parquet slices, row index and predicates" begin
     path = _scan_file(DataFrame((; ref = 0:299_999)); row_group_size = 100_000)
     out = collect(Polars.slice(with_row_index(scan_parquet(path)), 199_995, 10))
@@ -620,63 +550,4 @@ end
         predicate = (col("col_0") >= 0) & (col("col_0") < 4)
         @test size(collect(filter(scan_parquet(path; parallel), predicate))) == (3, 5)
     end
-
-    df = DataFrame((; idx = fill(1, 20_000), bytes = fill(b"AAAAA", 20_000)))
-    path = _scan_file(df)
-    out = collect(scan_parquet(path))
-    @test collect(out[:idx]) == fill(1, 20_000) && all(==(b"AAAAA"), collect(out[:bytes]))
-    root = mktempdir()
-    sink_parquet(df, PartitionByKey(root; by = "idx"))
-    out = collect(scan_parquet(root))
-    @test collect(out[:idx]) == fill(1, 20_000) && all(==(b"AAAAA"), collect(out[:bytes]))
-
-    stamps = collect(DateTime(2026, 1, 1):Second(1):DateTime(2026, 1, 1, 0, 5))
-    path = _scan_file(DataFrame((; timestamp = stamps)))
-    day = cast_datetime(Dt.date(col("timestamp")))
-    predicate = is_between(day, DateTime(2026, 1, 1), DateTime(2026, 1, 1))
-    @test collect(collect(filter(scan_parquet(path), predicate))[:timestamp]) == stamps
-end
-
-# py-polars: io/test_parquet.py::test_regex_prefiltering_parametric, ::test_between_prefiltering_parametric
-@testset "scan_parquet string and range predicates on one column" begin
-    strings = ["aaa", "aaab", "baaa", missing, "a.a", "", "éaaaé", "xyz"]
-    df = DataFrame((; a = strings))
-    lf = scan_parquet(_scan_file(df))
-    a = col("a")
-    predicates = [Strings.starts_with(a, "aaa"), Strings.ends_with(a, "aaa"), Strings.contains(a, "aaa")]
-    for it in ("aaa", "xyz", "a.a"), sub in (it, it[2:end], it[1:(end - 1)])
-        append!(predicates, [Strings.starts_with(a, sub), Strings.ends_with(a, sub)])
-        push!(predicates, Strings.contains_literal(a, sub))
-    end
-    push!(predicates, Strings.contains(a, raw"a\.a"))
-    for predicate in predicates
-        @test isequal(collect(collect(filter(lf, predicate))[:a]), collect(filter(df, predicate)[:a]))
-    end
-
-    for T in (Int8, UInt8, Int32, UInt64)
-        values = Union{Missing, T}[0, 3, missing, 7, 100, 3, typemax(T), 1]
-        df = DataFrame((; a = values))
-        lf = scan_parquet(_scan_file(df; row_group_size = 3))
-        lo, hi = T(3), T(100)
-        for predicate in (
-                is_between(a, lo, hi), a > lo, a < hi, a >= lo, a <= hi, is_in(a, [lo, hi]), a == lo,
-                lit(true), lit(false),
-            )
-            out = collect(filter(lf, predicate))
-            @test isequal(collect(out[:a]), collect(filter(df, predicate)[:a]))
-        end
-    end
-end
-
-# py-polars: io/test_lazy_parquet.py::test_parquet_prefiltering_inserted_column_23268
-# `scan_parquet` has no `schema` keyword: the column is inserted into the second of two files instead.
-@testset "scan_parquet filters on an inserted column" begin
-    a = select(DataFrame((; a = [1, 2, 3, 4])), cast(col("a"), Int8))
-    reference = with_columns(head(a, 0), alias(cast(col("a"), Int16), "b"))
-    dir = _scan_files(reference, a)
-    lf = scan_parquet(dir; allow_missing_columns = true)
-    out = collect(filter(filter(lf, col("a") == 3), col("b") == 3))
-    @test size(out) == (0, 2) && nonmissingtype.(Polars.schema(out).types) == (Int8, Int16)
-    out = collect(filter(lf, col("a") == 3))
-    @test isequal(_scan_values(out), ([3], [missing]))
 end

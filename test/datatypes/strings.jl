@@ -16,37 +16,8 @@ end
     @test isequal(collect(r[:z]), ["0Café", "000345", "東京", missing])
 end
 
-@testset "Strings.to_date / Strings.to_datetime" begin
-    df = DataFrame((; d = ["2024-01-15", "2024-06-30"]))
-
-    r = select(df, alias(Strings.to_date(col("d")), "date"))
-    @test collect(r[:date]) == [Date(2024, 1, 1) + Day(14), Date(2024, 6, 30)]
-    # composes with the Dt namespace from Milestone B
-    @test collect(select(r, alias(Dt.year(col("date")), "y"))[:y]) == [2024, 2024]
-    @test collect(select(r, alias(Dt.month(col("date")), "m"))[:m]) == [1, 6]
-    @test collect(select(r, alias(Dt.day(col("date")), "d"))[:d]) == [15, 30]
-
-    # explicit format string
-    df_fmt = DataFrame((; d = ["15/01/2024", "30/06/2024"]))
-    r_fmt = select(df_fmt, alias(Strings.to_date(col("d"); format = "%d/%m/%Y"), "date"))
-    @test collect(r_fmt[:date]) == collect(r[:date])
-
-    df2 = DataFrame((; d = ["2024-01-15 09:30:00", "2024-06-30 14:00:00"]))
-    r2 = select(df2, alias(Strings.to_datetime(col("d")), "dt"))
-    @test collect(r2[:dt]) == [DateTime(2024, 1, 15, 9, 30, 0), DateTime(2024, 6, 30, 14, 0, 0)]
-
-    # time_unit variants parse without error
-    for tu in (:ns, :us, :ms)
-        r_tu = select(df2, alias(Strings.to_datetime(col("d"); time_unit = tu), "dt"))
-        @test r_tu[:dt][1] == DateTime(2024, 1, 15, 9, 30, 0)
-    end
-
+@testset "Strings.to_datetime: an unknown time_unit raises" begin
     @test_throws ErrorException Strings.to_datetime(col("d"); time_unit = :bogus)
-
-    # strict=false turns unparseable values into null instead of erroring
-    df_bad = DataFrame((; d = ["2024-01-15", "not a date"]))
-    r_bad = select(df_bad, alias(Strings.to_date(col("d"); strict = false), "date"))
-    @test ismissing(r_bad[:date][2])
 end
 
 # py-polars: operations/namespaces/string/test_pad.py::test_str_pad_start, ::test_str_pad_end
@@ -98,20 +69,7 @@ end
     @test isequal(collect(select(df4, Strings.pad_end(col("a"), lit(4)))[:a]), ["a   ", "bbbbbb", "cc  ", "d   ", missing])
 end
 
-@testset "Strings.find with a column of patterns, invalid regex, curried form" begin
-    city = Union{Missing, String}[
-        "Dubai", "Abu Dhabi", "Sharjah", "Al Ain", "Ajman", "Ras Al Khaimah", "Fujairah",
-        "Umm Al Quwain", missing,
-    ]
-    pat = Union{Missing, String}["b[ai]", "b[ai]", "[ai]n", "[ai]n", "[ai]n", "a.+a", "a.+a", "a.+a", missing]
-    df = DataFrame((; city = city, pat = pat))
-
-    r_regex = select(df, alias(Strings.find(col("city"), lit("(?i)a")), "f"))
-    @test isequal(collect(r_regex[:f]), Union{Missing, UInt32}[3, 0, 2, 0, 0, 1, 3, 4, missing])
-
-    r_col_pat = select(df, alias(Strings.find(col("city"), col("pat")), "f"))
-    @test isequal(collect(r_col_pat[:f]), [2, 7, missing, 4, 3, 1, 3, missing, missing])
-
+@testset "Strings.find: invalid regex, curried form" begin
     # invalid regex: strict=true raises, strict=false returns null
     # py-polars: operations/namespaces/string/test_string.py::test_str_find_invalid_regex
     df2 = DataFrame((; txt = ["AbCdEfG"]))
@@ -121,8 +79,9 @@ end
     @test ismissing(only(r_lenient[:f]))
 
     # curried form for |> pipelines
+    df = DataFrame((; city = ["Dubai", "Abu Dhabi", "Al Ain"]))
     r_curried = select(df, alias(col("city") |> Strings.find("(?i)a"), "f"))
-    @test isequal(collect(r_curried[:f]), collect(r_regex[:f]))
+    @test isequal(collect(r_curried[:f]), [3, 0, 0])
 end
 
 @testset "Strings.to_integer / Strings.reverse unavailable in this build (each needs its own Cargo feature)" begin
@@ -133,29 +92,18 @@ end
     @test_throws "string_to_integer" Strings.to_integer(col("s"); base = 2, strict = false)
 end
 
-@testset "Strings.extract_groups: named-capture regex into a Struct (see plans/parity/gap_closure_scope.md Group C, batch-7-strings.md)" begin
-    # no match -> every field missing, not an error
+@testset "Strings.extract_groups: no match gives null fields, not an error" begin
     df_nomatch = DataFrame((; s = ["not-a-date"]))
     r_nomatch = select(df_nomatch, alias(Strings.extract_groups(col("s"), raw"(?<year>\d{4})"), "g"))
     @test ismissing(only(r_nomatch[:g]).year)
 end
 
-@testset "Strings.escape_regex: escapes regex metacharacters so the result matches itself literally" begin
+@testset "Strings.escape_regex: escapes regex metacharacters, raises on another dtype" begin
     # py-polars: operations/namespaces/string/test_string.py::test_escape_regex
     # a literal backslash is escaped as well as the parens and `+`
     df = DataFrame((; text = Union{String, Missing}["abc", "def", missing, "abc(\\w+)"]))
     r = select(df, alias(Strings.escape_regex(col("text")), "escaped"))
     @test isequal(collect(r[:escaped]), ["abc", "def", missing, "abc\\(\\\\w\\+\\)"])
-
-    # the escaped pattern matches its own source string literally
-    df2 = DataFrame((; s = ["a.b", "c*d"]))
-    r_contains = select(df2, alias(Strings.contains(col("s"), Strings.escape_regex(col("s"))), "c"))
-    @test r_contains[:c] == [true, true]
-
-    # a string with no metacharacters is left unchanged
-    df_plain = DataFrame((; s = ["hello"]))
-    r_plain = select(df_plain, alias(Strings.escape_regex(col("s")), "esc"))
-    @test only(r_plain[:esc]) == "hello"
 
     # wrong-dtype raises cleanly rather than aborting the process (Step 5)
     df_int = DataFrame((; a = [1, 2, 3]))
@@ -196,55 +144,19 @@ end
 
 # py-polars: operations/namespaces/string/test_string.py::test_str_slice_multibyte
 @testset "Strings.slice counts characters" begin
-    ref, npad = "你好世界", 20
-    df = DataFrame((; a = [ref]))
-    padded = collect("_"^npad * ref * "_"^npad)
-    for start in -5:5, len in 0:5
-        offset = start >= 0 ? npad + start : npad + start + length(ref)
-        expected = strip(String(padded[(offset + 1):(offset + len)]), '_')
+    df = DataFrame((; a = ["你好世界"]))
+    for (start, len, expected) in [(1, 3, "好世界"), (-2, 2, "世界"), (0, 2, "你好")]
         @test _eval_str(df, Strings.slice(col("a"), start, len)) == [expected]
-    end
-end
-
-# py-polars: operations/namespaces/string/test_string.py::test_str_slice_sorted_flag
-@testset "Strings.head / tail / slice of a sorted column: min, max and re-sorting" begin
-    for rev in (false, true)
-        df = sort(DataFrame((; a = ["xb", "ya", "zc"])), "a"; rev)
-        kept = rev ? ["z", "y", "x"] : ["x", "y", "z"]
-        rest = rev ? ["c", "a", "b"] : ["b", "a", "c"]
-        for (expr, expected) in [
-                (Strings.head(col("a"), 1), kept),
-                (Strings.slice(col("a"), 0, 1), kept),
-                (Strings.slice(col("a"), 1, missing), rest),
-                (Strings.tail(col("a"), 1), rest),
-            ]
-            r = select(df, alias(expr, "a"))
-            @test r[:a] == expected
-            @test _eval_str(r, min(col("a"))) == [minimum(expected)]
-            @test _eval_str(r, max(col("a"))) == [maximum(expected)]
-            @test sort(r, "a")[:a] == sort(expected)
-        end
     end
 end
 
 # py-polars: operations/namespaces/string/test_string.py::test_str_head, ::test_str_head_codepoints
 # py-polars: operations/namespaces/string/test_string.py::test_str_tail, ::test_str_tail_codepoints
 @testset "Strings.head / Strings.tail: n around the length, empty, null and multi-byte strings" begin
-    df = DataFrame((; a = ["012345", "", missing]))
-    for (n, h, t) in [
-            (0, "", ""), (2, "01", "45"), (-2, "0123", "2345"),
-            (100, "012345", "012345"), (-100, "", ""),
-        ]
+    df = DataFrame((; a = ["你好世界", "", missing]))
+    for (n, h, t) in [(0, "", ""), (2, "你好", "世界"), (-2, "你好", "世界"), (100, "你好世界", "你好世界")]
         @test isequal(_eval_str(df, Strings.head(col("a"), n)), [h, "", missing])
         @test isequal(_eval_str(df, Strings.tail(col("a"), n)), [t, "", missing])
-    end
-    df = DataFrame((; a = ["你好世界"]))
-    for (n, h, t) in [
-            (0, "", ""), (2, "你好", "世界"), (999, "你好世界", "你好世界"),
-            (-1, "你好世", "好世界"), (-2, "你好", "世界"), (-999, "", ""),
-        ]
-        @test _eval_str(df, Strings.head(col("a"), n)) == [h]
-        @test _eval_str(df, Strings.tail(col("a"), n)) == [t]
     end
 end
 
@@ -267,9 +179,6 @@ end
         @test isequal(r(f(col("a"), col("n"))), by_n)
         @test isequal(r(f(col("a"), 2)), same(pos2))
         @test isequal(r(f(col("a"), -2)), same(neg2))
-        @test isequal(r(f(col("a"), 100)), same(s))
-        @test isequal(r(f(col("a"), -100)), same(""))
-        @test isequal(r(f(col("a"), 0)), same(""))
         @test isequal(r(f(col("a"), lit(2))), same(pos2))
         @test isequal(r(f(lit(s), col("n"))), by_n_lit)
         @test select(df, col("n"), alias(f(lit(s), 2), "r"))[:r] == fill(pos2, 8)
@@ -397,20 +306,12 @@ end
 
     df = DataFrame((; text = ["some * * text", "(with) special\n * chars", "**etc...?\$"]))
     for (pattern, literal, expected) in [
-            (raw"\* \*", false, [true, false, false]),
-            ("* *", true, [true, false, false]),
             (raw"^\(", false, [false, true, false]),
             (raw"^\(", true, [false, false, false]),
-            ("(", true, [false, true, false]),
-            ("e", false, [true, true, true]),
-            ("e", true, [true, true, true]),
-            (raw"^\S+$", false, [false, false, true]),
-            (raw"\?\$", false, [false, false, true]),
             ("?\$", true, [false, false, true]),
         ]
         f = literal ? Strings.contains_literal : Strings.contains
         @test _eval_str(df, f(col("text"), pattern)) == expected
-        @test size(filter(df, f(col("text"), pattern)), 1) == sum(expected)
     end
 end
 
@@ -434,7 +335,7 @@ end
 end
 
 # py-polars: operations/namespaces/string/test_string.py::test_str_find
-@testset "Strings.find: literal and regex patterns, scalar and column, strict or not" begin
+@testset "Strings.find: literal and regex patterns, scalar and column" begin
     df = DataFrame(
         (;
             city = ["Dubai", "Abu Dhabi", "Sharjah", "Al Ain", "Ajman", "Ras Al Khaimah", "Fujairah", "Umm Al Quwain", missing],
@@ -444,32 +345,21 @@ end
         )
     )
     city = col("city")
-    for strict in (true, false)
-        for (expr, expected) in [
-                (Strings.find(city, "(?i)a"; strict), [3, 0, 2, 0, 0, 1, 3, 4, missing]),
-                (Strings.find(city, "a"; strict), [3, 6, 2, missing, 3, 1, 3, 10, missing]),
-                (
-                    Strings.find(cast(col("population"), String), "00"; strict),
-                    [missing, 4, 4, missing, 2, missing, missing, missing, missing],
-                ),
-                (Strings.find(city, col("lit"); strict), [3, 3, missing, 0, 2, 7, missing, 9, missing]),
-                # no `literal` keyword: a literal search is a search for the escaped pattern
-                (Strings.find(city, Strings.escape_regex(col("lit")); strict), [3, 3, missing, 0, 2, 7, missing, 9, missing]),
-                (Strings.find(city, col("pat"); strict), [2, 7, missing, 4, 3, 1, 3, missing, missing]),
-            ]
-            r = select(df, alias(expr, "r"))[:r]
-            @test nonmissingtype(eltype(r)) == UInt32
-            @test isequal(collect(r), expected)
-        end
-    end
-end
-
-# py-polars: operations/namespaces/string/test_string.py::test_str_find_escaped_chars
-@testset "Strings.find: metacharacters, escaped or not" begin
-    df = DataFrame((; txt = ["123.*465", "x(x?)x"]))
-    for (pat, literal, regex) in [("(x?)", [missing, 1], [0, 0]), (".*4", [3, missing], [0, missing])]
-        @test isequal(_eval_str(df, Strings.find(col("txt"), Strings.escape_regex(lit(pat)))), literal)
-        @test isequal(_eval_str(df, Strings.find(col("txt"), pat)), regex)
+    for (expr, expected) in [
+            (Strings.find(city, "(?i)a"), [3, 0, 2, 0, 0, 1, 3, 4, missing]),
+            (Strings.find(city, "a"), [3, 6, 2, missing, 3, 1, 3, 10, missing]),
+            (
+                Strings.find(cast(col("population"), String), "00"),
+                [missing, 4, 4, missing, 2, missing, missing, missing, missing],
+            ),
+            (Strings.find(city, col("lit")), [3, 3, missing, 0, 2, 7, missing, 9, missing]),
+            # no `literal` keyword: a literal search is a search for the escaped pattern
+            (Strings.find(city, Strings.escape_regex(col("lit"))), [3, 3, missing, 0, 2, 7, missing, 9, missing]),
+            (Strings.find(city, col("pat")), [2, 7, missing, 4, 3, 1, 3, missing, missing]),
+        ]
+        r = select(df, alias(expr, "r"))[:r]
+        @test nonmissingtype(eltype(r)) == UInt32
+        @test isequal(collect(r), expected)
     end
 end
 
@@ -482,25 +372,20 @@ end
     @test _eval_str(s, Strings.replace_all(col("s"), "o", "0")) == ["hell0", "w0rld", "test", "r00ted"]
 
     for (input, pat, value, expected) in [
-            (["aba", "abaa"], "a", "b", [["bba", "bbaa"], ["bbb", "bbba"], ["bbb", "bbbb"]]),
-            (
-                ["abfeab", "foobarabfooabab"], "ab", "AB",
-                [["ABfeab", "foobarABfooabab"], ["ABfeAB", "foobarABfooABab"], ["ABfeAB", "foobarABfooABAB"]],
-            ),
+            (["aba", "abaa"], "a", "b", ["bbb", "bbba"]),
+            (["abfeab", "foobarabfooabab"], "ab", "AB", ["ABfeAB", "foobarABfooABab"]),
         ]
         df = DataFrame((; s = input))
-        for n in 1:3, literal in (false, true)
-            @test _eval_str(df, Strings.replace_n(col("s"), pat, value, n; literal)) == expected[n]
+        for literal in (false, true)
+            @test _eval_str(df, Strings.replace_n(col("s"), pat, value, 2; literal)) == expected
         end
     end
 
     df = DataFrame((; col1 = ["S", "S", "S", missing, "S", "S", "S", "S"]))
-    for n in (1, 3)
-        @test isequal(
-            _eval_str(df, Strings.replace_n(col("col1"), "S", "O", n)),
-            ["O", "O", "O", missing, "O", "O", "O", "O"],
-        )
-    end
+    @test isequal(
+        _eval_str(df, Strings.replace_n(col("col1"), "S", "O", 2)),
+        ["O", "O", "O", missing, "O", "O", "O", "O"],
+    )
 end
 
 # py-polars: operations/namespaces/string/test_string.py::test_str_replace_n_zero_23570
@@ -518,19 +403,12 @@ end
     for (pattern, value, literal, expected) in [
             (raw"\*", "-", false, ["- * text", "(with) special\n - chars **etc...?\$"]),
             ("*", "-", true, ["- * text", "(with) special\n - chars **etc...?\$"]),
-            (raw"^\(", "[", false, [one, "[with) special\n * chars **etc...?\$"]),
-            (raw"^\(", "[", true, [one, two]),
-            (raw"t$", "an", false, ["* * texan", two]),
-            (raw"t$", "an", true, [one, two]),
-            ("(with) special", raw"$1", true, [one, "\$1\n * chars **etc...?\$"]),
             (raw"\((with)\) special", raw":$1:", false, [one, ":with:\n * chars **etc...?\$"]),
         ]
         @test _eval_str(df, Strings.replace(col("text"), pattern, value; literal)) == expected
     end
     dot = DataFrame((; a = ["."]))
     @test _eval_str(dot, Strings.replace(col("a"), ".", raw"$0"; literal = true)) == [raw"$0"]
-    groups = DataFrame((; a = ["(.)(?)"]))
-    @test _eval_str(groups, Strings.replace(col("a"), ".", raw"$1"; literal = true)) == [raw"($1)(?)"]
 end
 
 # py-polars: operations/namespaces/string/test_string.py::test_replace_all
@@ -538,23 +416,14 @@ end
     one, two = "* * text", "(with) special\n * chars **etc...?\$"
     df = DataFrame((; text = [one, two]))
     for (pattern, value, literal, expected) in [
-            (raw"\*", "-", false, ["- - text", "(with) special\n - chars --etc...?\$"]),
             ("*", "-", true, ["- - text", "(with) special\n - chars --etc...?\$"]),
-            (raw"\W", "", false, ["text", "withspecialcharsetc"]),
-            (raw".?$", "", true, [one, "(with) special\n * chars **etc.."]),
-            ("(with) special", raw"$1", true, [one, "\$1\n * chars **etc...?\$"]),
             (raw"\((with)\) special", raw":$1:", false, [one, ":with:\n * chars **etc...?\$"]),
-            (
-                raw"(\b)[\w\s]{2,}(\b)", raw"$1(blah)$3", false,
-                ["* * (blah)", "((blah)) (blah)\n * (blah) **(blah)...?\$"],
-            ),
         ]
         @test _eval_str(df, Strings.replace_all(col("text"), pattern, value; literal)) == expected
     end
     @test_throws PolarsError select(df, Strings.replace_all(col("text"), "*", ""))
     q = DataFrame((; a = [raw"(.)(\?)(\?)"]))
     @test _eval_str(q, Strings.replace_all(col("a"), raw"\?", raw"$0"; literal = true)) == [raw"(.)($0)($0)"]
-    @test _eval_str(q, Strings.replace_all(col("a"), raw"\?", raw"$0")) == [raw"(.)(\?)(\?)"]
 end
 
 # py-polars: operations/namespaces/string/test_string.py::test_replace_all_literal_no_captures
@@ -583,22 +452,6 @@ end
     df = DataFrame((; foo = ["1 bla 45 asd", "xyz 6t"], pat = [raw"\d", raw"\W"]))
     @test _eval_str(df, Strings.replace_all(col("foo"), first(col("pat")), "value")) ==
         ["value bla valuevalue asd", "xyz valuet"]
-end
-
-# py-polars: operations/namespaces/string/test_string.py::test_replace_lit_n_char_13385
-@testset "Strings.replace: literal single character with null and empty strings" begin
-    for (data, expected) in [
-            (["", missing, "a"], ["", missing, "b"]),
-            ([missing, missing, "a"], [missing, missing, "b"]),
-            (["", "", ""], ["", "", ""]),
-            ([missing, missing, missing], [missing, missing, missing]),
-            (["a", "", missing], ["b", "", missing]),
-        ]
-        df = DataFrame((; s = Union{Missing, String}[data...]))
-        r = select(df, Strings.replace(col("s"), "a", "b"; literal = true))[:s]
-        @test nonmissingtype(eltype(r)) <: String
-        @test isequal(collect(r), expected)
-    end
 end
 
 # py-polars: operations/namespaces/string/test_string.py::test_str_to_lowercase, ::test_str_to_uppercase

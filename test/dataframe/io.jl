@@ -1,4 +1,3 @@
-alleq(a, b) = length(a) == length(b) && all(isequal(a[i], b[i]) for i in eachindex(a))
 @testset "write_parquet options" begin
     df = DataFrame((; x = collect(1:200), y = string.(1:200)))
     dir = mktempdir()
@@ -9,6 +8,15 @@ alleq(a, b) = length(a) == length(b) && all(isequal(a[i], b[i]) for i in eachind
                 joinpath(dir, "bad.parquet"), df; compression = c, compression_level = 3
             )
         end
+    end
+
+    @testset "statistics=false leaves the statistics out of the file" begin
+        # distinct long strings, so that each row group's minimum and maximum take room
+        long = DataFrame((; s = [string(i, pad = 6) * "x"^50 for i in 1:1000]))
+        with, without = joinpath(dir, "stats.parquet"), joinpath(dir, "nostats.parquet")
+        write_parquet(with, long; row_group_size = 100)
+        write_parquet(without, long; row_group_size = 100, statistics = false)
+        @test filesize(without) < filesize(with)
     end
 
     @testset "compression_level tunes zstd output size" begin

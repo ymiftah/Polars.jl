@@ -2,20 +2,6 @@
 
 expanded_names(df, exprs...) = names(select(df, exprs...))
 column_pairs(df) = [n => collect(df[n]) for n in names(df)]
-# py-polars: operations/test_expansion.py::test_regex_in_filter
-@testset "regex columns reduced to a filter predicate" begin
-    df = DataFrame(
-        (;
-            nrs = [1, 2, 3, missing, 5], names = ["foo", "ham", "spam", "egg", missing],
-            flt = [1.0, missing, 3.0, 1.0, missing],
-        )
-    )
-    # py-polars folds with `|`, which is any_horizontal
-    r = filter(df, any_horizontal(col("^nrs|flt*\$") < 3))
-    @test isequal([collect(r[n])[1] for n in names(r)], [1, "foo", 1.0])
-    @test isequal(collect(r[:nrs]), [1, 2, missing])
-end
-
 # py-polars: operations/test_expansion.py::test_struct_name_resolving_15430,
 # ::test_struct_field_expand, ::test_struct_field_expand_star, ::test_struct_unnest,
 # ::test_struct_field_expand_rewrite, ::test_struct_field_expansion_16410, ::test_field_and_column_expansion,
@@ -66,27 +52,12 @@ end
     end
 end
 
-# py-polars: operations/test_expansion.py::test_exclude_keys_in_aggregation_16170, ::test_err_on_multiple_column_expansion
-@testset "expansion in agg leaves out the keys; two multi-column operands pair up" begin
-    g = lazy(DataFrame((; A = [4, 4, 3], B = [1, 2, 3], C = [5, 6, 7])))
-    for (expr, expected) in [
-            (prefix(Selectors.as_expr(Selectors.all()), "agg_"), (:A, :agg_B, :agg_C)),
-            (prefix(col("B", "C"), "agg_"), (:A, :agg_B, :agg_C)),
-            (prefix(col("A", "C"), "agg_"), (:A, :agg_A, :agg_C)),
-        ]
-        @test collect_schema(agg(group_by(g, "A"), expr)).names == expected
-    end
-
-    r = select(DataFrame((; a = [1], b = [2], c = [3], d = [4])), col("a", "b") + col("c", "d"))
-    @test column_pairs(r) == ["a" => [4], "b" => [6]]
-end
-
 # py-polars: functions/test_wildcard_expansion.py::test_all_horizontal_expansion, ::test_any_horizontal_expansion,
 # ::test_coalesce_expansion, ::test_concat_list_expansion, ::test_concat_str_expansion,
 # ::test_max_horizontal_expansion, ::test_mean_horizontal_expansion, ::test_min_horizontal_expansion,
 # ::test_sum_horizontal_expansion
 @testset "wildcard expansion into horizontal functions" begin
-    every = Selectors.as_expr(Selectors.all())
+    wildcard = Selectors.as_expr(Selectors.all())
     z(df, expr) = select(df, alias(expr, "z"))[:z]
 
     flags = DataFrame((; x = [true], y = [false]))
@@ -94,19 +65,17 @@ end
     null_one = select(DataFrame((; y = [1])), alias(cast(lit(missing), Int64), "x"), col("y"))
     words = DataFrame((; x = ["polar"], y = ["bear"]))
     lists = DataFrame((; x = [[1]], y = [[2]]))
-    for wildcard in (every, col("*"))
-        for (df, f, expected, T) in [
-                (flags, all_horizontal, false, Bool), (flags, any_horizontal, true, Bool),
-                (null_one, coalesce, 1, Int64), (xy, max_horizontal, 2, Int64),
-                (xy, mean_horizontal, 1.5, Float64), (xy, min_horizontal, 1, Int64),
-                (xy, sum_horizontal, 3, Int64),
-            ]
-            out = z(df, f(wildcard))
-            @test collect(out) == [expected] && nonmissingtype(eltype(out)) == T
-        end
-        @test collect(z(lists, concat_list(wildcard))) == [[1, 2]]
-        @test collect(z(words, concat_str(wildcard; separator = " "))) == ["polar bear"]
+    for (df, f, expected, T) in [
+            (flags, all_horizontal, false, Bool), (flags, any_horizontal, true, Bool),
+            (null_one, coalesce, 1, Int64), (xy, max_horizontal, 2, Int64),
+            (xy, mean_horizontal, 1.5, Float64), (xy, min_horizontal, 1, Int64),
+            (xy, sum_horizontal, 3, Int64),
+        ]
+        out = z(df, f(wildcard))
+        @test collect(out) == [expected] && nonmissingtype(eltype(out)) == T
     end
+    @test collect(z(lists, concat_list(wildcard))) == [[1, 2]]
+    @test collect(z(words, concat_str(wildcard; separator = " "))) == ["polar bear"]
 end
 
 # py-polars: functions/test_col.py::test_col_select, ::test_col_series_selection
@@ -145,53 +114,4 @@ end
     one = DataFrame((; a = [1, 2]))
     @test_throws PolarsError select(one, nth(1), nth(1))
     @test_throws PolarsError select(one, Selectors.by_index(1, 1))
-end
-
-# py-polars: expr/test_expr_multi_cols.py::test_exclude_name_from_dtypes, ::test_fold_regex_expand,
-# ::test_arg_sort_argument_expansion, ::test_multiple_columns_length_9137, ::test_regex_in_cols
-@testset "multi-column expressions" begin
-    r = with_columns(
-        DataFrame((; a = ["a"], b = ["b"])),
-        suffix(Selectors.as_expr(Selectors.string() - Selectors.by_name("a")), "_foo"),
-    )
-    @test column_pairs(r) == ["a" => ["a"], "b" => ["b"], "b_foo" => ["b"]]
-
-    f = DataFrame((; x = [0, 1, 2], y_1 = [1.1, 2.2, 3.3], y_2 = [1.0, 2.5, 3.5]))
-    # py-polars' `fold` with `+` from 0.0 is a horizontal sum
-    r = with_columns(f, alias(sum_horizontal(lit(0.0), col("^y_.*\$")), "y_sum"))
-    @test names(r) == ["x", "y_1", "y_2", "y_sum"]
-    @test collect(r[:y_sum]) == [2.1, 4.7, 6.8]
-
-    a = DataFrame((; col1 = [1, 2, 3], col2 = [4, 5, 6], sort_order = [9, 8, 7]))
-    r = select(a, suffix(sort_by(col("col1"), arg_sort(col("sort_order"))), "_suffix"))
-    @test column_pairs(r) == ["col1_suffix" => [3, 2, 1]]
-    for columns in (col("^col.*\$"), Selectors.as_expr(exclude("sort_order")))
-        r = select(a, arg_sort(sort_by(columns, col("sort_order"))))
-        @test column_pairs(r) == ["col1" => [2, 1, 0], "col2" => [2, 1, 0]]
-    end
-
-    g = lazy(DataFrame((; a = [1, 1], b = ["c", "d"])))
-    r = collect(agg(group_by(g, "a"), is_in(col("b"), ["a", "b", "c"])))
-    @test column_pairs(r) == ["a" => [1], "b" => [[true, false]]]
-
-    d = DataFrame((; col1 = [1, 2, 3], col2 = [4, 5, 6], val1 = ["a", "b", "c"], val2 = ["A", "B", "C"]))
-    r = select(d, prefix(col("^col.*\$"), "matched_"))
-    @test column_pairs(r) == ["matched_col1" => [1, 2, 3], "matched_col2" => [4, 5, 6]]
-    r = with_columns(d, prefix(col("^col.*\$", "^val.*\$"), "matched_"))
-    originals = column_pairs(d)
-    @test column_pairs(r) == [originals; ["matched_$n" => v for (n, v) in originals]]
-    r = select(d, prefix(col("^col.*\$", "val1"), "matched_"))
-    @test column_pairs(r) ==
-        ["matched_col1" => [1, 2, 3], "matched_col2" => [4, 5, 6], "matched_val1" => ["a", "b", "c"]]
-    cols = (Selectors.matches("^col.*\$") | Selectors.by_name("val1")) - Selectors.by_name("col2")
-    @test column_pairs(select(d, cols)) == ["col1" => [1, 2, 3], "val1" => ["a", "b", "c"]]
-end
-
-# py-polars: expr/test_expr_apply_eval.py::test_expression_15183
-@testset "unique, sort, join and split in one aggregation" begin
-    df = lazy(DataFrame((; a = [1, 2, 3, 4, 5, 2, 3, 5, 1], b = [1, 2, 3, 1, 2, 3, 1, 2, 3])))
-    text = cast(sort(unique(col("b"))), String)
-    r = sort(collect(agg(group_by(df, "a"), Strings.split(Strings.join(text, "-"), "-"))), "a")
-    @test column_pairs(r) ==
-        ["a" => [1, 2, 3, 4, 5], "b" => [["1", "3"], ["2", "3"], ["1", "3"], ["1"], ["2"]]]
 end

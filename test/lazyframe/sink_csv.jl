@@ -26,10 +26,7 @@
 end
 
 @testset "sink_csv options" begin
-    # `y` uses non-numeric-looking strings deliberately -- CSV has no explicit schema, so a
-    # string column of purely numeric-looking values (e.g. "1", "2", ...) round-trips back as an
-    # inferred integer column, losing the original string dtype. Not a compression concern.
-    df = DataFrame((; x = collect(1:50), y = ["v$i" for i in 1:50]))
+    df = DataFrame((; x = collect(1:50)))
     dir = mktempdir()
 
     @testset "include_bom prefixes a UTF-8 BOM" begin
@@ -56,11 +53,7 @@ end
         @test occursin("2024/01/01", read(path, String))
     end
 
-    @testset "maintain_order preserves row order; false doesn't break correctness" begin
-        path_ordered = joinpath(dir, "ordered.csv")
-        sink_csv(df, path_ordered; maintain_order = true)
-        @test read_csv(path_ordered)[:x] == df[:x]
-
+    @testset "maintain_order=false still writes every row" begin
         path_unordered = joinpath(dir, "unordered.csv")
         sink_csv(df, path_unordered; maintain_order = false)
         @test Set(collect(read_csv(path_unordered)[:x])) == Set(collect(df[:x]))

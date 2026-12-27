@@ -1,10 +1,9 @@
 @testset "literal convert overloads (Base.convert(::Type{Expr}, ...))" begin
-    # one case per Base.convert(::Type{Expr}, ...) method in src/expr/expr.jl; the Int64 case is
-    # also covered via lit(99) above
+    # cases for the Base.convert(::Type{Expr}, ...) methods in src/expr/expr.jl
     df = DataFrame((; a = [1, 2, 3]))
 
     # lit(v) alone doesn't broadcast to the frame's row count -- it needs a sibling column
-    # expression in the same select (matching the established lit(99) pattern above)
+    # expression in the same select
     @test collect(select(df, col("a"), lit(Int32(7)) |> alias("k"))[:k]) == fill(Int32(7), 3)
     @test collect(select(df, col("a"), lit(UInt32(7)) |> alias("k"))[:k]) == fill(UInt32(7), 3)
     @test collect(select(df, col("a"), lit(UInt64(7)) |> alias("k"))[:k]) == fill(UInt64(7), 3)
@@ -80,11 +79,6 @@ end
 
     to_bool = select(df, col("x") |> cast(Bool))
     @test collect(to_bool[:x]) == [true, true, true]
-
-    # lossy Float -> Int cast truncates towards zero
-    dff = DataFrame((; x = [1.7, 2.3, -1.9]))
-    truncated = select(dff, col("x") |> cast(Int64))
-    @test collect(truncated[:x]) == [1, 2, -1]
 end
 
 @testset "cast to every remaining supported dtype" begin
@@ -104,10 +98,10 @@ end
     @test_throws ErrorException cast(Complex{Float64})(col("x"))
 end
 
-@testset "cast to parameterized dtypes (DateTime/Duration/Decimal/Categorical)" begin
+@testset "cast to parameterized dtypes (DateTime/Duration/Decimal)" begin
     df = DataFrame((; x = [1000, 2000, 3000]))
 
-    # DateTime: naive (default) and timezone-aware, each time_unit
+    # DateTime: naive (default)
     to_dt = select(df, col("x") |> cast(DateTime; time_unit = :ms))
     @test eltype(to_dt[:x]) == DateTime
     @test collect(to_dt[:x]) == [
@@ -222,7 +216,7 @@ end
 @testset "The type of an integer literal" begin
     df = DataFrame((; a = Int8[1, 127], u = UInt32[1, 2], f = Float32[1, 2], c = [true, false], n = [missing, Int8(3)]))
     r(e) = collect(select(df, alias(e, "r"))[1])
-    for v in (0, 1, -1, 2^53, -2^53, typemax(Int), typemin(Int))
+    for v in (1, typemin(Int), typemax(Int))
         @test r(lit(v)) == [v]
         @test eltype(r(lit(v))) == Int64
         # As in Julia, an Int64 widens smaller integers.

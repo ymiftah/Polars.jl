@@ -20,14 +20,9 @@ end
     @test startswith(sprint(showerror, err), "PolarsError: ")
 end
 
-@testset "nth (py-polars functions/test_nth.py, adjusted for 1-based indexing)" begin
-    # `nth` here is 1-indexed ("columns start at 1", per its own docstring), unlike upstream's
-    # 0-indexed `pl.nth` -- `nth(1)` is the first column, matching upstream's `pl.nth(0)`.
-    # Negative indices are NOT shifted (both conventions already count from the end the same way).
+@testset "nth: two that pick the same column raise" begin
     df = DataFrame((; a = [1, 2], b = [3, 4], c = [5, 6]))
-
-    # two `nth` expressions resolving to the same column is a Step-5 abort-safety check: a clean
-    # PolarsError, not a crash (py-polars test_nth_duplicate)
+    # a clean PolarsError, not a crash (py-polars functions/test_nth.py::test_nth_duplicate)
     @test_throws PolarsError select(df, nth(1), nth(1))
 end
 

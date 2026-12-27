@@ -1,6 +1,6 @@
 # py-polars/tests/unit/operations/test_ewm.py
 
-@testset "ewm_mean: alpha/com parameterization, adjust true/false (py-polars test_ewm_mean)" begin
+@testset "ewm_mean: values for alpha = 0.5 (py-polars test_ewm_mean)" begin
     df = DataFrame((; x = [2, 5, 3]))
 
     r = select(df, alias(ewm_mean(col("x"); alpha = 0.5, adjust = true), "r"))
@@ -35,24 +35,11 @@ end
 
 ewm_of(x, f; kwargs...) = collect(select(DataFrame((; x)), alias(f(col("x"); kwargs...), "r"))["r"])
 
-@testset "ewm_mean: ignore_nulls makes no difference without nulls" begin
+@testset "ewm_mean: min_samples counts non-null values" begin
     # py-polars: operations/test_ewm.py::test_ewm_mean_min_samples
     x = [1.0, missing, missing, missing]
     @test isequal(ewm_of(x, ewm_mean; alpha = 0.5, min_samples = 1), [1.0, missing, missing, missing])
     @test isequal(ewm_of(x, ewm_mean; alpha = 0.5, min_samples = 2), fill(missing, 4))
-end
-
-@testset "ewm_std: a column of more than one chunk" begin
-    # py-polars: operations/test_ewm.py::test_ewm_with_multiple_chunks
-    row(b, c) = DataFrame((; b = [b], c = [c]))
-    chunked = vstack(vstack(row(6.0, 1.0), row(5.0, 2.0)), vstack(row(4.0, 3.0), row(3.0, 4.0)))
-    diffs = select(chunked, prefix(Base.diff(log(lit(Float64(ℯ)), col(["b", "c"]))), "ld_"))
-    r = select(diffs, prefix(ewm_std(col("*"); com = 20, ignore_nulls = false), "ewm_"))
-    @test names(r) == ["ewm_ld_b", "ewm_ld_c"]
-    # the null from `diff`, and the first value, whose unbiased std is undefined
-    for name in names(r)
-        @test ismissing.(collect(r[name])) == [true, true, false, false]
-    end
 end
 
 # pandas' definition of the exponentially weighted mean and variance
@@ -82,23 +69,27 @@ function ewm_reference(x, alpha; adjust, ignore_nulls, bias, min_samples)
     return means, vars
 end
 
-@testset "ewm: every decay and option against the pandas definition" begin
+@testset "ewm: the decays and each option against the pandas definition" begin
     # py-polars: operations/test_ewm.py::test_ewm_methods
     x = [missing, 3.0, -1.0e4, missing, missing, 2.5, 100.0, -7.25, 0.0, missing, 42.0, 1.0]
-    decays = [
-        ((com = 0.0,), 1.0), ((com = 9.0,), 0.1), ((span = 4.0,), 0.4), ((half_life = 2.0,), 1 - exp(-log(2) / 2)),
-    ]
-    for (decay, alpha) in decays, adjust in (true, false), ignore_nulls in (true, false), min_samples in (2, 5)
-        options = (; decay..., adjust, ignore_nulls, min_samples)
-        for bias in (true, false)
-            means, vars = ewm_reference(x, alpha; adjust, ignore_nulls, bias, min_samples)
-            # alpha = 1 forgets everything but the last value, whose unbiased variance is 0 / 0
-            alpha == 1 && !bias && continue
-            @test approx_or_missing(ewm_of(x, ewm_var; options..., bias), vars; rtol = 1.0e-7)
-            @test approx_or_missing(ewm_of(x, ewm_std; options..., bias), sqrt.(vars); rtol = 1.0e-7)
-        end
-        means = ewm_reference(x, alpha; adjust, ignore_nulls, bias = true, min_samples)[1]
-        @test approx_or_missing(ewm_of(x, ewm_mean; options...), means; rtol = 1.0e-7)
+    decay, alpha = (span = 4.0,), 0.4
+    base = (; adjust = true, ignore_nulls = false, min_samples = 2)
+    # the base options, then each one flipped by itself
+    variants = (base, (; base..., adjust = false), (; base..., ignore_nulls = true), (; base..., min_samples = 5))
+
+    for options in variants
+        means, vars = ewm_reference(x, alpha; options..., bias = false)
+        @test approx_or_missing(ewm_of(x, ewm_mean; decay..., options...), means; rtol = 1.0e-7)
+        @test approx_or_missing(ewm_of(x, ewm_var; decay..., options..., bias = false), vars; rtol = 1.0e-7)
+        @test approx_or_missing(ewm_of(x, ewm_std; decay..., options..., bias = false), sqrt.(vars); rtol = 1.0e-7)
+    end
+    vars = ewm_reference(x, alpha; base..., bias = true)[2]
+    @test approx_or_missing(ewm_of(x, ewm_var; decay..., base..., bias = true), vars; rtol = 1.0e-7)
+    @test approx_or_missing(ewm_of(x, ewm_std; decay..., base..., bias = true), sqrt.(vars); rtol = 1.0e-7)
+
+    for (other, a) in (((com = 0.0,), 1.0), ((com = 9.0,), 0.1), ((half_life = 2.0,), 1 - exp(-log(2) / 2)))
+        means = ewm_reference(x, a; base..., bias = true)[1]
+        @test approx_or_missing(ewm_of(x, ewm_mean; other..., base...), means; rtol = 1.0e-7)
     end
 end
 

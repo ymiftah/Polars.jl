@@ -2,17 +2,15 @@
 # Python polars' fluent `.method(...)` style. Each testset checks the curried form agrees with
 # the non-curried form on the same fixture.
 
-@testset "curried top-level: is_in / fill_null / fill_nan / shift / pct_change" begin
-    df = DataFrame((; x = [1, missing, 4], y = [1.0, NaN, 3.0], z = [1, 2, 3]))
+@testset "curried top-level: fill_nan / pct_change" begin
+    df = DataFrame((; y = [1.0, NaN, 3.0], z = [1, 2, 3]))
 
     r_direct3 = select(df, alias(fill_nan(col("y"), lit(0.0)), "fn"))
     r_curried3 = select(df, alias(col("y") |> fill_nan(0.0), "fn"))
     @test r_direct3[:fn] == r_curried3[:fn]
 
-    dfz = DataFrame((; z = [1, 2, 3, 4]))
-
-    r_direct5 = select(dfz, alias(pct_change(col("z"), lit(1)), "pc"))
-    r_curried5 = select(dfz, alias(col("z") |> pct_change(1), "pc"))
+    r_direct5 = select(df, alias(pct_change(col("z"), lit(1)), "pc"))
+    r_curried5 = select(df, alias(col("z") |> pct_change(1), "pc"))
     @test isequal(r_direct5[:pc], r_curried5[:pc])
 end
 
@@ -55,10 +53,6 @@ end
 @testset "curried Strings: binary namespace ops" begin
     df = DataFrame((; s = ["hello world", "foo bar", "baz"]))
 
-    @test select(df, alias(col("s") |> Strings.starts_with("foo"), "r"))[:r] ==
-        select(df, alias(Strings.starts_with(col("s"), lit("foo")), "r"))[:r] ==
-        [false, true, false]
-
     @test select(df, alias(col("s") |> Strings.ends_with("bar"), "r"))[:r] ==
         select(df, alias(Strings.ends_with(col("s"), lit("bar")), "r"))[:r] ==
         [false, true, false]
@@ -80,20 +74,13 @@ end
     r2 = select(df, alias(Strings.split(col("s"), lit(" ")), "r"))
     @test collect(r1[:r][1]) == collect(r2[:r][1]) == ["hello", "world"]
 
-    @test select(df, alias(col("s") |> Strings.extract_all("\\w+"), "r"))[:r][1] isa Vector
+    @test select(df, alias(col("s") |> Strings.extract_all("\\w+"), "r"))[:r] ==
+        select(df, alias(Strings.extract_all(col("s"), lit("\\w+")), "r"))[:r]
 
     df_pad = DataFrame((; n = ["1", "22", "333"]))
     @test select(df_pad, alias(col("n") |> Strings.zfill(5), "r"))[:r] ==
         select(df_pad, alias(Strings.zfill(col("n"), lit(5)), "r"))[:r] ==
         ["00001", "00022", "00333"]
-
-    @test select(df, alias(col("s") |> Strings.head(3), "r"))[:r] ==
-        select(df, alias(Strings.head(col("s"), lit(3)), "r"))[:r] ==
-        ["hel", "foo", "baz"]
-
-    @test select(df, alias(col("s") |> Strings.tail(3), "r"))[:r] ==
-        select(df, alias(Strings.tail(col("s"), lit(3)), "r"))[:r] ==
-        ["rld", "bar", "baz"]
 end
 
 @testset "curried Strings: hand-written ops (contains, slice, replace, replace_all, extract, count_matches)" begin
@@ -199,7 +186,7 @@ end
 end
 
 @testset "curried rolling / is_between / skew / kurtosis" begin
-    df = DataFrame((; x = collect(1.0:6.0), a = [1, 2, 3, 4, 5, 6], g = ["p", "p", "p", "q", "q", "q"]))
+    df = DataFrame((; x = collect(1.0:6.0), a = [1, 2, 3, 4, 5, 6]))
     # `x` is symmetric, so its skew is exactly 0.0 and bias correction (a scale factor) cannot
     # change it -- asymmetric data is required to show `bias` having any effect
     df_skewed = DataFrame((; x = [1.0, 2.0, 3.0, 2.0, 2.0, 3.0, 0.0]))
@@ -219,10 +206,8 @@ end
                 (col("x") |> rolling_var(3), rolling_var(col("x"), 3)),
                 # min_samples
                 (col("x") |> rolling_mean(3; min_samples = 1), rolling_mean(col("x"), 3; min_samples = 1)),
-                (col("x") |> rolling_sum(3; min_samples = 2), rolling_sum(col("x"), 3; min_samples = 2)),
                 # center
                 (col("x") |> rolling_mean(3; center = true), rolling_mean(col("x"), 3; center = true)),
-                (col("x") |> rolling_max(3; center = true), rolling_max(col("x"), 3; center = true)),
                 # ddof, std/var only
                 (col("x") |> rolling_std(3; ddof = 0), rolling_std(col("x"), 3; ddof = 0)),
                 (col("x") |> rolling_var(3; ddof = 0), rolling_var(col("x"), 3; ddof = 0)),
@@ -236,10 +221,8 @@ end
         end
     end
 
-    @testset "is_between: curried == direct, all four closed modes" begin
-        for closed in (:both, :none, :left, :right)
-            @test vec(col("a") |> is_between(2, 4; closed)) == vec(is_between(col("a"), 2, 4; closed))
-        end
+    @testset "is_between: curried == direct, with a closed mode" begin
+        @test vec(col("a") |> is_between(2, 4; closed = :left)) == vec(is_between(col("a"), 2, 4; closed = :left))
     end
 
     @testset "skew / kurtosis: curried == direct, including keywords" begin

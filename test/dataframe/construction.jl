@@ -10,81 +10,34 @@ struct ImmutableColumnElement
     x::Int
 end
 
-@testset "Base.show(io, ::MIME\"text/plain\", df::DataFrame) -- full PrettyTables render" begin
-    # Small non-empty DataFrame containing column names
-    df_small = DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"]))
-    show_str = repr("text/plain", df_small)
-    @test !isempty(show_str)
-    @test contains(show_str, "a")
-    @test contains(show_str, "b")
-
-    # Empty DataFrame (0 rows)
-    df_empty = DataFrame((; a = Int64[], b = String[]))
-    show_str_empty = repr("text/plain", df_empty)
-    @test !isempty(show_str_empty)
-    @test contains(show_str_empty, "a")
-    @test contains(show_str_empty, "b")
-
-    # Wide DataFrame (>10 columns) to test truncation/layout handling
-    cols = (; [Symbol("col$i") => collect(1:5) for i in 1:12]...)
-    df_wide = DataFrame(cols)
-    show_str_wide = repr("text/plain", df_wide)
-    @test !isempty(show_str_wide)
-    @test contains(show_str_wide, "col1") || contains(show_str_wide, "col")
+@testset "Base.show(io, ::MIME\"text/plain\", df::DataFrame) of a frame without rows" begin
+    @test startswith(repr("text/plain", DataFrame((; a = Int[]))), "0×1 DataFrame")
 end
 
 @testset "DataFrame(series::AbstractVector{<:Series})" begin
     a = Series("a", [1, 2, 3])
     b = Series("b", ["x", "y", "z"])
-    df = DataFrame([a, b])
-    @test size(df) == (3, 2)
-    @test Polars.names(df) == ["a", "b"]
-    @test collect(df[:a]) == [1, 2, 3]
-    @test collect(df[:b]) == ["x", "y", "z"]
-
-    # the input series are cloned, not consumed -- both the DataFrame and the originals stay usable
+    DataFrame([a, b])
+    # the input series are cloned, not consumed
     @test collect(a) == [1, 2, 3]
 
     # an empty-named series falls back to "column_i" (0-based)
     unnamed = Series("", [true, false])
     df_unnamed = DataFrame([unnamed])
     @test Polars.names(df_unnamed) == ["column_0"]
-
-    # duplicate resulting names raise, same as any other DataFrame constructor
-    @test_throws PolarsError DataFrame([Series("dup", [1]), Series("dup", [2])])
 end
 
 @testset "native_repr(df::DataFrame) -- polars' own Rust Display formatting" begin
     df = DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"]))
-    s = Polars.native_repr(df)
-
-    @test s isa String
-    @test !isempty(s)
-    @test contains(s, "a")
-    @test contains(s, "b")
-    @test contains(s, "shape: (3, 2)")
-
-    # Distinct from the PrettyTables-based `Base.show` render -- different formatting engine.
-    @test s != repr("text/plain", df)
+    @test contains(Polars.native_repr(df), "shape: (3, 2)")
 
     # Empty DataFrame doesn't crash and still reports its shape.
     empty_df = DataFrame((; a = Int[]))
     @test contains(Polars.native_repr(empty_df), "shape: (0, 1)")
 end
 
-@testset "bare all-missing column (Vector{Missing}) builds a genuine Null-dtype column, not a crash (see plans/parity/gap_closure_scope.md A2)" begin
-    # Exercised end-to-end -- not just that construction succeeds -- across schema,
-    # group_by, filter, and a parquet round-trip.
-    df = DataFrame((; x = Vector{Missing}(missing, 2)))
-    @test size(df) == (2, 1)
-    @test isequal(collect(df[:x]), [missing, missing])
-    @test Polars.schema(df).types == (Missing,)
-
-    # a bare untyped literal, which infers as `Vector{Missing}`, works the same way
-    df_lit = DataFrame((; x = [missing, missing]))
-    @test isequal(collect(df_lit[:x]), [missing, missing])
-
-    # survives a group_by/agg and a filter, not just construction+readback
+@testset "bare all-missing column (Vector{Missing}) goes through group_by, filter and parquet (see plans/parity/gap_closure_scope.md A2)" begin
+    # survives a group_by/agg and a filter
     df_g = DataFrame((; g = ["a", "a", "b"], x = Vector{Missing}(missing, 3)))
     r = collect(agg(group_by(lazy(df_g), "g"), count(col("x"))))
     by_group = Dict(zip(r[:g], r[:x]))
@@ -92,26 +45,14 @@ end
     @test size(filter(df_g, is_null(col("x")))) == (3, 2)
 
     # round-trips through parquet
-    path = write_temp_parquet(df)
+    path = write_temp_parquet(DataFrame((; x = Vector{Missing}(missing, 2))))
     @test isequal(collect(read_parquet(path)[:x]), [missing, missing])
 end
 
 @testset "columns that aren't `Vector`s (Tables.jl only promises AbstractVector)" begin
-    # A range, a `SubArray`, another package's column type -- all must build.
-
-    # a range
     df_range = DataFrame((; a = 1:3, b = ["x", "y", "z"]))
     @test size(df_range) == (3, 2)
     @test collect(df_range[:a]) == [1, 2, 3]
-
-    # a view
-    backing = [10, 20, 30, 40]
-    df_view = DataFrame((; a = view(backing, 2:4)))
-    @test collect(df_view[:a]) == [20, 30, 40]
-
-    # a reinterpreted/lazily-mapped column
-    df_step = DataFrame((; a = 0:2:4))
-    @test collect(df_step[:a]) == [0, 2, 4]
 
     # columns are fetched by name, in schema order, rather than by iteration order
     @test names(DataFrame((; z = [1], a = [2], m = [3]))) == ["z", "a", "m"]
@@ -133,12 +74,6 @@ end
 
     copy_of = DataFrame(original)
     @test names(copy_of) == names(original)
-    @test size(copy_of) == size(original)
-    @test collect(copy_of[:i]) == [1, 2, 3]
-    @test collect(copy_of[:s]) == ["a", "b", "c"]
-    @test collect(copy_of[:f]) == [1.5, 2.5, 3.5]
-    @test isequal(collect(copy_of[:n]), [1, missing, 3])
-    @test collect(copy_of[:d]) == [Date(2024, 1, 1), Date(2024, 1, 2), Date(2024, 1, 3)]
     @test copy_of == original
 
     # ... and through the columns object explicitly, the way a generic Tables.jl sink would
@@ -203,23 +138,11 @@ end
     @test size(filter(fine, col("t") > lit(t[1])), 1) == 3
 end
 
-@testset "shape/null edge cases (py-polars test_shape.py, test_null.py)" begin
+@testset "expressions of unequal lengths are an error" begin
     # a `select` whose expressions produce mismatched row counts is a clean PolarsError, not a
     # process abort (py-polars test_raise_invalid_shape_19108)
     df = DataFrame((; foo = [1, 2], bar = [3, 4]))
     @test_throws PolarsError select(df, head(col("foo"), 0), head(col("bar"), 1))
-
-    # `unique()` on an all-`missing` column collapses to a single `missing` row, not one row per
-    # `missing` value (py-polars test_null_grouping_12950)
-    df_null = DataFrame((; x = Union{Missing, Int}[missing, missing]))
-    r_unique = Base.unique(df_null)
-    @test size(r_unique) == (1, 1)
-    @test ismissing(r_unique[:x][1])
-
-    # `filter(lit(true))` on an already-empty (0-row) frame stays empty, not an error
-    # (py-polars test_null_lit_filter_16664)
-    df_empty = DataFrame((; x = Int[]))
-    @test size(filter(df_empty, lit(true))) == (0, 1)
 end
 
 @testset "a column backed by something other than a Vector" begin

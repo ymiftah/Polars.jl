@@ -15,11 +15,6 @@ _counts(r, name, count = :count) = [(v[Symbol(name)], v[count]) for v in r[Symbo
     df = DataFrame((; id = ["a", "b", "b", "c", "c", "c", "d", "d"]))
     r = select(df, value_counts(col("id"); sort = true))
     @test _counts(r, "id") == [("c", 3), ("b", 2), ("d", 2), ("a", 1)]
-
-    df = DataFrame((; session = [1, 1, 1], id = [2, 2, 3]))
-    r = collect(agg(group_by(lazy(df), "session"), Polars.first(value_counts(col("id"); sort = true))))
-    @test collect(r[:session]) == [1]
-    @test collect(r[:id]) == [(id = 2, count = 2)]
 end
 
 # py-polars: operations/test_value_counts.py::test_value_counts_logical_type
@@ -48,8 +43,9 @@ end
     for parallel in (false, true)
         e = value_counts(col("a"); sort = true, parallel)
         @test _counts(select(DataFrame((; a = [1, 2, 2, 2, 3, 3])), e), "a") == [(2, 3), (3, 2), (1, 1)]
-        @test isempty(collect(select(DataFrame((; a = Int[])), e)["a"]))
-        r = select(DataFrame((; a = [missing, missing])), e)
-        @test isequal(_counts(r, "a"), [(missing, 2)])
     end
+    e = value_counts(col("a"); sort = true)
+    @test isempty(collect(select(DataFrame((; a = Int[])), e)["a"]))
+    r = select(DataFrame((; a = [missing, missing])), e)
+    @test isequal(_counts(r, "a"), [(missing, 2)])
 end

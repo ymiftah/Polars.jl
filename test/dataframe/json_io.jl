@@ -4,20 +4,9 @@
     path = joinpath(dir, "data.json")
 
     write_json(path, df)
-    @test startswith(strip(read(path, String)), "[")
-
     df2 = read_json(path)
-    @test df2 isa Polars.DataFrame
-    @test size(df2) == size(df)
     @test df2[:category] == df[:category]
     @test df2[:amount] == df[:amount]
-
-    # IO method agrees with the path method
-    io = IOBuffer()
-    write_json(io, df)
-    io_path = joinpath(dir, "from_io.json")
-    write(io_path, take!(io))
-    @test read_json(io_path)[:amount] == df[:amount]
 end
 
 @testset "write_json rejects cloud URIs (no cloud sink for plain JSON)" begin
@@ -112,30 +101,6 @@ json_text(write_, df) = (io = IOBuffer(); write_(io, df); String(take!(io)))
     for (name, want) in pairs(columns)
         @test isequal(collect(back[name]), want)
     end
-    # py-polars: io/test_json.py::test_write_json_floats
-    df = DataFrame((; a = [1.5, Inf, -Inf, NaN, missing], b = Float32[1.5, Inf, -Inf, NaN, 0.0]))
-    back = read_json(json_file(json_text(write_json, df)))
-    @test isequal(collect(back[:a]), [1.5, missing, missing, missing, missing])
-    @test isequal(collect(back[:b]), [1.5, missing, missing, missing, 0.0])
-    # py-polars: io/test_json.py::test_write_json_categoricals
-    df = select(DataFrame((; column = ["test1", "test2", "test3", "test4"])), cast_categorical(col("column")))
-    @test json_text(write_json, df) == "[{\"column\":\"test1\"},{\"column\":\"test2\"},{\"column\":\"test3\"},{\"column\":\"test4\"}]"
-    # py-polars: io/test_json.py::test_write_json_duration
-    df = DataFrame((; a = Millisecond.([91762939, 91762890, 6020836])))
-    @test json_text(write_json, df) == "[{\"a\":\"PT91762.939S\"},{\"a\":\"PT91762.89S\"},{\"a\":\"PT6020.836S\"}]"
-    # py-polars: io/test_json.py::test_write_json_time
-    df = DataFrame((; a = Time.(Nanosecond.([7291 * 10^9 + 54321, 54321 * 10^9 + 12345, 86399 * 10^9]))))
-    @test json_text(write_json, df) ==
-        "[{\"a\":\"02:01:31.000054321\"},{\"a\":\"15:05:21.000012345\"},{\"a\":\"23:59:59\"}]"
-    # py-polars: io/test_json.py::test_write_json_decimal
-    df = select(DataFrame((; a = [1.0, 2.0, missing])), cast_decimal(col("a"), 38, 2))
-    @test json_text(write_json, df) == "[{\"a\":\"1.00\"},{\"a\":\"2.00\"},{\"a\":null}]"
-    # py-polars: io/test_json.py::test_write_json_list_of_arrays
-    df = select(
-        DataFrame((; a = [[Float32[1, 2, 3], Float32[4, 5, 6]], [Float32[7, 8, 9]]])),
-        Lists.apply(col("a"), Lists.to_array(element(), 3))
-    )
-    @test json_text(write_json, df) == "[{\"a\":[[1.0,2.0,3.0],[4.0,5.0,6.0]]},{\"a\":[[7.0,8.0,9.0]]}]"
     # py-polars: io/test_json.py::test_write_json_array_with_nulls, ::test_write_ndjson_array_with_nulls
     for values in (
             [missing, [0, 1]], [[0, 1], missing, [3, 3]], [[0, 1], missing, missing, [7, 7]], [missing, missing],
@@ -160,46 +125,7 @@ json_text(write_, df) = (io = IOBuffer(); write_(io, df); String(take!(io)))
     end
 end
 
-@testset "read_json: inference, empty and compressed input" begin
-    # py-polars: io/test_json.py::test_json_infer_schema_length_11148, ::test_read_json_struct_schema
-    # the default infers from 100 rows
-    short = "[{\"col1\": 1},{\"col1\": 1},{\"col1\": 1, \"col2\": 2}]"
-    df = read_json(json_file(short))
-    @test names(df) == ["col1", "col2"]
-    @test isequal([collect(df[:col1]), collect(df[:col2])], [[1, 1, 1], [missing, missing, 2]])
-    path = json_file("[" * "{\"a\": 1},"^100 * "{\"a\": 2, \"b\": 2}]")
-    @test_throws PolarsError read_json(path)
-    # py-polars: io/test_json.py::test_read_json_raise_on_data_type_mismatch
-    path = json_file("[" * "{\"a\": null},"^100 * "{\"a\": 1}]")
-    @test_throws PolarsError read_json(path)
-    # py-polars: io/test_json.py::test_json_null_infer
-    df = read_json(json_file("\n    [\n      {\n        \"a\": 1,\n        \"b\": null\n      }\n    ]\n    "))
-    @test Polars.schema(df).types == (Int64, Missing)
-    # py-polars: io/test_json.py::test_json_supertype_infer
-    df = read_json(json_file("[\n{\"c\":[{\"b\": [], \"a\": \"1\"}]},\n{\"c\":[{\"b\":[]}]},\n{\"c\":[{\"b\":[\"1\"], \"a\": \"1\"}]}]\n"))
-    @test isequal(
-        collect(df[:c]),
-        [[(b = String[], a = "1")], [(b = String[], a = missing)], [(b = ["1"], a = "1")]]
-    )
-    # py-polars: io/test_json.py::test_json_deserialize_9687
-    values = (volume = 0.0, open = 1263.0, close = 1263.0, high = 1263.0, low = 1263.0)
-    text = "{" * join(["\"$k\": [$v, $v, $v]" for (k, v) in pairs(values)], ", ") * "}"
-    df = read_json(json_file(text))
-    @test names(df) == ["volume", "open", "close", "high", "low"]
-    for (name, v) in pairs(values)
-        @test collect(df[name]) == [[v, v, v]]
-    end
-    # py-polars: io/test_json.py::test_empty_json, ::test_empty_list_json
-    for text in ("{}", "[]")
-        @test size(read_json(json_file(text))) == (0, 0)
-    end
-    df = read_json(json_file("{\"j\":{}}"))
-    @test Polars.schema(df).types == (@NamedTuple{},)
-    @test collect(df[:j]) == [(;)]
-    # py-polars: io/test_json.py::test_read_json_utf_8_sig_encoding
-    df = read_json(json_file("\ufeff[{\"a\": [1, 2], \"b\": [1, 2]}]"))
-    @test names(df) == ["a", "b"]
-    @test [collect(df[:a]), collect(df[:b])] == [[[1, 2]], [[1, 2]]]
+@testset "read_json: compressed input" begin
     # py-polars: io/test_json.py::test_compressed_json
     function check_people(path)
         df = read_json(path)

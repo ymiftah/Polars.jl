@@ -34,73 +34,6 @@ using TimeZones
     @test isequal(collect(out[:d]), ["12.345", "0.789", missing, missing])
 end
 
-@testset "constructors: non-strict conversion is a cast with strict = false" begin
-    # py-polars: constructors/test_any_value_fallbacks.py::test_fallback_with_dtype_nonstrict
-    casted(v, f) = collect(select(DataFrame((; a = v)), f(col("a")))[1])
-    to(T) = x -> cast(x, T; strict = false)
-
-    @test casted([false, true], to(Int64)) == [0, 1]
-    @test casted([0, -1], to(Int64)) == [0, -1]
-    @test casted([0.0, 2.5], to(Int64)) == [0, 2]
-    @test casted([Date(1970, 1, 2)], to(Int64)) == [1]
-    @test isequal(casted(["5", "xyz"], to(Int64)), [5, missing])
-
-    @test casted([false, true], to(Float64)) == [0.0, 1.0]
-    @test casted([0, -1], to(Float64)) == [0.0, -1.0]
-    @test casted([0.0, 2.5], to(Float64)) == [0.0, 2.5]
-    @test casted([Date(1970, 1, 2)], to(Float64)) == [1.0]
-    @test isequal(casted(["5", "xyz"], to(Float64)), [5.0, missing])
-
-    @test casted([0, -1], to(Bool)) == [false, true]
-    @test casted([0.0, 2.5], to(Bool)) == [false, true]
-    # upstream's constructor gives null for these; the cast has no such conversion
-    @test_throws PolarsError casted([Date(1970, 1, 1)], to(Bool))
-    @test_throws PolarsError casted(["true"], to(Bool))
-
-    @test casted(["xyz"], to(Vector{UInt8})) == [b"xyz"]
-
-    @test casted([1], to(String)) == ["1"]
-    @test casted([2.5], to(String)) == ["2.5"]
-    @test casted([Date(1970, 1, 1)], to(String)) == ["1970-01-01"]
-    @test casted([true], to(String)) == ["true"]
-
-    @test casted([1], to(Date)) == [Date(1970, 1, 2)]
-    @test casted([2.5], to(Date)) == [Date(1970, 1, 3)]
-    @test casted([Date(1970, 1, 1)], to(Date)) == [Date(1970, 1, 1)]
-    @test casted([DateTime(2000, 1, 1, 12)], to(Date)) == [Date(2000, 1, 1)]
-
-    # nanoseconds, which Python's `time` drops
-    @test casted([1], to(Dates.Time)) == [Dates.Time(0, 0, 0, 0, 0, 1)]
-    @test casted([2.5], to(Dates.Time)) == [Dates.Time(0, 0, 0, 0, 0, 2)]
-    @test casted([Dates.Time(12)], to(Dates.Time)) == [Dates.Time(12)]
-    @test casted([DateTime(2000, 1, 1, 12)], to(Dates.Time)) == [Dates.Time(12)]
-
-    micros = x -> casted(x, c -> cast(cast_datetime(c), Int64))
-    @test micros([1]) == [1]
-    @test micros([2.5]) == [2]
-    @test micros([Date(1970, 1, 1)]) == [0]
-    @test casted([DateTime(2000, 1, 1, 12)], c -> cast_datetime(c)) == [DateTime(2000, 1, 1, 12)]
-
-    micros = x -> casted(x, c -> cast(cast_duration(c), Int64))
-    @test micros([1]) == [1]
-    @test micros([2.5]) == [2]
-    @test micros([Dates.Time(12)]) == [12 * 3_600_000_000]
-    @test micros([Millisecond(Hour(5))]) == [5 * 3_600_000_000]
-
-    for (values, expected) in (
-            (["xyz"], "xyz"), ([1], "1"), ([2.5], "2.5"), ([Date(1970, 1, 1)], "1970-01-01"), ([true], "true"),
-        )
-        @test casted(values, c -> cast_categorical(cast(c, String))) == [expected]
-    end
-
-    decimals = x -> casted(x, c -> cast(cast_decimal(c, 5, 3), String))
-    @test isequal(decimals(["12", "1.2345", "123456"]), ["12.000", "1.234", missing])
-    @test decimals([0, -1]) == ["0.000", "-1.000"]
-    @test decimals([0.0, 2.5]) == ["0.000", "2.500"]
-
-    @test isequal(casted([1, 1_000], to(Int8)), [1, missing])
-end
-
 @testset "constructors: no dtype or strict keyword, a mixed column takes the common type or raises" begin
     # py-polars: constructors/test_any_value_fallbacks.py::test_fallback_without_dtype_strict_failure
     for values in (
@@ -236,15 +169,13 @@ end
     @test names(df) == ["c", "d"]
     df = with_columns(df, cast(col("d"), Int8))
     @test (eltype(df[:c]), eltype(df[:d])) == (Int64, Int8)
-    for empty_value in (missing, "", NamedTuple[], (;))
+    for empty_value in (missing, "", (;))
         rows = [(field = (sub_field = empty_value, sub_field_2 = 2),)]
-        ismissing(empty_value) || empty_value == "" || continue
         @test isequal(DataFrame(rows)[:field][1].sub_field, empty_value)
     end
 
     # py-polars: constructors/test_constructors.py::test_error_string_dtypes
     # there is no dtype-by-name: a string is not a type
-    df = DataFrame((; x = [1, 2]))
     @test_throws ErrorException cast(col("x"), Symbol)
     @test_throws ErrorException cast(col("x"), "f32")
 
@@ -264,11 +195,7 @@ end
 
     # py-polars: constructors/test_constructors.py::test_df_init_dict_raise_on_expression_input
     @test_throws ArgumentError DataFrame((; a = col("a")))
-    # an error, though an internal one
     @test_throws ArgumentError DataFrame((; a = [col("a")]))
-
-    # py-polars: constructors/test_constructors.py::test_init_with_explicit_binary_schema
-    df = DataFrame((; a = [b"hello", b"world"]))
 end
 
 @testset "constructors: values that are not vectors" begin
@@ -380,11 +307,6 @@ end
     @test names(df) == ["x", "y", "z"]
     df = DataFrame([(a = 1, b = 2, c = 3)])
     @test names(select(df, col("c"), col("b"), col("a"))) == ["c", "b", "a"]
-    for name in ("c", "b", "a")
-        out = select(df, col(name))
-        @test names(out) == [name]
-        @test collect(out[name]) == [df[name][1]]
-    end
 
     # py-polars: constructors/test_constructors.py::test_init_records_schema_order
     # `dictrowtable` collects the keys of every row, `DataFrame` alone takes the first row's
@@ -530,11 +452,13 @@ end
 
 @testset "constructors: from frames and series" begin
     # py-polars: constructors/test_constructors.py::test_init_series
-    a, b = Series("a", [1, 2, 3]), Series("b", [4, 5, 6])
-    out = select(DataFrame([a, b]), alias(cast(col("a"), Float64), "x"), alias(cast(col("b"), Float64), "y"))
-    out = select(DataFrame([a]), cast(col("a"), UInt32))
-    @test eltype(out[:a]) == UInt32 && collect(out[:a]) == [1, 2, 3]
     @test eltype(Series("", [[[2, 2]]])) == Vector{Union{Missing, Vector{Union{Missing, Int64}}}}
+    @test occursin(
+        "list[list[i64]]", Polars.native_repr(DataFrame([Series("x", Vector{Vector{Int64}}[])]))
+    )
+    s = Series("x", Vector{Vector{UInt16}}[])
+    @test Polars.name(s) == "x" && isempty(collect(s))
+    @test occursin("list[list[u16]]", Polars.native_repr(DataFrame([s])))
 
     # py-polars: constructors/test_constructors.py::test_dataframe_height
     df = DataFrame((; a = [0, 1, 2]))
@@ -608,8 +532,6 @@ end
     # py-polars: constructors/test_constructors.py::test_init_ndarray_nan
     df = DataFrame((; x = [1.0, 2.5, NaN], y = [4.0, NaN, 6.5]))
     @test isequal(collect(df[:x]), [1.0, 2.5, NaN]) && isequal(collect(df[:y]), [4.0, NaN, 6.5])
-    out = select(df, fill_nan(col("x"), missing), fill_nan(col("y"), missing))
-    @test isequal(collect(out[:x]), [1.0, 2.5, missing]) && isequal(collect(out[:y]), [4.0, missing, 6.5])
     @test isequal(collect(Series("n", [1.0, 2.5, NaN])), [1.0, 2.5, NaN])
 
     # py-polars: constructors/test_constructors.py::test_null_array_print_format

@@ -4,7 +4,6 @@
 # py-polars: meta/test_errors.py::test_not_found_error, ::test_projection_update_schema_missing_column,
 # ::test_not_found_on_rename, ::test_raise_column_not_found_in_join_arg, ::test_raise_invalid_agg,
 # ::test_raise_not_found_in_simplify_14974, ::test_non_existent_expr_inputs_in_lazy,
-# ::test_column_not_found_lists_available, ::test_column_not_found_suggests_similar,
 # ::test_error_on_invalid_struct_field
 @testset "errors: a column or field that doesn't exist" begin
     csv = joinpath(mktempdir(), "abc.csv")
@@ -96,9 +95,8 @@ end
 
 # py-polars: meta/test_errors.py::test_sort_by_different_lengths, ::test_sort_by_error, ::test_sort_by_err_9259,
 # ::test_invalid_sort_by, ::test_compare_different_len, ::test_raies_on_mismatch_column_length_24500,
-# ::test_raies_on_mismatch_column_length_binary_expr, ::test_window_expression_different_group_length,
-# ::test_error_list_to_array, ::test_take_negative_index_is_oob, ::test_panic_error
-@testset "errors: lengths, widths and indices that don't match" begin
+# ::test_raies_on_mismatch_column_length_binary_expr, ::test_window_expression_different_group_length
+@testset "errors: lengths that don't match" begin
     w = lazy(DataFrame((; group = ["a", "a", "a", "b", "b", "b"], col1 = [1, 2, 3, 300, 200, 100], col2 = [1, 2, 3, 300, 1, 1])))
     for by in (unique(col("col2")), arg_unique(col("col2")), first(col("col2")))
         @test_throws PolarsError collect(agg(group_by(w, "group"), sort_by(col("col1"), by)))

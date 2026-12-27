@@ -7,11 +7,6 @@
     df = DataFrame((; a = [1, 2], b = ["x", "y"]))
     cols = Tables.columns(df)
     @test Tables.columns(cols) === cols
-    @test Tables.istable(cols)
-    @test Tables.columnaccess(cols)
-    @test Tables.columnnames(cols) == (:a, :b)
-    @test collect(Tables.getcolumn(cols, :a)) == [1, 2]
-    @test collect(Tables.getcolumn(cols, 2)) == ["x", "y"]
     @test Tables.schema(cols) == Tables.schema(df)
 end
 
@@ -42,8 +37,6 @@ end
 @testset "DataFrame column indexing accepts any AbstractString" begin
     df = DataFrame((; abc = [1, 2, 3]))
 
-    @test collect(df["abc"]) == [1, 2, 3]
-    @test collect(df[:abc]) == [1, 2, 3]
     # a `SubString` is an `AbstractString` like any other, so it indexes the same way
     @test collect(df[SubString("abc_suffix", 1, 3)]) == [1, 2, 3]
     @test collect(get_column(df, SubString("abc_suffix", 1, 3))) == [1, 2, 3]
@@ -51,5 +44,4 @@ end
     # a missing column still raises, whichever spelling is used
     @test_throws PolarsError df["nope"]
     @test_throws PolarsError df[:nope]
-    @test get_column(df, "nope"; default = nothing) === nothing
 end

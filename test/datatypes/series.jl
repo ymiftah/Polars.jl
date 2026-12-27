@@ -343,9 +343,8 @@ end
     @test Polars.API.polars_series_is_null(s_num, 99) == false
 end
 
-@testset "Series getindex with negative/zero index" begin
-    # No negative-index support (no wraparound-from-end semantics) -- these are simply
-    # invalid indices, and raise `BoundsError` like any other Julia array.
+@testset "Series getindex with index zero" begin
+    # Index 0 is simply invalid, and raises `BoundsError` like on any other Julia array.
     s_num = Series(:nums, [1, 2, 3])
     @test_throws BoundsError s_num[0]
 
@@ -366,8 +365,8 @@ end
 
     # py-polars disallows negative/zero indices and boolean-mask indexing outright (raises
     # `TypeError`); this wrapper instead follows plain Julia array semantics throughout -- no
-    # special-casing, no negative-index wraparound (see the existing "Series getindex with
-    # negative/zero index" testset above), and a `Vector{Bool}` mask is valid, standard Julia
+    # special-casing, no negative-index wraparound (see the "Series getindex with index
+    # zero" testset above), and a `Vector{Bool}` mask is valid, standard Julia
     # fancy indexing rather than a rejected input.
     s_bool_mask = Series(:y, [10, 20, 30])
     @test s_bool_mask[[true, false, true]] == [10, 30]

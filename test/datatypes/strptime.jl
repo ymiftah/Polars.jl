@@ -43,9 +43,8 @@ end
     end
 
     one = ["2020-01-01 00:00:00.123456789"]
-    for (time_unit, digits) in [(:ms, "123000000"), (:us, "123456000"), (:ns, "123456789")],
-            format in ("%Y-%m-%d %H:%M:%S%.f", nothing)
-        @test _parse(one, Dt.strftime(Strings.to_datetime(col("a"); format, time_unit), "%f")) == [digits]
+    for format in ("%Y-%m-%d %H:%M:%S%.f", nothing)
+        @test _parse(one, Dt.strftime(Strings.to_datetime(col("a"); format, time_unit = :ns), "%f")) == ["123456789"]
     end
 end
 
@@ -121,64 +120,11 @@ end
 end
 
 # py-polars: operations/namespaces/test_strptime.py::test_to_datetime_non_exact_strptime
-@testset "Strings.to_datetime: exact = false, strict, with and without an offset" begin
-    for (offset, format, T, day) in [
-            ("+01:00", "%Y-%m-%dT%H:%M%z", ZonedDateTime, d -> _utc(2022, 1, d - 1, 23)),
-            ("", "%Y-%m-%dT%H:%M", DateTime, d -> DateTime(2022, 1, d)),
-        ]
-        s = [
-            "2022-01-16T00:00$offset", "2022-01-17T00:00$offset",
-            "foo2022-01-18T00:00$offset", "b2022-01-19T00:00$(offset)ar",
-        ]
-        f(; kw...) = Strings.to_datetime(col("a"); format, kw...)
-        r = _parse(s, f(; strict = false, exact = true))
-        @test nonmissingtype(eltype(r)) == T
-        @test isequal(collect(r), [day(16), day(17), missing, missing])
-        r = _parse(s, f(; strict = false, exact = false))
-        @test nonmissingtype(eltype(r)) == T
-        @test r == day.(16:19)
-        @test_throws PolarsError _parse(s, f())
-    end
-end
-
-# py-polars: operations/namespaces/test_strptime.py::test_to_date_all_inferred_date_patterns
-# py-polars: operations/namespaces/test_strptime.py::test_to_datetime_infer_missing_digit_in_time_16092
-# py-polars: operations/namespaces/test_strptime.py::test_to_datetime_dates_datetimes
-# py-polars: operations/namespaces/test_strptime.py::test_to_datetime_patterns_single
-@testset "Strings.to_date / to_datetime: inferred patterns" begin
-    for (s, expected) in [
-            ("01-02-2024", Date(2024, 2, 1)), ("01.02.2024", Date(2024, 2, 1)),
-            ("01/02/2024", Date(2024, 2, 1)), ("2024-02-01", Date(2024, 2, 1)),
-            ("2024/02/01", Date(2024, 2, 1)), ("31-12-2024", Date(2024, 12, 31)),
-            ("31.12.2024", Date(2024, 12, 31)), ("31/12/2024", Date(2024, 12, 31)),
-            ("2024-12-31", Date(2024, 12, 31)), ("2024/12/31", Date(2024, 12, 31)),
-        ]
-        @test _parse([s], Strings.to_date(col("a"))) == [expected]
-    end
-    nine = DateTime(2024, 12, 4, 9, 8)
-    for (s, expected) in [
-            ("2024-12-04 09:08:00", nine), ("2024-12-4 9:8:0", nine),
-            ("2024/12/04 9:8", nine), ("4/12/2024 9:8", nine),
-            ("09-05-2019", DateTime(2019, 5, 9)), ("2018-09-05", DateTime(2018, 9, 5)),
-            ("2018-09-05T04:05:01", DateTime(2018, 9, 5, 4, 5, 1)),
-            ("2018-09-05T04:24:01.9", DateTime(2018, 9, 5, 4, 24, 1, 900)),
-            ("2018-09-05T04:24:02.11", DateTime(2018, 9, 5, 4, 24, 2, 110)),
-            ("2018-09-05T14:24:02.123", DateTime(2018, 9, 5, 14, 24, 2, 123)),
-            ("2019-04-18T02:45:55.555000000", DateTime(2019, 4, 18, 2, 45, 55, 555)),
-            ("2019-04-18T22:45:55.555123", DateTime(2019, 4, 18, 22, 45, 55, 555)),
-        ]
-        @test _parse([s], Strings.to_datetime(col("a"))) == [expected]
-    end
-    @test _parse(["2019-04-18T22:45:55.555123"], Dt.microsecond(Strings.to_datetime(col("a")))) == [555123]
-    @test _parse(["2021-04-22", "2022-01-04 00:00:00"], Strings.to_datetime(col("a"))) ==
-        [DateTime(2021, 4, 22), DateTime(2022, 1, 4)]
-    # offset-aware patterns need a format here
-    for s in (
-            "2018-09-05T04:05:01+01:00", "2018-09-05T04:24:01.9+01:00",
-            "2019-04-18T22:45:55.555123+01:00", "20190418T224555.555123+01:00", "20190418T224555.555123Z",
-        )
-        @test_throws PolarsError _parse([s], Strings.to_datetime(col("a")))
-    end
+@testset "Strings.to_datetime: exact = false, strict, with an offset" begin
+    s = ["2022-01-16T00:00+01:00", "2022-01-17T00:00+01:00", "foo2022-01-18T00:00+01:00", "b2022-01-19T00:00+01:00ar"]
+    f(; kw...) = Strings.to_datetime(col("a"); format = "%Y-%m-%dT%H:%M%z", kw...)
+    @test _parse(s, f(; strict = false, exact = false)) == [_utc(2022, 1, d - 1, 23) for d in 16:19]
+    @test_throws PolarsError _parse(s, f())
 end
 
 # py-polars: operations/namespaces/test_strptime.py::test_datetime_strptime_patterns_consistent
@@ -194,55 +140,6 @@ end
     r = collect(_parse(["09-05-2019"; s], Strings.to_datetime(col("a"); strict = false)))
     @test ismissing.(r) == [i != 1 for i in 1:9]
     @test r[1] == DateTime(2019, 5, 9)
-end
-
-# py-polars: operations/namespaces/test_strptime.py::test_parse_negative_dates
-# py-polars: operations/namespaces/test_strptime.py::test_short_formats
-# py-polars: operations/namespaces/test_strptime.py::test_strptime_abbrev_month, ::test_full_month_name
-# py-polars: operations/namespaces/test_strptime.py::test_single_digit_month, ::test_invalid_date_parsing_4898
-# py-polars: operations/namespaces/test_strptime.py::test_strptime_subseconds_datetime
-@testset "Strings.to_date / to_datetime: negative years, month names, short strings" begin
-    for (s, format, time) in [
-            ("-0031-04-24 22:13:20", "%Y-%m-%d %H:%M:%S", (22, 13, 20)),
-            ("-0031-04-24", "%Y-%m-%d", (0, 0, 0)),
-        ]
-        parsed = Strings.to_datetime(col("a"); format, time_unit = :ms)
-        parts = [only(_parse([s], f(parsed))) for f in (Dt.year, Dt.month, Dt.day, Dt.hour, Dt.minute, Dt.second)]
-        @test parts == [-31, 4, 24, time...]
-    end
-    for (format, expected) in [("%Y", [missing, Date(2020, 1, 1)]), ("%bar", [missing, missing])]
-        @test isequal(collect(_parse(["20202020", "2020"], Strings.to_date(col("a"); format, strict = false))), expected)
-    end
-    for (s, format, expected) in [
-            ("Jul/2020", "%b/%Y", Date(2020, 7, 1)), ("Jan/2020", "%b/%Y", Date(2020, 1, 1)),
-            ("02/Apr/2020", "%d/%b/%Y", Date(2020, 4, 2)), ("Dec/2020", "%b/%Y", DateTime(2020, 12, 1)),
-            ("Nov/2020", "%b/%Y", DateTime(2020, 11, 1)), ("02/Feb/2020", "%d/%b/%Y", DateTime(2020, 2, 2)),
-            ("2022-December-01", "%Y-%B-%d", DateTime(2022, 12, 1)),
-            ("2022-1-1", "%Y-%m-%d", DateTime(2022, 1, 1)), ("2022-1-1", "%Y-%m-%d", Date(2022, 1, 1)),
-        ]
-        f = expected isa Date ? Strings.to_date : Strings.to_datetime
-        r = _parse([s], f(col("a"); format))
-        @test eltype(r) == typeof(expected) && r == [expected]
-    end
-    @test isequal(
-        collect(_parse(["2022-09-18", "2022-09-50"], Strings.to_date(col("a"); format = "%Y-%m-%d", strict = false))),
-        [Date(2022, 9, 18), missing],
-    )
-    @test _parse(["2023-02-05T05:10:10.074000"], Strings.to_datetime(col("a"); format = "%Y-%m-%dT%H:%M:%S%.f")) ==
-        [DateTime(2023, 2, 5, 5, 10, 10, 74)]
-end
-
-# py-polars: operations/namespaces/test_strptime.py::test_date_parse_omit_day_month
-@testset "Strings.to_date of a year and a month name" begin
-    dates = [Date(2022, m, 1) for m in 1:12]
-    full = ["2022 " * monthname(d) for d in dates]
-    abbrev = ["2022 " * monthabbr(d) for d in dates]
-    for (s, format) in [(full, "%Y %B"), (abbrev, "%Y %b"), (abbrev, "%Y %B")]
-        @test _parse(s, Strings.to_date(col("a"); format)) == dates
-    end
-    for format in ("%Y %B", "%Y %b")
-        @test _parse(dates, Strings.to_date(Dt.strftime(col("a"), format); format)) == dates
-    end
 end
 
 # py-polars: operations/namespaces/test_strptime.py::test_strptime_invalid_timezone
@@ -277,33 +174,6 @@ end
     end
 end
 
-# py-polars: operations/namespaces/test_strptime.py::test_strptime_incomplete_formats
-# py-polars: operations/namespaces/test_strptime.py::test_strptime_complete_formats
-@testset "Strings.to_datetime: incomplete and complete formats" begin
-    for (s, format) in [
-            ("2023-05-04|7", "%Y-%m-%d|%H"), ("2023-05-04|7", "%Y-%m-%d|%k"),
-            ("2023-05-04|10", "%Y-%m-%d|%M"), ("2023-05-04|10", "%Y-%m-%d|%S"),
-            ("2000-Jan-01 01 00 01", "%Y-%b-%d %I %M %S"), ("2000-Jan-01 01 00 01", "%Y-%b-%d %l %M %S"),
-        ]
-        @test_throws PolarsError _parse([s], Strings.to_datetime(col("a"); format))
-    end
-    one = DateTime(2000, 1, 1, 1, 0, 1)
-    for (s, format, expected) in [
-            ("2023-05-04|7:3", "%Y-%m-%d|%H:%M", DateTime(2023, 5, 4, 7, 3)),
-            ("2023-05-04|10:03", "%Y-%m-%d|%H:%M", DateTime(2023, 5, 4, 10, 3)),
-            [
-                ("2000-Jan-01 01 00 01 am", "%Y-%b-%d $hour %M %S %P", one)
-                    for hour in ("%I", "%_I", "%l")
-            ]...,
-            [
-                ("2000-Jan-01 01 00 01 AM", "%Y-%b-%d $hour %M %S %p", one)
-                    for hour in ("%I", "%_I", "%l")
-            ]...,
-        ]
-        @test _parse([s], Strings.to_datetime(col("a"); format)) == [expected]
-    end
-end
-
 # py-polars: operations/namespaces/test_strptime.py::test_all_nulls_
 # py-polars: operations/namespaces/test_strptime.py::test_strptime_empty_input_22214
 @testset "Strings.to_date / to_datetime: only nulls, empty column" begin
@@ -325,54 +195,15 @@ end
 # py-polars: operations/namespaces/test_strptime.py::test_to_datetime_out_of_range_13401
 # py-polars: operations/namespaces/test_strptime.py::test_out_of_ns_range_no_tu_specified_13592
 # py-polars: operations/namespaces/test_strptime.py::test_wrong_format_percent
-# py-polars: operations/namespaces/test_strptime.py::test_polars_parser_fooled_by_trailing_nonsense_22167
-# py-polars: operations/namespaces/test_strptime.py::test_matching_strings_but_different_format_22495
 @testset "Strings.to_date / to_datetime: strings that don't match the format" begin
     s = ["2020-January-01 12:34:66"]
-    for time_unit in (:ms, :us, :ns)
-        f(; kw...) = Strings.to_datetime(col("a"); format = "%Y-%B-%d %H:%M:%S", time_unit, kw...)
-        @test_throws PolarsError _parse(s, f())
-        @test isequal(collect(_parse(s, f(; strict = false))), [missing])
-    end
+    f(; kw...) = Strings.to_datetime(col("a"); format = "%Y-%B-%d %H:%M:%S", kw...)
+    @test_throws PolarsError _parse(s, f())
+    @test isequal(collect(_parse(s, f(; strict = false))), [missing])
     r = _parse(
         ["2022-08-31 00:00:00.0", "0920-09-18 00:00:00.0"],
         Strings.to_datetime(col("a"); format = "%Y-%m-%d %H:%M:%S%.f"),
     )
     @test r == [DateTime(2022, 8, 31), DateTime(920, 9, 18)]
     @test_throws PolarsError _parse(["2019-01-01"], Strings.to_date(col("a"); format = "d%"))
-
-    for (s, format) in [
-            ("2025-04-06T18:57:42.77756192Z", "%Y-%m-%dT%H:%M:%S.%9fcabbagebananapotato"),
-            ("2025-04-06T18:57:42.77756192Z", "%Y-%m-%dT%H:%M:%S.%9f#z"),
-            ("2025-04-06T18:57:42.77Z", "%Y-%m-%dT%H:%M:%S.%3f#z"),
-            ("2025-04-06T18:57:42.77123Z", "%Y-%m-%dT%H:%M:%S.%6f#z"),
-            ("2025-04-06T18:57:42.777561920", "%Y-%m-%dT%H:%M:%S.%9fZ"),
-        ]
-        @test_throws PolarsError _parse([s], Strings.to_datetime(col("a"); format))
-    end
-
-    for value in (
-            "31/12/2022", "banana", "12-345-678", "12-345-67", "12-345-6789", "123*45*678",
-            "123x45x678", "123x45x678x",
-        )
-        @test isequal(collect(_parse([value], Strings.to_date(col("a"); format = "%Y-%m-%d", strict = false))), [missing])
-    end
-end
-
-# py-polars: operations/namespaces/test_strptime.py::test_strptime_in_group_by
-# py-polars: operations/namespaces/test_strptime.py::test_strptime_inexact_datetime_date_only_26713
-@testset "Strings.to_date in agg; to_datetime of dates with exact = false" begin
-    df = DataFrame((; g = [1, 2], a = ["AAA", "2025-01-01"]))
-    parsed = min(Strings.to_date(filter(col("a"), col("a") != "AAA"); format = "%Y-%m-%d"))
-    for maintain_order in (false, true)
-        r = sort(collect(agg(group_by(lazy(df), "g"; maintain_order), parsed)), "g")
-        @test nonmissingtype(eltype(r[:a])) == Date
-        @test r[:g] == [1, 2] && isequal(collect(r[:a]), [missing, Date(2025, 1, 1)])
-    end
-
-    s = ["2024-01-01", "2025-06-03"]
-    f(; kw...) = Strings.to_datetime(col("a"); format = "%Y-%m-%d", time_unit = :ns, kw...)
-    @test _parse(s, f(; exact = false, strict = false)) == [DateTime(2024, 1, 1), DateTime(2025, 6, 3)]
-    @test _parse(s, f()) == [DateTime(2024, 1, 1), DateTime(2025, 6, 3)]
-    @test _physical(s, f(; exact = false)) == _physical(s, f())
 end

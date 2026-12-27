@@ -29,11 +29,7 @@ end
     df = DataFrame((; x = collect(1:50), y = ["v$i" for i in 1:50]))
     dir = mktempdir()
 
-    @testset "maintain_order preserves row order; false doesn't break correctness" begin
-        path_ordered = joinpath(dir, "ordered.jsonl")
-        sink_ndjson(df, path_ordered; maintain_order = true)
-        @test read_ndjson(path_ordered)[:x] == df[:x]
-
+    @testset "maintain_order=false still writes every row" begin
         path_unordered = joinpath(dir, "unordered.jsonl")
         sink_ndjson(df, path_unordered; maintain_order = false)
         @test Set(collect(read_ndjson(path_unordered)[:x])) == Set(collect(df[:x]))

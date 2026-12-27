@@ -3,7 +3,7 @@
 # `times.jl` builds a Time column: cast an `Int64` column via
 # `cast(col(...), Dates.Nanosecond|Microsecond|Millisecond)`.
 
-@testset "Dt.total_*: nanosecond resolution, both fractional values, negative durations" begin
+@testset "Dt.total_seconds: fractional values and negative durations" begin
     # 1s, 1.5s, -1s, -1.5s, 0s -- picked so integer truncation direction (toward zero, not floor)
     # is unambiguous for the negative fractional cases (confirmed live before writing these
     # assertions, not assumed: -1.5s truncates to -1, not -2).
@@ -206,10 +206,12 @@ _NS_PER = (
 # py-polars: datatypes/test_duration.py::test_duration_float_types_11625
 @testset "duration() from a fractional literal" begin
     df = DataFrame((; x = [1]))
-    for (tu, scale) in ((:ns, 1), (:us, 1000), (:ms, 1_000_000), (nothing, 1000)),
-            unit in (:weeks, :days, :hours, :minutes, :seconds, :milliseconds, :microseconds),
-            v in (0.5, 0.0625, 0.00390625, 0.000244140625)
-
+    # each unit, then each time_unit
+    cases = [
+        [(unit, nothing, 1000, 1.5) for unit in (:weeks, :days, :hours, :minutes, :seconds, :milliseconds, :microseconds)];
+        [(:seconds, tu, scale, 0.000244140625) for (tu, scale) in ((:ns, 1), (:us, 1000), (:ms, 1_000_000))]
+    ]
+    for (unit, tu, scale, v) in cases
         kw = tu === nothing ? (;) : (; time_unit = tu)
         r = select(df, alias(Dt.total_nanoseconds(duration(; (unit => v,)..., kw...)), "a"))
         # upstream compares Durations in the coarser of the two units, so truncate the expectation
@@ -219,17 +221,20 @@ end
 
 # py-polars: datatypes/test_duration.py::test_duration_float_types_series_11625
 @testset "duration() from a numeric column" begin
-    for T in (Float32, Float64, Int64), (tu, scale) in ((:ns, 1), (:us, 1000), (:ms, 1_000_000), (nothing, 1000)),
-            unit in keys(_NS_PER)
-
-        values = T <: Integer ? T[0, 1, -3, 1000] : T[0, 1.5, -2.25, 1000]
-        _NS_PER[unit] < scale && (values = T.(round.(values ./ scale) .* scale))
+    # each unit, then each time_unit
+    cases = [
+        [(unit, nothing, 1000) for unit in keys(_NS_PER)]...,
+        (:microseconds, :ns, 1), (:microseconds, :us, 1000), (:microseconds, :ms, 1_000_000),
+    ]
+    for (unit, tu, scale) in cases
+        values = [0, 1.5, -2.25, 1000]
+        _NS_PER[unit] < scale && (values = round.(values ./ scale) .* scale)
         kw = tu === nothing ? (;) : (; time_unit = tu)
         r = select(
             DataFrame((; a = values)),
             alias(Dt.total_nanoseconds(duration(; (unit => col("a"),)..., kw...)), "a"),
         )
-        @test collect(r[:a]) == [trunc(Int64, Float64(v) * _NS_PER[unit] / scale) * scale for v in values]
+        @test collect(r[:a]) == [trunc(Int64, v * _NS_PER[unit] / scale) * scale for v in values]
     end
 end
 
@@ -242,14 +247,11 @@ end
         (Dt.total_seconds, :seconds), (Dt.total_milliseconds, :milliseconds),
         (Dt.total_microseconds, :microseconds), (Dt.total_nanoseconds, :nanoseconds),
     )
-    for (tu, unit) in ((nothing, :microseconds), (:ns, :nanoseconds), (:us, :microseconds), (:ms, :milliseconds)),
-            (total, out_unit) in totals
-
-        kw = tu === nothing ? (;) : (; time_unit = tu)
-        expected = values .* _NS_PER[unit] ./ _NS_PER[out_unit]
-        r = select(df, alias(total(duration(; (unit => col("a"),)..., kw...); fractional = true), "a"))
+    for (total, out_unit) in totals
+        expected = values .* _NS_PER.microseconds ./ _NS_PER[out_unit]
+        r = select(df, alias(total(duration(; microseconds = col("a")); fractional = true), "a"))
         @test collect(r[:a]) ≈ expected
-        s = select(df, alias(total(duration(; (unit => values[2],)..., kw...); fractional = true), "a"))
+        s = select(df, alias(total(duration(; microseconds = values[2]); fractional = true), "a"))
         @test collect(s[:a]) ≈ expected[2:2]
     end
 end

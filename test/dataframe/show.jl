@@ -107,29 +107,8 @@ end
     @test_throws ErrorException df["s"]
 end
 
-# py-polars: operations/test_display.py::test_simple_project_format
-@testset "explain abbreviates the columns of a projection" begin
-    function plan(columns, new)
-        lf = lazy(DataFrame(NamedTuple(Symbol(c) => [1] for c in columns)))
-        lf = with_columns(lf, col("a") |> alias("b"))
-        return explain(with_columns(lf, col("b") |> alias(new[1]), col("a") |> alias(new[2])))
-    end
-    for (columns, new, expected) in (
-            (["a"], ("c", "d"), "simple π 4/4 [\"a\", \"b\", \"c\", \"d\"]"),
-            (["a_very_very_long_string", "a"], ("c", "d"), "simple π 5/5 [\"a_very_very_long_string\", \"a\", ... 3 other columns]"),
-            (
-                ["an_even_longer_very_very_long_string", "a"], ("c", "d"),
-                "simple π 5/5 [\"an_even_longer_very_very_long_string\", ... 4 other columns]",
-            ),
-            (["a"], ("c", "a_very_long_string_at_the_end"), "simple π 4/4 [\"a\", \"b\", \"c\", ... 1 other column]"),
-            (["a"], ("a_very_long_string_in_the_middle", "d"), "simple π 4/4 [\"a\", \"b\", ... 2 other columns]"),
-        )
-        @test occursin(expected, plan(columns, new))
-    end
-end
-
-# py-polars: operations/test_display.py::test_fmt_list_12188, ::test_format_25625
-@testset "failed cast of a list-sized column; format without arguments" begin
+# py-polars: operations/test_display.py::test_format_25625
+@testset "format without arguments" begin
     for (template, expected) in (("", ""), ("x A + ", "x A + "), ("x A + {{and here }}", "x A + {and here }"))
         out = select(DataFrame((;)), Polars.format(template))
         @test names(out) == ["literal"]

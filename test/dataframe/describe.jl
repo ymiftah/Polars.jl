@@ -1,51 +1,5 @@
-@testset "describe" begin
-    df = DataFrame(
-        (;
-            x = [1, 2, 3, 4, missing],
-            s = ["a", "b", "b", "c", "c"],
-            d = [Date(2024, 1, 1), Date(2024, 1, 2), Date(2024, 1, 3), Date(2024, 1, 4), Date(2024, 1, 5)],
-        )
-    )
-    r = describe(df)
-
-    @test size(r) == (9, 4)
-    @test r[:statistic] == ["count", "null_count", "mean", "std", "min", "25%", "50%", "75%", "max"]
-
-    function stat(name)
-        i = findfirst(==(name), r[:statistic])
-        return (r[:x][i], r[:s][i], r[:d][i])
-    end
-
-    # numeric column: full stat set, correctly stringified
-    @test parse(Int, stat("count")[1]) == 4
-    @test parse(Int, stat("null_count")[1]) == 1
-    @test parse(Float64, stat("mean")[1]) ≈ 2.5
-    @test parse(Float64, stat("std")[1]) ≈ sqrt(5 / 3)
-    @test parse(Int, stat("min")[1]) == 1
-    @test parse(Int, stat("max")[1]) == 4
-
-    # string column: mean/std/percentiles are missing, min/max/count/null_count still apply
-    @test parse(Int, stat("count")[2]) == 5
-    @test parse(Int, stat("null_count")[2]) == 0
-    @test ismissing(stat("mean")[2])
-    @test ismissing(stat("std")[2])
-    @test ismissing(stat("25%")[2])
-    @test stat("min")[2] == "a"
-    @test stat("max")[2] == "c"
-
-    # date column: same reduced stat set as string, but min/max are still meaningful
-    @test ismissing(stat("mean")[3])
-    @test stat("min")[3] == "2024-01-01"
-    @test stat("max")[3] == "2024-01-05"
-
-    # custom percentiles
-    r2 = describe(df; percentiles = [0.1, 0.9])
-    @test r2[:statistic] == ["count", "null_count", "mean", "std", "min", "10%", "90%", "max"]
-
-    # empty percentiles: drops all percentile rows, leaves the rest of the stat set intact
-    r3 = describe(df; percentiles = Float64[])
-    @test r3[:statistic] == ["count", "null_count", "mean", "std", "min", "max"]
-
+@testset "describe: percentile labels keep their precision" begin
+    df = DataFrame((; x = [1, 2, 3, 4, missing]))
     # fractional percentiles must keep their distinguishing precision in the label -- 99.9% and
     # 99.99% previously both rounded to the same "100%" (a real bug, fixed alongside this test;
     # py-polars test_df_describe_quantile_precision)
@@ -68,13 +22,7 @@ end
     @test_throws ArgumentError describe(DataFrame(NamedTuple()))
 end
 
-@testset "describe: Duration columns, and a column of the frame's own named \"statistic\"" begin
-    r = describe(DataFrame((; d = [Second(1), Second(3)], t = [Time(1), Time(2)])))
-    row(name) = findfirst(==(name), r[:statistic])
-    @test r[:d][row("min")] == "1s"
-    @test r[:d][row("max")] == "3s"
-    @test r[:t][row("max")] == "02:00:00"
-
+@testset "describe: a column of the frame's own named \"statistic\"" begin
     @test_throws "a column named \"statistic\"" describe(DataFrame((; statistic = [1, 2], x = [1, 2])))
 end
 

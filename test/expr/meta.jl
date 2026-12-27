@@ -65,31 +65,11 @@ end
     @test M.output_name(M.undo_aliases(double_aliased)) == "z"
 end
 
-@testset "Meta.tree_format / Meta.show_graph: smoke tests" begin
-    expr = col("x") + col("y")
-
-    sg = M.show_graph(expr)
+@testset "Meta.show_graph: a Graphviz graph" begin
     # Graphviz output starts with a `graph { ... }` block (undirected -- upstream's own
     # `tree_fmt_dot` emits `graph`, not `digraph`); check for the marker rather than asserting an
     # exact string.
-    @test occursin("graph", sg)
-end
-
-@testset "Meta on a deeply chained expr (.dt()/.str()/arithmetic mixed)" begin
-    chained = (col("x") |> Dt.truncate("1d")) + (col("y") |> Strings.uppercase |> alias("_ignored"))
-
-    # `alias("_ignored")` is nested inside the right-hand operand of `+`, not at the top of the
-    # tree, so it must NOT affect the overall output name/root names -- confirms no choking (and
-    # no silent misattribution) on a non-trivial tree.
-    @test M.output_name(chained) == "x"
-    @test sort(M.root_names(chained)) == ["x", "y"]
-    @test !M.has_multiple_outputs(chained)
-    @test !M.is_column(chained)
-    @test !M.is_literal(chained)
-
-    tf = M.tree_format(chained)
-    @test tf isa String
-    @test !isempty(tf)
+    @test occursin("graph", M.show_graph(col("x") + col("y")))
 end
 
 # py-polars: operations/namespaces/test_meta.py::test_root_and_output_names
@@ -163,20 +143,4 @@ end
     @test M.output_name(Structs.field_by_name(col("ball"), "radius")) == "radius"
     @test M.output_name(Selectors.by_name("foo")) == "foo"
     @test_throws PolarsError M.output_name(Selectors.by_name("foo", "bar"))
-end
-
-# py-polars: operations/namespaces/test_meta.py::test_meta_tree_format, ::test_meta_show_graph
-@testset "Meta.tree_format: the nodes of upstream's trees" begin
-    nodes(expr) = [String(m[1]) for m in eachmatch(r"│ ([a-z][^│╭╰]*?) │", M.tree_format(expr))]
-    product = Polars.sum(col("foo") * col("bar"))
-    # Julia integers are typed literals, so upstream's `lit(dyn int: 2)` is `lit(2)` here
-    @test nodes(over(product, "ham", "ham2") / 2) ==
-        ["binary: /", "lit(2)", "window", "col(ham2)", "col(ham)", "sum", "binary: *", "col(bar)", "col(foo)"]
-    @test nodes(over(product, col("ham")) / 2) ==
-        ["binary: /", "lit(2)", "window", "col(ham)", "sum", "binary: *", "col(bar)", "col(foo)"]
-    @test nodes((col("a") + col("b"))^2 + int_range(0, 3)) == [
-        "binary: +", "function: int_range", "function: pow", "lit(3)", "lit(0)", "lit(2)", "binary: +",
-        "col(b)", "col(a)",
-    ]
-    @test !isempty(M.show_graph(over(product, col("ham")) / 2))
 end

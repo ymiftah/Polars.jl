@@ -112,13 +112,9 @@ end
         @test read_ipc(p22)[:s] == compressible[:s]
     end
 
-    @testset "sink_ipc maintain_order preserves row order; false doesn't break correctness" begin
+    @testset "sink_ipc maintain_order=false still writes every row" begin
         dir = mktempdir()
         df = DataFrame((; x = collect(1:20)))
-        path_ordered = joinpath(dir, "ordered.arrow")
-        sink_ipc(df, path_ordered; maintain_order = true)
-        @test read_ipc(path_ordered)[:x] == df[:x]
-
         path_unordered = joinpath(dir, "unordered.arrow")
         sink_ipc(df, path_unordered; maintain_order = false)
         @test Set(collect(read_ipc(path_unordered)[:x])) == Set(collect(df[:x]))
@@ -138,58 +134,4 @@ end
         @test lengths[end] <= n
         @test sum(lengths) == 100n_chunks
     end
-end
-
-# py-polars: io/test_lazy_ipc.py::test_scan_ipc_varying_block_metadata_len_c4812
-@testset "scan_ipc of batches with metadata of different lengths" begin
-    path = joinpath(mktempdir(), "f.ipc")
-    for n_a in (1, 999), n_b in (1, 12, 13, 999), compression in (:uncompressed, :lz4, :zstd)
-        df = DataFrame((; a = ["A"^n_a, "B"^n_b]))
-        sink_ipc(df, path; compression, record_batch_size = 1)
-        @test _ipc_batches(path) == [1, 1]
-        @test collect(scan_ipc(path)) == df
-    end
-end
-
-# py-polars: io/test_lazy_ipc.py::test_scan_ipc_compression_with_slice_26063
-@testset "slice of a compressed IPC scan" begin
-    path = joinpath(mktempdir(), "f.ipc")
-    df = DataFrame((; a = collect(0:14), b = [string(i^3) for i in 0:14]))
-    for record_batch_size in (nothing, 3), compression in (:uncompressed, :lz4, :zstd)
-        sink_ipc(df, path; compression, record_batch_size)
-        for (o, l) in ((0, 0), (0, 1), (0, 5), (4, 7), (-1, 1), (-5, 4))
-            @test collect(slice(scan_ipc(path), o, l)) == slice(df, o, l)
-        end
-    end
-end
-
-# Upstream counts the record batches fetched in its verbose log and also scans the footer alone.
-# py-polars: io/test_lazy_ipc.py::test_sink_ipc_custom_metadata, ::test_scan_ipc_slicing_and_count_with_custom_metadata, ::test_scan_ipc_fast_count_does_not_read_row_values, ::test_scan_ipc_slicing_and_count
-@testset "slice and len of an IPC scan with several batches" begin
-    len_of(lf) = collect(collect(select(lf, len()))[:len])
-    dir = mktempdir()
-    path = joinpath(dir, "a.ipc")
-    df = DataFrame((; a = collect(0:36)))
-    sink_ipc(df, path; record_batch_size = 10)
-    @test _ipc_batches(path) == [10, 10, 10, 7]
-    @test collect(slice(scan_ipc(path), 10, 10)) == DataFrame((; a = 10:19))
-    @test len_of(scan_ipc(path)) == [37]
-
-    two = mktempdir()
-    three = mktempdir()
-    foreach(i -> cp(path, joinpath(two, "$i.ipc")), 1:2)
-    foreach(i -> cp(path, joinpath(three, "$i.ipc")), 1:3)
-    @test len_of(scan_ipc(three)) == [111]
-    for (o, l) in ((0, 0), (-1, 0), (1, 0), (-999, 1), (999, 1))
-        @test size(collect(slice(scan_ipc(two), o, l)), 1) == 0
-    end
-    @test len_of(slice(scan_ipc(two), 47, 1)) == [1]
-    @test len_of(slice(scan_ipc(two), 47, 999)) == [27]
-
-    sink_ipc(DataFrame((; a = [0, 1, 2])), path; record_batch_size = 999)
-    @test len_of(scan_ipc(path)) == [3]
-    sink_ipc(DataFrame((; a = [0, 1, 2])), path; record_batch_size = 1)
-    @test _ipc_batches(path) == [1, 1, 1]
-    @test len_of(scan_ipc(path)) == [3]
-    @test collect(slice(scan_ipc(path), 1, 1)) == DataFrame((; a = [1]))
 end

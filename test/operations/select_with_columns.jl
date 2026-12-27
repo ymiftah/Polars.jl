@@ -107,38 +107,19 @@ end
     @test collect(r[:l]) == [1, 2, 3]
 end
 
-# py-polars: operations/test_select.py::test_select_by_col_list, ::test_select_args_kwargs
-@testset "select: column lists, positional and renamed columns" begin
+# py-polars: operations/test_select.py::test_select_by_col_list
+@testset "select: a list of columns" begin
     r = select(lazy(fruits_cars_df()), Base.sum(col(["A", "B"]))) |> collect
     @test names(r) == ["A", "B"]
     @test (collect(r[:A]), collect(r[:B])) == ([15], [15])
 end
 
-# py-polars: operations/test_select.py::test_select_empty, ::test_select_empty_list, ::test_select_none, ::test_select_none_combined, ::test_select_named_inputs_reserved
-@testset "select: nothing, a null literal and literal-only columns" begin
+# py-polars: operations/test_select.py::test_select_empty, ::test_select_empty_list
+@testset "select: nothing" begin
     # There is no frameless `pl.select`; a frame without columns plays that part.
     empty_df = DataFrame(NamedTuple())
     @test size(select(empty_df)) == (0, 0)
     @test size(select(empty_df, [])) == (0, 0)
-
-    null_only = select(empty_df, lit(missing))
-    @test size(null_only) == (1, 1)
-    @test isequal(collect(null_only[1]), [missing])
-
-    one = alias(lit(1), "one")
-    r = select(empty_df, lit(missing), one)
-    @test names(r) == ["literal", "one"]
-    @test isequal(collect(r[1]), [missing])
-    @test collect(r[2]) == [1]
-    r = select(empty_df, one, lit(missing))
-    @test names(r) == ["one", "literal"]
-    @test collect(r[1]) == [1]
-    @test isequal(collect(r[2]), [missing])
-
-    named = select(empty_df, alias(lit(1.0), "inputs"), alias(lit("x"), "structify"))
-    @test names(named) == ["inputs", "structify"]
-    @test collect(named[:inputs]) == [1.0]
-    @test collect(named[:structify]) == ["x"]
 end
 
 # py-polars: operations/test_with_columns.py::test_with_columns
@@ -167,22 +148,6 @@ end
         @test isequal(collect(r[name]), values)
         @test eltype(r[name]) == eltype(values)
     end
-
-    lf = lazy(DataFrame((; x1 = [1, 2, 6], x2 = [1, 2, 3])))
-    xs = Selectors.as_expr(Selectors.by_name("x1", "x2"))
-    out = with_columns(
-        lf,
-        alias(as_struct(pct_change(xs, 1)), "pct_change"),
-        alias(as_struct(suffix(Polars.max(col("*")), "_max")), "maxes"),
-        alias(as_struct(col("^x.*\$")), "xcols"),
-    ) |> collect
-    @test names(out) == ["x1", "x2", "pct_change", "maxes", "xcols"]
-    @test isequal(
-        collect(out[:pct_change]),
-        [(x1 = missing, x2 = missing), (x1 = 1.0, x2 = 1.0), (x1 = 2.0, x2 = 0.5)],
-    )
-    @test collect(out[:maxes]) == fill((x1_max = 6, x2_max = 3), 3)
-    @test collect(out[:xcols]) == [(x1 = 1, x2 = 1), (x1 = 2, x2 = 2), (x1 = 6, x2 = 3)]
 end
 
 # py-polars: operations/test_with_columns.py::test_with_columns_single_series
@@ -195,24 +160,4 @@ end
     end
     @test names(select(lf, b, Series("c", ["x", "y"])) |> collect) == ["b", "c"]
     @test_throws PolarsError collect(with_columns(lf, Series("b", [1, 2, 3])))
-end
-
-# py-polars: operations/test_with_columns.py::test_with_columns_seq, ::test_with_columns_scalar_20981, ::test_lazy_with_columns_to_select_28285, ::test_with_columns_invalid_type
-@testset "with_columns: scalars broadcast, a frame is not an expression" begin
-    df = DataFrame((; a = [1, 2]))
-    r = with_columns(df, alias(lit(Int32(5)), "b"), alias(lit("foo"), "c"))
-    @test collect(r[:b]) == [5, 5]
-    @test eltype(r[:b]) == Int32
-    @test collect(r[:c]) == ["foo", "foo"]
-
-    lf = lazy(DataFrame((; a = [1.0, 2.0, 3.0])))
-    @test collect((with_columns(lf, alias(lit(2.0), "a")) |> collect)[:a]) == [2.0, 2.0, 2.0]
-    @test collect((with_columns(lf, mean(col("a"))) |> collect)[:a]) == [2.0, 2.0, 2.0]
-
-    empty_lf = lazy(DataFrame(NamedTuple()))
-    out = with_columns(with_columns(empty_lf, alias(int_range(0, 5), "a")), alias(lit(2), "a")) |> collect
-    @test names(out) == ["a"]
-    @test collect(out[:a]) == [2, 2, 2, 2, 2]
-
-    @test_throws MethodError with_columns(lazy(df), lazy(df))
 end

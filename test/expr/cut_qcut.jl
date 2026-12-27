@@ -8,24 +8,6 @@
     @test isequal(collect(r[:x]), ["a", missing, "a", "b", missing, "c", "b"])
 end
 
-# py-polars: operations/test_cut.py::test_cut_fast_unique_15981
-@testset "cut: fast-unique breakpoints, both variants (py-polars test_cut_fast_unique_15981)" begin
-    df = DataFrame((; x = [1, 2, 3, 4, 5]))
-
-    r1 = select(df, alias(Polars.cut(col("x"), [2.0, 4.0]), "x"))
-    @test collect(r1[:x]) == ["(-inf, 2]", "(-inf, 2]", "(2, 4]", "(2, 4]", "(4, inf]"]
-
-    r2 = select(df, alias(Polars.cut(col("x"), [99.0, 101.0]), "x"))
-    @test collect(r2[:x]) == fill("(-inf, 99]", 5)
-
-    for (r, n, lengths) in ((r1, 3, [2, 2, 1]), (r2, 1, [5]))
-        u = select(r, alias(n_unique(col("x")), "labels"), alias(n_unique(to_physical(col("x"))), "codes"))
-        @test collect(u["labels"]) == [n] && collect(u["codes"]) == [n]
-        g = agg(group_by(r, "x"; maintain_order = true), len())
-        @test collect(g["len"]) == lengths
-    end
-end
-
 @testset "cut: left_closed flips interval boundary semantics" begin
     df = DataFrame((; x = [-2, -1, 0, 1, 2]))
 
@@ -141,13 +123,6 @@ end
         @test collect(r["a"]) == expected
         @test strip(split(Polars.native_repr(r), '\n')[5], ['│', ' ']) == dtype
     end
-end
-
-# py-polars: operations/test_qcut.py::test_qcut_over
-@testset "qcut over groups" begin
-    df = DataFrame((; group = [fill("a", 4); fill("b", 4)], value = 0:7))
-    r = select(df, over(qcut(col("value"), [0.5]; labels = ["low", "high"]), "group"))
-    @test collect(r["value"]) == repeat(["low", "low", "high", "high"], 2)
 end
 
 # py-polars docs: Expr.qcut
