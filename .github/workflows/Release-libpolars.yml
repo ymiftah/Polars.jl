@@ -58,6 +58,27 @@ jobs:
             df -h /
           fi
 
+      - name: Stage the licenses of what is compiled into the library
+        # Nearly all of them ask to come along with a binary. Before the build, to fail early.
+        # crates.txt has the license and the repository of each crate, also of the few without a license file.
+        run: |
+          set -euo pipefail
+          licenses=$PWD/staging/share/licenses/libpolars
+          mkdir -p "$licenses/crates"
+          cp LICENSE "$licenses/"
+          cd c-polars
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$licenses/RUST_STANDARD_LIBRARY.html"
+          cargo fetch --locked --target "$(rustc --print host-tuple)"
+          cargo tree --locked --edges normal --prefix none --format '{p}: {l}, {r}' |
+            grep -v '^c-polars ' | sed 's/ (proc-macro)//; s/ (\*)$//' | sort -u > "$licenses/crates.txt"
+          cd "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/
+          # Without the GPL of programs and tests that aren't compiled, and of zstd, which is under the BSD license too
+          sed -E 's/^([^ ]+) v([^ ]+): .*/\1-\2/' "$licenses/crates.txt" | while read -r crate; do
+            find "$crate" -type f | grep -iE '/(licen[sc]e|copying|copyright|notice|unlicense)[^/]*$' |
+              grep -vE '/(programs|contrib|examples|tests)/|/zstd/COPYING$|\.rs$' ||
+              echo "$crate has no license file" >&2
+          done | tar -cf - -T - | tar -xf - -C "$licenses/crates"
+
       - name: Build libpolars (release)
         run: cargo build --release --verbose
         working-directory: ./c-polars

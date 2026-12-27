@@ -59,6 +59,15 @@ is the fast pre-check, and `--lib PATH` verifies a built library exports what th
 (the `artifact` CI job does this, since the `Artifacts.toml` binary is versioned separately: **any
 `c-polars/` change is invisible to users until a new libpolars release is cut**).
 
+**Never change the arguments of a function that has been released, or a struct or enum value it uses --
+add a new function.** `main` is what `pkg> add <url>` installs, and it runs with the *released* library
+until the next release. The old name still resolves there, so with other arguments the call segfaults
+instead of failing (`read_csv` and `join_asof` did in a green pull request, as the other CI jobs build their own
+library). Call the new function only for the option that needs it, as `scan_csv` does with
+`polars_lazy_frame_scan_csv_with_schema`: without it, a user gets a clean "could not load symbol".
+`python3 c-polars/check_header_drift.py --released` checks this, and that `c-polars/Cargo.toml` has a new
+version; the `artifact` CI job runs `test/smoke.jl` with the released library.
+
 ## Build environment
 
 **Cargo features are a live crash hazard.** With a feature off, many polars functions compile to
@@ -74,18 +83,13 @@ path is safe — exercise every option combination live.**
 - **`cargo build -j 4`** normally; **`-j 1` for any full dependency rebuild** (fresh clone,
   `Cargo.toml`/`Cargo.lock` change) — deps build at opt-level 3 even in the dev profile, and a 16- or
   even 4-way optimized rebuild OOM-kills this machine, taking the VS Code host down with it.
-- **Stable toolchain only** (`c-polars/rust-toolchain`): `polars-ops`' `build.rs` sniffs for nightly
-  rustc *by version string* and opts into unstable stdlib internals that break without warning —
-  invisible to `cargo tree -e features`. `regen_header.sh` therefore sets `RUSTC_BOOTSTRAP=1` on
-  stable to unlock `-Zunpretty=expanded` (cbindgen can't see the ~48% of the FFI surface that's
-  macro-generated); **do not "fix" that with `cargo +nightly`** — it re-arms the hazard.
-- **Stable, but a *recent* stable** — `rust-toolchain` names the channel and nothing pins a floor,
-  and no crate in the tree declares `rust-version`, so cargo cannot warn. `polars-ooc` calls
-  `std::hint::cold_path` and `AtomicU64::try_update` as stable APIs, which needs **≥ 1.95**; an
-  older stable fails with four `E0658 use of unstable library feature` errors inside
-  `polars-ooc`, naming a crate you have never heard of and no toolchain hint at all. CI installs
-  whatever stable is current and so never sees this — it only bites locally. `rustup update
-  stable` is the fix; budget a full rebuild after, since changing rustc invalidates every artifact.
+- **A pinned nightly toolchain** (`c-polars/rust-toolchain`): the `nightly` feature of polars has the SIMD
+  code of the Python wheels, and large CSV files are read at half the speed without it. **The date is the
+  one in polars' own `rust-toolchain.toml` at the tag of the release in `Cargo.toml` -- change it only
+  together with that release.** polars uses unstable parts of the standard library that change from one
+  nightly to the next, and is made for that date. `cargo` in `c-polars/` picks it up by itself through
+  rustup; `cargo +nightly` or `+stable` overrides it, and a cargo that isn't rustup's ignores it.
+- **Changing the toolchain invalidates every artifact**: budget a full rebuild after it.
 - **A running Julia session doesn't pick up a rebuild** — the `.so` is already mapped. Restart the
   REPL (Kaimon `manage_repl` `command="restart"`) after every `cargo build`.
 - Tests: `test/Project.toml` carries all deps, so `Pkg.test()` / `julia-runtest` works directly.

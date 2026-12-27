@@ -52,8 +52,16 @@ sink_csv
 Keyword options: `n_rows`, `row_index_name`/`row_index_offset`, `has_header`,
 `separator`/`quote_char`, `comment_prefix`, `skip_rows`/`skip_rows_after_header`, `null_value`,
 `missing_is_null`, `truncate_ragged_lines`, `try_parse_dates`, `infer_schema_length`,
-`ignore_errors`, `low_memory`, `rechunk`, `cache`, `glob`, `include_file_paths`,
+`schema_overrides` (the types of some columns), `ignore_errors`, `low_memory`, `rechunk`, `cache`, `glob`, `include_file_paths`,
 `allow_missing_columns`. `read_csv` accepts the same keywords.
+
+The type of a column is inferred from the first rows. Give it yourself if that goes wrong, for
+example if codes such as `007` should keep their zeros:
+
+```@example io
+write("/tmp/codes.csv", "code,price\n007,1\n010,2.5\n")
+read_csv("/tmp/codes.csv"; schema_overrides = Dict("code" => String))
+```
 
 Unlike `scan_parquet`/`scan_ipc`, CSV scanning has **no `hive_partitioning` option** — Hive
 partitioning is always disabled for CSV scans, with no way to turn it on. See [Developer](@ref)

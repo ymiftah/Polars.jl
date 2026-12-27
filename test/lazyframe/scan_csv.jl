@@ -146,3 +146,55 @@ end
     # ASCII still works
     @test size(collect(scan_csv(path; separator = ','))) == (2, 2)
 end
+
+@testset "CSV schema_overrides" begin
+    path = joinpath(mktempdir(), "x.csv")
+    write(
+        path, """
+        i,f,b,s,d,t,c
+        1,1.5,true,007,2024-01-02,2024-01-02T03:04:05,03:04:05
+        ,2,false,010,2024-02-03,2024-02-03T04:05:06,
+        """
+    )
+    column(name, T; options...) = read_csv(path; schema_overrides = Dict(name => T), options...)[name]
+
+    @test eltype(read_csv(path)["s"]) == Int64
+    @test collect(column("s", String)) == ["007", "010"]
+    @testset "$T" for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float32, Float64, String)
+        i = column("i", T)
+        @test eltype(i) == Union{Missing, T}
+        @test isequal(collect(i), [T == String ? "1" : T(1), missing])
+    end
+    @test eltype(column("i", Union{Missing, Int32})) == Union{Missing, Int32}
+    @test collect(column("b", String)) == ["true", "false"]
+    @test collect(column("d", Date)) == [Date(2024, 1, 2), Date(2024, 2, 3)]
+    @test collect(column("t", DateTime)) == [DateTime(2024, 1, 2, 3, 4, 5), DateTime(2024, 2, 3, 4, 5, 6)]
+    @test isequal(collect(column("c", Time)), [Time(3, 4, 5), missing])
+
+    # the other columns are still inferred
+    df = read_csv(path; try_parse_dates = true, schema_overrides = Dict(:s => String, "d" => String))
+    @test [eltype(df[name]) for name in names(df)] ==
+        [Union{Missing, Int64}, Float64, Bool, String, String, DateTime, Union{Missing, Time}]
+    @test Polars.collect_schema(scan_csv(path; schema_overrides = Dict("i" => Float32))).types[1] == Union{Missing, Float32}
+    @test size(read_csv(path; schema_overrides = Dict{String, DataType}())) == (2, 7)
+    # a name the file doesn't have changes nothing, as in the other bindings of polars
+    @test names(read_csv(path; schema_overrides = Dict("nope" => String))) == names(df)
+    # without a header
+    @test eltype(read_csv(path; has_header = false, skip_rows = 1, schema_overrides = Dict("column_4" => String))["column_4"]) == String
+
+    # a value that isn't of the type
+    @test_throws PolarsError column("f", Int64)
+    @test isequal(collect(column("f", Int64; ignore_errors = true)), [missing, 2])
+    # types that can't be read from a CSV file, or aren't one column type
+    @test_throws PolarsError column("i", Vector{Int64})
+    for T in (Any, Real, Int128)
+        err = try
+            column("i", T)
+        catch err
+            err
+        end
+        @test err isa ArgumentError
+        @test contains(err.msg, "schema_overrides[\"i\"]")
+    end
+    @test_throws TypeError read_csv(path; schema_overrides = ["i" => Int64])
+end

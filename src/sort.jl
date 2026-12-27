@@ -1,6 +1,6 @@
 """
-    sort(df::LazyFrame, exprs...; rev=false, stable=true, nulls_last=true)::LazyFrame
-    sort(df::DataFrame, exprs...; rev=false, stable=true, nulls_last=true)::DataFrame
+    sort(df::LazyFrame, exprs...; rev=false, stable=true, nulls_last=false)::LazyFrame
+    sort(df::DataFrame, exprs...; rev=false, stable=true, nulls_last=false)::DataFrame
 
 Add a sort operation to the logical plan. Sorts `df` by the provided list of expressions, which
 are turned into concrete columns before sorting.
@@ -10,7 +10,7 @@ can also be provided as an array of booleans of the same size as the provided ex
  - The `stable` keyword argument ensures that rows with equal values from the provided expression
 are still in the same order after sorting the dataframe.
  - The `nulls_last` keyword argument indicates whether the null values in the dataframe should be
-placed last or first in the resulting sorted dataframe.
+placed last or first in the resulting sorted dataframe. They come first by default, also with `rev`.
 
 `exprs` may also be given as a single vector -- `sort(df, [:a, :b])` is the same as
 `sort(df, :a, :b)`.
@@ -31,7 +31,7 @@ julia> sort(df, col("letters"); nulls_last=true)
 
 julia>
 
-julia> sort(df, col("letters"); nulls_last=false)
+julia> sort(df, col("letters"))
 4×1 DataFrame
  letters
  String?
@@ -47,15 +47,15 @@ julia> sort(df, col("letters"); rev=true)
  letters
  String?
 ─────────
+ missing
        c
        b
        b
- missing
 ```
 """
-Base.sort(df::LazyFrame, exprs...; rev = false, stable = true, nulls_last = true) =
+Base.sort(df::LazyFrame, exprs...; rev = false, stable = true, nulls_last = false) =
     _sort!(clone(df), collect(exprs)::Vector, rev, stable, nulls_last)
-Base.sort(df::DataFrame, exprs...; rev = false, stable = true, nulls_last = true) =
+Base.sort(df::DataFrame, exprs...; rev = false, stable = true, nulls_last = false) =
     _sort!(lazy(df), collect(exprs)::Vector, rev, stable, nulls_last) |> collect
 
 """

@@ -35,7 +35,12 @@ Resolution order lives in `gen/prologue.jl` (pasted verbatim into `src/api/gener
 error on unsupported platforms.
 
 **Any change under `c-polars/` is invisible to outside users until a new release is cut**, since
-`Artifacts.toml` pins a fixed tag. To publish one:
+`Artifacts.toml` pins a fixed tag. Until then, `main` runs with the released library. So a function that
+has been released keeps its arguments, and what is new gets a new function: calling a released function
+with other arguments crashes Julia, while a missing one is an error that names it. CI checks this with
+`python3 c-polars/check_header_drift.py --released`, and runs `test/smoke.jl` with the released library.
+
+To publish a release:
 
 1. Bump `version` in `c-polars/Cargo.toml` — the single source of truth for the artifact version,
    read by the workflow for the tag, tarball names, and download URLs. Merge that.
@@ -48,12 +53,14 @@ error on unsupported platforms.
 
 ## Cargo features & build configuration
 
+The library is built with a nightly Rust compiler, as Python Polars is. Polars has its SIMD code behind the
+`nightly` feature, which makes a large difference for CSV files. `c-polars/rust-toolchain` names the
+compiler, and rustup installs it at the first `cargo build`. It is the one that the used release of Polars
+names in its own `rust-toolchain.toml`: when upgrading Polars, take over the new one with it.
+
 Some polars capabilities are gated behind Cargo features that aren't enabled by default in
 `c-polars/Cargo.toml`:
 
-- `Strings.titlecase` requires an internal "nightly" Cargo feature this package deliberately
-  doesn't enable — the binding exists but errors at runtime. Enabling it needs a nightly rustc and
-  `cargo build --features nightly` in `c-polars/`, then regenerating the bindings.
 - `Strings.to_integer` requires the `string_to_integer` Cargo feature; `Strings.reverse` requires
   `string_reverse`. Neither is enabled by default — add the feature name to
   `c-polars/Cargo.toml`'s `polars` dependency and rebuild to enable.

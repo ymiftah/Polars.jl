@@ -26,10 +26,12 @@ function Polars._wirecolumn(v::AbstractVector{T}) where {T <: Union{Missing, Zon
 end
 
 # For `map_batches` and `map_elements`. The zone is part of a column's type in polars.
-Polars._empty_nullable_series(::Type{ZonedDateTime}) = throw(
+Polars._empty_nullable_series(::Type{ZonedDateTime}, name, option) = throw(
     ArgumentError(
-        "`return_type = ZonedDateTime` doesn't say which time zone the column has. Leave `return_type` " *
-            "out, and polars finds it by calling the function on made-up data."
+        "`$option = ZonedDateTime` doesn't say which time zone the column has." * (
+            option == "return_type" ?
+                " Leave `return_type` out, and polars finds it by calling the function on made-up data." : ""
+        )
     )
 )
 function Polars._result_ptr(values::Vector{T}) where {T <: Union{Missing, ZonedDateTime}}

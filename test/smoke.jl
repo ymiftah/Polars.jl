@@ -1,0 +1,69 @@
+# The main operations, one after the other. CI also runs this file on its own, with the released library
+# instead of one that is built from this repository, as `main` is used with that library until the next
+# release. So whatever needs a function that isn't in the release of `Artifacts.toml` doesn't belong here.
+using Polars, Test, Dates
+
+@testset "smoke test" begin
+    same(df, expected) = names(df) == collect(String.(keys(expected))) && all(isequal(collect(df[name]), expected[name]) for name in keys(expected))
+    sales = DataFrame(
+        (;
+            shop = ["a", "b", "a", "c", "b"], amount = [1.5, 2.5, 3.5, missing, 0.5], items = [1, 2, 3, 4, 5],
+            time = DateTime(2024, 1, 1) .+ Hour.(0:4),
+        )
+    )
+    shops = DataFrame((; shop = ["a", "b", "d"], city = ["Bern", "Zürich", "Genf"]))
+
+    @testset "files" begin
+        mktempdir() do dir
+            for (write, read, scan, sink) in (
+                    (write_csv, read_csv, scan_csv, sink_csv), (write_parquet, read_parquet, scan_parquet, sink_parquet),
+                    (write_ipc, read_ipc, scan_ipc, sink_ipc), (write_ndjson, read_ndjson, scan_ndjson, sink_ndjson),
+                )
+                path, copy = joinpath(dir, "sales"), joinpath(dir, "copy")
+                write(path, select(sales, "shop", "amount", "items"))
+                sink(scan(path), copy)
+                for df in (read(path), collect(scan(copy)))
+                    @test same(df, (; shop = ["a", "b", "a", "c", "b"], amount = [1.5, 2.5, 3.5, missing, 0.5], items = 1:5))
+                end
+            end
+            write(joinpath(dir, "options.csv"), "# made by hand\nx;day\n1;2024-01-31\n-;2024-02-01\n")
+            df = read_csv(joinpath(dir, "options.csv"); comment_prefix = "#", separator = ';', null_value = "-", try_parse_dates = true)
+            @test same(df, (; x = [1, missing], day = [Date(2024, 1, 31), Date(2024, 2, 1)]))
+        end
+    end
+
+    @testset "rows and columns" begin
+        @test same(select(sales, col("items") * 2, alias(col("amount") + 1, "more")), (; items = 2:2:10, more = [2.5, 3.5, 4.5, missing, 1.5]))
+        @test collect(with_columns(sales, alias(col("items") ÷ 2, "half"))["half"]) == [0, 1, 1, 2, 2]
+        @test collect(filter(sales, col("amount") > 1)["items"]) == [1, 2, 3]
+        @test collect(filter(sales, is_in(col("shop"), ["a", "c"]))["items"]) == [1, 3, 4]
+        @test collect(sort(sales, "items"; rev = true)["items"]) == 5:-1:1
+        @test collect(head(sales, 2)["shop"]) == ["a", "b"]
+        @test collect(unique(sales, "shop"; maintain_order = true)["items"]) == [1, 2, 4]
+        @test collect(select(sales, Strings.uppercase(col("shop")))["shop"]) == ["A", "B", "A", "C", "B"]
+        @test collect(select(sales, Dt.hour(col("time")))["time"]) == 0:4
+        @test collect(select(sales, over(sum(col("items")), "shop"))["items"]) == [4, 7, 4, 4, 7]
+        @test size(concat([sales, sales])) == (10, 4)
+    end
+
+    @testset "groups" begin
+        groups = sort(agg(group_by(sales, "shop"), sum(col("amount")), alias(count(col("items")), "n")), "shop")
+        @test same(groups, (; shop = ["a", "b", "c"], amount = [5.0, 3.0, 0.0], n = [2, 2, 1]))
+        @test collect(agg(group_by_dynamic(sales, "time"; every = "2h"), sum(col("items")))["items"]) == [3, 7, 5]
+        @test collect(agg(rolling(sales, "time"; period = "2h"), sum(col("items")))["items"]) == [1, 3, 5, 7, 9]
+        @test names(pivot(sales, "shop", "time", "items")) == ["time", "a", "b", "c"]
+    end
+
+    @testset "joins" begin
+        @test collect(innerjoin(sales, shops, "shop")["items"]) == [1, 2, 3, 5]
+        @test isequal(collect(leftjoin(sales, shops, "shop")["city"]), ["Bern", "Zürich", "Bern", missing, "Zürich"])
+        @test collect(antijoin(sales, shops, "shop")["items"]) == [4]
+        rates = DataFrame((; time = DateTime(2024) .+ Minute.([30, 170]), rate = [1.1, 1.2]))
+        @test isequal(collect(join_asof(sales, rates, "time")["rate"]), [missing, 1.1, 1.1, 1.2, 1.2])
+        @test isequal(collect(join_asof(sales, rates, "time"; tolerance = "40m")["rate"]), [missing, 1.1, missing, 1.2, missing])
+    end
+
+    @testset "functions of Julia" begin
+        @test collect(select(sales, map_elements(x -> x^2, col("items"); return_type = Int64))["items"]) == [1, 4, 9, 16, 25]
+    end
+end

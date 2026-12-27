@@ -13,7 +13,7 @@ Rust -> header.
 This caught `polars_dataframe_new`, which was additionally declared `#[no_mangle] pub fn` (Rust
 ABI, not `extern "C"`) and referenced by nothing at all.
 
-Three modes:
+Four modes:
 
     python3 c-polars/check_header_drift.py
         Rust source -> include/polars.h. The default.
@@ -24,6 +24,9 @@ Three modes:
     python3 c-polars/check_header_drift.py --arrow
         include/arrow.h -> the ArrowSchema/ArrowArray mirrors in src/api/generated.jl.
 
+    python3 c-polars/check_header_drift.py --released
+        include/polars.h -> the header of the release that Artifacts.toml pins.
+
 The second mode exists because the distributed binary and the bindings are versioned separately:
 `Artifacts.toml` pins a fixed release tag, so a change under `c-polars/` reaches nobody until a new
 release is cut. A stale artifact produces exactly the failure that made the registered
@@ -31,8 +34,7 @@ release is cut. A stale artifact produces exactly the failure that made the regi
 anything a clean build would catch.
 
 Header -> library is the right comparison rather than Rust -> library: `#[cfg]`-gated symbols
-(e.g. `polars_expr_str_to_titlecase`, behind the `nightly` feature) are legitimately absent from
-both a default build and the header, so they drop out on their own.
+are legitimately absent from both a default build and the header, so they drop out on their own.
 
 The `--arrow` mode covers a gap the other two structurally cannot: they match *function* symbols,
 so nothing here ever looked at struct layout. `ArrowSchema`/`ArrowArray` are polars-arrow's types,
@@ -40,6 +42,14 @@ mirrored by hand in both `include/arrow.h` and `src/api/generated.jl`; a mismatc
 mirrors is silent memory corruption at the FFI boundary, not a link error. (Drift of *both* mirrors
 away from polars-arrow itself is caught separately, by the `size_of`/`align_of` const assertions in
 `src/types.rs`.)
+
+The `--released` mode is there because `main` is installed directly (`pkg> add <url>`) and runs with
+the released library until the next release. `--lib` only compares names. If a function that is in
+that library gets another argument, every call to it still finds the symbol and then crashes Julia.
+So a function, struct or enum value of the release stays as it is, and what is new gets a new
+function, whose absence is a clean "could not load symbol" error. The mode needs the tags:
+
+    git fetch --depth 1 origin 'refs/tags/libpolars-v*:refs/tags/libpolars-v*'
 """
 
 from __future__ import annotations
@@ -55,6 +65,8 @@ SRC = ROOT / "src"
 HEADER = ROOT / "include" / "polars.h"
 ARROW_HEADER = ROOT / "include" / "arrow.h"
 GENERATED_JL = ROOT.parent / "src" / "api" / "generated.jl"
+CARGO_TOML = ROOT / "Cargo.toml"
+ARTIFACTS_TOML = ROOT.parent / "Artifacts.toml"
 
 # The Arrow C Data Interface structs mirrored on both sides, checked by `--arrow`.
 ARROW_STRUCTS = ("ArrowSchema", "ArrowArray")
@@ -79,8 +91,7 @@ NO_MANGLE_FN = re.compile(
 # but with the literal `$n` placeholder, which never collides with a real symbol name.
 MACRO_GENERATED_FN = re.compile(r"\b\w+!\(\s*(polars_\w+)")
 # A `#[cfg(...)]`-gated symbol is absent from a default build, so the header -- which describes
-# exactly that build -- legitimately omits it (e.g. `polars_expr_str_to_titlecase`, gated behind
-# the `nightly` feature). Such symbols are exempt from the missing-from-header check, but are
+# exactly that build -- legitimately omits it. Such symbols are exempt from the missing-from-header check, but are
 # still reported so an intentional gate can't quietly hide a symbol nobody meant to gate.
 CFG_GATED = re.compile(r'#\[cfg\((?!test\b)[^\]]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(\w+)|\w+!\(\s*(polars_\w+))')
 # any `#[no_mangle]` fn that is *not* extern "C" -- exported with the Rust ABI, which is unsound
@@ -144,11 +155,83 @@ def check_library(lib: Path) -> int:
         return 1
 
     if extra:
-        # Not fatal: a non-default build (e.g. --features nightly) legitimately exports more than
+        # Not fatal: a non-default build legitimately exports more than
         # the header, which describes the default build.
         print(f"note: {len(extra)} symbol(s) exported but not declared in the header: {', '.join(extra)}")
 
     print(f"OK: all {len(declared)} header-declared symbols are exported by {lib}")
+    return 0
+
+
+def declarations(header: str) -> dict[str, str]:
+    """Every declaration of a C header by name, without comments, in one spelling of whitespace.
+
+    Enum values are declarations of their own: a new one is no change to those that were there.
+    """
+    header = re.sub(r"/\*.*?\*/|//[^\n]*|^\s*#[^\n]*", "", header, flags=re.DOTALL | re.MULTILINE)
+    found = {}
+    # a declaration ends at a `;` that isn't inside of braces
+    for text in re.findall(r"(?:\{[^{}]*\}|[^{};])+;", header):
+        text = re.sub(r"\s*([^\w\s])\s*", r"\1", " ".join(text.split())).rstrip(";")
+        if enum := re.fullmatch(r"typedef enum (\w+)\{(.*?),?\}\w+", text):
+            value = -1
+            for member in enum[2].split(","):
+                name, _, explicit = member.partition("=")
+                value = int(explicit, 0) if explicit else value + 1
+                found[f"{enum[1]}::{name}"] = str(value)
+        elif text.startswith("typedef"):
+            callback = re.search(r"\(\*(\w+)\)", text)
+            found[callback[1] if callback else re.search(r"\w+$", text)[0]] = text
+        elif function := re.search(r"\b(polars_\w+)\(", text):
+            found[function[1]] = text
+        else:
+            sys.exit(f"error: could not parse the declaration `{text}`")
+    return found
+
+
+def _git(*args: str) -> str | None:
+    result = subprocess.run(["git", "-C", str(ROOT.parent), *args], capture_output=True, text=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def check_released() -> int:
+    pinned = set(re.findall(r"/releases/download/(libpolars-v[^/]+)/", ARTIFACTS_TOML.read_text()))
+    if len(pinned) != 1:
+        sys.exit(f"error: expected one release in Artifacts.toml, found {sorted(pinned)}")
+    pinned = pinned.pop()
+    current = declarations(HEADER.read_text())
+
+    released = _git("show", f"{pinned}:c-polars/include/polars.h")
+    if released is None:
+        sys.exit(
+            f"error: the tag {pinned} is not here. Fetch the tags first:"
+            "\n  git fetch --depth 1 origin 'refs/tags/libpolars-v*:refs/tags/libpolars-v*'"
+        )
+    released = declarations(released)
+    # The bindings don't call what is gone, so an older library can still have it.
+    changed = sorted(name for name in released.keys() & current.keys() if released[name] != current[name])
+    if changed:
+        print(f"include/polars.h changes {len(changed)} declaration(s) of the released {pinned}:")
+        for name in changed:
+            print(f"  - {name}")
+        print(
+            f"\nSee `git diff {pinned} -- c-polars/include/polars.h`."
+            "\nmain is used with the released library until the next release, and there a call to any"
+            "\nof these crashes Julia. Leave them as they were, and put what is new into a new function."
+        )
+
+    version = re.search(r'^version = "(.*)"', CARGO_TOML.read_text(), re.MULTILINE)[1]
+    same_version = _git("show", f"libpolars-v{version}:c-polars/include/polars.h")
+    not_raised = same_version is not None and declarations(same_version) != current
+    if not_raised:
+        print(
+            f"include/polars.h differs from that of the released libpolars-v{version}, but"
+            f"\nc-polars/Cargo.toml still has the version {version}. Raise it: the next release needs a new one."
+        )
+
+    if changed or not_raised:
+        return 1
+    print(f"OK: nothing that is in {pinned} has changed ({len(current.keys() - released.keys())} new declarations)")
     return 0
 
 
@@ -315,7 +398,15 @@ if __name__ == "__main__":
         help="check the ArrowSchema/ArrowArray declarations in include/arrow.h against their "
         "mirrors in src/api/generated.jl instead of checking function symbols",
     )
+    mode.add_argument(
+        "--released",
+        action="store_true",
+        help="check include/polars.h against the header of the release that Artifacts.toml pins, "
+        "instead of checking the Rust source against the header",
+    )
     args = parser.parse_args()
+    if args.released:
+        sys.exit(check_released())
     if args.lib:
         sys.exit(check_library(args.lib))
     sys.exit(check_arrow() if args.arrow else main())

@@ -4,6 +4,7 @@ include("fixtures.jl")
 
 @testset "Polars.jl" begin
     include("aqua.jl")
+    include("smoke.jl")
 
     include("dataframe/construction.jl")
     include("dataframe/tables_interface.jl")

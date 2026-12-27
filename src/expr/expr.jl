@@ -261,10 +261,23 @@ const floor_div = fld
 export floor_div
 
 """
+    !expr
+    ~expr
+
+Negate a boolean expression, the same as [`Polars.not`](@ref): `filter(df, !is_in(col("x"), [1, 2]))`.
+"""
+Base.:!(expr::Expr) = not(expr)
+Base.:~(expr::Expr) = not(expr)
+
+"""
     col(name::Union{String,Symbol})::Polars.Expr
+    col(names...)::Polars.Expr
+    col(names::AbstractVector)::Polars.Expr
 
 Returns an expression referencing a column in a dataframe. The special
 column name `"*"` will select all columns in the dataframe.
+
+Several names select multiple columns by name: `sum(col("a", "b"))` sums each of the two.
 """
 function col(name::AbstractString)
     expr = Ref{Ptr{polars_expr_t}}()
@@ -273,6 +286,14 @@ function col(name::AbstractString)
     return Expr(expr[])
 end
 col(name::Symbol) = col(String(name))
+col(first::ColId, second::ColId, rest::ColId...) = col(ColId[first, second, rest...])
+function col(names::AbstractVector{<:ColId})
+    owned_names, ptrs, lens = _name_ptrs(names)
+    out = Ref{Ptr{polars_expr_t}}()
+    err = GC.@preserve owned_names polars_expr_cols(ptrs, lens, length(ptrs), out)
+    polars_error(err)
+    return Expr(out[])
+end
 
 """
     _as_expr(x)::Expr
@@ -341,7 +362,7 @@ end
     element()::Polars.Expr
 
 A placeholder for "the values in this group", used to build the `agg` expression passed to
-[`pivot`](@ref) -- e.g. `Base.sum(element())`, `Base.first(element())` (the default).
+[`pivot`](@ref) -- e.g. `Base.sum(element())`, `Base.first(element())`.
 """
 function element()
     return Expr(API.polars_expr_element())
@@ -637,7 +658,7 @@ end
     gen_impl_expr!(polars_expr_first, Expr::first, "Returns the first value of `expr` within its group, by row order (not sorted order).")
     gen_impl_expr!(polars_expr_last, Expr::last, "Returns the last value of `expr` within its group, by row order (not sorted order).")
 
-    gen_impl_expr!(polars_expr_not, Expr::not, "Logical negation of a boolean expression: `true`↔`false`, and `null` stays `null` (matches polars' three-valued logic). There is no unary operator form -- `not` must be called directly.")
+    gen_impl_expr!(polars_expr_not, Expr::not, "Logical negation of a boolean expression: `true`↔`false`, and `null` stays `null` (matches polars' three-valued logic). Also written `!expr` or `~expr`.")
     gen_impl_expr!(polars_expr_is_finite, Expr::is_finite, "Row-wise boolean flag: `true` where the (float) value is finite (neither `±Inf` nor `NaN`); `null` stays `null`.")
     gen_impl_expr!(polars_expr_is_infinite, Expr::is_infinite, "Row-wise boolean flag: `true` where the (float) value is `Inf` or `-Inf`; `null` stays `null`.")
     gen_impl_expr!(polars_expr_is_nan, Expr::is_nan, "Row-wise boolean flag: `true` where the (float) value is `NaN`; `null` stays `null` (a `null` is not `NaN`).")

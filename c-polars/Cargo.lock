@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "c-polars"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "either",
  "polars",
@@ -1608,6 +1608,7 @@ dependencies = [
  "polars-compute",
  "polars-core",
  "polars-error",
+ "polars-expr",
  "polars-io",
  "polars-lazy",
  "polars-ops",

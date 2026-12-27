@@ -230,3 +230,16 @@ end
     @test occursin("reshape()", explain(lf3a))
     @test occursin("reshape()", explain(lf3b))
 end
+
+@testset "col of several names" begin
+    df = DataFrame((; a = [1, 2], b = [3, 4], é = [5, 6]))
+    totals(expr) = (r = select(df, sum(expr)); [name => r[name][1] for name in names(r)])
+    @test totals(col("a", "b")) == ["a" => 3, "b" => 7]
+    @test totals(col("é", :a)) == ["é" => 11, "a" => 3]
+    @test totals(col(["a", "b", "é"])) == totals(col("a", "b", "é")) == totals(col("*"))
+    @test totals(col([:b])) == ["b" => 7]
+    # a regex, as with a single name
+    @test totals(col("^[ab]\$", "é")) == ["a" => 3, "b" => 7, "é" => 11]
+    @test_throws PolarsError select(df, col("a", "nope"))
+    @test size(select(df, col(String[]))) == (0, 0)
+end

@@ -28,7 +28,7 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   (`Selectors.array()`, `Lists.to_array`) but not materialized back into Julia**, same shape of gap
   as `Decimal` above — the Arrow schema decoder recognizes the format but has no read path for it
   yet, and `show` prints its values as `(not readable)`. Select/pass the column onward instead of
-  collecting its values directly (e.g. write straight to parquet), or `explode(df, ["col"])` it to
+  collecting its values directly (e.g. write straight to parquet), or `explode(df, "col")` it to
   get its elements as rows.
 
 - **The rows of `slice(scan_ndjson(path), offset, length)` are off if the file has blank lines**, which
@@ -100,9 +100,6 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
 
 - **`Lists.contains` and `is_in` raise an error for lists of lists or lists of structs if a whole list
   is missing.** Remove these rows first.
-
-- **`Strings.titlecase` is broken.** The binding exists but errors at runtime. See
-  [Developer](@ref) for why.
 
 - **No `slice` option on any join verb** (`innerjoin`, `leftjoin`, ..., `join_asof`). Verified live
   that `JoinArgs.slice` panics unconditionally in the current polars version regardless of collect

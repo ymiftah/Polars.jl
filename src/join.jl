@@ -148,12 +148,14 @@ sorted numeric or temporal), matching each left row to the nearest right row acc
 `strategy`: `:backward` (default, the last right row `<=` the left key), `:forward` (the first
 right row `>=` the left key), or `:nearest`.
 
-- `by`: grouping column names applied before the asof match, the same on both sides. Use
+- `by`: grouping column names, or a single one, applied before the asof match, the same on both sides. Use
   `by_left`/`by_right` instead when the grouping column is named differently in each frame;
   polars requires both to be set together, so setting only one is an error.
-- `tolerance`: a duration string (e.g. `"1d"`, `"5m"`) capping how far the matched right key may
-  be from the left key; unmatched rows beyond the tolerance get `missing`. Only the string form is
-  supported (a numeric tolerance for non-temporal `on` columns is not exposed).
+- `tolerance`: how far the matched right key may be from the left key; unmatched rows beyond the
+  tolerance get `missing`. A number in the same unit as the `on` column if that is numeric, or a time
+  duration specified as a string, for example `"5m"`, `"2h15m"` or `"1d6h"`, if it is temporal. Note:
+  a number for a temporal column counts in the unit that it is stored in: microseconds for one made of
+  `DateTime`s, nanoseconds for `Time`s and days for `Date`s.
 - `allow_eq`: whether an exactly-equal key counts as a match (default `true`).
 - `check_sortedness`: validate that `on` is sorted within each `by` group before joining (default
   `true`); upstream requires `on` to be sorted regardless, this only controls whether a violation
@@ -162,10 +164,11 @@ right row `>=` the left key), or `:nearest`.
 """
 function join_asof(
         a, b, on;
-        by::Vector{<:ColId} = String[],
-        by_left::Vector{<:ColId} = String[], by_right::Vector{<:ColId} = String[],
+        by::Union{ColId, Vector{<:ColId}} = String[],
+        by_left::Union{ColId, Vector{<:ColId}} = String[],
+        by_right::Union{ColId, Vector{<:ColId}} = String[],
         strategy::Symbol = :backward,
-        tolerance::Union{Nothing, AbstractString} = nothing,
+        tolerance::Union{Nothing, Real, AbstractString} = nothing,
         allow_eq::Bool = true,
         check_sortedness::Bool = true,
         suffix::Union{Nothing, AbstractString} = nothing,
@@ -179,10 +182,11 @@ function join_asof(
 end
 function join_asof(
         a::DataFrame, b::DataFrame, on_a, on_b;
-        by::Vector{<:ColId} = String[],
-        by_left::Vector{<:ColId} = String[], by_right::Vector{<:ColId} = String[],
+        by::Union{ColId, Vector{<:ColId}} = String[],
+        by_left::Union{ColId, Vector{<:ColId}} = String[],
+        by_right::Union{ColId, Vector{<:ColId}} = String[],
         strategy::Symbol = :backward,
-        tolerance::Union{Nothing, AbstractString} = nothing,
+        tolerance::Union{Nothing, Real, AbstractString} = nothing,
         allow_eq::Bool = true,
         check_sortedness::Bool = true,
         suffix::Union{Nothing, AbstractString} = nothing,
@@ -196,16 +200,18 @@ function join_asof(
 end
 function join_asof(
         a::LazyFrame, b::LazyFrame, on_a, on_b;
-        by::Vector{<:ColId} = String[],
-        by_left::Vector{<:ColId} = String[], by_right::Vector{<:ColId} = String[],
+        by::Union{ColId, Vector{<:ColId}} = String[],
+        by_left::Union{ColId, Vector{<:ColId}} = String[],
+        by_right::Union{ColId, Vector{<:ColId}} = String[],
         strategy::Symbol = :backward,
-        tolerance::Union{Nothing, AbstractString} = nothing,
+        tolerance::Union{Nothing, Real, AbstractString} = nothing,
         allow_eq::Bool = true,
         check_sortedness::Bool = true,
         suffix::Union{Nothing, AbstractString} = nothing,
         nulls_equal::Bool = false,
         maintain_order::Symbol = :none
     )
+    by, by_left, by_right = _name_vector(by), _name_vector(by_left), _name_vector(by_right)
     if !isempty(by)
         (isempty(by_left) && isempty(by_right)) || throw(
             ArgumentError(
@@ -229,20 +235,29 @@ function join_asof(
     end
     by_left_names, by_left_ptrs, by_left_lens = _name_ptrs(by_left)
     by_right_names, by_right_ptrs, by_right_lens = _name_ptrs(by_right)
-    tolerance_arg = tolerance === nothing ? Ptr{UInt8}(C_NULL) : tolerance
-    tolerance_len = tolerance === nothing ? 0 : ncodeunits(tolerance)
+    tolerance isa Bool && throw(ArgumentError("tolerance must be a number or a duration string, got $tolerance"))
+    tolerance isa Integer && tolerance > typemax(Int64) &&
+        throw(ArgumentError("tolerance must be at most $(typemax(Int64)), got $tolerance"))
+    tolerance_int = tolerance isa Integer ? Ref(Int64(tolerance)) : Ptr{Int64}(C_NULL)
+    tolerance_float = tolerance isa Real && !(tolerance isa Integer) ? Ref(Float64(tolerance)) : Ptr{Float64}(C_NULL)
     suffix_arg = suffix === nothing ? Ptr{UInt8}(C_NULL) : suffix
     suffix_len = suffix === nothing ? 0 : ncodeunits(suffix)
     maintain_order_enum = _join_maintain_order_enum(maintain_order)
     GC.@preserve by_left_names by_right_names begin
         out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_join_asof(
+        keys = (
             a, b, on_a, on_b,
             by_left_ptrs, by_left_lens, length(by_left_ptrs),
             by_right_ptrs, by_right_lens, length(by_right_ptrs),
-            strategy_enum, tolerance_arg, tolerance_len, allow_eq, check_sortedness,
-            suffix_arg, suffix_len, nulls_equal, maintain_order_enum, out,
         )
+        options = (allow_eq, check_sortedness, suffix_arg, suffix_len, nulls_equal, maintain_order_enum, out)
+        err = if tolerance isa Real
+            polars_lazy_frame_join_asof_with_tolerance(
+                keys..., strategy_enum, _optional_string(nothing)..., tolerance_int, tolerance_float, options...
+            )
+        else
+            polars_lazy_frame_join_asof(keys..., strategy_enum, _optional_string(tolerance)..., options...)
+        end
         polars_error(err)
     end
     return LazyFrame(out[])

@@ -500,12 +500,12 @@ element type of the result allows `missing` only if this level has nulls.
 function _read_tree(schema::CArrowSchema, ca::CArrowArray)
     fmt = unsafe_string(schema.format)
     if fmt == "+l"
-        return _read_list(Int32, only(_read_children(schema, ca)), ca)
+        return _read_list(Int32, schema, ca)
     elseif fmt == "+L"
-        return _read_list(Int64, only(_read_children(schema, ca)), ca)
+        return _read_list(Int64, schema, ca)
     elseif fmt == "+s"
         NT = nomissing(parse_format(schema))
-        return _read_struct(NT, Tuple(_read_children(schema, ca)), ca)
+        return _read_struct(NT, Tuple(_read_children(schema, ca, Int(ca.offset), Int(ca.length))), ca)
     elseif fmt == "n" # has no buffers at all, not even a validity bitmap
         return Vector{Missing}(missing, Int(ca.length))
     end
@@ -514,17 +514,27 @@ function _read_tree(schema::CArrowSchema, ca::CArrowArray)
 end
 
 """
-Every child column of a List or Struct array, each with exactly the element type `parse_format`
-declares for it. That type always allows `missing`, since the schema alone cannot say whether there
+Rows `first + 1` to `first + n` of every child column of a List or Struct array, each with exactly the
+element type `parse_format` declares for it. The rest isn't read, since the array may be a small part of
+one that has many more. The type always allows `missing`, since the schema alone cannot say whether there
 are nulls, while the data as read may not have any; `Vector` being invariant, a row built from the
 narrower data would not be an instance of the `Series`' own element type.
 """
-function _read_children(schema::CArrowSchema, ca::CArrowArray)
+function _read_children(schema::CArrowSchema, ca::CArrowArray, first::Int, n::Int)
     return map(enumerate(_children(schema))) do (i, child_schema)
-        data = _read_tree(child_schema, unsafe_load(unsafe_load(ca.children, i)))
+        data = _read_tree(child_schema, _rows(unsafe_load(unsafe_load(ca.children, i)), first, n))
         convert(Vector{parse_format(child_schema)}, data)
     end
 end
+
+"""
+The array for rows `first + 1` to `first + n` of `ca`, over the same buffers. Its null count is that of
+`ca`, so it may be too high, but it is zero only if there are no nulls.
+"""
+_rows(ca::CArrowArray, first::Int, n::Int) = CArrowArray(
+    n, ca.null_count, ca.offset + first, ca.n_buffers, ca.n_children, ca.buffers, ca.children,
+    ca.dictionary, ca.release, ca.private_data,
+)
 
 """The validity bitmap of a List or Struct array, null if every row is valid."""
 _validity(ca::CArrowArray) =
@@ -533,31 +543,36 @@ _validity(ca::CArrowArray) =
 """
     _read_rows(row, ::Type{T}, ca::CArrowArray)
 
-One `row(i)::T` for each logical row of `ca`, `i` being its 0-based position counted from the start
-of the buffers, i.e. including `ca.offset`. `missing` for null rows, for which `row` isn't called.
+One `row(i)::T` for each logical row of `ca`, `i` being its 0-based position in `ca`. `missing` for
+null rows, for which `row` isn't called.
 """
 function _read_rows(row::F, ::Type{T}, ca::CArrowArray) where {F, T}
     n, offset, validity = Int(ca.length), Int(ca.offset), _validity(ca)
-    validity == C_NULL && return T[row(offset + i) for i in 0:(n - 1)]
+    validity == C_NULL && return T[row(i) for i in 0:(n - 1)]
     out = Vector{Union{T, Missing}}(undef, n)
     for i in 0:(n - 1)
-        out[i + 1] = isvalid(validity, offset + i) ? row(offset + i) : missing
+        out[i + 1] = isvalid(validity, offset + i) ? row(i) : missing
     end
     return out
 end
 
 """Arrow's List/LargeList: row `i` is `data[offsets[i]:offsets[i + 1]]`, end excluded, 0-based."""
-function _read_list(::Type{OffT}, data::Vector{T}, ca::CArrowArray) where {OffT, T}
+function _read_list(::Type{OffT}, schema::CArrowSchema, ca::CArrowArray) where {OffT}
     # An empty array may come without any offsets.
-    ca.length == 0 && return Vector{T}[]
-    offsets = Ptr{OffT}(unsafe_load(ca.buffers, 2))
+    ca.length == 0 && return Vector{parse_format(only(_children(schema)))}[]
+    offsets = Ptr{OffT}(unsafe_load(ca.buffers, 2)) + Int(ca.offset) * sizeof(OffT)
+    first = Int(unsafe_load(offsets))
+    n = Int(unsafe_load(offsets, Int(ca.length) + 1)) - first
+    return _read_list_rows(offsets, first, only(_read_children(schema, ca, first, n)), ca)
+end
+function _read_list_rows(offsets::Ptr, first::Int, data::Vector{T}, ca::CArrowArray) where {T}
     return _read_rows(Vector{T}, ca) do i
-        data[(Int(unsafe_load(offsets, i + 1)) + 1):Int(unsafe_load(offsets, i + 2))]
+        data[(Int(unsafe_load(offsets, i + 1)) - first + 1):(Int(unsafe_load(offsets, i + 2)) - first)]
     end
 end
 
 """Arrow's Struct: row `i` is made of row `i` of each child. The struct array's own offset applies to
-its children, on top of theirs, which `_read_children` has already accounted for."""
+its children, on top of theirs."""
 _read_struct(::Type{NT}, columns::Tuple, ca::CArrowArray) where {NT <: NamedTuple} =
     _read_rows(i -> NT(map(column -> column[i + 1], columns)), NT, ca)
 

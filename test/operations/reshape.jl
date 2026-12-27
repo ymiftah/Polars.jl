@@ -107,8 +107,15 @@ end
     @test r[:a] == [10, 30]
     @test r[:b] == [20, 40]
 
-    # custom agg (default is first): sum over duplicate (id, var) pairs
+    # several values for one (id, var) pair: an error, unless `agg` says what to do with them
     df2 = DataFrame((; id = [1, 1, 1, 2], var = ["a", "a", "b", "a"], val = [10, 20, 30, 40]))
+    @test_throws PolarsError pivot(df2, "var", "id", "val")
+    first_ones = sort(pivot(df2, "var", "id", "val"; agg = Base.first(element())), col("id"))
+    @test first_ones[:a] == [10, 40]
+    @test isequal(collect(first_ones[:b]), [30, missing])
+    # a pair that isn't there is null
+    gap = sort(pivot(filter(df2, col("val") != 20), "var", "id", "val"), col("id"))
+    @test isequal(collect(gap[:b]), [30, missing])
     r2 = sort(pivot(df2, "var", "id", "val"; agg = Base.sum(element())), col("id"))
     @test r2[:a] == [30, 40]
     @test r2[:b] == [30, 0]
@@ -396,4 +403,26 @@ end
     text = DataFrame((; t = ["03/02/2020"]))
     @test collect(select(text, Strings.to_date(col("t"); format = s("%d/%m/%Y")))[1]) == [Date(2020, 2, 3)]
     @test collect(select(text, col("t") |> Strings.to_datetime(; format = s("%d/%m/%Y")))[1]) == [DateTime(2020, 2, 3)]
+end
+
+@testset "a single column name, or several without a vector" begin
+    df = DataFrame((; i = [1, 2], l = [[1, 2], [3]], m = [[4, 5], [6]], s = [(a = 1, b = 2), (a = 3, b = 4)], t = [(c = 5,), (c = 6,)]))
+    same(a, b) = isequal(Tables.columntable(a), Tables.columntable(b))
+    for frame in (df, lazy(df)), (one, two, three) in (("l", "m", "s"), (:l, :m, :s), (SubString("l"), :m, "s"))
+        @test same(collect(lazy(explode(frame, one))), explode(df, ["l"]))
+        @test same(collect(lazy(explode(frame, one, two))), explode(df, ["l", "m"]))
+        @test same(collect(lazy(unnest(frame, three))), unnest(df, ["s"]))
+        @test names(collect(lazy(unnest(frame, three, "t")))) == ["i", "l", "m", "a", "b", "c"]
+        @test names(collect(lazy(unnest(frame, three; separator = "_")))) == ["i", "l", "m", "s_a", "s_b", "t"]
+        @test names(collect(lazy(drop(frame, one)))) == ["i", "m", "s", "t"]
+        @test names(collect(lazy(drop(frame, one, two, three)))) == ["i", "t"]
+        @test names(collect(lazy(drop(frame, one, "nope"; strict = false)))) == ["i", "m", "s", "t"]
+        @test_throws PolarsError collect(lazy(drop(frame, one, "nope")))
+    end
+    wide = DataFrame((; id = [1, 2], a = [10, missing], b = [missing, 200]))
+    for frame in (wide, lazy(wide))
+        @test same(collect(lazy(unpivot(frame, "id"; on = :a))), unpivot(wide, ["id"]; on = ["a"]))
+        @test collect(collect(lazy(drop_nulls(frame, "a")))[:id]) == [1]
+        @test isempty(collect(collect(lazy(drop_nulls(frame, :a, "b")))[:id]))
+    end
 end

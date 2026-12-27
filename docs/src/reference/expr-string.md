@@ -16,14 +16,12 @@ Polars.Strings.len_chars
 Polars.Strings.len_bytes
 ```
 
-!!! warning "`titlecase` is broken"
-    See [Limitations](@ref).
-
 ```@example strings
 dfcase = DataFrame((; s = ["Hello World", "foo BAR"]))
 select(
     dfcase,
     Strings.uppercase(col("s")) |> alias("upper"), Strings.lowercase(col("s")) |> alias("lower"),
+    Strings.titlecase(col("s")) |> alias("title"),
     Strings.len_chars(col("s")) |> alias("chars"), Strings.len_bytes(col("s")) |> alias("bytes"),
 )
 ```

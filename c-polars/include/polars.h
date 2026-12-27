@@ -465,6 +465,25 @@ const struct polars_error_t *polars_dataframe_upsample(struct polars_dataframe_t
                                                        struct polars_dataframe_t **out);
 
 /**
+ * Splits `df` into one frame per distinct value of the `names` columns. `out` receives an array of
+ * `out_len` frames. Each is the caller's, and the array itself is freed by
+ * [`polars_dataframe_array_free`].
+ */
+const struct polars_error_t *polars_dataframe_partition_by(struct polars_dataframe_t *df,
+                                                           const uint8_t *const *names,
+                                                           const uintptr_t *lens,
+                                                           uintptr_t n,
+                                                           bool maintain_order,
+                                                           bool include_key,
+                                                           struct polars_dataframe_t ***out,
+                                                           uintptr_t *out_len);
+
+/**
+ * Frees an array of [`polars_dataframe_partition_by`], but not the frames in it.
+ */
+void polars_dataframe_array_free(struct polars_dataframe_t **frames, uintptr_t n);
+
+/**
  * Attaches loose `Series` as new columns. A length mismatch between `series` and `df`'s existing
  * height, or a name collision with an existing column (or between two of the given `series`
  * themselves), raises a `PolarsError`.
@@ -701,6 +720,35 @@ const struct polars_error_t *polars_lazy_frame_join_asof(
     enum polars_maintain_order_join_t maintain_order,
     struct polars_lazy_frame_t **out);
 
+/**
+ * [`polars_lazy_frame_join_asof`] that also takes a number as tolerance. At most one of `tolerance`
+ * (a duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
+ * keys) may be given; the others are null.
+ */
+const struct polars_error_t *polars_lazy_frame_join_asof_with_tolerance(
+    struct polars_lazy_frame_t *a,
+    struct polars_lazy_frame_t *b,
+    const struct polars_expr_t *on_a,
+    const struct polars_expr_t *on_b,
+    const uint8_t *const *by_a,
+    const uintptr_t *by_a_lens,
+    uintptr_t by_a_len,
+    const uint8_t *const *by_b,
+    const uintptr_t *by_b_lens,
+    uintptr_t by_b_len,
+    enum polars_asof_strategy_t strategy,
+    const uint8_t *tolerance,
+    uintptr_t tolerance_len,
+    const int64_t *tolerance_int,
+    const double *tolerance_float,
+    bool allow_eq,
+    bool check_sortedness,
+    const uint8_t *suffix,
+    uintptr_t suffix_len,
+    bool nulls_equal,
+    enum polars_maintain_order_join_t maintain_order,
+    struct polars_lazy_frame_t **out);
+
 const struct polars_error_t *polars_lazy_frame_unique(struct polars_lazy_frame_t *lf,
                                                       const uint8_t *const *names,
                                                       const uintptr_t *lens,
@@ -829,6 +877,14 @@ const struct polars_error_t *polars_expr_literal_utf8(const uint8_t *s,
 const struct polars_error_t *polars_expr_col(const uint8_t *name,
                                              uintptr_t len,
                                              const struct polars_expr_t **out);
+
+/**
+ * Several columns at once. As in `polars_expr_col`, a name that starts with `^` is a regex.
+ */
+const struct polars_error_t *polars_expr_cols(const uint8_t *const *names,
+                                              const uintptr_t *lens,
+                                              uintptr_t n,
+                                              const struct polars_expr_t **out);
 
 const struct polars_error_t *polars_expr_nth(int64_t n, const struct polars_expr_t **out);
 
@@ -1805,6 +1861,8 @@ const struct polars_expr_t *polars_expr_str_to_uppercase(const struct polars_exp
 
 const struct polars_expr_t *polars_expr_str_to_lowercase(const struct polars_expr_t *a);
 
+const struct polars_expr_t *polars_expr_str_to_titlecase(const struct polars_expr_t *a);
+
 const struct polars_expr_t *polars_expr_str_len_bytes(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_str_len_chars(const struct polars_expr_t *a);
@@ -2275,6 +2333,42 @@ const struct polars_error_t *polars_lazy_frame_scan_csv(
     const uint8_t *include_file_paths,
     uintptr_t include_file_paths_len,
     bool allow_missing_columns,
+    const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * [`polars_lazy_frame_scan_csv`] that also takes `schema_overrides`: a frame whose columns have the
+ * names and types to read the file's columns as, or null. Its rows don't matter.
+ */
+const struct polars_error_t *polars_lazy_frame_scan_csv_with_schema(
+    const uint8_t *path,
+    uintptr_t pathlen,
+    const uintptr_t *n_rows,
+    const uint8_t *row_index_name,
+    uintptr_t row_index_name_len,
+    uint32_t row_index_offset,
+    bool has_header,
+    uint8_t separator,
+    const uint8_t *quote_char,
+    const uint8_t *comment_prefix,
+    uintptr_t comment_prefix_len,
+    uintptr_t skip_rows,
+    uintptr_t skip_rows_after_header,
+    const uint8_t *null_value,
+    uintptr_t null_value_len,
+    bool missing_is_null,
+    bool truncate_ragged_lines,
+    bool try_parse_dates,
+    const uintptr_t *infer_schema_length,
+    bool ignore_errors,
+    bool low_memory,
+    bool rechunk,
+    bool cache,
+    bool glob,
+    const uint8_t *include_file_paths,
+    uintptr_t include_file_paths_len,
+    bool allow_missing_columns,
+    const struct polars_dataframe_t *schema_overrides,
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 

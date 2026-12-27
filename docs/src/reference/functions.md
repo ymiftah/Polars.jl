@@ -15,12 +15,17 @@ nth
 element
 ```
 
-`col(name)` references a column by name (or `"*"` for all); `nth(n)` references the `n`th column
+`col(name)` references a column by name (or `"*"` for all), and `col("a", "b")` several at once; `nth(n)` references the `n`th column
 (1-indexed; negative counts from the end). `element()` is a placeholder for "the values in this
 group", used to build `pivot`'s `agg` argument (see [DataFrame](@ref)).
 
 To reference columns *by dtype, position, or name pattern* instead of one at a time, see
 [Selectors](@ref).
+
+```@example functions
+df = DataFrame((; a = [1, 2], b = [3, 4], c = ["x", "y"]))
+select(df, sum(col("a", "b")))
+```
 
 ## Literals & casting
 

@@ -2,16 +2,12 @@
 name = "c-polars"
 # Source of truth for the published libpolars version: the release workflow reads this to name the
 # tag, the tarballs, and the Artifacts.toml URLs. Bump it in the PR that changes the C ABI.
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 
 [lib]
 name = "polars"
 crate-type = ["cdylib"]
-
-[features]
-# Opt-in only: to_titlecase needs a nightly rustc, which the rust-toolchain pin deliberately avoids.
-nightly = ["polars-plan/nightly"]
 
 [dependencies]
 either = "1"
@@ -37,8 +33,10 @@ polars-ops = { version = "0.55.2", features = ["round_series", "dtype-time"] }
 # them from here. Without them `abs`, negation, floor division, `is_in`, ... fail on such a column.
 # `dtype-u128`: polars hashes Decimals as such, so joining on one or counting its values needs it.
 # `dtype-i128`: likewise on for polars-core but not for polars-io.
+# `nightly`: SIMD, as in the wheels of Python. Large CSV files are read about twice as fast with it. It needs
+# the compiler of `rust-toolchain`.
 # `list_arithmetic`/`array_arithmetic`: `+`, `*`, `diff`, `sum_horizontal`, ... of List and Array columns.
-polars = { version = "0.55.2", features = ["parquet", "lazy", "performant", "trigonometry", "abs", "round_series", "strings", "regex", "dynamic_group_by", "product", "propagate_nans", "is_in", "offset_by", "string_pad", "cum_agg", "diff", "rank", "pct_change", "semi_anti_join", "cross_join", "asof_join", "log", "sign", "dtype-decimal", "replace", "pivot", "top_k", "is_unique", "random", "ipc", "interpolate", "timezones", "decompress", "dtype-time", "meta", "dtype-duration", "aws", "gcp", "azure", "rolling_window", "moment", "is_between", "rle", "cov", "ewma", "cutqcut", "list_sets", "list_count", "list_gather", "list_drop_nulls", "list_sample", "list_to_struct", "dtype-array", "concat_str", "extract_groups", "json", "is_first_distinct", "is_last_distinct", "range", "dtype-i8", "dtype-i16", "dtype-u128", "dtype-i128", "list_arithmetic", "array_arithmetic"] }
+polars = { version = "0.55.2", features = ["parquet", "lazy", "performant", "trigonometry", "abs", "round_series", "strings", "regex", "dynamic_group_by", "product", "propagate_nans", "is_in", "offset_by", "string_pad", "cum_agg", "diff", "rank", "pct_change", "semi_anti_join", "cross_join", "asof_join", "log", "sign", "dtype-decimal", "replace", "pivot", "top_k", "is_unique", "random", "ipc", "interpolate", "timezones", "decompress", "dtype-time", "meta", "dtype-duration", "aws", "gcp", "azure", "rolling_window", "moment", "is_between", "rle", "cov", "ewma", "cutqcut", "list_sets", "list_count", "list_gather", "list_drop_nulls", "list_sample", "list_to_struct", "dtype-array", "concat_str", "extract_groups", "json", "is_first_distinct", "is_last_distinct", "range", "dtype-i8", "dtype-i16", "dtype-u128", "dtype-i128", "list_arithmetic", "array_arithmetic", "nightly"] }
 
 # Optimize the vendored polars kernels even in dev: at the default opt-level 0, every dev/test/CI
 # run executes unoptimized kernels, which invalidates any live timing impression. This crate's own

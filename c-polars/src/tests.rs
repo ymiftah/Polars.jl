@@ -17,7 +17,8 @@ use polars::prelude::*;
 use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
 
 use crate::dataframe::{
-    polars_dataframe_lazy, polars_dataframe_show, polars_dataframe_size,
+    polars_dataframe_array_free, polars_dataframe_destroy, polars_dataframe_lazy,
+    polars_dataframe_partition_by, polars_dataframe_show, polars_dataframe_size,
     polars_dataframe_write_csv, polars_dataframe_write_ipc, polars_dataframe_write_json,
     polars_dataframe_write_ndjson, polars_dataframe_write_parquet, polars_lazy_frame_collect,
     polars_lazy_frame_select,
@@ -343,6 +344,57 @@ fn export_carray_and_schema_handle_a_multi_chunk_series() {
         drop(array_out.assume_init()); // `ArrowArray: Drop` invokes the release callback
 
         crate::series::polars_series_destroy(ptr);
+    }
+}
+
+#[test]
+fn partition_by_hands_over_the_frames_and_then_the_array() {
+    unsafe fn partition(
+        df: *mut polars_dataframe_t,
+        name: &str,
+    ) -> Result<Vec<*mut polars_dataframe_t>, String> {
+        let (names, lens) = ([name.as_ptr()], [name.len()]);
+        let (mut out, mut n) = (std::ptr::null_mut(), usize::MAX);
+        let err = polars_dataframe_partition_by(
+            df,
+            names.as_ptr(),
+            lens.as_ptr(),
+            1,
+            true,
+            true,
+            &mut out,
+            &mut n,
+        );
+        if !err.is_null() {
+            let message = error_message(err);
+            crate::polars_error_destroy(err);
+            return Err(message);
+        }
+        let frames = std::slice::from_raw_parts(out, n).to_vec();
+        polars_dataframe_array_free(out, n);
+        Ok(frames)
+    }
+
+    unsafe {
+        let df = sample_frame();
+        let frames = partition(df, "x").unwrap();
+        assert_eq!(frames.len(), 3);
+        // The frames outlive both the array and the frame they come from.
+        let message = partition(df, "nope").unwrap_err();
+        assert!(message.contains("nope"), "{message}");
+        polars_dataframe_destroy(df);
+        for frame in frames {
+            assert_eq!((*frame).inner.height(), 1);
+            polars_dataframe_destroy(frame);
+        }
+
+        // No rows, no frames: an array of length 0 can be freed too.
+        let empty = make_dataframe(
+            DataFrame::new(0, vec![Column::new_empty("x".into(), &DataType::Int64)]).unwrap(),
+        );
+        assert!(partition(empty, "x").unwrap().is_empty());
+        polars_dataframe_destroy(empty);
+        polars_dataframe_array_free(std::ptr::null_mut(), 0);
     }
 }
 
@@ -1081,7 +1133,7 @@ struct Waiting {
 impl Waiting {
     unsafe extern "C" fn notify(handle: *mut c_void) -> i32 {
         let this = &*handle.cast::<Self>();
-        let written = this.out.is_null() == !this.out_err.is_null();
+        let written = this.out.is_null() != this.out_err.is_null();
         let mut notified = this.notified.lock().unwrap();
         notified.push((written, std::thread::current().id()));
         this.changed.notify_all();

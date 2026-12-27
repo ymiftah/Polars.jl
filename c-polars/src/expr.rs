@@ -107,6 +107,21 @@ pub unsafe extern "C" fn polars_expr_col(
     })
 }
 
+/// Several columns at once. As in `polars_expr_col`, a name that starts with `^` is a regex.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_cols(
+    names: *const *const u8,
+    lens: *const usize,
+    n: usize,
+    out: *mut *const polars_expr_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let names = tri!(read_names(names, lens, n));
+        *out = make_expr(cols(names).as_expr());
+        std::ptr::null()
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_nth(
     n: i64,
@@ -1483,9 +1498,20 @@ pub unsafe extern "C" fn polars_expr_fill_null_with_strategy(
 // null (matching Polars' default `is_in`). Exposing this flag is a possible future extension.
 gen_impl_expr_binary!(polars_expr_is_in, |a, b| Expr::is_in(
     a,
-    trimmed_lists(b),
+    trimmed_lists(constant_list(b)),
     false
 ));
+
+/// The implode of a literal, as the literal that it comes to. Polars doesn't split a filter that has an
+/// aggregation in it, so none of its other conditions would get to the scan of a file either.
+fn constant_list(expr: Expr) -> Expr {
+    if let Expr::Agg(AggExpr::Implode { input, .. }) = &expr {
+        if let Expr::Literal(LiteralValue::Series(series)) = input.as_ref() {
+            return lit(Scalar::new_list((**series).clone()));
+        }
+    }
+    expr
+}
 
 /// `expr`, laid out so that `is_in` and `list.contains` of polars 0.55 look at the right elements if
 /// it is a column of lists. They don't if the lists begin further on in their buffer, as after a
@@ -2174,7 +2200,6 @@ macro_rules! gen_impl_expr_str {
 
 gen_impl_expr_str!(polars_expr_str_to_uppercase, StringNameSpace::to_uppercase);
 gen_impl_expr_str!(polars_expr_str_to_lowercase, StringNameSpace::to_lowercase);
-#[cfg(feature = "nightly")]
 gen_impl_expr_str!(polars_expr_str_to_titlecase, StringNameSpace::to_titlecase);
 gen_impl_expr_str!(polars_expr_str_len_bytes, StringNameSpace::len_bytes);
 gen_impl_expr_str!(polars_expr_str_len_chars, StringNameSpace::len_chars);

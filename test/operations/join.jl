@@ -287,6 +287,55 @@ end
     @test join_asof(trades, quotes, "time"; maintain_order = :left)[:bid] == r_no_tolerance[:bid]
 end
 
+@testset "join_asof with a numeric tolerance" begin
+    values(T, tolerance; options...) = collect(
+        join_asof(
+            DataFrame((; t = T[1, 5, 10])), DataFrame((; t = T[2, 6, 20], v = [1, 2, 3])), "t";
+            strategy = :nearest, tolerance, options...
+        )[:v]
+    )
+    for T in (Int64, Int32, UInt8, UInt64, Float32, Float64)
+        @test values(T, nothing) == [1, 2, 2]
+        @test isequal(values(T, 1), [1, 2, missing])
+        @test isequal(values(T, 0x01), [1, 2, missing])
+        @test isequal(values(T, 1.5), [1, 2, missing])
+        @test values(T, 4) == [1, 2, 2]
+        @test isequal(values(T, 0), [missing, missing, missing])
+    end
+    @test isequal(values(Float64, 0.5), [missing, missing, missing])
+    # in both directions
+    @test isequal(values(Int64, 3; strategy = :backward), [missing, 1, missing])
+    @test isequal(values(Int64, 4; strategy = :backward), [missing, 1, 2])
+    @test isequal(values(Int64, 1; strategy = :forward), [1, 2, missing])
+    # per group, and on frames that aren't collected
+    a = lazy(DataFrame((; g = ["x", "y"], t = [1, 2])))
+    b = lazy(DataFrame((; g = ["x", "y"], t = [2, 9], v = [1, 2])))
+    @test isequal(collect(collect(join_asof(a, b, "t"; by = "g", strategy = :nearest, tolerance = 2))[:v]), [1, missing])
+    # a duration is not for numbers
+    @test_throws PolarsError values(Int64, "1d")
+    # nor is a Bool one
+    @test_throws ArgumentError values(Int64, true)
+    @test_throws ArgumentError values(Int64, false)
+    # Polars takes an Int64
+    @test_throws ArgumentError values(UInt64, typemax(UInt64))
+end
+
+@testset "join_asof with a number as tolerance of temporal keys" begin
+    for (first, unit, one, two) in (
+            (DateTime(2024), Microsecond(1), 1_000_000, 2_000_000), (Date(2024), Day(1), 1, 2), (Time(9), Nanosecond(1), 10^9, 2 * 10^9),
+        )
+        # the second key is two seconds (or days) after the first
+        a, b = DataFrame((; t = [first + two * unit])), DataFrame((; t = [first], v = [1]))
+        value(tolerance) = only(collect(join_asof(a, b, "t"; tolerance)["v"]))
+        @test value(two) == 1
+        @test ismissing(value(two - 1))
+        @test ismissing(value(one))
+        # as a duration
+        @test value(first isa Date ? "2d" : "2s") == 1
+        @test ismissing(value(first isa Date ? "1d" : "1s"))
+    end
+end
+
 @testset "join_asof accepts a single `by`" begin
     a = DataFrame((; t = [1, 2, 3, 4], g = ["x", "x", "y", "y"], va = [10, 20, 30, 40]))
     b = DataFrame((; t = [1, 3], g = ["x", "y"], vb = [100, 300]))

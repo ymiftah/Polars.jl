@@ -103,6 +103,6 @@ println(explain(lf))
 Polars.LazyGroupBy
 ```
 
-An intermediate object returned by `group_by`, `group_by_dynamic`, and `rolling` (see
+An intermediate object returned by `group_by`, `group_by_dynamic`, and `rolling` of a `LazyFrame` (see
 [DataFrame](@ref)) — not useful on its own, it exists to be passed straight to `agg`, which
 evaluates the aggregation expressions per group and returns a `LazyFrame`.

@@ -351,3 +351,14 @@ end
     @test collect(r[:f]) == [1.0, 3.0]
     @test names(select(df, cast(S.as_expr(S.numeric() - S.integer()), String))) == ["f"]
 end
+
+@testset "~selector and !selector are the complement" begin
+    df = DataFrame((; a = [1], b = ["x"], c = [1.5]))
+    for f in (~, !)
+        @test names(select(df, f(Selectors.numeric()))) == ["b"]
+        @test names(select(df, f(f(Selectors.numeric())))) == ["a", "c"]
+        @test names(select(df, f(Selectors.string() | Selectors.by_name("a")))) == ["c"]
+        @test f(Selectors.numeric()) isa Polars.Selector
+        @test isempty(names(select(df, f(Selectors.all()))))
+    end
+end

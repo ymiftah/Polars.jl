@@ -166,3 +166,15 @@ end
     @test_throws PolarsError vals(coalesce(col("s"), "none")) # a column name
     @test isequal(vals(coalesce(col("a"))), [1, missing, missing])
 end
+
+@testset "!expr and ~expr negate" begin
+    df = DataFrame((; x = [1, 2, missing], ok = [true, false, missing]))
+    negated = [false, true, missing]
+    for f in (!, ~, Polars.not)
+        @test isequal(collect(select(df, f(col("ok")))[:ok]), negated)
+        @test isequal(collect(select(df, f(f(col("ok"))))[:ok]), collect(df[:ok]))
+    end
+    @test isequal(collect(select(df, .!col("ok"))[:ok]), negated)
+    @test collect(filter(df, !is_in(col("x"), [1]))[:x]) == [2]
+    @test collect(filter(df, !is_null(col("x")) & ~(col("x") > 1))[:x]) == [1]
+end

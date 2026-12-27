@@ -26,11 +26,12 @@
     upper = select(df, col("names") |> Strings.uppercase)[:names]
     @test upper == ["JOHN", "ALICE", "BOB"]
 
-    # Strings.titlecase is unavailable: to_titlecase in upstream polars-plan requires polars' own
-    # "nightly" Cargo feature, which this repo deliberately doesn't enable (stable toolchain only,
-    # see CLAUDE.md) -- so no ccall binding exists for it either. It must fail with an explanation
-    # of that rather than a bare UndefVarError for the missing symbol.
-    @test_throws "requires" select(df, col("names") |> Strings.titlecase)
+    # as in py-polars' test_titlecase: a letter after anything else than a letter is an uppercase one
+    titles = DataFrame((; s = ["welcome to my world", "THIS IS A TEST", "they're bill's friends", "e.g. 2nd-hand", "école ÜBER", "", missing]))
+    @test isequal(
+        collect(select(titles, Strings.titlecase(col("s")))["s"]),
+        ["Welcome To My World", "This Is A Test", "They'Re Bill'S Friends", "E.G. 2Nd-Hand", "École Über", "", missing]
+    )
 end
 
 @testset "Strings namespace expansion" begin

@@ -148,3 +148,32 @@ end
         Base.sum(col("values")) |> alias("sum"),
     ) |> collect
 end
+
+@testset "group_by_dynamic and rolling of a DataFrame" begin
+    df = hourly_store_df()
+    same(a, b) = isequal(Tables.columntable(a), Tables.columntable(b))
+    for (f, options) in ((group_by_dynamic, (; every = "6h", closed = :right)), (rolling, (; period = "3h"))), by in ([], ["store"])
+        eager = agg(f(df, "time", by; options...), sum(col("value")))
+        @test eager isa DataFrame
+        @test same(eager, collect(agg(f(lazy(df), "time", by; options...), sum(col("value")))))
+        # the same windows, one at a time
+        groups = collect(f(df, "time", by; options...))
+        @test [sum(group["value"]) for (_, group) in groups] == collect(eager["value"])
+        for name in names(eager)[1:(end - 1)]
+            @test [key[Symbol(name)] for (key, _) in groups] == collect(eager[name])
+        end
+        @test all(names(group) == names(df) for (_, group) in groups)
+    end
+    # there is one index column, for both kinds of frames
+    for frame in (df, lazy(df)), index in (["time", "store"], ["time"], ("time", "store"))
+        @test_throws MethodError group_by_dynamic(frame, index; every = "6h")
+        @test_throws MethodError rolling(frame, index; period = "3h")
+    end
+    # a window can be empty
+    before = [collect(group["value"]) for (_, group) in rolling(head(df, 4), "time"; period = "2h", closed = :left)]
+    @test before == [[], [1], [1, 2], [2, 3]]
+    # all windows together have many more rows than the frame
+    long = DataFrame((; i = 1:3000, x = 1:3000))
+    windows = rolling(long, "i"; period = "500i")
+    @test all(((i, (key, group)),) -> key.i == i && group["x"] == max(1, i - 499):i, enumerate(windows))
+end

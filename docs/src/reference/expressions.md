@@ -119,6 +119,7 @@ collect(agg(group_by(lazy(dfu), "g"), unique(col("x")) |> alias("distinct_x")))
 
 ```@docs
 not
+Base.:!(::Polars.Expr)
 is_finite
 is_infinite
 is_nan
@@ -148,7 +149,7 @@ select(
 ```
 
 ```@example expressions
-select(df, not(col("y")) |> alias("not_y"))
+select(df, !col("y") |> alias("not_y"))
 ```
 
 `is_duplicated`/`is_unique` are row-wise flags — the expression-level companion to `unique` (see

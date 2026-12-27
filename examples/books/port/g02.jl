@@ -1,0 +1,17 @@
+# Python Polars: The Definitive Guide, chapter 2: Getting Started
+using Random
+ran("g02-01", Polars.version())
+gap("g02-02", "show_versions"; workaround = "Polars.version() and Julia's versioninfo()")
+skip("g02-03", "docs", "shell command")
+gap("g02-04", "Config: verbose logging for a block of code"; workaround = "withenv(\"POLARS_VERBOSE\" => \"1\")")
+withenv(() -> collect(select(lazy(DataFrame((; a = [1]))), "a")), "POLARS_VERBOSE" => "1")
+gap("g02-05", "Config: verbose logging for a block of code"; workaround = "see g02-04")
+df = DataFrame((; (Symbol("column_", i) => [randstring(50) for _ in 1:5] for i in 1:10)...))
+ran("g02-06")
+println(devnull, df)
+ran("g02-07")
+gap("g02-08", "Config: how many columns are printed, and how much of long strings"; workaround = "printing follows the size of the terminal, with IOContext(io, :displaysize => (24, 200))")
+show(IOContext(devnull, :limit => true, :displaysize => (24, 200)), MIME("text/plain"), df)
+skip("g02-09", "python", "context managers")
+value("g02-10", readline("data/fruit.csv"), "name,weight,color,is_round,origin")
+gap("g02-11", "Config: tables with ASCII characters only")

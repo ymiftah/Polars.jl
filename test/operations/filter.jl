@@ -87,3 +87,64 @@ end
     @test size(r) == (2, 1)
     @test isequal(collect(r[:a]), [missing, missing])
 end
+
+@testset "filter with several expressions" begin
+    df = DataFrame((; x = [1, 2, 3, 4, missing], y = ["a", "b", "a", "b", "a"], ok = [true, true, false, true, true]))
+    for frame in (df, lazy(df)), engine in (:in_memory, :streaming)
+        rows(args...) = collect(collect(lazy(filter(frame, args...)); engine)[:x])
+        @test isequal(rows(col("y") == "a"), [1, 3, missing])
+        @test rows(col("x") > 1, col("y") == "b") == [2, 4]
+        @test rows(col("x") > 1, "ok", :ok) == [2, 4]
+        @test rows(col("x") > 1, col("x") < 4, col("y") == "b") == [2]
+        @test rows([col("x") > 1, col("x") < 4]) == rows(col("x") > 1, col("x") < 4) == [2, 3]
+        @test rows([col("x") > 3]) == [4]
+        @test isequal(rows("ok", :ok), [1, 2, 4, missing])
+        @test isequal(rows(["ok", :ok]), [1, 2, 4, missing])
+        @test_throws ArgumentError filter(frame, [])
+    end
+end
+
+@testset "filter with a mask" begin
+    df = DataFrame((; x = [1, 2, 3]))
+    mask = [true, false, true]
+    for frame in (df, lazy(df))
+        rows(args...) = collect(collect(lazy(filter(frame, args...)))["x"])
+        for bad in (true, missing, mask, [true, missing, true], df["x"] .> 1, DataFrame((; m = mask))["m"], mask .| false)
+            @test_throws "lit(mask)" filter(frame, bad)
+            @test_throws "lit(mask)" filter(frame, col("x") > 1, bad)
+            @test_throws "lit(mask)" filter(frame, bad, col("x") > 1)
+            @test_throws "lit(mask)" filter(frame, [col("x") > 1, bad])
+        end
+        # what the message says works
+        @test rows(lit(mask)) == [1, 3]
+        @test rows(col("x") > 1, lit(mask)) == [3]
+        @test rows(col("x") > 1, lit(true)) == [2, 3]
+    end
+end
+
+@testset "is_in doesn't keep a filter from the scan of a file" begin
+    mktempdir() do dir
+        path = joinpath(dir, "t.parquet")
+        write_parquet(path, DataFrame((; day = Int32.(0:9), x = 0:9, s = string.('a':'j'))))
+        # The condition on the column that isn't in the file as it is has to stay behind.
+        lf = with_columns(scan_parquet(path), cast(col("day"), Date))
+        recent = col("day") >= Date(1970, 1, 3)
+        for member in (is_in(col("x"), [1, 4, 7]), is_in(col("x"), Int8[1, 4, 7]), is_in(col("s"), ["b", "e", "h"]), col("x") |> is_in([1, 4, 7]))
+            query = filter(lf, recent & member)
+            @test occursin(r"SELECTION: .*is_in", explain(query))
+            @test collect(collect(query)[:x]) == collect(collect(query; engine = :streaming)[:x]) == [4, 7]
+        end
+    end
+end
+
+@testset "is_in with a vector" begin
+    df = DataFrame((; x = [1, 2, missing], s = ["a", "é", missing], g = [1, 1, 2]))
+    found(expr) = collect(select(df, expr |> alias("found"))[:found])
+    @test isequal(found(is_in(col("x"), Int[])), [false, false, missing])
+    @test isequal(found(is_in(col("x"), [1, missing])), [true, false, missing])
+    @test isequal(found(is_in(col("x"), [2.0, 2.5])), [false, true, missing])
+    @test isequal(found(is_in(col("s"), ["é"])), [false, true, missing])
+    @test isequal(found(over(is_in(col("x"), [2]), "g")), [false, true, missing])
+    @test collect(sort(agg(group_by(lazy(df), "g"), sum(is_in(col("x"), [1, 2])) |> alias("n")), "g"))[:n] == [2, 0]
+    @test_throws PolarsError found(is_in(col("s"), [1]))
+end
