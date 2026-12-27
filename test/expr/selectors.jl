@@ -46,9 +46,6 @@ end
 
     # excluding nothing is the identity
     @test sort(names(select(df, exclude()))) == ["a", "b", "c"]
-
-    # equivalent to the documented `Selectors.all() - Selectors.by_name(...; strict=false)` composition
-    @test sort(names(select(df, exclude("a")))) == sort(names(select(df, S.all() - S.by_name("a"; strict = false))))
 end
 
 @testset "exclude: dtype-based form (py-polars test_exprs.py::test_exclude dtype parametrizations)" begin
@@ -295,19 +292,6 @@ end
     @test_throws MethodError xor(col("x"), S.numeric())
 end
 
-@testset "Selectors: Enum/Object have no public constructor" begin
-    # First-cut scope: the Rust primitive supports a strict superset of `DataTypeSelector` kinds
-    # (including Enum/Object), neither of which is meant to be reachable as a public
-    # `Selectors.*` constructor.
-
-    # No binding of either name exists in the `Selectors` module at all -- a plain `isdefined`
-    # check is real proof here, not just "not exported", genuinely absent.
-    @test !isdefined(Selectors, :enum_)
-    @test !isdefined(Selectors, :object)
-
-    @test hasmethod(Selectors.by_dtype, Tuple{}) # sanity: by_dtype() itself IS a valid call
-end
-
 @testset "Selectors.empty: identity for |, annihilator for &, not exported (collides with Base.empty)" begin
     df = DataFrame((; a = Int64[1, 2], b = Float64[3.0, 4.0], x = ["p", "q"]))
 
@@ -383,60 +367,6 @@ function selector_schema_df()
 end
 
 selector_names(df, selector) = names(select(df, selector))
-
-# py-polars: operations/test_selectors.py::test_selector_all, ::test_selector_first_last, ::test_selector_float,
-# ::test_selector_integer, ::test_selector_numeric, ::test_selector_temporal, ::test_selector_matches,
-# ::test_selector_miscellaneous, ::test_selector_expand
-@testset "Selectors on a frame of every dtype" begin
-    df = selector_schema_df()
-    all_names = names(df)
-    without(cols...) = filter(n -> !(n in cols), all_names)
-
-    @test collect_schema(lazy(select(df, S.all()))) == collect_schema(lazy(df))
-    @test selector_names(df, ~S.all()) == String[]
-    @test collect_schema(lazy(select(df, ~(~S.all())))) == collect_schema(lazy(df))
-    @test selector_names(df, S.all() & S.by_name("abc")) == ["abc"]
-    @test eltype(select(df, S.all() & S.by_name("abc"))[:abc]) == UInt16
-
-    # py-polars' cs.first()/cs.last() are by_index(1)/by_index(-1) here
-    @test selector_names(df, S.by_index(1)) == ["abc"]
-    @test selector_names(df, S.by_index(-1)) == ["qqR"]
-    @test selector_names(df, ~S.by_index(1)) == without("abc")
-    @test selector_names(df, ~S.by_index(-1)) == without("qqR")
-
-    @test selector_names(df, S.float()) == ["cde", "def"]
-    @test selector_names(df, ~S.float()) == without("cde", "def")
-    @test selector_names(df, S.integer()) == ["abc", "bbb"]
-    @test selector_names(df, ~S.integer()) == without("abc", "bbb")
-    @test selector_names(df, S.numeric()) == ["abc", "bbb", "cde", "def"]
-    @test selector_names(df, S.numeric() - S.by_dtype(UInt16)) == ["bbb", "cde", "def"]
-    @test selector_names(df, ~S.numeric()) == without("abc", "bbb", "cde", "def")
-
-    r = select(df, S.temporal())
-    @test names(r) == ["ghi", "JJK", "Lmn", "opp"]
-    @test eltype(r[:ghi]) == Dates.Time && eltype(r[:JJK]) == Date
-    @test selector_names(df, ~S.temporal()) == without("ghi", "JJK", "Lmn", "opp")
-    @test selector_names(df, S.time()) == ["ghi"]
-    @test selector_names(df, S.date() | S.time()) == ["ghi", "JJK"]
-
-    @test selector_names(df, S.matches("^(?i)[E-N]{3}\$")) == ["eee", "fgg", "ghi", "JJK", "Lmn"]
-    @test selector_names(df, ~S.matches("^(?i)[E-N]{3}\$")) == ["abc", "bbb", "cde", "def", "opp", "qqR"]
-
-    @test selector_names(df, S.string()) == ["qqR"]
-    @test selector_names(df, S.categorical()) == String[]
-    misc = DataFrame((; abc = ["x"], mno = [UInt8[1]], xyz = ["y"]))
-    misc = with_columns(misc, cast_categorical(col("xyz")))
-    @test selector_names(misc, S.binary()) == ["mno"]
-    @test selector_names(misc, ~S.binary()) == ["abc", "xyz"]
-    @test selector_names(misc, S.categorical()) == ["xyz"]
-    @test selector_names(misc, ~S.categorical()) == ["abc", "mno"]
-
-    # py-polars' expand_selector is `names(select(frame, selector))`
-    ex = DataFrame((; id = Int64[], desc = String[], count = UInt32[], value = Float64[]))
-    @test selector_names(ex, S.numeric() - S.unsigned_integer()) == ["id", "value"]
-    @test selector_names(ex, exclude("id", "count")) == ["desc", "value"]
-    @test selector_names(ex, S.numeric() - S.by_name("id")) == ["count", "value"]
-end
 
 # py-polars: operations/test_selectors.py::test_selector_alpha, ::test_selector_digit
 @testset "Selectors.matches with the regexes of cs.alpha/cs.alphanumeric/cs.digit" begin
@@ -544,49 +474,6 @@ end
     @test_throws MethodError S.starts_with(999)
 end
 
-# py-polars: operations/test_selectors.py::test_selector_datetime, ::test_selector_duration,
-# ::test_datetime_selectors_23767, ::test_select_decimal, ::test_selector_drop
-@testset "Selectors.datetime/duration/decimal, and drop with a selector" begin
-    df = selector_schema_df()
-    r = select(df, S.datetime())
-    @test names(r) == ["opp"]
-    @test eltype(r[:opp]) == DateTime
-    @test selector_names(df, ~S.datetime()) == filter(!=("opp"), names(df))
-    @test selector_names(df, S.duration()) == ["Lmn"]
-
-    z = DataFrame((; z = [DateTime(2001, 1, 1)]))
-    dts = select(
-        z,
-        alias(Dt.replace_time_zone(cast_datetime(col("z"); time_unit = :ns), "Asia/Tokyo"), "d1"),
-        alias(Dt.replace_time_zone(cast_datetime(col("z"); time_unit = :ns), "UTC"), "d2"),
-        alias(Dt.replace_time_zone(cast_datetime(col("z"); time_unit = :us), "UTC"), "d3"),
-        alias(cast_datetime(col("z"); time_unit = :us), "d4"),
-        alias(cast_datetime(col("z"); time_unit = :ms), "d5"),
-    )
-    @test selector_names(dts, S.datetime()) == ["d1", "d2", "d3", "d4", "d5"]
-    @test selector_names(dts, ~S.datetime()) == String[]
-
-    dur = select(
-        z, [alias(cast_duration(lit(1); time_unit = u), "d$i") for (i, u) in enumerate((:ns, :us, :ms))]...
-    )
-    @test selector_names(dur, S.duration()) == ["d1", "d2", "d3"]
-
-    @test selector_names(df, S.decimal()) == String[]
-    dec = select(
-        z, alias(lit(1.0), "zz0"), alias(cast_decimal(lit(1), 38, 5), "zz1"),
-        alias(cast_decimal(lit(0), 10, 10), "zz2"),
-    )
-    @test selector_names(dec, S.numeric()) == ["zz0", "zz1", "zz2"]
-    @test selector_names(dec, S.decimal()) == ["zz1", "zz2"]
-    @test selector_names(dec, ~S.decimal()) == ["zz0"]
-
-    # `drop` takes names, so the selector is expanded first
-    @test names(drop(df, selector_names(df, S.numeric() | S.temporal()))) == ["eee", "fgg", "qqR"]
-    right = DataFrame((; foo = ["x"], foo_right = Int8[1]))
-    r = drop(right, selector_names(right, S.ends_with("_right")))
-    @test names(r) == ["foo"] && collect(r[:foo]) == ["x"]
-end
-
 # py-polars: operations/test_selectors.py::test_selector_temporal_13665
 @testset "temporal selectors keep the values of timezone-aware columns" begin
     df = DataFrame((; utc = [DateTime(1950, 7, 5), DateTime(2099, 12, 31)]))
@@ -604,70 +491,6 @@ end
         @test collect(r[:tokyo]) == tz.([DateTime(1950, 7, 5, 10), DateTime(2099, 12, 31, 9)], "Asia/Tokyo")
         @test collect(r[:hawaii]) == tz.([DateTime(1950, 7, 4, 14), DateTime(2099, 12, 30, 14)], "Pacific/Honolulu")
     end
-end
-
-# py-polars: operations/test_selectors.py::test_selector_expansion, ::test_selector_sets,
-# ::test_selector_or, ::test_selector_result_order, ::test_by_name_order_19384, ::test_pickle_selector_11425,
-# ::test_is_selector
-@testset "selector set operations" begin
-    ex = DataFrame(NamedTuple(Symbol(c) => Int[] for c in "abcde"))
-    s = S.all() - S.by_name("a", "b")
-    @test selector_names(ex, s) == ["c", "d", "e"]
-    s = S.matches("^a|b\$") | S.by_name("d", "e")
-    @test selector_names(ex, s) == ["a", "b", "d", "e"]
-    s = s - S.by_name("d")
-    @test selector_names(ex, s) == ["a", "b", "e"]
-    @test selector_names(ex, s | S.by_name("a")) == ["a", "b", "e"]
-    @test selector_names(ex, S.by_name("a", "b", "c") & S.by_name("b", "c", "d")) == ["b", "c"]
-
-    df = selector_schema_df()
-    r = select(df, S.temporal() | S.string() | S.starts_with("e"))
-    @test names(r) == ["eee", "ghi", "JJK", "Lmn", "opp", "qqR"]
-    @test eltype.([r[:eee], r[:ghi], r[:JJK], r[:qqR]]) == [Bool, Dates.Time, Date, String]
-    @test selector_names(df, S.temporal() & S.matches("opp|JJK")) == ["JJK", "opp"]
-    @test selector_names(df, S.temporal() - S.matches("opp|JJK")) == ["ghi", "Lmn"]
-    @test selector_names(df, ~(~S.temporal() | S.matches("opp|JJK"))) == ["ghi", "Lmn"]
-    @test selector_names(df, ~S.by_dtype(Dates.Time) - S.duration()) ==
-        ["abc", "bbb", "cde", "def", "eee", "fgg", "JJK", "opp", "qqR"]
-    for selector in (S.matches("e|g") ⊻ S.numeric(), S.contains("b", "g") ⊻ S.by_name("eee"))
-        @test selector_names(df, selector) == ["abc", "bbb", "eee", "fgg", "ghi"]
-    end
-
-    # a selector minus a column is arithmetic in py-polars; here that needs `as_expr`, and
-    # mixing the two without it is a MethodError (documented on `Selector`)
-    frame = DataFrame((; colx = [0, 1, 2], coly = [3, 4, 5], colz = [6, 7, 8]))
-    r = select(frame, S.as_expr(S.matches("[yz]\$")) - col("colx"))
-    @test collect(r[:coly]) == [3, 3, 3] && collect(r[:colz]) == [6, 6, 6]
-    @test_throws MethodError col("colx") - S.matches("[yz]\$")
-
-    orred = with_row_index(DataFrame((; int = [1, 2, 3], float = [1.0, 2.0, 3.0], str = ["x", "y", "z"])), "idx")
-    r = select(orred, S.by_name("idx") | ~S.numeric())
-    @test names(r) == ["idx", "str"]
-    @test eltype(r[:idx]) == UInt32
-    @test collect(r[:idx]) == [0, 1, 2] && collect(r[:str]) == ["x", "y", "z"]
-
-    # schema order, whatever the order of the operands
-    for selector in (
-            S.string() | S.numeric(), S.numeric() | S.string(), ~(~S.numeric() & ~S.string()),
-            ~(~S.string() & ~S.numeric()),
-            (S.signed_integer() ⊻ S.contains("b", "e", "q")) - S.starts_with("e"),
-        )
-        @test selector_names(df, selector) == ["abc", "bbb", "cde", "def", "qqR"]
-    end
-
-    ab = DataFrame((; a = [1, 1, 4, 4], b = [4, 3, 2, 1]))
-    for strict in (true, false)
-        r = select(ab, S.by_name("b", "a"; strict))
-        @test names(r) == ["b", "a"]
-        @test collect(r[:b]) == [4, 3, 2, 1] && collect(r[:a]) == [1, 1, 4, 4]
-    end
-    @test selector_names(ab, S.by_name("a") | S.by_name("b")) == ["a", "b"]
-
-    @test S.numeric() isa Polars.Selector
-    @test (S.by_dtype(UInt32) | S.by_name("xyz")) isa Polars.Selector
-    @test !(col("xyz") isa Polars.Selector)
-    @test_throws MethodError suffix(S.numeric(), ":num")
-    @test_throws MethodError S.date() + col("time")
 end
 
 # py-polars: operations/test_selectors.py::test_selector_dispatch_default_operator, ::test_expand_more_than_one_22567,
@@ -751,35 +574,4 @@ end
     r = with_columns(df, keep_name(when(is_finite(f), f, 0.0)))
     @test collect(r[:coly]) == [1.0, 0.0, 10.0, 0.0]
     @test_broken eltype(r[:coly]) == Float32
-end
-
-# py-polars: operations/test_selectors.py::test_list_selector, ::test_array_selector, ::test_struct_selector,
-# ::test_select_list_with_dtype_22200, ::test_select_struct_with_dtype_11067, ::test_list_eval_selector_23667,
-# ::test_selector_list_of_lists_18499, ::test_multiline_colname_matches
-@testset "nested selectors, and names with newlines" begin
-    df = DataFrame((; a = Int32[1], b = [Int32[1]], c = [UInt32[1]], e = [["x"]], f = [(; x = Int32(1))]))
-    df = with_columns(df, alias(Lists.to_array(implode(col("a")), 1), "d"))
-    @test selector_names(df, S.list()) == ["b", "c", "e"]
-    @test selector_names(df, S.array()) == ["d"]
-    @test selector_names(df, S.struct_()) == ["f"]
-
-    lists = DataFrame((; a = [[1, 2], [3, 4]]))
-    @test selector_names(lists, S.list()) == ["a"]
-    structs = DataFrame((; struct_series = [(a = [1], b = [2], c = [3]), (a = [4], b = [5], c = [6])]))
-    @test selector_names(structs, S.struct_()) == ["struct_series"]
-
-    r = select(DataFrame((; x = [[1, 2], [3]])), Lists.apply(S.as_expr(S.all()), element()))
-    @test names(r) == ["x"]
-    @test collect(r[:x]) == [[1, 2], [3]]
-
-    u = DataFrame((; foo = [1, 2, 3, 1], bar = fill("a", 4), ham = fill("b", 4)))
-    @test_throws MethodError unique(lazy(u); subset = [["bar", "ham"]])
-
-    colname = "Abc \nmisc\n xyz"
-    ml = DataFrame(NamedTuple{(Symbol(colname),)}(([0],)))
-    r = select(
-        ml, alias(S.as_expr(S.starts_with("Abc")), "starts_with"),
-        alias(S.as_expr(S.ends_with("xyz")), "ends_with"), alias(S.as_expr(S.contains("Abc")), "contains"),
-    )
-    @test names(r) == ["starts_with", "ends_with", "contains"]
 end

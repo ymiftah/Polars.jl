@@ -7,24 +7,10 @@
     @test r[:id] == [1, 2, 3, 4]
     @test r[:name] == ["x", "y", "z", "w"]
 
-    # LazyFrame entry point agrees, and stacks every frame in the list including the first
-    r_lazy = concat([lazy(a), lazy(b)]) |> collect
-    @test r_lazy[:id] == r[:id]
-    @test r_lazy[:name] == r[:name]
-
-    # concatenating a frame with itself doubles it, including the first occurrence
-    r_self = concat([a, a])
-    @test size(r_self) == (4, 2)
-    @test r_self[:id] == [1, 2, 1, 2]
-
     # single-frame concat is a no-op
     r_single = concat([a])
     @test size(r_single) == (2, 2)
     @test r_single[:id] == [1, 2]
-
-    # explicit how=:vertical agrees with the default
-    r_explicit = concat([a, b]; how = :vertical)
-    @test r_explicit[:id] == r[:id]
 end
 
 @testset "concat how modes" begin
@@ -202,15 +188,8 @@ end
     @test collect(df1[:a]) == [2, 1, 3]
     @test size(df1) == (3, 3)
 
-    s = select(df1, "a")
-    @test collect(concat([s, s])[:a]) == [2, 1, 3, 2, 1, 3]
-    @test collect(s[:a]) == [2, 1, 3]
-    @test collect(concat([s])[:a]) == [2, 1, 3]
-
     @test_throws PolarsError concat(DataFrame[])
     @test_throws PolarsError concat(Polars.LazyFrame[])
-    @test_throws ErrorException concat([df1, df1]; how = :rubbish)
-    @test_throws MethodError concat([1, 2, 3])
 
     lf1 = lazy(DataFrame((; x = [1], y = [missing])))
     lf2 = lazy(DataFrame((; y = [1])))

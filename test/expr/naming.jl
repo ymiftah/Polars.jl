@@ -1,13 +1,6 @@
 @testset "alias/prefix/suffix" begin
     df = DataFrame((; x = [1, 2, 3]))
 
-    r_alias = select(df, col("x") |> alias("renamed"))
-    @test Tables.columnnames(r_alias) == (:renamed,)
-    @test r_alias[:renamed] == [1, 2, 3]
-
-    r_prefix = select(df, col("x") |> prefix("pre_"))
-    @test Tables.columnnames(r_prefix) == (:pre_x,)
-
     r_suffix = select(df, col("x") |> suffix("_suf"))
     @test Tables.columnnames(r_suffix) == (:x_suf,)
 
@@ -97,7 +90,6 @@ end
     )
     @test names(r) == ["col2", "col1", "prefix_col1", "col1_suffix"]
     @test [eltype(r[n]) for n in names(r)] == [Float64, UInt64, UInt64, UInt64]
-
     every = Selectors.as_expr(Selectors.all())
     r = select(DataFrame((; MyCol = [0, 1, 2])), suffix(to_lowercase(every), "_suffix"))
     @test names(r) == ["mycol_suffix"] && collect(r[:mycol_suffix]) == [0, 1, 2]

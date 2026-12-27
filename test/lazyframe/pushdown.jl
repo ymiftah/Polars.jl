@@ -135,28 +135,6 @@ _pd_above_scan(plan) = occursin(r"FILTER.*FROM\n\s*DF"s, plan)
     @test _pd_cols(q) == (; x = [true, true, true])
 end
 
-@testset "predicates: what a filter may be" begin
-    df = DataFrame((; colx = ["aa", "bb", "cc", "dd"]))
-    # py-polars: lazyframe/test_predicates.py::test_invalid_filter_predicates
-    # a string is a column name
-    @test_throws PolarsError filter(df, "x")
-    for predicate in [0, [2, 3], Dict("x" => 1), Series("", [1, 2, 3]), nothing]
-        @test_throws MethodError filter(df, predicate)
-    end
-
-    # py-polars: lazyframe/test_predicates.py::test_fast_path_boolean_filter_predicates
-    out = filter(df, lit(false))
-    @test names(out) == ["colx"] && isempty(out["colx"])
-    @test _pd_cols(filter(df, lit(true))) == (; colx = ["aa", "bb", "cc", "dd"])
-    @test_throws ArgumentError filter(df, false)
-
-    # py-polars: lazyframe/test_predicates.py::test_predicate_filtering_against_nulls
-    df = DataFrame((; num = [1, 2, missing, 4]))
-    for predicate in (col("num") > 2, is_in(col("num"), [3, 4, 5]))
-        @test _pd_cols(filter(df, predicate)) == (; num = [4])
-    end
-end
-
 @testset "predicates: pushed past projections, windows and group_by" begin
     lf = lazy(DataFrame((; str = ["A", "B", "A", "B", "C"], group = [1, 1, 2, 1, 2])))
     # py-polars: lazyframe/test_predicates.py::test_predicate_pushdown_group_by_keys

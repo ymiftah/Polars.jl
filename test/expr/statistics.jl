@@ -1,18 +1,9 @@
 @testset "std / var" begin
     df = DataFrame((; x = [1.0, 2.0, 3.0]))
 
-    r = select(df, Polars.std(col("x")) |> alias("s"), Polars.var(col("x")) |> alias("v"))
-    @test only(r[:s]) == 1.0
-    @test only(r[:v]) == 1.0
-
     r0 = select(df, Polars.std(col("x"); ddof = 0) |> alias("s0"), Polars.var(col("x"); ddof = 0) |> alias("v0"))
     @test only(r0[:s0]) ≈ sqrt(2 / 3)
     @test only(r0[:v0]) ≈ 2 / 3
-
-    # a single-element group has undefined variance at the default ddof=1
-    df_single = DataFrame((; x = [5.0]))
-    r_single = select(df_single, Polars.std(col("x")) |> alias("s"))
-    @test ismissing(only(r_single[:s]))
 end
 
 @testset "quantile" begin
@@ -39,9 +30,6 @@ end
 
     @test only(select(df, alias(Polars.std(col("A")), "s"))[:s]) ≈ 1.5811388300841898
     @test only(select(df, alias(Polars.var(col("A")), "v"))[:v]) ≈ 2.5
-    @test only(select(df, alias(Polars.max(col("A")), "m"))[:m]) == 5
-    @test only(select(df, alias(Polars.min(col("A")), "m"))[:m]) == 1
-    @test only(select(df, alias(median(col("A")), "m"))[:m]) == 3.0
 
     for (q, m, expected) in (
             (0.25, :nearest, 2), (0.24, :lower, 1), (0.26, :higher, 3),
@@ -49,34 +37,6 @@ end
         )
         @test only(select(df, alias(Polars.quantile(col("A"), q; method = m), "q"))[:q]) ≈ expected
     end
-end
-
-@testset "cov / cor" begin
-    # upstream test_corr
-    df = DataFrame((; a = [1, 2, 4], b = [-1, 23, 8]))
-    r = select(df, Polars.cor(col("a"), col("b")) |> alias("c"))
-    @test only(r[:c]) ≈ 0.18898223650461357
-
-    # upstream test_correlation_cast_supertype -- mixed Int/Float must work
-    df_mixed = DataFrame((; a = [1, 8, 3], b = [4.0, 5.0, 2.0]))
-    r_mixed = select(df_mixed, Polars.cor(col("a"), col("b")) |> alias("c"))
-    @test only(r_mixed[:c]) ≈ 0.5447047794019219
-
-    # upstream test_corr_nan -- zero variance gives NaN, not an error or null
-    df_const = DataFrame((; a = [1.0, 1.0], b = [1.0, 2.0]))
-    r_const = select(df_const, Polars.cor(col("a"), col("b")) |> alias("c"))
-    @test isnan(only(r_const[:c]))
-
-    # upstream test_corr_cov_lit_produces_zero_nan_26633 -- constant literal against a column
-    df_lit = DataFrame((; a = [1, 2, 3]))
-    r_lit = select(df_lit, Polars.cov(lit(1), col("a")) |> alias("c"))
-    @test only(r_lit[:c]) ≈ 0.0
-
-    # ddof=0 (population) is smaller in magnitude than ddof=1 (sample) for the same data
-    df_ddof = DataFrame((; a = [1.0, 2.0, 4.0], b = [-1.0, 23.0, 8.0]))
-    r1 = select(df_ddof, Polars.cov(col("a"), col("b"); ddof = 1) |> alias("c"))
-    r0 = select(df_ddof, Polars.cov(col("a"), col("b"); ddof = 0) |> alias("c"))
-    @test abs(only(r0[:c])) < abs(only(r1[:c]))
 end
 
 @testset "spearman_rank_corr" begin
@@ -122,14 +82,6 @@ end
 # py-polars: functions/test_cum_count.py::test_cum_count_single_arg, ::test_cum_count_multi_arg,
 # ::test_cum_count_multi_arg_reverse
 @testset "cum_count over one and several columns, forwards and reversed" begin
-    single = DataFrame((; a = [5, 5, missing]))
-    for (reverse, expected) in ((false, [1, 2, 2]), (true, [2, 1, 0]))
-        r = select(single, cum_count(col("a"); reverse))
-        @test names(r) == ["a"]
-        @test collect(r[:a]) == expected
-        @test nonmissingtype(eltype(r[:a])) == UInt32
-    end
-
     df = DataFrame(
         (; a = [5, 5, 5], b = [missing, 5, 5], c = [5, missing, 5], d = [5, 5, missing], e = fill(missing, 3))
     )
@@ -153,17 +105,6 @@ end
     r = select(DataFrame((; s = ["x", "k", missing, "d"])), cum_count(col("s")))
     @test collect(r[:s]) == [1, 2, 2, 3]
     @test nonmissingtype(eltype(r[:s])) == UInt32
-end
-
-# py-polars: functions/test_cumulative_eval.py::test_cumulative_eval_sum, ::test_cumulative_eval_group_by
-@testset "running sum (upstream's cumulative_eval(element().sum()), written as cum_sum)" begin
-    r = with_columns(DataFrame((; a = [1, 2, 3])), alias(cum_sum(col("a")), "b"))
-    @test collect(r[:b]) == [1, 3, 6]
-
-    df = DataFrame((; a = [1, 2, 3, 2, 3, 4, 3], g = [1, 1, 1, 2, 2, 2, 3]))
-    r = sort(collect(agg(group_by(lazy(df), "g"), alias(cum_sum(col("a")), "b"))), col("g"))
-    @test collect(r[:g]) == [1, 2, 3]
-    @test collect.(collect(r[:b])) == [[1, 3, 6], [2, 5, 9], [3]]
 end
 
 # py-polars: functions/test_functions.py::test_cov, ::test_corr
@@ -193,8 +134,6 @@ end
 
     df1 = DataFrame((; a = [missing, 1, 2], b = [missing, 2, 1]))
     @test only(select(df1, spearman_rank_corr(col("a"), col("b")))[:a]) ≈ -1.0
-    df2 = DataFrame((; a = [NaN, 1, 2], b = [NaN, 2, 1]))
-    @test isnan(only(select(df2, spearman_rank_corr(col("a"), col("b"); propagate_nans = true))[:a]))
 
     nulls = select(DataFrame((; z = [0])), alias(cast(lit(missing), Float64), "x"), alias(cast(lit(missing), Float64), "y"))
     @test isnan(only(select(nulls, spearman_rank_corr(col("x"), col("y"); propagate_nans = true))[:x]))

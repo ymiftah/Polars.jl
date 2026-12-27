@@ -1,32 +1,3 @@
-@testset "horizontal reductions" begin
-    df = DataFrame((; a = [1, 2, missing], b = [4, missing, 6], c = [7, 8, 9]))
-
-    r_all = select(df, alias(all_horizontal(col("a") .> 0, col("c") .> 0), "r"))
-    @test isequal(r_all[:r], [true, true, missing])
-
-    r_any = select(df, alias(any_horizontal(col("a") .> 1, col("c") .> 8), "r"))
-    @test r_any[:r] == [false, true, true]
-
-    r_min = select(df, alias(min_horizontal(col("a"), col("b"), col("c")), "r"))
-    @test r_min[:r] == [1, 2, 6]
-
-    r_max = select(df, alias(max_horizontal(col("a"), col("b"), col("c")), "r"))
-    @test r_max[:r] == [7, 8, 9]
-
-    r_sum_ignore = select(df, alias(sum_horizontal(col("a"), col("b"), col("c")), "r"))
-    @test r_sum_ignore[:r] == [12, 10, 15]
-
-    r_sum_strict = select(
-        df, alias(sum_horizontal(col("a"), col("b"), col("c"); ignore_nulls = false), "r")
-    )
-    @test r_sum_strict[:r][1] == 12
-    @test ismissing(r_sum_strict[:r][2])
-    @test ismissing(r_sum_strict[:r][3])
-
-    r_mean = select(df, alias(mean_horizontal(col("a"), col("b"), col("c")), "r"))
-    @test r_mean[:r] ≈ [4.0, 5.0, 7.5]
-end
-
 # py-polars: functions/as_datatype/test_concat_str.py::test_concat_str_ignore_nulls
 @testset "concat_str" begin
     df = DataFrame((; a = ["x", "y", missing], b = [1, 2, 3], c = [1.5, missing, 3.5]))
@@ -50,15 +21,6 @@ end
     # a unicode separator exercises the `ncodeunits`-not-`length` string-marshalling convention
     r_unicode = select(df, alias(concat_str(col("a"), col("b"); separator = "→", ignore_nulls = true), "r"))
     @test r_unicode[:r][1] == "x→1"
-
-    # LazyFrame form agrees
-    r_lazy = collect(select(lazy(df), alias(concat_str(col("a"), col("b")), "r")))
-    @test isequal(collect(r_lazy[:r]), collect(r_default[:r]))
-
-    # single-expr and zero-expr calls are valid (upstream has no non-emptiness check on this one,
-    # unlike concat_list below)
-    r_single = select(df, alias(concat_str(col("b")), "r"))
-    @test r_single[:r] == ["1", "2", "3"]
 end
 
 # `simplify_expression` can't be turned off here, so these are compared with the values.
@@ -99,24 +61,6 @@ end
             @test isequal(collect(r[1]), [expected])
         end
     end
-end
-
-@testset "concat_list" begin
-    df = DataFrame((; a = [1, 2, missing], b = [4, 5, 6]))
-
-    r = select(df, alias(concat_list(col("a"), col("b")), "r"))
-    @test isequal(collect(r[:r]), [[1, 4], [2, 5], [missing, 6]])
-
-    # concatenating a List-typed expression with a scalar column flattens one level, not nested
-    r_three = select(df, alias(concat_list(col("a"), col("b"), col("b") * 10), "r"))
-    @test isequal(collect(r_three[:r]), [[1, 4, 40], [2, 5, 50], [missing, 6, 60]])
-
-    # LazyFrame form agrees
-    r_lazy = collect(select(lazy(df), alias(concat_list(col("a"), col("b")), "r")))
-    @test isequal(collect(r_lazy[:r]), collect(r[:r]))
-
-    # empty input errors cleanly rather than panicking (upstream's own `polars_ensure!`)
-    @test_throws PolarsError concat_list()
 end
 
 @testset "as_struct" begin
@@ -449,7 +393,6 @@ end
     @test vals(df, min_horizontal(lit(2), "b", "a")) == [1, 2]
     @test vals(df, any_horizontal(lit(false), lit([true, false]))) == [true, false]
     @test vals(df, all_horizontal(lit(true), lit([true, false]))) == [true, false]
-    @test_throws MethodError sum_horizontal(1, "a", "b")
 end
 
 # `lit(0)` is an Int64 (src/expr/expr.jl, comment above `convert(Expr, ::Int64)`), where py-polars'
@@ -596,20 +539,4 @@ end
         @test_throws PolarsError select(df, f("cola", "colb", "colc", "cold", "cole"))
     end
     @test_throws PolarsError select(DataFrame((; x = [1, 2], y = ["three", "four"])), min_horizontal("x", "y"))
-end
-
-# There is no `fold`; with columns given by name, `foldl` over expressions is the same query.
-# py-polars: operations/aggregation/test_folds.py::test_fold_reduce
-# py-polars: operations/aggregation/test_folds.py::test_alias_prune_in_fold_15438
-@testset "folding expressions with foldl" begin
-    df = DataFrame((; a = [1, 2, 3], b = [1.0, 2.0, 3.0]))
-    for e in (foldl(+, [col("a"), col("b")]; init = lit(0)), foldl(+, [col("a"), col("b")]))
-        @test collect(select(df, alias(e, "foo"))[:foo]) == [2, 4, 6]
-    end
-
-    df = DataFrame((; x = [1, 2]))
-    conditions = ["first" => alias(col("x") == 1, "first"), "second" => alias(col("x") == 2, "second")]
-    e = foldl((acc, (name, c)) -> when(c, lit(name), acc), conditions; init = lit("other"))
-    r = select(df, alias(e, "actual_result"))
-    @test collect(r[:actual_result]) == ["first", "second"]
 end

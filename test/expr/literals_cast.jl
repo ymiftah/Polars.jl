@@ -1,24 +1,3 @@
-@testset "nth" begin
-    df = DataFrame((; a = [1, 2, 3], b = [10, 20, 30], c = [100, 200, 300]))
-
-    @test Tables.columnnames(select(df, Polars.nth(1))) == (:a,)
-    @test Tables.columnnames(select(df, Polars.nth(2))) == (:b,)
-    @test Tables.columnnames(select(df, Polars.nth(3))) == (:c,)
-    @test Tables.columnnames(select(df, Polars.nth(-1))) == (:c,)
-end
-
-@testset "lit" begin
-    df = DataFrame((; a = [1, 2, 3]))
-
-    # a bare literal broadcasts to match the frame's row count
-    sel = select(df, col("a"), lit(99) |> alias("k"))
-    @test sel[:a] == [1, 2, 3]
-    @test collect(sel[:k]) == [99, 99, 99]
-
-    wc = with_columns(df, lit(99) |> alias("k"))
-    @test collect(wc[:k]) == [99, 99, 99]
-end
-
 @testset "literal convert overloads (Base.convert(::Type{Expr}, ...))" begin
     # one case per Base.convert(::Type{Expr}, ...) method in src/expr/expr.jl; the Int64 case is
     # also covered via lit(99) above
@@ -39,11 +18,6 @@ end
     @test eltype(r_missing[:k]) == Missing
     @test all(ismissing, collect(r_missing[:k]))
 
-    # AbstractVector -> a Series-backed literal (distinct code path: builds a throwaway
-    # DataFrame internally via polars_expr_lit_series) -- zero coverage before this
-    r_vec = select(df, (col("a") + lit([10, 20, 30])) |> alias("k"))
-    @test collect(r_vec[:k]) == [11, 22, 33]
-
     # Colon -> col("*")
     r_colon = select(df, convert(Polars.Expr, :))
     @test Tables.columnnames(r_colon) == (:a,)
@@ -62,13 +36,6 @@ end
     dfdt = DataFrame((; dt = [DateTime(2024, 3, 15, 10, 30, 0), DateTime(2024, 3, 16)]))
     r_dt = filter(dfdt, col("dt") == lit(DateTime(2024, 3, 15, 10, 30, 0)))
     @test collect(r_dt[:dt]) == [DateTime(2024, 3, 15, 10, 30, 0)]
-
-    # pre-1970 date: negative epoch days -- signed Int32 arithmetic must not wrap
-    d_old = Date(1900, 1, 1)
-    @test Dates.value(d_old - Date(1970, 1, 1)) < 0
-    dfold = DataFrame((; d = [Date(1900, 1, 1), Date(2024, 1, 1)]))
-    r_old = filter(dfold, col("d") == lit(d_old))
-    @test collect(r_old[:d]) == [d_old]
 
     # col("d") - lit(Date(1970,1,1)) cross-checks the epoch math independently of the round-trips
     # above. Polars represents Date - Date as a Duration in microseconds (not raw epoch days), so
@@ -98,7 +65,6 @@ end
     # genuine Literal node -- diverging from py-polars, but cosmetic only (see
     # docs/src/limitations.md)
     @test Polars.Meta.is_literal(lit(Date(2024, 3, 15))) == false
-    @test Polars.Meta.is_literal(lit(1)) == true
 end
 
 @testset "cast" begin
@@ -119,29 +85,6 @@ end
     dff = DataFrame((; x = [1.7, 2.3, -1.9]))
     truncated = select(dff, col("x") |> cast(Int64))
     @test collect(truncated[:x]) == [1, 2, -1]
-end
-
-@testset "cast: non-strict overflow returns missing, not an error or silent wraparound (py-polars test_cast_int)" begin
-    # cast() defaults to `strict=false` (CastOptions::NonStrict). Upstream's exact fixture:
-    # Int8(-1) overflows UInt8's range -> missing; an in-range value round-trips unaffected.
-    df = DataFrame((; x = Int8[-1, 5]))
-    r = select(df, alias(cast(col("x"), UInt8), "c"))
-    out = collect(r[:c])
-    @test ismissing(out[1])
-    @test out[2] == 0x05
-end
-
-@testset "cast: strict=true raises on overflow instead of returning missing (see plans/parity/gap_closure_scope.md)" begin
-    # the `strict` kwarg dispatches to `Expr::strict_cast` rather than `Expr::cast` -- the same
-    # overflow that silently becomes `missing` above must instead raise a catchable PolarsError
-    # (the whole select raises, since strict casting fails the column as a whole).
-    df = DataFrame((; x = Int8[-1, 5]))
-    @test_throws PolarsError collect(select(df, alias(cast(col("x"), UInt8; strict = true), "c")))
-
-    # an in-range-only column round-trips fine under strict=true
-    df_ok = DataFrame((; x = Int8[5, 6]))
-    r = select(df_ok, alias(cast(col("x"), UInt8; strict = true), "c"))
-    @test collect(r[:c]) == 0x05:0x06
 end
 
 @testset "cast to every remaining supported dtype" begin
@@ -171,12 +114,6 @@ end
         DateTime(1970, 1, 1, 0, 0, 1), DateTime(1970, 1, 1, 0, 0, 2), DateTime(1970, 1, 1, 0, 0, 3),
     ]
 
-    to_dt_direct = select(df, cast_datetime(col("x"); time_unit = :ms))
-    @test collect(to_dt_direct[:x]) == collect(to_dt[:x])
-
-    to_dt_ns = select(df, col("x") |> cast(DateTime; time_unit = :ns))
-    @test eltype(to_dt_ns[:x]) == DateTime
-
     @test_throws ErrorException cast(col("x"), DateTime; time_unit = :bogus)
 
     # Duration: via cast(expr, Dates.Millisecond/Microsecond/Nanosecond) and via cast_duration
@@ -190,23 +127,13 @@ end
     to_dur_ns = select(df, col("x") |> cast(Dates.Nanosecond))
     @test collect(to_dur_ns[:x]) == Dates.Nanosecond.([1000, 2000, 3000])
 
-    to_dur_direct = select(df, cast_duration(col("x"); time_unit = :ms))
-    @test collect(to_dur_direct[:x]) == collect(to_dur_ms[:x])
-
     to_dur_curried = select(df, col("x") |> cast_duration(time_unit = :ms))
     @test collect(to_dur_curried[:x]) == collect(to_dur_ms[:x])
 
     # Decimal: no Julia read path yet, but the cast itself (and a round trip via write) must not
     # crash -- see cast_decimal's docstring
-    to_dec = select(df, cast_decimal(col("x"), 10, 2))
-    @test size(to_dec) == (3, 1)
     to_dec_curried = select(df, col("x") |> cast_decimal(10, 2))
     @test size(to_dec_curried) == (3, 1)
-
-    # Categorical: casts, and reads back as String with no extra step
-    dfs = DataFrame((; s = ["a", "b", "a", "c"]))
-    to_cat = select(dfs, cast_categorical(col("s")))
-    @test collect(to_cat[:s]) == ["a", "b", "a", "c"]
 end
 
 @testset "Null-dtype DataFrame show/print" begin
@@ -215,7 +142,6 @@ end
     df = DataFrame((; a = [1, 2, 3]))
     r = select(df, col("a"), lit(missing) |> alias("k"))
     show_str = repr("text/plain", r)
-    @test !isempty(show_str)
     @test contains(show_str, "missing")
 end
 

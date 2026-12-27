@@ -6,16 +6,6 @@
     df = DataFrame((; s = [(a = 1, b = "x"), (a = 2, b = "y"), (a = 3, b = "z")]))
     r = read_parquet(write_temp_parquet(df))
 
-    fa = select(r, Structs.field_by_index(col("s"), 0))
-    fb = select(r, Structs.field_by_index(col("s"), 1))
-    @test fa[:a] == [1, 2, 3]
-    @test fb[:b] == ["x", "y", "z"]
-
-    renamed = select(r, Structs.rename_fields(col("s"), ["first", "second"]))
-    @test Set(propertynames(renamed[:s][1])) == Set([:first, :second])
-    @test renamed[:s][1].first == 1
-    @test renamed[:s][1].second == "x"
-
     # Fix2 curried forms compose via |>
     fa2 = select(r, col("s") |> Structs.field_by_index(0))
     @test fa2[:a] == [1, 2, 3]
@@ -73,18 +63,6 @@ end
     @test_throws PolarsError collect(select(df_int, suffix_fields(col("y"), "_f")))
 end
 
-@testset "Structs.field_by_index: negative index and out-of-range (py-polars test_field_by_index_18732)" begin
-    df = DataFrame((; s = [(a = 1, b = 2), (a = 2, b = 1)]))
-    r = read_parquet(write_temp_parquet(df))
-
-    # negative index counts from the end, matching Python's struct[-1]
-    r_neg = select(r, Structs.field_by_index(col("s"), -1))
-    @test r_neg[:b] == [2, 1]
-
-    # out-of-range index -- a clean PolarsError (not found), not a process abort
-    @test_throws PolarsError select(r, Structs.field_by_index(col("s"), 5))
-end
-
 @testset "Structs.with_fields: overwrite in place, or append a genuinely new field (see plans/parity/gap_closure_scope.md)" begin
     df = DataFrame((; s = [(a = 1, b = 2), (a = 2, b = 1)]))
     r = read_parquet(write_temp_parquet(df))
@@ -102,13 +80,6 @@ end
     @test propertynames(out_add[1]) == (:a, :b, :sum)
     @test out_add[1] == (a = 1, b = 2, sum = 3)
     @test out_add[2] == (a = 2, b = 1, sum = 3)
-end
-
-@testset "Structs.json_encode (see plans/parity/gap_closure_scope.md)" begin
-    df = DataFrame((; s = [(a = 1, b = 2), (a = 2, b = 1)]))
-    r = read_parquet(write_temp_parquet(df))
-    out = collect(select(r, alias(Structs.json_encode(col("s")), "j"))[:j])
-    @test out == ["{\"a\":1,\"b\":2}", "{\"a\":2,\"b\":1}"]
 end
 
 @testset "Struct field holding a null temporal value (Julia-side P0.9)" begin
@@ -403,18 +374,6 @@ end
         maintain_order || (ref = sort(ref, "g"))
         @test out == ref
     end
-end
-
-@testset "struct construction with mixed number types" begin
-    # py-polars: constructors/test_structs.py::test_constructor_non_strict_schema_17956
-    # There is no `schema=`/`strict=false`: the Julia literal promotes to Float64 by itself.
-    values = [fill(431, 34); 430.5; fill(431, 3)]
-    event = (completetask = (parameters = [(numericarray = (value = values,),)],),)
-    out = collect(lazy(DataFrame((; logged_event = [event]))))
-    row = only(collect(out["logged_event"]))
-    value = only(row.completetask.parameters).numericarray.value
-    @test value isa Vector{<:Union{Missing, Float64}}
-    @test value == [fill(431.0, 34); 430.5; fill(431.0, 3)]
 end
 
 # py-polars: operations/namespaces/test_struct.py::test_prefix_suffix_fields

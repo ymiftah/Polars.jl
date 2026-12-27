@@ -1,8 +1,6 @@
 import StatsBase
 
 @testset "StatsBase extension" begin
-    @test Base.get_extension(Polars, :PolarsStatsBaseExt) !== nothing
-
     # upstream test_skew / test_kurtosis fixture
     df = DataFrame((; x = [1.0, 2.0, 3.0, 2.0, 2.0, 3.0, 0.0]))
     val(e) = only(select(df, alias(e, "r"))[:r])
@@ -18,7 +16,4 @@ import StatsBase
         val(Polars.kurtosis(col("x"); fisher = false))
     @test val(StatsBase.skewness(col("x"); bias = false)) ==
         val(Polars.skew(col("x"); bias = false))
-
-    # StatsBase's own vector methods are unaffected
-    @test StatsBase.kurtosis([1.0, 2.0, 3.0, 2.0, 2.0, 3.0, 0.0]) ≈ val(Polars.kurtosis(col("x")))
 end

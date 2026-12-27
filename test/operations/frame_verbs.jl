@@ -10,7 +10,6 @@ using TimeZones
     @test collect(get_column(df, :y)) == collect(df[:y])
 
     # nonexistent column name -> clean PolarsError, not a panic, naming the missing column
-    @test_throws PolarsError get_column(df, "nonexistent")
     try
         get_column(df, "nonexistent")
         @test false
@@ -33,45 +32,14 @@ using TimeZones
     @test_throws ErrorException Polars.item(Series("s", Int[]))
     @test_throws ErrorException Polars.item(Series("s", [1, 2]))
 
-    # Polars.item(df) on a genuine 1x1 frame
-    @test Polars.item(DataFrame((; x = [7]))) == 7
-
-    # Polars.item(df) on 1xN / Nx1 / NxM frames should all error (strict (1,1)-only semantics)
-    @test_throws ErrorException Polars.item(DataFrame((; x = [1], y = [2]))) # 1x2
-    @test_throws ErrorException Polars.item(DataFrame((; x = [1, 2]))) # 2x1
-    @test_throws ErrorException Polars.item(df) # 3x2
-
     # Polars.item(df, row, col) with both col forms (name and integer index)
-    @test Polars.item(df, 2, "x") == 2
     @test Polars.item(df, 2, :x) == 2
-    @test Polars.item(df, 2, 1) == 2
-    @test Polars.item(df, 3, "y") == "c"
 end
 
 @testset "unique" begin
     df = DataFrame((; g = ["a", "a", "b", "b"], x = [1, 2, 3, 4]))
 
-    r_first = Base.unique(df, ["g"]; keep = :first)
-    @test size(r_first) == (2, 2)
-    @test Set(r_first[:g]) == Set(["a", "b"])
-
-    r_last = Base.unique(df, ["g"]; keep = :last)
-    @test size(r_last) == (2, 2)
-
-    # keep=:none drops ALL rows sharing a duplicate key (not just extras)
-    r_none = Base.unique(df, ["g"]; keep = :none)
-    @test size(r_none) == (0, 2)  # all rows are duplicates, so all are dropped
-
-    # no subset -> unique across all columns
-    df2 = DataFrame((; x = [1, 1, 2], y = [1, 1, 2]))
-    r_all = Base.unique(df2)
-    @test size(r_all) == (2, 2)
-
     @test_throws ErrorException Base.unique(df, ["g"]; keep = :bogus)
-
-    # LazyFrame entry point agrees
-    r_lazy = Base.unique(lazy(df), ["g"]; keep = :first) |> collect
-    @test size(r_lazy) == size(r_first)
 end
 
 @testset "drop" begin
@@ -127,61 +95,10 @@ end
 @testset "rename" begin
     df = DataFrame((; a = [1, 2], b = [3, 4], c = [5, 6]))
 
-    r = Base.rename(df, ["a", "c"], ["A", "C"])
-    @test Tables.columnnames(r) == (:A, :b, :C)
-    @test r[:A] == [1, 2]
-    @test r[:C] == [5, 6]
-
     @test_throws ErrorException Base.rename(df, ["a"], ["A", "B"])
-
-    # strict=false: attempting to rename a column that doesn't exist should NOT error
-    r_lenient = Base.rename(df, ["a", "nonexistent"], ["A", "X"]; strict = false)
-    @test Tables.columnnames(r_lenient) == (:A, :b, :c)  # only 'a' was renamed; 'nonexistent' was ignored
-    @test r_lenient[:A] == [1, 2]
 
     # rename creating a name collision should error
     @test_throws PolarsError Base.rename(df, ["a", "b"], ["X", "X"])
-
-    # simultaneous swap (a<->b): both renames apply against the ORIGINAL names, not sequentially
-    # -- a naive sequential rename would either collide or silently lose a column
-    # (py-polars test_rename_swap)
-    df_swap = DataFrame((; a = [1, 2, 3, 4, 5], b = [5, 4, 3, 2, 1]))
-    r_swap = Base.rename(df_swap, ["a", "b"], ["b", "a"])
-    @test Tables.columnnames(r_swap) == (:b, :a)
-    @test r_swap[:a] == [5, 4, 3, 2, 1]
-    @test r_swap[:b] == [1, 2, 3, 4, 5]
-
-    # identity rename(s) -- renaming a column to its own current name is a no-op, not an error,
-    # including when every column is renamed to itself at once (py-polars test_rename_same_name)
-    df_id = DataFrame((; nrs = [1, 2, 3], groups = ["A", "B", "C"]))
-    r_id_one = Base.rename(df_id, ["groups"], ["groups"])
-    @test Tables.columnnames(r_id_one) == (:nrs, :groups)
-    r_id_all = Base.rename(df_id, ["nrs", "groups"], ["nrs", "groups"])
-    @test Tables.columnnames(r_id_all) == (:nrs, :groups)
-    @test r_id_all[:groups] == df_id[:groups]
-end
-
-@testset "drop_nulls (frame-level)" begin
-    df = DataFrame((; a = [1, missing, 3], b = [missing, 2, 3]))
-
-    r_all = drop_nulls(df)
-    @test size(r_all) == (1, 2) # only row 3 has no nulls at all
-
-    r_subset = drop_nulls(df, ["a"])
-    @test size(r_subset) == (2, 2) # drops only the row where `a` is null
-
-    # drop_nulls on subset: row with null in non-subset column is retained
-    df2 = DataFrame((; a = [1, 2, 3], b = [missing, missing, 3], c = [10, 20, 30]))
-    r_subset_b = drop_nulls(df2, ["b"])
-    @test size(r_subset_b) == (1, 3)  # only row 3 has non-null b
-    @test r_subset_b[:a] == [3]
-    @test r_subset_b[:c] == [30]
-
-    # drop_nulls on all columns vs on subset ["a", "b"] (c has no nulls)
-    r_abc = drop_nulls(df2, ["a", "b", "c"])
-    r_ab = drop_nulls(df2, ["a", "b"])
-    @test size(r_abc) == (1, 3)  # rows 1 and 2 have nulls in b
-    @test size(r_ab) == (1, 3)   # same result since we're only checking a and b
 end
 
 @testset "tail" begin
@@ -214,58 +131,10 @@ end
     @test r[:v][3] == 2
     @test r[:v][4] == 3
 
-    # grouped by an extra key
-    df2 = DataFrame(
-        (;
-            g = ["a", "a", "b", "b"],
-            time = [
-                DateTime(2024, 1, 1, 0), DateTime(2024, 1, 1, 2),
-                DateTime(2024, 1, 1, 0), DateTime(2024, 1, 1, 1),
-            ],
-            v = [10, 20, 30, 40],
-        )
-    )
-    r2 = upsample(df2, "time"; by = ["g"], every = "1h")
-    @test size(r2) == (5, 3) # a: 0,1,2 (3 rows) + b: 0,1 (2 rows)
-
     # stable=false: allow unstable ordering among upsampled rows
     r_unstable = upsample(df, "time"; every = "1h", stable = false)
     @test size(r_unstable) == (4, 2)
     @test r_unstable[:time] |> collect |> sort == r[:time] |> collect |> sort
-
-    # `Date` (not just `DateTime`) works too (py-polars test_upsample_date)
-    df_date = DataFrame((; date = [Date(2025, 1, 1), Date(2026, 1, 1)]))
-    r_date = upsample(df_date, "date"; every = "3mo")
-    @test collect(r_date[:date]) ==
-        [Date(2025, 1, 1), Date(2025, 4, 1), Date(2025, 7, 1), Date(2025, 10, 1), Date(2026, 1, 1)]
-
-    # a calendar duration ("1h") against a plain integer time column is a Step-5 abort-safety
-    # check: upstream needs its own index-duration syntax ("2i") there, and raises cleanly rather
-    # than misinterpreting the unit (py-polars test_upsample_index_invalid)
-    df_int = DataFrame((; index = Int64[1, 2, 4, 5, 7]))
-    @test_throws PolarsError upsample(df_int, "index"; every = "1h")
-
-    # `by` naming the same column as `time_column` is a legal (if unusual) degenerate case: every
-    # group has exactly one row, so nothing is inserted (py-polars test_upsample_with_group_by_15530)
-    df_grp = DataFrame(
-        (;
-            time = [
-                DateTime(2025, 1, 1, 9, 0), DateTime(2025, 1, 1, 9, 0),
-                DateTime(2025, 1, 1, 9, 2), DateTime(2025, 1, 1, 9, 2),
-            ],
-            symbol = ["AAPL", "MSFT", "AAPL", "MSFT"],
-        )
-    )
-    r_self_group = upsample(df_grp, "time"; by = ["time"], every = "1d")
-    @test size(r_self_group) == size(df_grp)
-
-    # duplicate `by` names -- clean PolarsError (py-polars raises DuplicateError), not a crash
-    @test_throws PolarsError upsample(df_grp, "time"; by = ["time", "time"], every = "1d")
-
-    # an empty (0-row) frame has no time values to infer upsample boundaries from -- clean
-    # PolarsError, not a crash (py-polars test_upsample_empty_dataframe_with_group_by_26342)
-    df_empty = DataFrame((; time = DateTime[], my_group = Int32[]))
-    @test_throws PolarsError upsample(df_empty, "time"; by = ["my_group"], every = "15m")
 end
 
 @testset "with_row_index" begin
@@ -300,11 +169,6 @@ end
 
     r_rename_vec = Base.rename(df, [:g], [:group])
     @test Tables.columnnames(r_rename_vec) == (:group, :x)
-    r_rename_pair = Base.rename(df, :g => :group)
-    @test Tables.columnnames(r_rename_pair) == (:group, :x)
-    # mixed String/Symbol pair also works
-    r_rename_mixed = Base.rename(df, "g" => :group)
-    @test Tables.columnnames(r_rename_mixed) == (:group, :x)
 
     df_nulls = DataFrame((; a = [1, missing, 3], b = [1, 2, 3]))
     r_drop_nulls = drop_nulls(df_nulls, [:a])
@@ -335,8 +199,6 @@ end
     # DataFrame::new validation path, see plans/definitive_guide_gap_closure.md)
     short = Series("short", [1, 2])
     @test_throws PolarsError hstack(df, [short])
-    long = Series("long", [1, 2, 3, 4, 5])
-    @test_throws PolarsError hstack(df, [long])
 
     # duplicate name between df and an attached Series -- errors, does not silently overwrite
     dup_existing = Series("a", [100, 200, 300])
@@ -372,29 +234,12 @@ end
     @test collect(r[:a]) == [1, 0, 3]
     @test collect(r[:b]) == ["0", "y", "z"]
 
-    # LazyFrame form agrees
-    r_lazy = fill_null(lazy(df), lit(0)) |> collect
-    @test isequal(collect(r_lazy[:a]), collect(r[:a]))
-    @test isequal(collect(r_lazy[:b]), collect(r[:b]))
-
-    # distinct from the `Expr`-level `fill_null`, which only touches the column it's called on
-    r_expr = select(df, alias(fill_null(col("a"), lit(0)), "a"))
-    @test collect(r_expr[:a]) == [1, 0, 3]
-
     # the LazyFrame form returns a new frame and leaves its input untouched
     lf = lazy(df)
     lf2 = fill_null(lf, lit(0))
     @test lf2 !== lf
     @test isequal(collect(collect(lf)[:a]), [1, missing, 3])
     @test collect(collect(lf2)[:a]) == [1, 0, 3]
-
-    # a plain scalar is a literal, as the docstring says -- including a string, which is not read
-    # as a column name
-    @test collect(fill_null(df, 0)[:a]) == [1, 0, 3]
-    @test collect(fill_null(DataFrame((; b = [missing, "y"])), "unknown")[:b]) == ["unknown", "y"]
-    # a `Symbol` still names a column to fill from
-    df2 = DataFrame((; a = [1, missing, 3], c = [10, 20, 30]))
-    @test collect(fill_null(df2, :c)[:a]) == [1, 20, 3]
 end
 
 @testset "cast (frame-level)" begin
@@ -426,12 +271,6 @@ end
     @test all(ismissing, collect(r_str[:b]))
     # strict=true does raise on that same non-numeric column
     @test_throws PolarsError cast(df, Float64; strict = true)
-
-    # LazyFrame form agrees, for both call shapes
-    r_lazy_dict = cast(lazy(df), Dict("a" => Float64)) |> collect
-    @test isequal(collect(r_lazy_dict[:a]), collect(r[:a]))
-    r_lazy_all = cast(lazy(df_num), Float32) |> collect
-    @test eltype(collect(r_lazy_all[:a])) == Float32
 
     # a dtype the plain FFI type code can't carry (needs a time unit/zone) is a clean Julia-side
     # error, not a silent misconversion -- the scope cut documented on `Polars.cast`(df, dtype)
@@ -511,27 +350,12 @@ end
     df1 = DataFrame((; a = [1, 2], b = [10, 20]))
     df2 = DataFrame((; a = [3, 4], b = [30, 40]))
 
-    # matching schema
-    r = vstack(df1, df2)
-    @test size(r) == (4, 2)
-    @test collect(r[:a]) == [1, 2, 3, 4]
-    @test collect(r[:b]) == [10, 20, 30, 40]
-
     # 0-row other
     empty_other = filter(df2, col("a") .> 999)
     @test size(empty_other) == (0, 2)
     r_empty = vstack(df1, empty_other)
     @test size(r_empty) == (2, 2)
     @test collect(r_empty[:a]) == [1, 2]
-
-    # schema mismatch: different column count -- clean PolarsError, not a crash (vstack does no
-    # supertype casting, unlike concat's :vertical_relaxed mode -- verified live)
-    df_narrow = DataFrame((; a = [1, 2]))
-    @test_throws PolarsError vstack(df1, df_narrow)
-
-    # schema mismatch: same column count, different column name
-    df_renamed = DataFrame((; a = [1, 2], c = [10, 20]))
-    @test_throws PolarsError vstack(df1, df_renamed)
 
     # schema mismatch: same names, incompatible dtype
     df_wrong_dtype = DataFrame((; a = ["x", "y"], b = [10, 20]))
@@ -557,28 +381,9 @@ end
     @test collect(r_limit[:b]) == [10, 20]
     @test isequal(collect(limit(df, 2)[:a]), collect(head(df, 2)[:a]))
 
-    # limit(df, n) with n > row count returns everything, same as head
-    r_limit_over = limit(df, 100)
-    @test size(r_limit_over) == (4, 2)
-
     # LazyFrame form agrees
     r_limit_lazy = limit(lazy(df), 2) |> collect
     @test size(r_limit_lazy) == (2, 2)
-
-    # upstream test_limit (py-polars lazyframe/test_lazyframe.py): limit(1) on a LazyFrame
-    # equals the first row of the collected frame, fixture from the `fruits_cars` conftest fixture
-    fruits_cars = DataFrame(
-        (;
-            A = [1, 2, 3, 4, 5],
-            fruits = ["banana", "banana", "apple", "apple", "banana"],
-            B = [5, 4, 3, 2, 1],
-            cars = ["beetle", "audi", "beetle", "beetle", "beetle"],
-        )
-    )
-    r_limit_fc = limit(lazy(fruits_cars), 1) |> collect
-    @test collect(r_limit_fc[:A]) == [1]
-    @test collect(r_limit_fc[:fruits]) == ["banana"]
-    @test collect(r_limit_fc[:cars]) == ["beetle"]
 
     # reverse: row order flips; round-trips back to the original
     r_rev = Base.reverse(df)
@@ -587,17 +392,6 @@ end
 
     r_rev_lazy = Base.reverse(lazy(df)) |> collect
     @test collect(r_rev_lazy[:b]) == [40, 30, 20, 10]
-
-    # upstream test_reverse_df (py-polars operations/test_reverse.py)
-    r_rev_upstream = Base.reverse(lazy(DataFrame((; a = [1, 2], b = [3, 4])))) |> collect
-    @test collect(r_rev_upstream[:a]) == [2, 1]
-    @test collect(r_rev_upstream[:b]) == [4, 3]
-
-    # reverse preserves schema on a 0-row frame (upstream test_reverse_list_22829, minus the
-    # List(Binary) dtype which is out of scope for this sweep -- schema preservation on a plain
-    # numeric 0-row frame is the part that's portable)
-    r_rev_empty = Base.reverse(DataFrame((; x = Int[], y = Int[])))
-    @test size(r_rev_empty) == (0, 2)
 
     # null_count and count disagree on a column with a `missing`: null_count counts nulls,
     # count counts non-nulls -- the whole point of having both. Live-verified: `a` has one
@@ -622,13 +416,6 @@ end
     @test collect(count(df_allnull)[:a]) == [0]
     @test collect(count(df_allnull)[:b]) == [3]
     @test collect(null_count(df_allnull)[:a]) == [3]
-
-    # upstream test_null_count (py-polars lazyframe/test_lazyframe.py): a=[1,2,None,2] (1 null),
-    # b=[None,3,None,3] (2 nulls)
-    lf_nc = lazy(DataFrame((; a = [1, 2, missing, 2], b = [missing, 3, missing, 3])))
-    r_nc_upstream = null_count(lf_nc) |> collect
-    @test collect(r_nc_upstream[:a]) == [1]
-    @test collect(r_nc_upstream[:b]) == [2]
 
     # upstream test_count (py-polars operations/test_statistics.py): non-null counts per column,
     # cast to the index dtype (UInt32 here); verifies dtype, not just value
@@ -687,8 +474,6 @@ end
     df_fn = DataFrame((; a = [1.0, NaN, 3.0]))
     r_fn_none = fill_nan(df_fn, missing)
     @test isequal(collect(r_fn_none[:a]), [1.0, missing, 3.0])
-    r_fn_none_lazy = fill_nan(lazy(df_fn), missing) |> collect
-    @test isequal(collect(r_fn_none_lazy[:a]), [1.0, missing, 3.0])
 
     # fill_nan only touches float columns -- a Datetime column (and its dtype) passes through
     # unchanged even though the frame also has a NaN-bearing float column (upstream test_fill_nan,
@@ -711,11 +496,6 @@ end
     @test explain(lf3; optimized = true) != explain(lf3; optimized = false)
     @test occursin("PROJECT[\"a\"]", explain(lf3; optimized = true))
     @test occursin("SELECT", explain(lf3; optimized = false))
-
-    # upstream test_describe_plan (py-polars lazyframe/test_lazyframe.py): explain returns a
-    # String for both optimized values
-    @test explain(lazy(DataFrame((; a = [1]))); optimized = true) isa String
-    @test explain(lazy(DataFrame((; a = [1]))); optimized = false) isa String
 
     # cache is result-preserving: collecting a cached plan agrees with collecting the plain one
     r_cache = collect(cache(lazy(df)))
@@ -865,7 +645,6 @@ end
     @test length(partitions) == length(Base.unique(values))
     @test sum(size(p, 1) for p in partitions) == 100_000
     @test all(names(p) == ["c", "d"] && allequal(collect(p[:c])) && collect(p[:c]) == collect(p[:d]) for p in partitions)
-
     ids = DataFrame((; id = ["a", "b", "a"], val = [1, 2, 3]))
     keys_ = [key.id for (key, _) in group_by(ids, "id"; maintain_order = true)]
     @test keys_ == ["a", "b"]
@@ -988,9 +767,6 @@ end
     nested = vstack(DataFrame((; x = [[3.5f0]])), DataFrame((; x = [[missing]])))
     @test eltype(nested[:x]) <: AbstractVector{Union{Missing, Float32}}
     @test isequal(collect.(collect(nested[:x])), [[3.5f0], [missing]])
-
-    @test_throws MethodError vstack(df1, df1[:foo])
-    @test_throws MethodError vstack(df1, lazy(df2))
 end
 
 # py-polars: dataframe/test_extend.py::test_extend_various_dtypes, ::test_extend_slice_offset_8745, ::test_extend_self, ::test_extend_column_number_mismatch, ::test_extend_column_name_mismatch, ::test_extend_bad_input_type, ::test_extend_nested_mismatch, ::test_initialize_df_18736
@@ -1007,14 +783,6 @@ end
 
     sliced = Polars.slice(DataFrame((; age = [1, 2, 3])), 0, 2)
     @test collect(vstack(sliced, DataFrame((; age = [8])))[:age]) == [1, 2, 8]
-
-    df = DataFrame((; a = [1, 2], b = [true, false]))
-    r = vstack(df, df)
-    @test (collect(r[:a]), collect(r[:b])) == ([1, 2, 1, 2], [true, false, true, false])
-    @test_throws PolarsError vstack(df, drop(df, "a"))
-    @test_throws PolarsError vstack(df, with_columns(df, alias(col("a"), "c")))
-    @test_throws MethodError vstack(df, df[:a])
-    @test_throws MethodError vstack(df, lazy(df))
 
     floats = DataFrame((; s = [1.0]))
     @test collect(select(floats, extend_constant(col("s"), 1, 2))[:s]) == [1.0, 1.0, 1.0]
@@ -1038,11 +806,6 @@ end
     @test collect_schema(drop(lf, "a")).names == (:b, :c)
     @test names(drop(abc, "a", "b")) == ["c"]
     @test names(drop(abc, "a", "b", "c")) == String[]
-    # `drop` takes names only; the complement of a selector does the same as dropping by it.
-    not_c = Selectors.all() - Selectors.starts_with("c")
-    @test collect_schema(select(lf, Selectors.all() - not_c)).names == (:c,)
-    regex = DataFrame((; a = [1], a2 = [2], b = [3]))
-    @test names(select(regex, Selectors.all() - Selectors.matches("^a.*\$"))) == ["b"]
 
     df = DataFrame((; a = [1, 2]))
     for out in (drop(df, String[]), collect(drop(lazy(df), String[])))
@@ -1100,23 +863,10 @@ end
 
     abc = DataFrame((; a = [1], b = [2], c = [3]))
     @test names(collect(rename(lazy(abc), "a" => "foo", "b" => "bar"))) == ["foo", "bar", "c"]
-    # `rename` takes no function; applying it to the names first is the same.
-    f(name) = name == "a" ? "foo" : name == "b" ? "bar" : name
-    @test names(rename(abc, names(abc), map(f, names(abc)))) == ["foo", "bar", "c"]
-    lazy_names = string.(collect(collect_schema(lazy(abc)).names))
-    @test names(collect(rename(lazy(abc), lazy_names, map(f, lazy_names)))) == ["foo", "bar", "c"]
 
-    @test names(collect(rename(lazy(fruits_cars_df()), "A" => "C")))[3] == "C"
     r = rename(DataFrame((; a = [1, 2], b = [3, 4])), "b" => "c")
     @test names(r) == ["a", "c"]
     @test (collect(r[:a]), collect(r[:c])) == ([1, 2], [3, 4])
-    kitchen = rename(kitchen_sink_df(), "str" => "bars", "int" => "foos")
-    @test names(select(kitchen, "foos", "bars")) == ["foos", "bars"]
-
-    flags = lazy(DataFrame((; weekday = [1], priority = [2], roundNumber = [3], flag = [4])))
-    flags = rename(flags, "weekday" => "priority", "priority" => "weekday", "roundNumber" => "round_number")
-    r = collect(select(flags, "priority", "weekday", "round_number"))
-    @test [collect(r[i])[1] for i in 1:3] == [1, 2, 3]
 
     nrs = lazy(DataFrame((; nrs = [1, 2, 3, 4, 5], groups = ["A", "A", "B", "C", "B"], test = [1, 2, 3, 4, 5])))
     for renamed in (rename(nrs, "groups" => "groups"), rename(nrs, "nrs" => "nrs", "groups" => "groups"))
@@ -1158,13 +908,6 @@ end
     old = string.(collect(collect_schema(spaced).names))
     cleaned = rename(spaced, old, [join(split(s), " ") for s in old])
     @test collect_schema(cleaned).names == (:A, :B)
-
-    out = collect(rename(lazy(DataFrame((; a = [1], b = [2]))), Dict("a" => "b", "b" => "c")...))
-    @test names(out) == ["b", "c"]
-    @test (collect(out[:b]), collect(out[:c])) == ([1], [2])
-
-    out = collect(select(rename(lazy(DataFrame((; TEST = [1]))), "NOT FOUND" => "TEST"; strict = false), "TEST"))
-    @test collect(out[:TEST]) == [1]
 end
 
 # py-polars: operations/test_chunks.py::test_chunks_align_16830

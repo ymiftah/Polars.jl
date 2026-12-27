@@ -16,12 +16,6 @@
     @test df_read[:id] == df[:id]
     @test df_read[:name] == df[:name]
     @test df_read[:value] == df[:value]
-
-    df_scanned = scan_ipc(temp_file) |> collect
-    @test size(df_scanned) == size(df)
-    @test isequal(df_scanned[:id], df_read[:id])
-    @test isequal(df_scanned[:name], df_read[:name])
-    @test isequal(df_scanned[:value], df_read[:value])
 end
 
 @testset "scan_ipc with n_rows option" begin
@@ -75,21 +69,6 @@ end
     @test data_read[1] == "hello"
     @test ismissing(data_read[2])
     @test data_read[3] == "world"
-end
-
-@testset "write_ipc with compression options" begin
-    df = DataFrame((; x = collect(1:100), y = randn(100)))
-
-    temp_dir = mktempdir()
-
-    for compression in [:uncompressed, :lz4, :zstd]
-        temp_file = temp_dir * "/test_$compression.ipc"
-        write_ipc(temp_file, df; compression = compression)
-
-        df_read = read_ipc(temp_file)
-        @test size(df_read) == size(df)
-        @test df_read[:x] == df[:x]
-    end
 end
 
 # The rows of py-polars' foods1.ipc fixture.

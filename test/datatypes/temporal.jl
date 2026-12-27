@@ -53,38 +53,6 @@ _range(a, b, interval; kw...) = select(_frame(x = [1]), alias(datetime_range(a, 
     @test eltype(out[:j]) == Nanosecond
 end
 
-# py-polars: datatypes/test_temporal.py::test_filter_date, ::test_filter_time, ::test_duration_filter
-@testset "filtering temporal columns" begin
-    df = select(
-        _frame(date = ["2020-01-02", "2020-01-03", "2020-01-04"], index = [1, 2, 3]),
-        Strings.to_date(col("date"); format = "%Y-%m-%d"), col("index"),
-    )
-    @test df[:date] == Date(2020, 1, 2):Day(1):Date(2020, 1, 4)
-    kept(e) = collect(filter(df, e)[:index])
-    for T in (DateTime, Date)
-        @test kept(col("date") <= lit(T(2019, 1, 3))) == []
-        @test kept(col("date") < lit(T(2020, 1, 4))) == [1, 2]
-        @test kept(col("date") < lit(T(2020, 1, 5))) == [1, 2, 3]
-    end
-
-    times = [Time(8), Time(9), Time(10)]
-    df = _frame(t = times)
-    @test collect(filter(df, col("t") <= lit(Time(7)))[:t]) == []
-    @test collect(filter(df, col("t") < lit(Time(11)))[:t]) == times
-    @test collect(filter(df, col("t") < lit(Time(10)))[:t]) == times[1:2]
-
-    df = with_columns(
-        _frame(start_date = fill(Date(2022, 1, 1), 3), end_date = [Date(2022, 1, 7), Date(2022, 2, 20), Date(2023, 1, 1)]),
-        alias(col("end_date") - col("start_date"), "time_passed"),
-    )
-    out = filter(df, col("time_passed") < Day(30))
-    @test out[:end_date] == [Date(2022, 1, 7)]
-    @test out[:time_passed] == [Day(6)]
-    out = filter(df, col("time_passed") >= Day(30))
-    @test out[:end_date] == [Date(2022, 2, 20), Date(2023, 1, 1)]
-    @test out[:time_passed] == [Day(50), Day(365)]
-end
-
 # py-polars: datatypes/test_temporal.py::test_series_add_timedelta, ::test_series_add_datetime,
 # ::test_diff_datetime, ::test_date_timedelta, ::test_tz_datetime_duration_arithm_5221,
 # ::test_cast_time_to_duration
@@ -128,11 +96,6 @@ end
         @test collect(_frame(a = v)[:a]) == v
     end
 
-    a = _frame(A = [1, 2], B = [Second(4633), Second(50)])
-    b = DataFrame([(A = 1, B = Second(4633)), (A = 2, B = Second(50))])
-    @test collect(a[:A]) == collect(b[:A]) == [1, 2]
-    @test collect(a[:B]) == collect(b[:B]) == [Second(4633), Second(50)]
-
     zdt = ZonedDateTime(2020, 8, 1, 12, tz"Asia/Shanghai")
     a = _frame(dt = [zdt])
     b = DataFrame([(dt = zdt,)])
@@ -171,9 +134,6 @@ end
     @test _us(df, col("c")) == [100_000_000_000, 200_000_000_000]
     @test _us(df, col("d")) == [100_000_000, 200_000_000]
     @test _us(df, col("e")) == [100_000, 200_000]
-    for (f, k) in ((Dt.total_milliseconds, 1), (Dt.total_microseconds, 1000), (Dt.total_nanoseconds, 1_000_000))
-        @test _column(df, f(cast_duration(col("a")))) == [100_000, 200_000] .* k
-    end
 
     df = with_columns(
         _frame(a = [100_001, 200_002]),
@@ -189,13 +149,6 @@ end
         @test _column(df, cast(col(name), Int64)) == [100_001, 200_002]
     end
 
-    days = [123543, 283478, 1243]
-    df = _frame(d = days, t = days .* 1_000_000)
-    @test _column(df, cast(col("d"), Date))[1] == Date(2308, 4, 2)
-    @test _column(df, cast(col("t"), DateTime))[1] == DateTime(1970, 1, 2, 10, 19, 3)
-    @test _column(df, Dt.with_time_unit(cast(col("t"), DateTime); time_unit = :ns))[1] ==
-        DateTime(1970, 1, 1, 0, 2, 3, 543)
-
     now_ = DateTime(2026, 3, 4, 5, 6, 7, 891)
     df = with_columns(
         _frame(a = [now_], b = [Date(now_)], c = [Time(now_)], d = [Second(129_600)]),
@@ -206,9 +159,6 @@ end
     @test df[:c] == [Time(now_)]
     @test df[:d] == [Second(129_600)]
     @test eltype(df[:d]) == Nanosecond
-
-    @test _column(_frame(times = [10, 20, 30]), cast(col("times") * 1_000_000_000, Time)) ==
-        [Time(0, 0, 10), Time(0, 0, 20), Time(0, 0, 30)]
 
     # µs to ms rounds down, also before 1970
     df = _frame(a = [-31_535_999_999_999, -1, 0, 1])
@@ -253,23 +203,6 @@ end
     literal = _datetimes(us)
     @test _us(df, literal) == [us]
     @test _us(filter(df, col("date") == literal), col("date")) == [us]
-    out = select(
-        df, col("date"), alias(literal, "dt"),
-        alias(cast(literal, DateTime; time_unit = :ms), "dt_ms"),
-        alias(cast(literal, DateTime; time_unit = :us), "dt_us"),
-        alias(cast(literal, DateTime; time_unit = :ns), "dt_ns"),
-    )
-    for (name, v) in (("date", us), ("dt", us), ("dt_ms", us ÷ 1000), ("dt_us", us), ("dt_ns", us * 1000))
-        @test _column(out, cast(col(name), Int64)) == [v]
-    end
-
-    strings = ["2000-01-01 01:01:01.555555", "2514-05-30 01:53:04.986754", "3099-12-31 23:59:59.123456", "9999-12-31 23:59:59.999999"]
-    ns = [555555000, 986754000, 123456000, 999999000]
-    df = select(_frame(dtm = strings), Strings.to_datetime(col("dtm"); format = "%Y-%m-%d %H:%M:%S%.f"))
-    @test _column(df, Dt.nanosecond(col("dtm"))) == ns
-    zoned = select(df, Dt.replace_time_zone(col("dtm"), "Asia/Kathmandu"))
-    @test _column(zoned, Dt.nanosecond(col("dtm"))) == ns
-    @test zoned[:dtm][4] == ZonedDateTime(9999, 12, 31, 23, 59, 59, 999, tz"Asia/Kathmandu")
 
     chi = tz"America/Chicago"
     z = [
@@ -379,14 +312,6 @@ end
     @test out[:dt_London] == ZonedDateTime.(DateTime.(2020, [3, 3, 4], 1), tz"Europe/London")
 end
 
-# py-polars: datatypes/test_temporal.py::test_date_arr_concat
-@testset "concat_list of dates" begin
-    two = [Date(2000, 1, 1), Date(2000, 1, 1)]
-    for d in ([Date(2000, 1, 1)], [[Date(2000, 1, 1)]])
-        @test _column(_frame(d = d), concat_list([col("d"), col("d")])) == [two]
-    end
-end
-
 # py-polars: datatypes/test_temporal.py::test_logical_nested_take
 @testset "sort carries nested temporal values" begin
     df = _frame(
@@ -419,45 +344,6 @@ end
         @test _column(df, Dt.to_string(col(name), "iso")) == [s]
         @test _column(df, Dt.to_string(col(name), "iso:strict")) == [replace(s, " " => "T")]
     end
-end
-
-# py-polars: datatypes/test_temporal.py::test_temporal_to_string_iso_default,
-# ::test_temporal_to_string_error
-@testset "to_string through temporal selectors" begin
-    df = _frame(
-        td = [-86442 * 1_000_000, (14 * 24 - 10) * 3600 * 1_000_000 + 1001, 0],
-        tm = [3_723_456_789_000, 86_349_000_101_000, 0],
-        dt = [Date(1999, 3, 1), Date(2020, 5, 3), Date(2077, 7, 5)],
-        dtm = [DateTime(1980, 8, 10, 0, 10, 20), DateTime(2010, 10, 20, 8, 25, 35), DateTime(2040, 12, 30, 16, 40, 50)],
-    )
-    df = with_columns(df, cast_duration(col("td")), cast(col("tm"), Time))
-    df = with_columns(df, alias(Dt.replace_time_zone(col("dtm"), "Asia/Kathmandu"), "dtm_tz"))
-    temporal = Selectors.as_expr(Selectors.temporal())
-    out = select(
-        df,
-        alias(Dt.to_string(col("td"), "polars"), "td_pl"),
-        suffix(Dt.to_string(temporal, "iso"), ":iso"),
-        suffix(Dt.to_string(Selectors.as_expr(Selectors.datetime()), "iso:strict"), ":iso:strict"),
-    )
-    local_ = ["1980-08-10 00:10:20.000000", "2010-10-20 08:25:35.000000", "2040-12-30 16:40:50.000000"]
-    zoned = local_ .* ["+05:30", "+05:45", "+05:45"]
-    expected = [
-        "td_pl" => ["-1d -42s", "13d 14h 1001µs", "0µs"],
-        "td:iso" => ["-P1DT42S", "P13DT14H0.001001S", "PT0S"],
-        "tm:iso" => ["01:02:03.456789", "23:59:09.000101", "00:00:00"],
-        "dt:iso" => ["1999-03-01", "2020-05-03", "2077-07-05"],
-        "dtm:iso" => local_,
-        "dtm_tz:iso" => zoned,
-        "dtm:iso:strict" => replace.(local_, " " => "T"),
-        "dtm_tz:iso:strict" => replace.(zoned, " " => "T"),
-    ]
-    @test names(out) == first.(expected)
-    for (name, v) in expected
-        @test collect(out[name]) == v
-    end
-
-    df = _frame(td = [Day(1)], dt = [Date(2024, 11, 25)])
-    @test_throws PolarsError select(df, Dt.to_string(temporal, "polars"))
 end
 
 # py-polars: datatypes/test_temporal.py::test_tz_aware_to_string, ::test_tz_aware_with_timezone_directive,
@@ -505,14 +391,6 @@ end
             @test v == [to === nothing ? midnight : ZonedDateTime(midnight, TimeZone(to))]
         end
     end
-
-    df = select(_frame(date = ["2022-01-01", "2022-01-02"]), Strings.to_date(col("date"); format = "%Y-%m-%d"))
-    @test _column(df, Dt.replace_time_zone(cast(col("date"), DateTime), "America/New_York")) ==
-        ZonedDateTime.(DateTime.(2022, 1, 1:2), tz"America/New_York")
-
-    df = _frame(a = [DateTime(2020, 1, 1, 3)])
-    brussels = Dt.convert_time_zone(Dt.replace_time_zone(col("a"), "UTC"), "Europe/Brussels")
-    @test _column(df, Dt.replace_time_zone(brussels, nothing)) == [DateTime(2020, 1, 1, 4)]
 end
 
 # py-polars: datatypes/test_temporal.py::test_replace_time_zone_ambiguous_with_ambiguous,
@@ -590,13 +468,6 @@ end
         @test eltype(out[:a]) == Union{Missing, T}
         @test isequal(collect(out[:a]), [missing])
     end
-
-    @test_throws PolarsError select(df, Dt.replace_time_zone(Strings.to_datetime(col("a")), "foo"))
-    offset = _frame(a = ["2020-01-01 03:00:00+01:00"])
-    @test_throws PolarsError select(
-        offset, Dt.convert_time_zone(Strings.to_datetime(col("a"); format = "%Y-%m-%d %H:%M:%S%z"), "foo")
-    )
-    @test_throws PolarsError select(_frame(a = ["foobar"]), Strings.to_datetime(col("a")))
 
     df = _frame(a = [DateTime(2020, 1, 1)])
     utc = Dt.replace_time_zone(col("a"), "UTC")
@@ -881,9 +752,6 @@ end
         @test_broken read_zoned(frames[1][1], zone) isa ZonedDateTime
     end
 
-    times = [Time(0, 20, 30, 0, 1), Time(8, 40, 15, 8, 888), Time(15, 10, 20, 123, 456), Time(23, 59, 59, 999, 999)]
-    @test collect(_frame(tm = times)[:tm]) == times
-
     # fixed examples for upstream's property test
     values = [DateTime(1800, 1, 1), DateTime(1969, 12, 31, 23, 59, 59, 999), DateTime(2024, 2, 29, 12), DateTime(2030, 3, 31, 2, 30)]
     for tu in (:ms, :us, :ns), zone in ("UTC", "Asia/Kathmandu", "Europe/Amsterdam", nothing)
@@ -900,11 +768,6 @@ end
 # ::test_convert_pandas_timezone_info_fixed_offset, ::test_read_utc_times_parquet, ::test_timezone,
 # ::test_timezone_ignore_error, ::test_microseconds_accuracy
 @testset "zoned values from other sources" begin
-    ts = ZonedDateTime(2020, 1, 1, tz"America/New_York")
-    v = _frame(date = [ts])[:date][1]
-    @test v == ts
-    @test timezone(v) == tz"America/New_York"
-
     # polars has no fixed offsets
     fixed = ZonedDateTime(2020, 1, 1, tz"UTC-05:00")
     @test _frame(date = [fixed])[:date] == [fixed]

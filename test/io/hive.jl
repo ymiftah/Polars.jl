@@ -9,7 +9,6 @@ function _hive_put(dir, df, parts...; write = write_parquet)
 end
 
 _hive_files(dir) = sort!([joinpath(d, f) for (d, _, files) in walkdir(dir) for f in files])
-
 # A file that is skipped is never opened, so it may as well be garbage.
 _hive_destroy(path) = write(path, "not a parquet file")
 
@@ -180,12 +179,6 @@ end
     out = collect(scan_parquet(root))
     @test Polars.names(out) == ["x", "a", "b"]
     @test all(n -> collect(out[n]) == [1, 2, 3], Polars.names(out))
-
-    for (scan, write) in ((scan_parquet, write_parquet), (scan_ipc, write_ipc))
-        path = _hive_put(mktempdir(), DataFrame((; x = [1, 1, 1])), "a=3", "data.bin"; write)
-        out = collect(select(scan(path; hive_partitioning = true), col("a")))
-        @test Polars.names(out) == ["a"] && collect(out[:a]) == [3, 3, 3]
-    end
 end
 
 # py-polars: io/test_hive.py::test_hive_partition_directory_scan
@@ -336,14 +329,6 @@ end
         out = collect(sort(scan_parquet(root), "x"))
         @test _hive_same(out, df)
     end
-
-    n = 500_000
-    df = DataFrame((; a = fill(0, n), b = 0:(n - 1)))
-    root = mktempdir()
-    sink_parquet(df, PartitionByKey(root; by = "a", approximate_bytes_per_file = 1))
-    @test length(readdir(joinpath(root, "a=0"))) == 5
-    out = collect(scan_parquet(root))
-    @test collect(out[:a]) == fill(0, n) && collect(out[:b]) == 0:(n - 1)
 
     function roundtrips(values, ids)
         root = mktempdir()

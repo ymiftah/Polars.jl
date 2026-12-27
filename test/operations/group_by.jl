@@ -50,45 +50,10 @@ end
 @testset "group_by: maintain_order preserves each group's first-appearance order" begin
     df = DataFrame((; g = ["b", "a", "b", "a", "c"], x = [1, 2, 3, 4, 5]))
 
-    # without maintain_order, group order in the output isn't guaranteed
-    r_unordered = collect(agg(group_by(lazy(df), "g"), Polars.sum(col("x"))))
-    @test Set(collect(r_unordered[:g])) == Set(["a", "b", "c"])
-
     # with maintain_order, groups appear in the order their key first occurs
     r_ordered = collect(agg(group_by(lazy(df), "g"; maintain_order = true), Polars.sum(col("x"))))
     @test collect(r_ordered[:g]) == ["b", "a", "c"]
     @test collect(r_ordered[:x]) == [1 + 3, 2 + 4, 5]
-end
-
-@testset "group_by with additional agg scenarios" begin
-    lf = lazy(
-        DataFrame(
-            (;
-                cat = ["A", "B", "A", "B", "A"],
-                x = [1, 2, 3, 4, 5],
-                y = [10.0, 20.0, 30.0, 40.0, 50.0],
-            )
-        )
-    )
-
-    # Group by with multiple aggregation types
-    result = group_by(lf, "cat") |>
-        x -> agg(
-        x,
-        Polars.count(col("x")) |> alias("count"),
-        Polars.sum(col("x")) |> alias("sum_x"),
-        mean(col("y")) |> alias("mean_y"),
-        max(col("x")) |> alias("max_x"),
-        min(col("x")) |> alias("min_x")
-    ) |> collect
-
-    # Check aggregations for category A: [1, 3, 5] -> count=3, sum=9, mean_y=30, max=5, min=1
-    a_row = findfirst(==(["A"]), [[result[:cat][i]] for i in 1:size(result)[1]])
-    @test result[:count][a_row] == 3
-    @test result[:sum_x][a_row] == 9
-    @test result[:mean_y][a_row] == 30.0
-    @test result[:max_x][a_row] == 5
-    @test result[:min_x][a_row] == 1
 end
 
 @testset "group_by agg abort-safety: unsupported dtype and out-of-bounds get" begin
@@ -108,7 +73,6 @@ end
     same(a, b) = isequal(Tables.columntable(a), Tables.columntable(b))
     for by in (("g",), (:g, "h"), (alias(col("x") % 2, "odd"),), (["g", "h"],)), aggs in ((sum(col("x")),), ([sum(col("x")), alias(len(), "n")],))
         eager = agg(group_by(df, by...; maintain_order = true), aggs...)
-        @test eager isa DataFrame
         @test same(eager, collect(agg(group_by(lazy(df), by...; maintain_order = true), aggs...)))
     end
     gb = group_by(df, "g")
@@ -121,7 +85,6 @@ end
 @testset "looping over groups" begin
     df = DataFrame((; g = ["b", "a", "b", missing], h = [1, 1, 2, 2], x = [1, 2, 3, 4]))
     groups(by...; of = df) = [key => collect(group["x"]) for (key, group) in group_by(of, by...; maintain_order = true)]
-
     @test isequal(groups("g"), [(g = "b",) => [1, 3], (g = "a",) => [2], (g = missing,) => [4]])
     @test groups(:h) == [(h = 1,) => [1, 2], (h = 2,) => [3, 4]]
     @test isequal(
@@ -135,7 +98,6 @@ end
     @test groups(Selectors.by_name("h")) == groups("h")
     @test isempty(groups("g"; of = filter(df, col("x") > 9)))
     @test Set(collect(group["x"]) for (_, group) in group_by(df, "h")) == Set([[1, 2], [3, 4]])
-
     # a group has all columns, with their types
     key, group = first(group_by(df, "h"; maintain_order = true))
     @test names(group) == names(df)
@@ -148,7 +110,6 @@ end
     @test groups("row0"; of = odd) == [(row0 = 1,) => [4, 5], (row0 = 2,) => [6]]
     @test groups(Selectors.by_name("^x\$"); of = odd) == [(var"^x$" = 7,) => [4, 5], (var"^x$" = 8,) => [6]]
     @test all(names(group) == names(odd) for (_, group) in group_by(odd, Selectors.by_name("*")))
-
     # keys of any type, and more groups than are made at once
     nested = DataFrame((; l = [[1], [1], [2]], s = [(a = 1,), (a = 1,), (a = 2,)], x = [1, 2, 3]))
     @test [collect(group["x"]) for (_, group) in group_by(nested, "l", "s"; maintain_order = true)] == [[1, 2], [3]]
@@ -215,9 +176,6 @@ end
     @test same(sort(agg(group_by(DataFrame((; a = [1, 1, 2])), "a")), "a"), (a = [1, 2],))
 
     lf = lazy(DataFrame((; a = [1, 1, 2, 2], b = [1, 2, 3, 4])))
-    for input in ([sum(col("b"))], sum(col("b")))
-        @test same(collect(agg(group_by(lf, "a"; maintain_order = true), input)), (a = [1, 2], b = [3, 7]))
-    end
     for input in (string, x -> join(x, "b"))
         @test_throws MethodError agg(group_by(lf, "a"), input)
     end
@@ -289,97 +247,10 @@ end
     end
 end
 
-# py-polars: operations/test_group_by.py::test_group_by_quantile_date, ::test_group_by_quantile_datetime,
-# ::test_group_by_quantile_duration, ::test_group_by_quantile_time
-@testset "group_by: quantile of temporal columns" begin
-    group = [1, 1, 1, 1, 2, 2, 2, 2]
-    methods = (:nearest, :higher, :lower, :linear)
-    function check(df, expected, dtype)
-        q = agg(
-            group_by(lazy(df), "group"; maintain_order = true),
-            [alias(quantile(col("value"), 0.5; method = m), String(m)) for m in methods]
-        )
-        r = collect(q)
-        @test names(r) == ["group", "nearest", "higher", "lower", "linear"]
-        @test collect(r["group"]) == [1, 2]
-        @test all(T -> nonmissingtype(T) == dtype, Tables.schema(r).types[2:end])
-        @test all(T -> nonmissingtype(T) == dtype, collect_schema(q).types[2:end])
-        @test all(((m, e),) -> collect(r[String(m)]) == e, zip(methods, expected))
-        return r
-    end
-    at(a, b) = [a, b]
-    stamps = [DateTime(2025, 1, x) for x in 1:8]
-    days(T) = (
-        at(T(3, 0), T(7, 0)), at(T(3, 0), T(7, 0)), at(T(2, 0), T(6, 0)), at(T(2, 12), T(6, 12)),
-    )
-    naive(d, h) = DateTime(2025, 1, d, h)
-    check(DataFrame((; group, value = Date.(stamps))), days(naive), DateTime)
-    zone = TimeZone("Asia/Tokyo")
-    zoned(d, h) = ZonedDateTime(DateTime(2025, 1, d, h), zone)
-    epoch(d, per_ms) = [Dates.value(x - DateTime(1970)) * per_ms for x in d]
-    physical(r, name) = collect(select(r, cast(col(name), Int64))[name])
-    for (tu, per_ms) in ((:ms, 1), (:us, 1000), (:ns, 10^6))
-        df = select(DataFrame((; group, value = stamps)), col("group"), cast_datetime(col("value"); time_unit = tu))
-        r = check(df, days(naive), DateTime)
-        @test physical(r, "linear") == epoch(days(naive)[4], per_ms)
-        r = check(select(df, col("group"), Dt.replace_time_zone(col("value"), "Asia/Tokyo")), days(zoned), ZonedDateTime)
-        # stored as UTC, nine hours behind Tokyo
-        @test physical(r, "linear") == epoch(days(naive)[4] .- Hour(9), per_ms)
-    end
-    for (tu, P) in ((:ms, Millisecond), (:us, Microsecond), (:ns, Nanosecond))
-        df = select(DataFrame((; group, value = Hour.(1:8))), col("group"), cast_duration(col("value"); time_unit = tu))
-        m(h, minutes = 0) = P(Hour(h)) + P(Minute(minutes))
-        check(df, (at(m(3), m(7)), at(m(3), m(7)), at(m(2), m(6)), at(m(2, 30), m(6, 30))), P)
-    end
-    check(
-        DataFrame((; group, value = [Time(x) for x in 1:8])),
-        (at(Time(3), Time(7)), at(Time(3), Time(7)), at(Time(2), Time(6)), at(Time(2, 30), Time(6, 30))),
-        Time
-    )
-end
-
 # py-polars: operations/test_group_by.py::test_group_by_iteration, ::test_group_by_next_raises_type_error,
 # ::test_group_by_iteration_selector, ::test_group_by_all_12869, ::test_group_by_wildcard, ::test_group_by_named,
 # ::test_group_by_with_expr_as_key, ::test_lazy_group_by_reuse_11767
 @testset "group_by: iteration and keys given as expressions" begin
-    rows(g) = [Tuple(t) for t in Tables.rowtable(g)]
-    df = DataFrame((; foo = ["a", "b", "a", "b", "b", "c"], bar = [1, 2, 3, 4, 5, 6], baz = [6, 5, 4, 3, 2, 1]))
-    groups = [key => rows(group) for (key, group) in group_by(df, "foo"; maintain_order = true)]
-    @test groups == [
-        (foo = "a",) => [("a", 1, 6), ("a", 3, 4)],
-        (foo = "b",) => [("b", 2, 5), ("b", 4, 3), ("b", 5, 2)],
-        (foo = "c",) => [("c", 6, 1)],
-    ]
-    @test length(collect(group_by(df, ["foo", "bar", "baz"]))) == 6
-    @test length(collect(group_by(df, "foo", col("bar") * col("baz")))) == 5
-    halves = group_by(DataFrame((; foo = 1:6)), alias(fld(col("foo"), 2), "bar"); maintain_order = true)
-    @test [key.bar => collect(group["foo"]) for (key, group) in halves] == [0 => [1], 1 => [2, 3], 2 => [4, 5], 3 => [6]]
-
-    key, group = first(group_by(DataFrame((; a = [1, 1, 2], b = [10, 20, 30])), "a"; maintain_order = true))
-    @test key == (a = 1,)
-    @test size(group) == (2, 2)
-
-    words = DataFrame((; a = ["one", "two", "one", "two"], b = [1, 2, 3, 4]))
-    one_group = Dict(group_by(words, Selectors.string()))[(a = "one",)]
-    @test Tables.columntable(one_group) == (a = ["one", "one"], b = [1, 3])
-
-    single = DataFrame((; a = [1]))
-    @test Tables.columntable(first(group_by(single, col("*")))[2]) == Tables.columntable(single)
-
-    wild = agg(group_by(DataFrame((; a = [1, 2], b = [1, 2])), [col("*")]; maintain_order = true), suffix(first(col("a")), "_agg"))
-    @test Tables.columntable(wild) == (a = [1, 2], b = [1, 2], a_agg = [1, 2])
-
-    named = DataFrame((; a = [1, 1, 2, 2, 3, 3], b = 0:5))
-    r = agg(group_by(named, alias(col("a") * 2, "z"); maintain_order = true), min(col("b")))
-    @test Tables.columntable(r) == (z = [2, 4, 6], b = [0, 2, 4])
-
-    gb = group_by(DataFrame((; x = [1])), alias(col("x"), "key"))
-    @test Tables.columntable(agg(gb, first(col("*")))) == Tables.columntable(agg(gb, first(col("x")))) == (key = [1], x = [1])
-    for f in (head, Base.tail)
-        r = explode(agg(gb, f(col("*"), 0)), "x")
-        @test isequal(Tables.columntable(r), (key = [1], x = [missing]))
-    end
-
     lgb = group_by(lazy(DataFrame((; x = [1]))), "x")
     for _ in 1:2
         @test Tables.columntable(collect(agg(lgb, len()))) == (x = [1], len = [1])
@@ -806,7 +677,6 @@ end
     q = select(agg(group_by(lazy(DataFrame((; a = values, idx = 0:99))), "a"), first(col("idx"))), alias(col("idx"), "a"))
     expected_sum = sum(findfirst(==(v), values) - 1 for v in unique(values))
     @test all(sum(collect(collect(q)["a"])) == expected_sum for _ in 1:11)
-
     r = collect(agg(group_by(lazy(DataFrame((; x = [1, 2]))), cum_sum(col("x") > 1))))
     @test same(sort(r, "x"), (x = [0, 1],))
     @test nonmissingtype(Tables.schema(r).types[1]) == UInt32

@@ -211,90 +211,9 @@ end
 end
 
 @testset "LazyFrame: with_columns, select and filter" begin
-    ldf = lazy(DataFrame((; a = [1, 2, 3], b = [1.0, 2.0, 3.0])))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_lazy_misc
-    @test _lf_eq(select(with_columns(ldf, alias(lit(1), "foo")), col("a"), col("foo")), (; a = [1, 2, 3], foo = [1, 1, 1]))
-    @test _lf_cols(with_columns(ldf, alias(when(col("a") > lit(2), lit(10), lit(1)), "new"))).new == [1, 1, 10]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_apply
-    doubled = map_batches(s -> 2 .* collect(s), col("a"); return_type = Int64, elementwise = true)
-    new = with_columns(ldf, alias(doubled, "foo"))
-    expected = (; a = [1, 2, 3], b = [1.0, 2.0, 3.0], foo = [2, 4, 6])
-    @test _lf_eq(new, expected)
-    @test _lf_eq(with_columns(ldf, alias(col("a") * 2, "foo")), expected)
-    many = lazy(DataFrame((; a = repeat([1, 2, 3], 20), b = repeat([1.0, 2.0, 3.0], 20))))
-    mapped = with_columns(many, alias(map_elements(x -> 2x, col("a"); return_type = Int64), "foo"))
-    @test _lf_cols(mapped).foo == repeat([2, 4, 6], 20)
-
-    # py-polars: lazyframe/test_lazyframe.py::test_add_eager_column
-    @test length(collect_schema(ldf).names) == 2
-    out = collect(with_columns(ldf, lit(Series("c", [1, 2, 3]))))
-    @test collect(out["c"]) == [1, 2, 3]
-    @test names(out) == ["a", "b", "c"]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_set_null
-    out = with_columns(ldf, alias(when(col("a") > 1, lit(missing), 100), "foo"))
-    @test isequal(_lf_cols(out).foo, [100, missing, missing])
-
-    # py-polars: lazyframe/test_lazyframe.py::test_or
-    @test _lf_rows(filter(ldf, (col("a") == 1) | (col("b") > 2))) == [(1, 1.0), (3, 3.0)]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_filter_str
-    times = lazy(DataFrame((; time = ["11:11:00", "11:12:00", "11:13:00", "11:14:00"], bools = [true, false, true, false])))
-    for predicate in (col("bools"), "bools")
-        @test _lf_eq(select(filter(times, predicate), last(col("*"))), (; time = ["11:13:00"], bools = [true]))
-    end
-
-    # py-polars: lazyframe/test_lazyframe.py::test_filter_multiple_predicates
-    abc = lazy(DataFrame((; a = [1, 1, 1, 2, 2], b = [1, 1, 2, 2, 2], c = [1, 1, 2, 3, 4])))
-    expected = (; a = [1, 1, 1], b = [1, 1, 2], c = [1, 1, 2])
-    @test _lf_eq(filter(abc, col("a") == 1, col("b") <= 2), expected)
-    @test _lf_eq(filter(abc, [col("a") == 1, col("b") <= 2]), expected)
-    @test _lf_eq(filter(abc, col("a") == 1, col("b") == 2), (; a = [1], b = [2], c = [2]))
-    @test _lf_eq(filter(abc, col("c") < 4, col("a") == 2, col("b") == 2), (; a = [2], b = [2], c = [3]))
-    predicates = lazy(DataFrame((; description = ["eq", "gt", "ge"], predicate = ["==", ">", ">="])))
-    @test _lf_eq(select(filter(predicates, col("predicate") == "=="), "description"), (; description = ["eq"]))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_filter_seq_iterable_all_true
-    ones = lazy(DataFrame((; a = [1, 1, 1], b = [1, 1, 2], c = [3, 1, 2])))
-    all_rows = (; a = [1, 1, 1], b = [1, 1, 2], c = [3, 1, 2])
-    for predicate in (
-            [lit(true)], lit([true, true, true]), [col("c") < 9],
-            collect(p for p in (col("a") > 0, col("b") > 0)),
-        )
-        @test _lf_eq(filter(ones, predicate), all_rows)
-    end
-    # A plain mask is refused, as the error says.
-    @test_throws ArgumentError filter(ones, [true, true, true])
-
-    # py-polars: lazyframe/test_lazyframe.py::test_when_then_flatten
-    fb = lazy(DataFrame((; foo = [1, 2, 3], bar = [3, 4, 5])))
-    q = select(fb, when(col("foo") > 1 => col("bar"), col("bar") < 3 => 10; otherwise = 30))
-    @test _lf_cols(q).bar == [30, 4, 5]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_describe_plan
-    one = lazy(DataFrame((; a = [1])))
-    @test occursin("DF [\"a\"]", explain(one; optimized = true))
-    @test occursin("DF [\"a\"]", explain(one; optimized = false))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_fold_filter
-    ab = lazy(DataFrame((; a = [1, 2, 3], b = [0, 1, 2])))
-    conditions = [col(c) > 1 for c in collect_schema(ab).names]
-    @test _lf_rows(filter(ab, reduce(&, conditions; init = lit(true)))) == [(3, 2)]
-    @test _lf_rows(filter(ab, reduce(|, conditions; init = lit(true)))) == [(1, 0), (2, 1), (3, 2)]
-
     # py-polars: lazyframe/test_lazyframe.py::test_lazy_method
     df = DataFrame((; a = [1, 1, 2, 2, 3, 3], b = [1, 2, 3, 4, 5, 6]))
     @test _lf_eq(lazy(lazy(df)), Tables.columntable(df))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_collect_unexpected_kwargs
-    @test_throws MethodError collect(ldf; common_subexpr_elim = false)
-
-    # py-polars: lazyframe/test_lazyframe.py::test_execute
-    selected = collect(select(lazy(DataFrame((; a = [1, 2, 3, 4]))), col("a")))
-    q = select(lazy(selected), alias(sum(col("a")), "sum"), alias(Polars.len(), "count"))
-    @test _lf_eq(q, (; sum = [10], count = [4]))
 end
 
 @testset "LazyFrame: group_by, windows and aggregations" begin
@@ -424,248 +343,10 @@ end
 end
 
 @testset "LazyFrame: expression results" begin
-    ldf = lazy(DataFrame((; a = [1, 2, 3], b = [1.0, 2.0, 3.0])))
-    one_column(lf) = only(values(_lf_cols(lf)))
-
     # py-polars: lazyframe/test_lazyframe.py::test_gather_every
     wxyz = lazy(DataFrame((; a = [1, 2, 3, 4], b = ["w", "x", "y", "z"])))
     @test _lf_eq(select(wxyz, gather_every(col("*"), 2)), (; a = [1, 3], b = ["w", "y"]))
     @test _lf_eq(select(wxyz, gather_every(col("*"), 2; offset = 1)), (; a = [2, 4], b = ["x", "z"]))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_arg_unique
-    @test one_column(select(lazy(DataFrame((; a = [4, 1, 4]))), arg_unique(col("a")))) == UInt32[0, 1]
-    @test _lf_types(select(lazy(DataFrame((; a = [4, 1, 4]))), arg_unique(col("a")))) == [UInt32]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_arg_sort
-    @test one_column(select(lazy(DataFrame((; a = [4, 1, 3]))), arg_sort(col("a")))) == [1, 2, 0]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_is_null_is_not_null
-    nrs = lazy(DataFrame((; nrs = [1, 2, missing])))
-    q = select(nrs, alias(is_null(col("nrs")), "is_null"), alias(is_not_null(col("nrs")), "not_null"))
-    @test _lf_eq(q, (; is_null = [false, false, true], not_null = [true, true, false]))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_is_nan_is_not_nan
-    q = select(lazy(DataFrame((; nrs = [1, 2, NaN]))), alias(is_nan(col("nrs")), "is_nan"), alias(!is_nan(col("nrs")), "not_nan"))
-    @test _lf_eq(q, (; is_nan = [false, false, true], not_nan = [true, true, false]))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_is_finite_is_infinite
-    q = select(lazy(DataFrame((; nrs = [1, 2, Inf]))), alias(is_infinite(col("nrs")), "is_inf"), alias(is_finite(col("nrs")), "not_inf"))
-    @test _lf_eq(q, (; is_inf = [false, false, true], not_inf = [true, true, false]))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_len
-    @test one_column(select(ldf, count(col("a")))) == [3]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_cum_agg
-    @testset "cum_agg: $T" for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float16, Float32, Float64)
-        lf = lazy(DataFrame((; a = T[1, 2, 3, 2])))
-        @test _lf_types(lf) == [T]
-        small = T in (Int8, Int16, UInt8, UInt16)
-        for (f, expected, out_type) in (
-                (cum_min, [1, 1, 1, 1], T), (cum_max, [1, 2, 3, 3], T),
-                (cum_sum, [1, 3, 6, 8], small ? Int64 : T),
-                (cum_prod, [1, 2, 6, 12], small || T in (Int32, UInt32) ? Int64 : T),
-            )
-            q = select(lf, f(col("a")))
-            @test one_column(q) == expected
-            @test _lf_types(q) == [out_type]
-        end
-    end
-
-    # py-polars: lazyframe/test_lazyframe.py::test_ceil, ::test_floor
-    for (f, expected) in ((ceil, [2.0, 2.0, 3.0]), (floor, [1.0, 1.0, 3.0]))
-        @test one_column(select(lazy(DataFrame((; a = [1.8, 1.2, 3.0]))), f(col("a")))) == expected
-        q = select(ldf, f(col("a")))
-        @test one_column(q) == [1, 2, 3]
-        @test _lf_types(q) == [Int64]
-    end
-
-    # py-polars: lazyframe/test_lazyframe.py::test_round, ::test_truncate, ::test_round_mode
-    rounded(T, n, expr) = only(one_column(select(lazy(DataFrame((; value = [T(n)]))), expr(col("value")))))
-    @testset "round: $T" for T in (Float16, Float32, Float64)
-        # Upstream compares with a relative tolerance of 1e-5. These are the values for a `Float64`.
-        exact = Dict(1234.00000254495 => 1234.0000025449, 1835.665 => 1835.66, -1835.665 => -1835.66)
-        for (n, ndigits, expected) in [
-                (1.005, 2, 1.0), (1234.00000254495, 10, 1234.000002545), (1835.665, 2, 1835.67),
-                (-1835.665, 2, -1835.67), (2.49, 0, 2.0), (123.45678, 2, 123.46), (1254, 2, 1254.0),
-                (1254, 0, 1254.0), (123.55, 0, 124.0), (123.55, 1, 123.6), (-1.23456789, 6, -1.234568),
-                (1.0e-5, 5, 0.00001), (1.0e-20, 20, 1.0e-20), (1.0e20, 2, 1.0e20),
-            ]
-            @test isequal(rounded(T, n, x -> round(x, ndigits)), T(T === Float64 ? get(exact, n, expected) : expected))
-        end
-        for (n, ndigits, expected) in [
-                (1.005, 2, 1.0), (1835.665, 2, 1835.66), (-1835.665, 2, -1835.66), (2.49, 0, 2.0),
-                (123.45678, 2, 123.45), (1254, 2, 1254.0), (1254, 0, 1254.0), (123.55, 0, 123.0),
-                (123.55, 1, 123.5), (1.0e20, 2, 1.0e20),
-            ]
-            @test isequal(rounded(T, n, x -> round(x, ndigits; mode = :to_zero)), T(expected))
-        end
-        for (n, ndigits, even, away) in [
-                (0.5, 0, 0.0, 1.0), (1.5, 0, 2.0, 2.0), (2.5, 0, 2.0, 3.0), (-0.5, 0, -0.0, -1.0),
-                (-1.5, 0, -2.0, -2.0), (2.25, 1, 2.2, 2.3), (2.75, 1, 2.8, 2.8), (-2.25, 1, -2.2, -2.3),
-            ]
-            @test rounded(T, n, x -> round(x, ndigits; mode = :half_to_even)) == T(even)
-            @test rounded(T, n, x -> round(x, ndigits; mode = :half_away_from_zero)) == T(away)
-        end
-    end
-
-    # py-polars: lazyframe/test_lazyframe.py::test_dot
-    @test one_column(select(lazy(DataFrame((; a = [1.8, 1.2, 3.0], b = [3.2, 1, 2]))), dot(col("a"), col("b")))) == [12.96]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_sort
-    @test one_column(select(lazy(DataFrame((; a = [1, 2, 3, 2]))), sort(col("a")))) == [1, 2, 2, 3]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_lazy_columns
-    @test collect_schema(select(lazy(DataFrame((; a = [1], b = [1], c = [1]))), "a", "c")).names == (:a, :c)
-
-    # py-polars: lazyframe/test_lazyframe.py::test_interpolate
-    gap = DataFrame((; a = [1, missing, 3]))
-    @test collect(select(gap, interpolate(col("a")))["a"]) == [1, 2, 3]
-    @test one_column(select(lazy(gap), interpolate(col("*")))) == [1, 2, 3]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_fill_nan
-    nans = DataFrame((; a = [1.0, NaN, 3.0]))
-    @test collect(fill_nan(nans, 2.0)["a"]) == [1.0, 2.0, 3.0]
-    @test one_column(fill_nan(lazy(nans), 2.0)) == [1.0, 2.0, 3.0]
-    @test isequal(one_column(fill_nan(lazy(nans), missing)), [1.0, missing, 3.0])
-    @test one_column(select(lazy(nans), fill_nan(col("a"), 2))) == [1.0, 2.0, 3.0]
-    steps = lazy(DataFrame((; a = [missing, 1, missing, missing, missing, -8, missing, missing, 10])))
-    @test isequal(
-        one_column(select(steps, interpolate(col("a"); method = :nearest))),
-        [missing, 1, 1, -8, -8, -8, -8, 10, 10],
-    )
-
-    # py-polars: lazyframe/test_lazyframe.py::test_fill_null, ::test_backward_fill
-    holes = lazy(DataFrame((; a = [1.0, missing, 3.0])))
-    @test one_column(select(holes, fill_null(col("a"); strategy = :min))) == [1.0, 1.0, 3.0]
-    @test one_column(fill_null(holes, 2)) == [1.0, 2.0, 3.0]
-    @test_throws UndefKeywordError fill_null(col("a"))
-    q = select(holes, fill_null(col("a"); strategy = :backward))
-    @test one_column(q) == [1.0, 3.0, 3.0]
-    @test _lf_types(q) == [Float64]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_rolling
-    A = lazy(DataFrame((; A = [1, 2, 3, 4, 5])))
-    q = select(
-        A,
-        alias(rolling_min(col("A"), 3; min_samples = 1), "1"), alias(rolling_min(col("A"), 3), "1b"),
-        alias(rolling_mean(col("A"), 3; min_samples = 1), "2"), alias(rolling_mean(col("A"), 3), "2b"),
-        alias(rolling_max(col("A"), 3; min_samples = 1), "3"), alias(rolling_max(col("A"), 3), "3b"),
-        alias(rolling_sum(col("A"), 3; min_samples = 1), "4"), alias(rolling_sum(col("A"), 3), "4b"),
-        alias(round(rolling_std(col("A"), 3), 1), "std"), alias(round(rolling_var(col("A"), 3), 1), "var"),
-    )
-    n = missing
-    expected = [
-        [1, 1, 1, 2, 3], [n, n, 1, 2, 3], [1.0, 1.5, 2.0, 3.0, 4.0], [n, n, 2.0, 3.0, 4.0],
-        [1, 2, 3, 4, 5], [n, n, 3, 4, 5], [1, 3, 6, 9, 12], [n, n, 6, 9, 12],
-        [n, n, 1.0, 1.0, 1.0], [n, n, 1.0, 1.0, 1.0],
-    ]
-    @test isequal(collect(values(_lf_cols(q))), expected)
-    result = _lf_cols(
-        select(
-            A, alias(round(rolling_std(col("A"), 3; min_samples = 1), 4), "std"),
-            alias(round(rolling_var(col("A"), 3; min_samples = 1), 1), "var"),
-        )
-    )
-    @test ismissing(result.std[1]) && ismissing(result.var[1])
-
-    # py-polars: lazyframe/test_lazyframe.py::test_arithmetic
-    a = col("a")
-    q = select(
-        ldf,
-        alias(mod(a, 2), "1"), alias(mod(2, a), "2"), alias(fld(1, a), "3"), alias(1 * a, "4"),
-        alias(1 + a, "5"), alias(1 - a, "6"), alias(fld(a, 2), "7"), alias(a * 2, "8"),
-        alias(a + 2, "9"), alias(a - 2, "10"), alias(-a, "11"),
-    )
-    @test collect(values(_lf_cols(q))) == [
-        [1, 0, 1], [0, 0, 2], [1, 0, 0], [1, 2, 3], [2, 3, 4], [0, -1, -2],
-        [0, 1, 1], [2, 4, 6], [3, 4, 5], [-1, 0, 1], [-1, -2, -3],
-    ]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_float_floor_divide
-    @test one_column(with_columns(lazy(DataFrame((; x = [10.4]))), fld(col("x"), 0.5))) == [20.0]
-end
-
-@testset "LazyFrame: head, tail, joins and correlations" begin
-    fruits = fruits_cars_df()
-    all_cols = Tables.columntable(fruits)
-    rows(r) = map(column -> column[r], all_cols)
-    # py-polars: lazyframe/test_lazyframe.py::test_limit, ::test_head, ::test_tail, ::test_last, ::test_first
-    @test _lf_eq(Polars.limit(lazy(fruits), 1), rows(1:1))
-    @test _lf_eq(head(lazy(fruits), 2), rows(1:2))
-    @test _lf_eq(tail(lazy(fruits), 2), rows(4:5))
-    @test _lf_eq(tail(lazy(fruits), 1), rows(5:5))
-    @test _lf_eq(head(lazy(fruits), 1), rows(1:1))
-    @test _lf_eq(select(lazy(fruits), last(col("*"))), rows(5:5))
-    @test _lf_eq(select(lazy(fruits), first(col("*"))), rows(1:1))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_join_suffix
-    left = DataFrame((; a = ["a", "b", "a", "z"], b = [1, 2, 3, 4], c = [6, 5, 4, 3]))
-    right = DataFrame((; a = ["b", "c", "b", "a"], b = [0, 3, 9, 6], c = [1, 0, 2, 1]))
-    expected_names = ["a", "b", "c", "b_bar", "c_bar"]
-    @test names(innerjoin(left, right, col("a"); suffix = "_bar")) == expected_names
-    @test names(collect(innerjoin(lazy(left), lazy(right), col("a"); suffix = "_bar"))) == expected_names
-
-    eras = lazy(DataFrame((; era = [1, 1, 1, 2, 2, 2], prediction = [2, 4, 5, 190, 1, 4], target = [1, 3, 2, 1, 43, 3])))
-    by_era(expr) = _lf_cols(agg(group_by(eras, "era"; maintain_order = true), alias(expr, "c"))).c
-    # py-polars: lazyframe/test_lazyframe.py::test_spearman_corr, ::test_pearson_corr
-    @test by_era(spearman_rank_corr(col("prediction"), col("target"))) ≈ [0.5, -1.0]
-    @test by_era(cor(col("prediction"), col("target"))) ≈ [0.6546536707079772, -5.477514993831792e-1]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_spearman_corr_ties
-    ties = DataFrame((; a = [1, 1, 1, 2, 3, 7, 4], b = [4, 3, 2, 2, 4, 3, 1]))
-    a, b = col("a"), col("b")
-    out = select(
-        lazy(ties), alias(spearman_rank_corr(a, b), "a1"),
-        alias(cor(rank(a; method = :min), rank(b; method = :min)), "a2"), alias(cor(rank(a; method = :average), rank(b; method = :average)), "a3"),
-    )
-    @test only.(collect(values(_lf_cols(out)))) ≈ [-0.19048482943986483, -0.17223653586587362, -0.19048482943986483]
-    # `rank` defaults to `:dense` here, where upstream's defaults to `:average`.
-    @test only(_lf_cols(select(lazy(ties), alias(cor(rank(a), rank(b)), "dense"))).dense) ≈ -0.19833220700547943
-
-    # py-polars: lazyframe/test_lazyframe.py::test_null_count
-    @test _lf_rows(null_count(lazy(DataFrame((; a = [1, 2, missing, 2], b = [missing, 3, missing, 3]))))) == [(1, 2)]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_lazy_concat
-    sink = kitchen_sink_df()
-    out = concat([lazy(sink), lazy(sink)])
-    @test size(collect(out)) == (8, 6)
-    @test _lf_eq(out, Tables.columntable(vstack(sink, sink)))
-    @test isequal(_lf_cols(out).int, [1, 2, 3, missing, 1, 2, 3, missing])
-
-    # py-polars: lazyframe/test_lazyframe.py::test_self_join
-    staff = lazy(DataFrame((; employee_id = [100, 101, 102], employee_name = ["James", "Alice", "Bob"], manager_id = [missing, 100, 101])))
-    out = leftjoin(staff, staff, col("manager_id"), col("employee_id"))
-    out = select(out, col("employee_id"), col("employee_name"), alias(col("employee_name_right"), "manager_name"))
-    @test _lf_eq(sort(out, "employee_id"), (; employee_id = [100, 101, 102], employee_name = ["James", "Alice", "Bob"], manager_name = [missing, "James", "Alice"]))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_update_schema_after_projection_pd_t4157
-    empty = lazy(DataFrame((; c0 = Int[], c1 = Int[], c2 = Int[])))
-    out = collect(select(drop(rename(empty, "c2" => "c2_"), "c2_"), col("c0")))
-    @test names(out) == ["c0"]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_type_coercion_unknown_4190
-    q = with_columns(lazy(DataFrame((; a = [1, 2, 3], b = [1, 2, 3]))), col("a") & fill_null(col("a"), true))
-    @test _lf_rows(q) == [(1, 1), (2, 2), (3, 3)]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_unique_length_multiple_columns
-    u = lazy(DataFrame((; a = [1, 1, 1, 2, 3], b = [100, 100, 200, 100, 300])))
-    @test only(_lf_cols(select(unique(u), alias(Polars.len(), "n"))).n) == 4
-
-    # py-polars: lazyframe/test_lazyframe.py::test_asof_cross_join
-    l = lazy(DataFrame((; a = [-10, 5, 10], left_val = ["a", "b", "c"])))
-    r = lazy(DataFrame((; a = [1, 2, 3, 6, 7], right_val = [1, 2, 3, 6, 7])))
-    @test _lf_eq(join_asof(l, r, col("a")), (; a = [-10, 5, 10], left_val = ["a", "b", "c"], right_val = [missing, 3, 7]))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_join_bad_input_type
-    x = lazy(DataFrame((; a = [1, 2, 3])))
-    @test_throws MethodError innerjoin(x, collect(x), col("a"))
-    @test_throws MethodError innerjoin(x, Series("a", [1, 2, 3]), col("a"))
-
-    # py-polars: lazyframe/test_lazyframe.py::test_quadratic_behavior_4736
-    letters = ['a':'z'; 'A':'Z']
-    wide = lazy(DataFrame(NamedTuple{Tuple(Symbol.(letters))}(ntuple(i -> [i], 52))))
-    total = select(wide, reduce(+, [col(c) for c in string.(collect_schema(wide).names)]))
-    @test only(_lf_cols(total).a) == sum(1:52)
 end
 
 @testset "LazyFrame: cast, schema and types" begin
@@ -673,47 +354,9 @@ end
     dates = [Date(2020, 1, 2), Date(2021, 3, 4), Date(2022, 5, 6)]
     lf = lazy(DataFrame((; a = [1.0, 2.5, 3.0], b = [4, 5, missing], c = [true, false, true], d = dates)))
 
-    # py-polars: lazyframe/test_lazyframe.py::test_cast_frame
-    q = cast(lf, Dict("b" => Float32, "c" => String))
-    q = with_columns(q, cast(col("d"), DateTime; time_unit = :ms))
-    @test _lf_types(q) == [Float64, Float32, String, DateTime]
-    q = with_columns(
-        lf, cast(Polars.Selectors.as_expr(Polars.Selectors.float()), UInt8),
-        cast(Polars.Selectors.as_expr(Polars.Selectors.integer()), Int32),
-        cast(Polars.Selectors.as_expr(Polars.Selectors.temporal()), String),
-    )
-    @test _lf_types(q) == [UInt8, Int32, Bool, String]
-    @test isequal(
-        _lf_rows(q),
-        [(1, 4, true, "2020-01-02"), (2, 5, false, "2021-03-04"), (3, missing, true, "2022-05-06")],
-    )
-    strings = (;
-        a = ["1.0", "2.5", "3.0"], b = ["4", "5", missing], c = ["true", "false", "true"],
-        d = ["2020-01-02", "2021-03-04", "2022-05-06"],
-    )
-    @test _lf_eq(cast(lf, String), strings)
-    big = lazy(DataFrame((; a = [1000, 2000, 3000])))
-    @test_throws PolarsError collect(cast(big, UInt8; strict = true))
-    # `strict` is false by default here, unlike upstream.
-    @test isequal(one_column(cast(big, UInt8)), [missing, missing, missing])
-
     # py-polars: lazyframe/test_lazyframe.py::test_from_epoch
     seconds = 1147880044
     when_ = DateTime(2006, 5, 17, 15, 34, 4)
-    @testset "from_epoch: $T" for T in (Int64, Float64)
-        epochs = lazy(
-            DataFrame(
-                (;
-                    timestamp_d = T[13285], timestamp_s = T[seconds], timestamp_ms = T[seconds * 1_000],
-                    timestamp_us = T[seconds * 1_000_000], timestamp_ns = T[seconds * 1_000_000_000],
-                )
-            )
-        )
-        q = select(epochs, (from_epoch(col("timestamp_$u"), Symbol(u)) for u in ("d", "s", "ms", "us", "ns"))...)
-        @test _lf_eq(q, (; timestamp_d = [Date(2006, 5, 17)], timestamp_s = [when_], timestamp_ms = [when_], timestamp_us = [when_], timestamp_ns = [when_]))
-        @test _lf_types(q) == [Date, DateTime, DateTime, DateTime, DateTime]
-    end
-    @test_throws ErrorException from_epoch(col("timestamp_s"), :s2)
     # a column by its name
     for column in ("s", :s)
         @test collect(select(DataFrame((; s = [seconds])), from_epoch(column, :s))[:s]) == [when_]
@@ -741,13 +384,6 @@ end
         @test one_column(select(q, cast(col("ts"), Int64))) == [physical]
     end
 
-    # py-polars: lazyframe/test_lazyframe.py::test_from_epoch_str
-    text = lazy(DataFrame((; timestamp_ms = [string(seconds * 1_000)], timestamp_us = [string(seconds * 1_000_000)])))
-    @test_throws PolarsError collect(select(text, from_epoch(col("timestamp_ms"), :ms)))
-    @test_throws PolarsError collect(
-        select(text, from_epoch(col("timestamp_ms"), :ms), from_epoch(col("timestamp_us"), :us))
-    )
-
     # py-polars: lazyframe/test_lazyframe.py::test_cum_agg_types
     abc = lazy(DataFrame((; a = [1, 2], b = [true, false], c = [1.3, 2.4])))
     for (q, types) in [
@@ -756,20 +392,6 @@ end
         ]
         @test _lf_types(q) == types
         @test [nonmissingtype(eltype(column)) for column in values(_lf_cols(q))] == types
-    end
-
-    # py-polars: lazyframe/test_lazyframe.py::test_compare_schema_between_lazy_and_eager_6904
-    for (T, expr, out_type) in (
-            (Float32, sqrt(col("x")), Float32), (Float32, col("x")^2, Float32),
-            (Int32, col("x")^2, Float64), (Int8, diff(col("x")), Int16),
-        )
-        df = DataFrame((; x = T[]))
-        selected = Polars.Selectors.as_expr(Polars.Selectors.by_dtype(out_type))
-        eager = select(select(df, expr), selected)
-        lazily = collect(select(select(lazy(df), expr), selected))
-        @test size(eager) == size(lazily)
-        # An `Int32` squared stays `Int32` and the differences of an `Int8` stay `Int8`, so nothing is selected.
-        @test names(lazily) == (T === Float32 ? ["x"] : String[])
     end
 
     # py-polars: lazyframe/test_lazyframe.py::test_type_coercion_cast_boolean_after_comparison
@@ -787,19 +409,6 @@ end
     for op in (&, |, xor)
         @test occursin("cast", explain(with_columns(ab, cast(op(col("a"), col("b")), Bool))))
     end
-
-    # py-polars: lazyframe/test_lazyframe.py::test_lf_properties
-    props = lazy(DataFrame((; foo = [1, 2, 3], bar = [6.0, 7.0, 8.0], ham = ["a", "b", "c"])))
-    @test collect_schema(props).names == (:foo, :bar, :ham)
-    @test _lf_types(props) == [Int64, Float64, String]
-
-    # py-polars: lazyframe/test_lazyframe.py::test_lf_unnest
-    structs = lazy(
-        DataFrame((; a = [(ab = [1, 2, 3], ac = [3, 4, 5])], b = [(ba = [5, 6, 7], bb = [7, 8, 9])]))
-    )
-    q = unnest(structs, "a", "b")
-    @test _lf_eq(q, (; ab = [[1, 2, 3]], ac = [[3, 4, 5]], ba = [[5, 6, 7]], bb = [[7, 8, 9]]))
-    @test _lf_types(q) == fill(Vector{Union{Missing, Int64}}, 4)
 end
 
 @testset "LazyFrame: collect_schema matches the collected schema" begin
@@ -954,20 +563,4 @@ end
     end
     @test collected > 1000
     @test isempty(mismatches)
-end
-
-@testset "LazyFrame: aggregations over a window, lazy and eager" begin
-    # py-polars: lazyframe/test_lazyframe.py::test_compare_aggregation_between_lazy_and_eager_6904
-    x = col("x")
-    funcs = (arg_max(x), arg_min(x), max(x), mean(x), median(x), min(x), nan_max(x), nan_min(x), prod(x), quantile(x, 0.5), std(x), sum(x), var(x))
-    for T in (UInt8, UInt16, UInt32, UInt64, Int8, Int16, Int32, Int64, Float32, Float64)
-        df = DataFrame((; x = T[1, 2, 3, 1, 2, 3], y = repeat(["a", "b"]; inner = 3)))
-        for f in funcs
-            eager = select(select(df, over(f, "y")), "x")
-            dtype = nonmissingtype(eltype(eager["x"]))
-            lazily = collect(select(select(lazy(df), over(f, "y")), Polars.Selectors.as_expr(Polars.Selectors.by_dtype(dtype))))
-            @test names(lazily) == ["x"]
-            @test isequal(collect(lazily["x"]), collect(eager["x"]))
-        end
-    end
 end

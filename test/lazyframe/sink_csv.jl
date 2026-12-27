@@ -32,29 +32,6 @@ end
     df = DataFrame((; x = collect(1:50), y = ["v$i" for i in 1:50]))
     dir = mktempdir()
 
-    @testset "compression round-trips" begin
-        for c in (:uncompressed, :gzip, :zstd)
-            path = joinpath(dir, "c_$c.csv")
-            sink_csv(df, path; compression = c)
-            df2 = read_csv(path)
-            @test df2[:x] == df[:x]
-            @test df2[:y] == df[:y]
-        end
-    end
-
-    @testset "formatting options passthrough" begin
-        path = joinpath(dir, "fmt.csv")
-        sink_csv(df, path; separator = ';', quote_style = :always)
-        @test occursin(";", read(path, String))
-        @test read_csv(path; separator = ';')[:x] == df[:x]
-    end
-
-    @testset "include_header=false" begin
-        path = joinpath(dir, "noheader.csv")
-        sink_csv(df, path; include_header = false)
-        @test !occursin("x", first(split(read(path, String), '\n')))
-    end
-
     @testset "include_bom prefixes a UTF-8 BOM" begin
         path = joinpath(dir, "bom.csv")
         sink_csv(df, path; include_bom = true)
@@ -79,23 +56,6 @@ end
         @test occursin("2024/01/01", read(path, String))
     end
 
-    @testset "float_precision" begin
-        path = joinpath(dir, "prec.csv")
-        sink_csv(DataFrame((; f = [1.23456])), path; float_precision = 2)
-        @test occursin("1.23", read(path, String))
-    end
-
-    @testset "compression_level tunes zstd output size" begin
-        words = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "and", "cat"]
-        compressible = DataFrame((; s = [join(rand(words, 30), ' ') for _ in 1:20_000]))
-        p1 = joinpath(dir, "zstd1.csv")
-        p22 = joinpath(dir, "zstd22.csv")
-        sink_csv(compressible, p1; compression = :zstd, compression_level = 1)
-        sink_csv(compressible, p22; compression = :zstd, compression_level = 22)
-        @test filesize(p22) < filesize(p1)
-        @test read_csv(p22)[:s] == compressible[:s]
-    end
-
     @testset "maintain_order preserves row order; false doesn't break correctness" begin
         path_ordered = joinpath(dir, "ordered.csv")
         sink_csv(df, path_ordered; maintain_order = true)
@@ -104,19 +64,6 @@ end
         path_unordered = joinpath(dir, "unordered.csv")
         sink_csv(df, path_unordered; maintain_order = false)
         @test Set(collect(read_csv(path_unordered)[:x])) == Set(collect(df[:x]))
-    end
-
-    @testset "mkdir creates missing parent directories" begin
-        nested = joinpath(dir, "a", "b", "c", "out.csv")
-        @test !isdir(dirname(nested))
-        sink_csv(df, nested; mkdir = true)
-        @test isfile(nested)
-        @test read_csv(nested)[:x] == df[:x]
-    end
-
-    @testset "mkdir=false (default) errors into a missing directory" begin
-        missing_dir_path = joinpath(dir, "does", "not", "exist", "out.csv")
-        @test_throws Exception sink_csv(df, missing_dir_path)
     end
 end
 

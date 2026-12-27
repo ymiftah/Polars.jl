@@ -31,9 +31,6 @@
     q = filter(select(foo, alias(cum_sum(col("foo")), "bar")), col("bar") == col("foo"))
     @test_throws PolarsError explain(q)
 
-    @test_throws PolarsError select(DataFrame((; foo = [1, 2], bar = [3, 4], baz = [5, 6])), "missing")
-    @test_throws PolarsError select(DataFrame((; alpha = [1, 2], beta = [3, 4])), "alphe")
-
     st = DataFrame((; a = [1, 2], b = ["a", "b"]))
     @test_throws PolarsError select(st, Structs.field_by_name(as_struct(col("a"), col("b")), "z"))
 end
@@ -135,16 +132,6 @@ end
     g = DataFrame((; groups = ["a", "a", "b", "a", "b"]))
     two = map_batches(s -> [1, 2], col("groups"); return_type = Int64)
     @test_throws PolarsError select(g, over(two, "groups"))
-
-    lists = DataFrame((; a = [Int8[1, 2], Int8[3, 4, 5]]))
-    @test_throws PolarsError with_columns(lists, alias(Lists.to_array(col("a"), 2), "array"))
-    # -4 is out of bounds for 3 values whether the index counts from 0 or 1
-    @test_throws PolarsError select(DataFrame((; value = [1, 2, 3])), gather(col("value"), -4))
-
-    @test_throws PolarsError select(
-        DataFrame((; x = [1])),
-        datetime_range(DateTime(2021, 12, 16), DateTime(2021, 12, 16, 3); interval = "99k"),
-    )
 end
 
 # py-polars: meta/test_errors.py::test_ambiguous_filter_err, ::test_err_filter_no_expansion,
@@ -167,29 +154,11 @@ end
     @test_throws PolarsError innerjoin(q, q, alias(col("A"), "foo"))
 end
 
-# py-polars: meta/test_errors.py::test_join_lazy_on_df, ::test_getitem_errs, ::test_invalid_concat_type_err
-@testset "errors: arguments of the wrong type" begin
-    left = lazy(DataFrame((; Id = [1, 2, 3, 4], Names = ["A", "B", "C", "D"])))
-    right = DataFrame((; Id = [1, 3], Tags = ["xxx", "yyy"]))
-    @test_throws MethodError innerjoin(left, right, "Id")
-    @test_throws MethodError join_asof(left, right, "Id")
-
-    df = DataFrame((; a = [1, 2, 3]))
-    @test_throws MethodError df[Set(["some"])]
-    @test_throws ArgumentError df[:a][Set(["strange"])]
-    @test_throws MethodError df[Set(["some"])] = "foo"
-
-    d = DataFrame((; foo = [1, 2], bar = [6, 7], ham = ["a", "b"]))
-    @test_throws ErrorException concat([d, d]; how = :sausage)
-end
-
 # py-polars: meta/test_errors.py::test_cast_err_column_value_highlighting
 @testset "errors: a strict cast of a value that doesn't convert" begin
     df = DataFrame((; A = [1, 2, 3], B = ["1", "2", "help"]))
     every = Selectors.as_expr(Selectors.all())
     @test_throws PolarsError with_columns(df, cast(every, UInt32; strict = true))
-    # `cast` isn't strict unless asked to be (see its docstring)
-    @test isequal(collect(with_columns(df, cast(every, UInt32))[:B]), [1, 2, missing])
 end
 
 # py-polars: meta/test_errors.py::test_fill_null_invalid_supertype

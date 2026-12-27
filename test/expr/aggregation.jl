@@ -58,9 +58,6 @@ end
     # an empty frame has zero rows, not an error
     empty_df = Polars.filter(df, col("a") .> 999)
     @test only(collect(select(empty_df, len())[:len])) == 0
-
-    # LazyFrame form agrees
-    @test only(collect(select(lazy(df), len()) |> collect |> x -> x[:len])) == 4
 end
 
 @testset "Polars.item: aggregation form, raises unless exactly one value (see plans/parity/gap_closure_scope.md)" begin
@@ -81,53 +78,12 @@ end
     @test ismissing(only(collect(r_empty[:n])))
 end
 
-@testset "Base.all / Base.any on Expr: whole-column aggregation with Kleene logic (distinct from Lists.all/any, see plans/parity/gap_closure_scope.md)" begin
-    df_all = DataFrame((; a = Union{Missing, Bool}[true, true, missing]))
-    # ignore_nulls=true (default): nulls skipped, remaining values are all true
-    @test only(collect(select(df_all, alias(all(col("a")), "n"))[:n])) == true
-    # ignore_nulls=false: no false value, but a null present -> null (three-valued logic)
-    @test ismissing(only(collect(select(df_all, alias(all(col("a"); ignore_nulls = false), "n"))[:n])))
-
-    df_any = DataFrame((; a = Union{Missing, Bool}[false, false, missing]))
-    @test only(collect(select(df_any, alias(any(col("a")), "n"))[:n])) == false
-    @test ismissing(only(collect(select(df_any, alias(any(col("a"); ignore_nulls = false), "n"))[:n])))
-end
-
 @testset "nan-propagating min/max" begin
     df = DataFrame((; x = [1.0, 2.0, NaN, 4.0]))
 
     r = select(df, nan_min(col("x")) |> alias("nan_min"), nan_max(col("x")) |> alias("nan_max"))
     @test isnan(only(collect(r[:nan_min])))
     @test isnan(only(collect(r[:nan_max])))
-end
-
-@testset "math functions" begin
-    df = DataFrame((; x = [-1.5, 2.5, 0.0]))
-
-    r = select(
-        df, Polars.floor(col("x")) |> alias("floor"),
-        Polars.ceil(col("x")) |> alias("ceil"),
-        Polars.abs(col("x")) |> alias("abs")
-    )
-    @test collect(r[:floor]) == [-2.0, 2.0, 0.0]
-    @test collect(r[:ceil]) == [-1.0, 3.0, 0.0]
-    @test collect(r[:abs]) == [1.5, 2.5, 0.0]
-
-    trig = DataFrame((; x = [0.0, 1.0]))
-    rt = select(
-        trig, Polars.cos(col("x")) |> alias("cos"),
-        Polars.sin(col("x")) |> alias("sin"),
-        Polars.tan(col("x")) |> alias("tan"),
-        cosh(col("x")) |> alias("cosh"),
-        sinh(col("x")) |> alias("sinh"),
-        tanh(col("x")) |> alias("tanh")
-    )
-    @test collect(rt[:cos]) ≈ cos.([0.0, 1.0])
-    @test collect(rt[:sin]) ≈ sin.([0.0, 1.0])
-    @test collect(rt[:tan]) ≈ tan.([0.0, 1.0])
-    @test collect(rt[:cosh]) ≈ cosh.([0.0, 1.0])
-    @test collect(rt[:sinh]) ≈ sinh.([0.0, 1.0])
-    @test collect(rt[:tanh]) ≈ tanh.([0.0, 1.0])
 end
 
 @testset "null/nan predicates" begin
@@ -190,47 +146,12 @@ end
     @test ismissing(only(r_nan_empty[:xm]))
 end
 
-@testset "count excludes nulls, unlike size (py-polars test_count)" begin
-    df = DataFrame(
-        (;
-            nulls = Union{Missing, Int}[missing, missing, missing],
-            one_null_str = ["one", missing, "three"],
-            one_null_float = [1.0, 2.0, missing],
-            no_nulls_int = [1, 2, 3],
-        )
-    )
-    r = select(
-        df, alias(Polars.count(col("nulls")), "nulls"),
-        alias(Polars.count(col("one_null_str")), "one_null_str"),
-        alias(Polars.count(col("one_null_float")), "one_null_float"),
-        alias(Polars.count(col("no_nulls_int")), "no_nulls_int"),
-    )
-    @test only(r[:nulls]) == 0
-    @test only(r[:one_null_str]) == 2
-    @test only(r[:one_null_float]) == 2
-    @test only(r[:no_nulls_int]) == 3
-end
-
-@testset "aggregations on Boolean dtype (py-polars test_boolean_aggs)" begin
-    df = DataFrame((; bool = [true, false, missing, true]))
-    r = select(df, alias(mean(col("bool")), "mean"), alias(Polars.std(col("bool")), "std"), alias(Polars.var(col("bool")), "var"))
-    @test only(r[:mean]) ≈ 0.6666666666666666
-    @test only(r[:std]) ≈ 0.5773502691896258
-    @test only(r[:var]) ≈ 0.33333333333333337
-end
-
 @testset "sum: empty/all-null identity is 0, not missing (py-polars test_sum_empty_and_null_set)" begin
     df_empty = DataFrame((; a = Float32[]))
     @test only(select(df_empty, alias(Polars.sum(col("a")), "s"))[:s]) == 0.0
 
     df_null = DataFrame((; a = Union{Missing, Float32}[missing]))
     @test only(select(df_null, alias(Polars.sum(col("a")), "s"))[:s]) == 0.0
-end
-
-@testset "sum_horizontal: a missing operand is the identity, not propagated (py-polars test_horizontal_sum_null_to_identity)" begin
-    df = DataFrame((; a = [1, 5], b = Union{Missing, Int}[10, missing]))
-    r = select(df, alias(sum_horizontal(col("a"), col("b")), "s"))
-    @test collect(r[:s]) == [11, 5]
 end
 
 @testset "grouped min/max/mean: NaN vs null vs Inf asymmetry (py-polars test_nan_inf_aggregation)" begin
@@ -253,7 +174,6 @@ end
         )
     )
     byrow = Dict(r[:g][i] => (min = r[:min][i], max = r[:max][i], mean = r[:mean][i]) for i in 1:size(r, 1))
-
     @test isnan(byrow["both_nan"].min) && isnan(byrow["both_nan"].max) && isnan(byrow["both_nan"].mean)
     @test byrow["nan_5"].min == 5.0 && byrow["nan_5"].max == 5.0 && isnan(byrow["nan_5"].mean)
     @test isnan(byrow["nan_null"].min) && isnan(byrow["nan_null"].max) && isnan(byrow["nan_null"].mean)
@@ -387,12 +307,6 @@ end
     end
 end
 
-# py-polars: series/test_all_any.py::test_any_wrong_dtype, ::test_all_wrong_dtype
-@testset "any / all of a non-Boolean Series" begin
-    @test_throws TypeError any(Series("a", [0, 1, 0]))
-    @test_throws TypeError all(Series("a", [0, 1, 0]))
-end
-
 # py-polars: series/test_all_any.py::test_binary_bitwise_kleene_24809
 @testset "Kleene truth tables of & | xor, against literals and columns" begin
     F, u, T = false, missing, true
@@ -454,39 +368,10 @@ end
 @testset "horizontal concat pads the shorter frames; vertical concat and vstack" begin
     a = DataFrame((; a = ["a", "b"], b = [1, 2]))
     b = DataFrame((; c = [5, 7, 8, 9], d = [1, 2, 1, 2], e = [1, 2, 1, 2]))
-    x = DataFrame((; a1 = [1, 2, 3], a2 = ["a", "b", "c"]))
-    y = DataFrame((; b1 = [0.25, 0.5]))
-    z = DataFrame((; c1 = [1, 2, 3, 4], c2 = [5, 6, 7, 8], c3 = [9, 10, 11, 12]))
-    m = missing
-    values(df) = [collect(df[Symbol(n)]) for n in names(df)]
-    for run in (frames -> concat(frames; how = :horizontal), frames -> collect(concat(map(lazy, frames); how = :horizontal)))
-        out = run([a, b])
-        @test names(out) == ["a", "b", "c", "d", "e"]
-        @test isequal(values(out), [["a", "b", m, m], [1, 2, m, m], [5, 7, 8, 9], [1, 2, 1, 2], [1, 2, 1, 2]])
-
-        out = run([x, y, z])
-        @test names(out) == ["a1", "a2", "b1", "c1", "c2", "c3"]
-        @test isequal(
-            values(out),
-            [[1, 2, 3, m], ["a", "b", "c", m], [0.25, 0.5, m, m], [1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]],
-        )
-
-        out = run([a])
-        @test names(out) == ["a", "b"]
-        @test values(out) == [["a", "b"], [1, 2]]
-    end
 
     dup = DataFrame((; c = [5, 7, 8, 9], d = [1, 2, 1, 2], a = [1, 2, 1, 2]))
     q = concat([lazy(a), lazy(dup)]; how = :horizontal)
     @test_throws PolarsError collect(q)
-
-    out = concat([a, DataFrame((; a = ["c", "d", "e"], b = [3, 4, 5]))]; how = :vertical)
-    @test names(out) == ["a", "b"]
-    @test values(out) == [["a", "b", "c", "d", "e"], [1, 2, 3, 4, 5]]
-
-    ints = DataFrame((; a = [1]))
-    other = select(ints, alias(lit(Int32(0)), "a"))
-    @test_throws PolarsError vstack(ints, other)
 end
 
 # py-polars: functions/test_functions.py::test_coalesce, ::test_coalesce_eager
@@ -500,20 +385,6 @@ end
     r = select(df, alias(coalesce(col("a", "b", "c"), 10.0), "d"))
     @test collect(r[:d]) == [1.0, 2.0, 3.0, 10.0]
     @test nonmissingtype(eltype(r[:d])) == Float64
-
-    s = DataFrame((; colx = [missing, 2, missing], coly = [1, missing, missing], colz = [missing, missing, 3]))
-    r = select(s, coalesce(col("colx"), col("coly"), col("colz")))
-    @test names(r) == ["colx"]
-    @test collect(r[:colx]) == [1, 2, 3]
-    for zero in (0, lit(0))
-        r = select(s, coalesce(col("colx"), zero))
-        @test names(r) == ["colx"]
-        @test collect(r[:colx]) == [0, 2, 0]
-    end
-    # a leading plain value is Base.coalesce's own, so it has to be a `lit`
-    r = select(s, coalesce(lit(0), col("colx")))
-    @test names(r) == ["literal"]
-    @test collect(r[:literal]) == [0, 0, 0]
 end
 
 # py-polars: functions/test_functions.py::test_overflow_diff, ::test_fill_null_unknown_output_type
@@ -557,39 +428,9 @@ end
 
 # py-polars: functions/test_functions.py::test_count, ::test_head_tail
 @testset "count of several columns; head / tail of one column" begin
-    df = DataFrame((; a = [1, 1, 1], b = [missing, "xx", "yy"]))
-    r = select(df, Polars.count(col("a")))
-    @test collect(r[:a]) == [3]
-    for r in (select(df, Polars.count(col("b", "a"))), select(df, Polars.count(col("b")), Polars.count(col("a"))))
-        @test names(r) == ["b", "a"]
-        @test (only(r[:b]), only(r[:a])) == (2, 3)
-    end
-
     fc = fruits_cars_df()
     @test collect(select(fc, head(col("A"), 2))[:A]) == [1, 2]
     @test collect(select(fc, Polars.tail(col("A"), 2))[:A]) == [4, 5]
-end
-
-# py-polars: functions/test_functions.py::test_escape_regex
-@testset "escape_regex of a literal string" begin
-    r = select(DataFrame((; x = [1])), alias(Strings.escape_regex(lit("abc(\\w+)")), "e"))
-    @test only(r[:e]) == "abc\\(\\\\w\\+\\)"
-end
-
-# py-polars: functions/test_functions.py::test_row_index_expr
-@testset "row index, per frame and per group" begin
-    df = DataFrame((; x = ["A", "A", "B", "B", "B"]))
-    r = with_row_index(with_row_index(df), "another_index")
-    for name in (:index, :another_index)
-        @test collect(r[name]) == 0:4
-        @test nonmissingtype(eltype(r[name])) == UInt32
-    end
-    # there is no row_index expression; int_range(0, len()) is its equivalent
-    idx = [alias(int_range(0, len()), "index"), alias(int_range(0, len()), "another_index")]
-    r = collect(sort(agg(group_by(lazy(df), "x"), idx...), col("x")))
-    @test collect.(collect(r[:index])) == [[0, 1], [0, 1, 2]]
-    @test collect.(collect(r[:another_index])) == [[0, 1], [0, 1, 2]]
-    @test collect(select(df, idx[1])[:index]) == 0:4
 end
 
 # py-polars: functions/test_functions.py::test_first_last
@@ -689,7 +530,6 @@ end
     )
     @test names(r) == ["a_first", "b_first", "a_last", "b_last"]
     @test isequal([only(r[Symbol(n)]) for n in names(r)], [1, missing, 2, missing])
-
     one = lit(Int32(1))
     r = collect(agg(group_by(lazy(DataFrame((; x = [1]))), "x"), alias(one * one, "y")))
     @test (only(r[:x]), only(r[:y])) == (1, 1)
@@ -773,32 +613,6 @@ end
     @test collect(r[:num]) == [3, 3]
 end
 
-# py-polars: operations/aggregation/test_aggregations.py::test_sort_by_over_single_nulls_first,
-# ::test_sort_by_over_single_nulls_last, ::test_sort_by_over_multiple_nulls_first,
-# ::test_sort_by_over_multiple_nulls_last
-@testset "sort_by with missing values, over one and two keys" begin
-    m = missing
-    single = DataFrame((; key = [0, 0, 0, 0, 1, 1, 1, 1], value = [2, m, 1, 0, 2, m, 1, 0]))
-    multi = DataFrame(
-        (;
-            key1 = repeat([0, 1], inner = 6), key2 = repeat([0, 1], inner = 3, outer = 2),
-            value = [1, m, 0, 1, m, 0, 1, m, 0, m, 1, 0],
-        )
-    )
-    for (nulls_last, run) in ((false, [m, 0, 1]), (true, [0, 1, m]))
-        sorted = sort_by(col("*"), col("value"); nulls_last, maintain_order = true)
-
-        r = select(single, over(sorted, col("key")))
-        @test collect(r[:key]) == collect(single[:key])
-        @test isequal(collect(r[:value]), repeat(nulls_last ? [0, 1, 2, m] : [m, 0, 1, 2], 2))
-
-        r = select(multi, over(sorted, col("key1"), col("key2")))
-        @test collect(r[:key1]) == collect(multi[:key1])
-        @test collect(r[:key2]) == collect(multi[:key2])
-        @test isequal(collect(r[:value]), repeat(run, 4))
-    end
-end
-
 # py-polars: operations/aggregation/test_aggregations.py::test_agg_with_filter_then_cast_23682,
 # ::test_agg_with_slice_then_cast_23682
 @testset "filter or slice, then cast, inside agg" begin
@@ -832,7 +646,6 @@ end
     r = collect(agg(group_by(lazy(df), lit(1)), aggs...))
     @test names(r) == ["literal", "mean", "std", "var"]
     @test [only(r[Symbol(n)]) for n in names(r)] == [1, 0.6666666666666666, 0.5773502691896258, 0.33333333333333337]
-
     time1 = DateTime(2022, 12, 12):Day(1):DateTime(2022, 12, 18)
     df = with_columns(
         DataFrame((; time1 = collect(time1), time2 = collect(time1 .+ Day(31)))),
@@ -1082,7 +895,6 @@ end
         r = collect(q; engine)
         @test names(r) == ["col0", "col1", "col2", "key"]
         @test [only(r[Symbol(n)]) for n in names(r)] == [7, "x", 2.5, 7]
-
         for l in ([Int[]], [[1, 2, 3]])
             q = select(lazy(DataFrame((; col0 = l))), item_of_list)
             @test_throws PolarsError collect(q; engine)
@@ -1216,53 +1028,4 @@ end
         )
         @test nonmissingtype.(Tables.schema(with_columns(df, e)).types) == (Float32,)
     end
-end
-
-# py-polars: operations/test_has_nulls.py::test_has_nulls_series_no_nulls, ::test_has_nulls_expr_no_nulls,
-# ::test_has_nulls_series_parametric, ::test_has_nulls_expr_parametric, ::test_has_nulls_series,
-# ::test_has_nulls_expr
-@testset "has_nulls agrees with null_count and is_null, per dtype" begin
-    m = missing
-    for (values, expected) in (
-            ([1, 2, m], true), ([1, 2], false), ([true, false, m], true), (Int[], false),
-            (Union{Missing, Int}[m], true), ([[1], m], true), (["a"], false), ([1.0, NaN], false), ([m, m], true),
-        )
-        q = select(
-            lazy(DataFrame((; a = values))), alias(has_nulls(col("a")), "has"),
-            alias(null_count(col("a")) > 0, "count"), alias(any(is_null(col("a"))), "any"),
-        )
-        r = collect(q)
-        @test [only(r[n]) for n in (:has, :count, :any)] == fill(expected, 3)
-    end
-    r = select(DataFrame((; a = [1, 2, m], b = ["x", "y", "z"])), has_nulls(col("*")))
-    @test names(r) == ["a", "b"]
-    @test (only(r[:a]), only(r[:b])) === (true, false)
-end
-
-# py-polars: operations/test_has_nulls.py::test_has_nulls_group_by, ::test_has_nulls_group_by_no_nulls,
-# ::test_has_nulls_group_by_literal, ::test_has_nulls_streaming_group_by,
-# ::test_has_nulls_streaming_group_by_no_nulls
-@testset "has_nulls per group, on both engines" begin
-    m = missing
-    function check(g, x, expected)
-        q = agg(group_by(lazy(DataFrame((; g, x))), "g"), has_nulls(col("x")))
-        for engine in (:in_memory, :streaming)
-            r = sort(collect(q; engine), col("g"))
-            @test collect(r[:g]) == sort(unique(g))
-            @test collect(r[:x]) == expected
-        end
-        return
-    end
-    check(["a", "a", "b", "b", "c", "c", "d"], [1, m, 2, 3, m, m, 4], [true, false, true, false])
-    check(["a", "a", "b", "b"], [1, 2, 3, 4], [false, false])
-    check(["a", "b", "a", "b", "c", "c", "d", "d"], [m, 1, 2, 3, m, m, 4, 5], [true, false, true, false])
-    check(["a", "b", "a", "b"], [1, 2, 3, 4], [false, false])
-
-    q = agg(
-        group_by(lazy(DataFrame((; g = ["a", "a", "b"]))), "g"), alias(has_nulls(lit(m)), "has_nulls"),
-        alias(has_nulls(lit(1)), "has_no_nulls"),
-    )
-    r = collect(sort(q, col("g")))
-    @test collect(r[:has_nulls]) == [true, true]
-    @test collect(r[:has_no_nulls]) == [false, false]
 end

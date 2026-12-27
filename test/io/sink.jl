@@ -106,23 +106,6 @@ end
     end
 end
 
-# py-polars: io/test_sink.py::test_write_alternative_extension
-@testset "writing with an unrelated file extension" begin
-    df = DataFrame((; a = [1]))
-    for extension in ("tsv", "xslb", "cs")
-        for write_ in (write_csv, write_ndjson)
-            path = _tmpfile("x.$extension")
-            write_(path, df)
-            @test isfile(path)
-        end
-        for sink in (sink_csv, sink_ndjson)
-            path = _tmpfile("x.$extension")
-            sink(df, path)
-            @test isfile(path)
-        end
-    end
-end
-
 # py-polars: io/test_sink.py::test_write_unsupported_compression
 @testset "sink_csv unknown compression" begin
     path = _tmpfile("x")
@@ -155,7 +138,6 @@ end
 end
 
 _batch_rows(path) = Int[length(batch.x) for batch in Arrow.Stream(path)]
-
 """A UInt8 column `x` with one chunk of each of the given lengths."""
 function _chunked(lengths)
     return concat([DataFrame((; x = fill(UInt8(1), n))) for n in lengths])

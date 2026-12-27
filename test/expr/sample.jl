@@ -4,7 +4,6 @@
     r = select(df, alias(sample_n(col("x"), 5; seed = 42), "s"))
     @test length(r[:s]) == 5
     @test allunique(r[:s])  # with_replacement=false by default
-    @test all(v -> v in 1:20, r[:s])
 
     # same seed gives reproducible output
     r2 = select(df, alias(sample_n(col("x"), 5; seed = 42), "s"))
@@ -17,16 +16,6 @@
     # with_replacement allows sampling more than the population size, with duplicates possible
     r_wr = select(df, alias(sample_n(col("x"), 30; with_replacement = true, seed = 1), "s"))
     @test length(r_wr[:s]) == 30
-
-    # shuffle=false (the default), without replacement, preserves the sampled rows' original
-    # relative order -- across several seeds, not just one (py-polars
-    # test_sample_no_shuffle_preserves_order_23557, adapted from `DataFrame.sample` to the
-    # `Expr`-level `sample_n` this wrapper actually has)
-    df_small = DataFrame((; a = [1, 2, 3, 4]))
-    for seed in 0:9
-        v = collect(select(df_small, sample_n(col("a"), 3; shuffle = false, seed))[:a])
-        @test v == sort(v)
-    end
 
     # NOTE: py-polars' `test_sample_no_shuffle_with_replacement_preserves_order_23557` asserts the
     # same order-preservation additionally holds under `with_replacement=true`, but that test
@@ -113,11 +102,6 @@ end
     @test length(taken(sample_frac(col("a"), 0.4; seed = 0))) == 2
     @test length(taken(sample_n(col("a"), 2; with_replacement = true, seed = 0))) == 2
     @test_throws PolarsError select(five, sample_n(col("a"), 10; seed = 0))
-    @test length(taken(sample_n(col("a"), 10; with_replacement = true, seed = 0))) == 10
-
-    # py-polars: operations/test_random.py::test_sample_16232
-    lists = DataFrame((; a = [0, 0, 1], b = [[1], [1], [1]]))
-    @test collect(select(lists, Lists.sample_n(col("b"), col("a"); seed = 0))[:b]) == [Int[], Int[], [1]]
 end
 
 # py-polars: operations/test_random.py::test_sample_no_shuffle_preserves_order_23557

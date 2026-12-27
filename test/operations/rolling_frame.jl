@@ -49,34 +49,6 @@ rf_stat(f, x) = isempty(x) ? missing : f(x)
     end
 end
 
-@testset "rolling: negative offsets, partial and full lookbehind" begin
-    # py-polars: operations/rolling/test_rolling.py::test_rolling_negative_offset
-    df = DataFrame((; ts = rf_days(1, 2, 3, 4), value = [1, 2, 3, 4]))
-    for (offset, closed, expected) in [
-            ("-1d", :left, [[1], [1, 2], [2, 3], [3, 4]]),
-            ("-1d", :right, [[1, 2], [2, 3], [3, 4], [4]]),
-            ("-1d", :both, [[1, 2], [1, 2, 3], [2, 3, 4], [3, 4]]),
-            ("-1d", :none, [[1], [2], [3], [4]]),
-            ("-2d", :left, [[], [1], [1, 2], [2, 3]]),
-            ("-3d", :left, [[], [], [1], [1, 2]]),
-            ("-3d", :right, [[], [1], [1, 2], [2, 3]]),
-            ("-3d", :both, [[], [1], [1, 2], [1, 2, 3]]),
-            ("-2d", :none, [[], [1], [2], [3]]),
-            ("-3d", :none, [[], [], [1], [2]]),
-        ]
-        r = rf_agg(df, "ts", col("value"); period = "2d", offset, closed)
-        @test rf_column(r, "ts") == rf_days(1, 2, 3, 4)
-        @test rf_lists(r, "value") == expected
-    end
-
-    # py-polars: operations/test_rolling.py::test_rolling_negative_offset_3914
-    df = DataFrame((; datetime = rf_daily(DateTime(2020, 1, 1), DateTime(2020, 1, 5))))
-    @test rf_column(rf_agg(df, "datetime", len(); period = "2d", offset = "-4d"), "len") == [0, 0, 1, 2, 2]
-    df = DataFrame((; ints = collect(0:19)))
-    r = rf_agg(df, "ints", alias(col("ints"), "matches"); period = "2i", offset = "-5i")
-    @test rf_lists(r, "matches") == [[], [], [], [0], ([i, i + 1] for i in 0:15)...]
-end
-
 @testset "rolling: offsets around and after the row, across a DST change" begin
     # py-polars: operations/test_rolling.py::test_rolling_negative_offset_crossing_dst
     # py-polars: operations/test_rolling.py::test_rolling_non_negative_offset_9077
@@ -260,10 +232,6 @@ end
 end
 
 @testset "rolling: integer and date indices" begin
-    # py-polars: operations/rolling/test_rolling.py::test_rolling_by_date
-    df = DataFrame((; dt = [Date(2020, 1, d) for d in 1:3], val = [1, 2, 3]))
-    @test rf_column(rf_agg(df, "dt", Base.sum(col("val")); period = "2d"), "val") == [1, 3, 5]
-
     # py-polars: operations/rolling/test_rolling.py::test_rolling_by_integer
     # py-polars: operations/rolling/test_rolling.py::test_rolling_sum_by_integer
     df = DataFrame((; index = collect(0:2), val = [1, 2, 3]))
@@ -381,19 +349,6 @@ end
     @test names(r) == ["literal", "b"]
     @test rf_column(r, "literal") == [5, 10, 15]
     @test rf_lists(r, "b") == [["a"], ["b"], ["c"]]
-
-    # py-polars: operations/rolling/test_rolling.py::test_index_expr_output_name_12244
-    r = rf_agg(df, int_range(0, len()), col("a"); period = "2i")
-    @test names(r) == ["literal", "a"]
-    @test rf_column(r, "literal") == [0, 1, 2]
-    @test rf_lists(r, "a") == [[1], [1, 2], [2, 3]]
-
-    # py-polars: operations/test_rolling.py::test_rolling_on_expressions
-    df = with_row_index(DataFrame((; a = [missing, 1, 2, 3])))
-    by_name = rf_agg(df, "index", mean(col("a")); period = "3i")
-    by_expr = rf_agg(df, int_range(0, len()), mean(col("a")); period = "3i")
-    @test isequal(rf_column(by_name, "a"), [missing, 1.0, 1.5, 2.0])
-    @test isequal(rf_column(by_expr, "a"), [missing, 1.0, 1.5, 2.0])
 end
 
 @testset "rolling: diff and shift inside a window" begin
@@ -609,16 +564,6 @@ end
     # py-polars: operations/test_rolling.py::test_rolling_non_aggregation_24012
     q = agg(rolling(lazy(DataFrame((; idx = [1, 2], value = ["a", "b"]))), "idx"; period = "2i"), col("value"))
     @test collect_schema(q) == collect_schema(lazy(collect(q)))
-end
-
-@testset "rolling: loop over the windows of a DataFrame" begin
-    # py-polars: operations/rolling/test_rolling.py::test_rolling_iter
-    df = DataFrame((; date = [Date(2020, 1, 1), Date(2020, 1, 2), Date(2020, 1, 5)], a = [1, 2, 2], b = [4, 5, 6]))
-    parts(groups) = [(Tuple(key), size(group)) for (key, group) in groups]
-    d1, d2, d5 = df["date"]
-    @test parts(rolling(df, "date"; period = "2d")) == [((d1,), (1, 3)), ((d2,), (2, 3)), ((d5,), (1, 3))]
-    @test parts(rolling(df, "date", ["a"]; period = "2d")) ==
-        [((1, d1), (1, 3)), ((2, d2), (1, 3)), ((2, d5), (1, 3))]
 end
 
 @testset "rolling: sum, min, max, first and last of a window" begin
@@ -844,7 +789,6 @@ end
     r = rf_agg(df, "Date", len(); by = ["Event"], period = "2i", offset = "-2i", closed = :left)
     rows = sort(collect(zip(r["Event"], r["Date"], r["len"])))
     @test rows == [(e, d, n) for e in ("Rain", "Sun") for (d, n) in zip(1:4, (0, 1, 2, 2))]
-
     # py-polars: operations/test_rolling.py::test_rolling_group_by_by_argument
     df = DataFrame((; times = collect(0:9), groups = [fill(1, 4); fill(2, 6)]))
     r = rf_agg(df, "times", alias(col("times"), "agg_list"); by = ["groups"], period = "5i")

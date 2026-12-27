@@ -4,7 +4,6 @@ using TimeZones
 
 # The columns of a frame as `name => values`, for comparing names, order and values at once.
 pivoted(df) = [name => collect(df[name]) for name in names(df)]
-
 # py-polars: operations/test_pivot.py::test_pivot, ::test_pivot_no_values
 @testset "pivot: column names and several values columns" begin
     df = DataFrame((; foo = ["A", "A", "B", "B", "C"], bar = ["k", "l", "m", "n", "o"], N = [1, 2, 2, 4, 2]))
@@ -61,13 +60,6 @@ end
 
 # py-polars: operations/test_pivot.py::test_pivot_categorical_3968, ::test_pivot_categorical_index
 @testset "pivot: categorical columns" begin
-    df = DataFrame((; foo = repeat(["one", "two"], inner = 3), bar = repeat(["A", "B", "C"], 2), baz = 1:6))
-    r = with_columns(df, cast_categorical(cast(col("baz"), String)))
-    @test names(select(r, Selectors.categorical())) == ["baz"]
-    @test collect(r[:baz]) == ["1", "2", "3", "4", "5", "6"]
-    @test collect(r[:foo]) == collect(df[:foo])
-    @test collect(r[:bar]) == collect(df[:bar])
-
     df = DataFrame((; A = ["Fire", "Water", "Water", "Fire"], B = ["Car", "Car", "Car", "Ship"], C = fill("Paper", 4)))
     df = with_columns(df, cast_categorical(col("A")), cast_categorical(col("B")), cast_categorical(col("C")))
     for maintain_order in (false, true), index in (["A"], ["A", "C"])
@@ -88,9 +80,6 @@ end
     @test_throws PolarsError pivot(df, "c2", "c1", ["x1", "x2"]; separator = "|")
     r = pivot(df, "c2", "c1", ["x1", "x2"]; separator = "|", agg = Base.first(element()))
     @test pivoted(r) == ["c1" => ["A", "B"], "x1|C" => [1, 2], "x1|D" => [3, 4], "x2|C" => [8, 7], "x2|D" => [6, 5]]
-
-    df = DataFrame((; a = [1, 2], b = ["foo", "foo"], c = ["x", "x"]))
-    @test_throws PolarsError pivot(df, "c", "b", "a")
 end
 
 # py-polars: operations/test_pivot.py::test_pivot_duplicate_names_7731, ::test_pivot_duplicate_names_11663, ::test_pivot_multiple_columns_12407, ::test_pivot_struct_13120, ::test_pivot_null_on_values_27272

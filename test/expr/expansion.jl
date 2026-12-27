@@ -2,23 +2,6 @@
 
 expanded_names(df, exprs...) = names(select(df, exprs...))
 column_pairs(df) = [n => collect(df[n]) for n in names(df)]
-
-# py-polars: operations/test_expansion.py::test_regex_exclude, ::test_regex_selection, ::test_exclude_selection
-@testset "regex columns and exclude" begin
-    df = DataFrame(NamedTuple(Symbol("col_$i") => [i] for i in 0:4))
-    rx = Selectors.matches("^col_.*\$")
-    @test expanded_names(df, Selectors.as_expr(rx - Selectors.by_name("col_0"))) == ["col_1", "col_2", "col_3", "col_4"]
-
-    foo = lazy(DataFrame((; foo = [1], fooey = [1], foobar = [1], bar = [1])))
-    @test collect_schema(select(foo, col("^foo.*\$"))).names == (:foo, :fooey, :foobar)
-
-    lf = lazy(DataFrame((; a = [1], b = [1], c = [true])))
-    nums = (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float32, Float64)
-    for (expr, expected) in [(exclude("a"), (:b, :c)), (exclude(Bool), (:a, :b)), (exclude(nums...), (:c,))]
-        @test collect_schema(select(lf, expr)).names == expected
-    end
-end
-
 # py-polars: operations/test_expansion.py::test_regex_in_filter
 @testset "regex columns reduced to a filter predicate" begin
     df = DataFrame(

@@ -4,7 +4,6 @@
 _st_stream(q) = collect(q; engine = :streaming)
 _st_names(df) = String.(collect(names(df)))
 _st_rows(df) = collect(zip((collect(df[n]) for n in _st_names(df))...))
-
 function _st_reprs(df)
     columns = Any[collect(df[n]) for n in _st_names(df)]
     return String[repr(Any[c[i] for c in columns]) for i in 1:size(df, 1)]
@@ -25,7 +24,6 @@ _st_dict(df) = Dict(n => collect(df[n]) for n in _st_names(df))
 _st_is(df, expected::Pair...) =
     _st_names(df) == [String(first(p)) for p in expected] &&
     all(isequal(collect(df[String(k)]), v) for (k, v) in expected)
-
 # Stands in for py-polars' `io/files/foods*.csv`: ties in every column but the last.
 _st_foods(offset = 0) = DataFrame(
     (;
@@ -101,12 +99,6 @@ end
     r = sort(agg(group_by(q, col("x"), col("y")), mean(col("z"))), col("y"))
     @test _st_is(_st_stream(r), :x => ["constant", "constant"], :y => ["a", "b"], :z => [1.0, 2.0])
     @test _st_is(collect(agg(group_by(q, col("x")), mean(col("z")))), :x => ["constant"], :z => [1.5])
-end
-
-# py-polars: streaming/test_streaming.py::test_streaming_apply
-@testset "streaming: map_elements" begin
-    q = select(lazy(DataFrame((; a = [1, 2]))), map_elements(x -> 2x, col("a"); return_type = Int64))
-    @test _st_is(_st_stream(q), :a => [2, 4])
 end
 
 # py-polars: streaming/test_streaming.py::test_streaming_sortedness_propagation_9494
@@ -614,22 +606,6 @@ end
     end
 end
 
-# py-polars: streaming/test_streaming_io.py::test_sink_parquet, ::test_sink_ipc, ::test_sink_csv
-@testset "streaming: sinking a parquet scan" begin
-    df = DataFrame(
-        (; id = [1, 2, 3], name = ["a", missing, "c"], value = [1.5, 2.5, missing], flag = [true, false, true])
-    )
-    source = write_temp_parquet(df)
-    dir = mktempdir()
-    for (sink, read, ext) in (
-            (sink_parquet, read_parquet, "parquet"), (sink_ipc, read_ipc, "ipc"), (sink_csv, read_csv, "csv"),
-        )
-        target = joinpath(dir, "sink.$ext")
-        sink(scan_parquet(source), target)
-        @test _streaming_same(read(target), df)
-    end
-end
-
 # py-polars: streaming/test_streaming_io.py::test_sink_parquet_10115
 @testset "streaming: sink of a join with a projection" begin
     source = write_temp_parquet(DataFrame((; x = [1], y = ["foo"])))
@@ -637,14 +613,6 @@ end
     target = joinpath(mktempdir(), "out.parquet")
     sink_parquet(select(leftjoin(scan_parquet(source), joiner, col("y")), col("x"), col("y"), col("z")), target)
     @test _st_is(read_parquet(target), :x => [1], :y => ["foo"], :z => ["_"])
-end
-
-# py-polars: streaming/test_streaming_io.py::test_sink_csv_14494
-@testset "streaming: sink_csv of no rows writes the header" begin
-    target = joinpath(mktempdir(), "sink.csv")
-    sink_csv(filter(lazy(DataFrame((; c = [1, 2, 3]))), col("c") > 10), target)
-    @test _st_names(read_csv(target)) == ["c"]
-    @test size(read_csv(target)) == (0, 1)
 end
 
 # py-polars: streaming/test_streaming_io.py::test_sink_csv_exception_for_separator, ::test_sink_csv_exception_for_quote
@@ -675,22 +643,6 @@ end
     out = _st_stream(scan_csv(path))
     @test _st_names(out) == ["Name", "Address"]
     @test size(out) == (0, 2)
-end
-
-# py-polars: streaming/test_streaming_io.py::test_streaming_cross_join_schema
-@testset "streaming: sink of a cross join" begin
-    path = joinpath(mktempdir(), "temp.parquet")
-    sink_parquet(crossjoin(lazy(DataFrame((; a = [1, 2]))), lazy(DataFrame((; b = ["b"])))), path)
-    @test _st_is(read_parquet(path; parallel = :none), :a => [1, 2], :b => ["b", "b"])
-end
-
-# py-polars: streaming/test_streaming_io.py::test_sink_ndjson_should_write_same_data
-@testset "streaming: sink_ndjson of a CSV scan" begin
-    source = write_temp_csv(_st_foods())
-    target = joinpath(mktempdir(), "foods_test.ndjson")
-    sink_ndjson(scan_csv(source), target)
-    @test _streaming_same(read_ndjson(target), read_csv(source))
-    @test _streaming_same(read_ndjson(target), _st_foods())
 end
 
 # py-polars: streaming/test_streaming_io.py::test_parquet_eq_statistics

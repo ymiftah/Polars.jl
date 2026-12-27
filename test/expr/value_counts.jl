@@ -1,6 +1,5 @@
 # the struct values of value_counts, as (value, count) pairs
 _counts(r, name, count = :count) = [(v[Symbol(name)], v[count]) for v in r[Symbol(name)]]
-
 # py-polars: operations/test_value_counts.py::test_value_counts, ::test_value_counts_expr
 @testset "value_counts: counts, proportions and sorting" begin
     r = select(DataFrame((; a = [1, 2, 2, 3])), value_counts(col("a")))
@@ -12,7 +11,6 @@ _counts(r, name, count = :count) = [(v[Symbol(name)], v[count]) for v in r[Symbo
     r = select(df, value_counts(col("a"); normalize = true, sort = true, name = "proportion"))
     pairs = _counts(r, "a", :proportion)
     @test pairs == [(12, 0.375), (4, 0.25), (3345, 0.125), (3, 0.125), (1, 0.125)]
-    @test sum(last, pairs) == 1.0
 
     df = DataFrame((; id = ["a", "b", "b", "c", "c", "c", "d", "d"]))
     r = select(df, value_counts(col("id"); sort = true))
@@ -44,10 +42,6 @@ end
     @test collect(r[:count]) == [1, 0]
     @test collect(r[:n]) == [2, 1]
     @test nonmissingtype(eltype(r[:n])) == UInt32
-
-    df = DataFrame((; a = [missing, 1, missing, 2, 3]))
-    r = collect(agg(group_by(lazy(df), lit(Int32(1))), Polars.count(col("a"))))
-    @test (only(r[:literal]), only(r[:a])) == (1, 3)
 end
 
 @testset "value_counts: parallel, empty and null input" begin

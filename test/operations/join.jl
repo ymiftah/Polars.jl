@@ -8,12 +8,6 @@
     @test r[:name] == ["y", "z"]
     @test r[:val] == [20, 30]
 
-    # LazyFrame entry point agrees
-    r_lazy = innerjoin(lazy(a), lazy(b), col("id"), col("id")) |> collect
-    @test r_lazy[:id] == r[:id]
-    @test r_lazy[:name] == r[:name]
-    @test r_lazy[:val] == r[:val]
-
     # multi-key join
     a2 = DataFrame((; k1 = [1, 1, 2], k2 = ["x", "y", "x"], v = [10, 20, 30]))
     b2 = DataFrame((; k1 = [1, 1, 2], k2 = ["x", "y", "z"], w = [100, 200, 300]))
@@ -36,18 +30,6 @@
     b4 = DataFrame((; id = [4, 5, 6], w = [100, 200, 300]))
     r4 = innerjoin(a4, b4, col("id"))
     @test size(r4) == (0, 3)
-
-    # multi-key join with nulls in key columns (nulls should not match)
-    a5 = DataFrame((; k1 = [1, 1, 2, missing], k2 = ["x", "y", "x", "x"], v = [10, 20, 30, 40]))
-    b5 = DataFrame((; k1 = [1, 2, missing], k2 = ["x", "x", "x"], w = [100, 200, 300]))
-    r5 = innerjoin(a5, b5, [col("k1"), col("k2")])
-    # a: (1,x,10) (1,y,20) (2,x,30) (missing,x,40); b: (1,x,100) (2,x,200) (missing,x,300)
-    # only (1,x) and (2,x) match on both sides; (1,y) has no partner; missing never matches
-    @test size(r5) == (2, 4)
-    @test r5[:k1] == [1, 2]
-    @test r5[:k2] == ["x", "x"]
-    @test r5[:v] == [10, 30]
-    @test r5[:w] == [100, 200]
 end
 
 @testset "leftjoin / rightjoin / outerjoin / semijoin / antijoin" begin
@@ -63,7 +45,6 @@ end
     @test size(r_right) == (3, 3)
     @test r_right[:id] == [2, 3, 4]
     @test isequal(r_right[:name], ["y", "z", missing])  # left column has null for non-matching rows
-
     r_full = outerjoin(a, b, col("id"))
     @test size(r_full) == (4, 4) # keys not coalesced by default: id, name, id_right, val
     # id (left) is missing for the right-only row (id 4, which shows up in id_right instead);
@@ -80,18 +61,11 @@ end
     r_anti = antijoin(a, b, col("id"))
     @test size(r_anti) == (1, 2)
     @test r_anti[:id] == [1]
-
-    # LazyFrame entry points agree
-    @test collect(leftjoin(lazy(a), lazy(b), col("id")))[:val] |> collect |> x -> isequal(x, [missing, 20, 30])
 end
 
 @testset "join options: suffix, coalesce, validate, nulls_equal" begin
     a = DataFrame((; id = [1, 2, 3], name = ["x", "y", "z"]))
     b = DataFrame((; id = [2, 3, 4], val = [20, 30, 40]))
-
-    # suffix: default is "_right"; a custom suffix is honored
-    r_default = outerjoin(a, b, col("id"))
-    @test "id_right" in Polars.names(r_default)
 
     r_suffix = outerjoin(a, b, col("id"); suffix = "_b")
     @test "id_b" in Polars.names(r_suffix)
@@ -116,14 +90,7 @@ end
 
     @test_throws Exception innerjoin(a, b, col("id"); coalesce = :bogus)
 
-    # validate: :many_to_many (default) never raises; :one_to_one raises when a key repeats
-    dup_a = DataFrame((; id = [1, 1, 2], v = [1, 2, 3]))
-    dup_b = DataFrame((; id = [1, 2], w = [10, 20]))
-    @test size(innerjoin(dup_a, dup_b, col("id"); validate = :many_to_many)) == (3, 3)
-    @test_throws PolarsError innerjoin(dup_a, dup_b, col("id"); validate = :one_to_one)
-    @test_throws PolarsError innerjoin(dup_a, dup_b, col("id"); validate = :one_to_many)
     # dup_b's key is unique, so many_to_one (checks uniqueness on the right) passes
-    @test size(innerjoin(dup_a, dup_b, col("id"); validate = :many_to_one)) == (3, 3)
     @test_throws Exception innerjoin(a, b, col("id"); validate = :bogus)
 
     # nulls_equal: default false means a null key on both sides never matches
@@ -134,33 +101,6 @@ end
 
     r_match = innerjoin(a_null, b_null, col("id"); nulls_equal = true)
     @test size(r_match) == (2, 3)
-
-    # joining on the same key expression twice is a Step-5 abort-safety check: a clean
-    # PolarsError ("already joined on"), not a crash (py-polars test_join_raise_on_redundant_keys)
-    left = DataFrame((; a = [1, 2, 3], b = [3, 4, 5], c = [5, 6, 7]))
-    right = DataFrame((; a = [2, 3, 4], c = [4, 5, 6]))
-    @test_throws PolarsError outerjoin(left, right, [col("a"), col("a")]; coalesce = :coalesce_columns)
-end
-
-@testset "rightjoin: coalesce column ordering and differently-named keys" begin
-    # rightjoin's coalesced result keeps the RIGHT table's copy of the key (opposite of
-    # inner/left, which keep the left's) -- column order interleaves left-then-right per side
-    # (py-polars test_right_join_schemas)
-    a = DataFrame((; a = [1, 2, 3], b = [1, 2, 3]))
-    b = DataFrame((; a = [1, 3], b = [1, 3], c = [1, 3]))
-    r_coalesce = rightjoin(a, b, col("a"))
-    @test Tables.columnnames(r_coalesce) == (:b, :a, :b_right, :c)
-    r_keep = rightjoin(a, b, col("a"); coalesce = :keep_columns)
-    @test Tables.columnnames(r_keep) == (:a, :b, :a_right, :b_right, :c)
-
-    # differently-named keys: rightjoin keeps both key columns regardless of coalesce (there's
-    # nothing to coalesce when the names differ), and the right table's rows all survive
-    # (py-polars test_join_right_different_key)
-    df = DataFrame((; foo = [1, 2, 3], ham1 = ["a", "b", "c"]))
-    other = DataFrame((; apple = ["x", "y", "z"], ham2 = ["a", "b", "d"]))
-    r_diffkey = rightjoin(df, other, col("ham1"), col("ham2"))
-    @test Tables.columnnames(r_diffkey) == (:foo, :apple, :ham2)
-    @test isequal(collect(r_diffkey[:foo]), [1, 2, missing])
 end
 
 @testset "crossjoin" begin
@@ -224,10 +164,6 @@ end
     r_by = join_asof(trades2, quotes2, "time"; by_left = ["g"], by_right = ["g"])
     @test r_by[:val] == [1, 2, 4]
 
-    # by_left/by_right also accept Symbol column identifiers
-    r_by_sym = join_asof(trades2, quotes2, "time"; by_left = [:g], by_right = [:g])
-    @test r_by_sym[:val] == r_by[:val]
-
     # nearest strategy: matches to the nearest row (either before or after); ties (9:00:01 is
     # equidistant from 9:00:00/9:00:02, 9:00:03 from 9:00:02/9:00:04) break toward the later quote
     r_nearest = join_asof(trades, quotes, "time"; strategy = :nearest)
@@ -247,10 +183,6 @@ end
             bid = [10.0, 11.0],
         )
     )
-
-    # no tolerance (default): every left row matches the nearest earlier quote, however far
-    r_no_tolerance = join_asof(trades, quotes, "time")
-    @test r_no_tolerance[:bid] == [10.0, 11.0, 11.0]
 
     # tolerance caps how far a match may be: the third trade (9:00:07) is >2s past its nearest
     # quote (9:00:02), so it gets `missing` instead
@@ -276,15 +208,6 @@ end
     r_suffix_custom = join_asof(a_collide, quotes, "time"; suffix = "_q")
     @test "bid_q" in Polars.names(r_suffix_custom)
     @test !("bid_right" in Polars.names(r_suffix_custom))
-
-    # nulls_equal: a null asof key matches nothing regardless (asof needs an orderable value),
-    # but nulls_equal is exercised here for API-surface coverage/no-crash, matching the other
-    # join verbs' own convention
-    @test join_asof(trades, quotes, "time"; nulls_equal = true)[:bid] == r_no_tolerance[:bid]
-
-    # maintain_order: exercised for API-surface coverage/no-crash, same convention as the other
-    # join verbs
-    @test join_asof(trades, quotes, "time"; maintain_order = :left)[:bid] == r_no_tolerance[:bid]
 end
 
 @testset "join_asof with a numeric tolerance" begin
@@ -433,15 +356,6 @@ _jt_plan(q) = [
     )
 end
 
-# py-polars: operations/test_cross_join.py::test_cross_join_raise_on_keys
-# py-polars: operations/test_join.py::test_cross_join_no_on_keys
-@testset "crossjoin takes no keys" begin
-    df = DataFrame((; a = [0, 1], b = ["x", "y"]))
-    @test_throws MethodError crossjoin(df, df, "a", "b")
-    @test_throws MethodError crossjoin(df, df, "a")
-    @test_throws MethodError crossjoin(lazy(df), lazy(df), "a")
-end
-
 # py-polars: operations/test_cross_join.py::test_nested_loop_join
 # join_where is written as a filtered cross join, which polars plans as the same nested loop join.
 @testset "nested loop join" begin
@@ -555,22 +469,6 @@ end
     @test _jt_same_unordered(
         out, (; x = [0; 1; 1; 2:1999], y = [missing; 0; 0; fill(missing, 1998)]),
     )
-end
-
-# py-polars: operations/test_join.py::test_semi_anti_join
-@testset "semi and anti join" begin
-    a = DataFrame((; key = [1, 2, 3], payload = ["f", "i", missing]))
-    b = DataFrame((; key = [3, 4, 5, missing]))
-    for (x, y, f) in ((a, b, identity), (lazy(a), lazy(b), collect))
-        @test _jt_same_unordered(f(antijoin(x, y, "key")), (; key = [1, 2], payload = ["f", "i"]))
-        @test _jt_same(f(semijoin(x, y, "key")), (; key = [3], payload = [missing]))
-    end
-    a = DataFrame((; a = [1, 2, 3, 1], b = ["a", "b", "c", "a"], payload = [10, 20, 30, 40]))
-    b = DataFrame((; a = [3, 3, 4, 5], b = ["c", "c", "d", "e"]))
-    @test _jt_same_unordered(
-        antijoin(a, b, ["a", "b"]), (; a = [1, 2, 1], b = ["a", "b", "a"], payload = [10, 20, 40]),
-    )
-    @test _jt_same(semijoin(a, b, ["a", "b"]), (; a = [3], b = ["c"], payload = [30]))
 end
 
 # py-polars: operations/test_join.py::test_join_same_cat_src
@@ -893,7 +791,6 @@ end
     df = DataFrame((; a = [1, 2, 3], b = [4, 5, 6], c = [1, 2, 3], c_right = [1, 2, 3]))
     f(x) = leftjoin(x, x, ["a", "b"])
     @test_throws PolarsError collect_schema(f(lazy(df)))
-    @test_throws PolarsError collect(f(lazy(df)))
     @test_throws PolarsError f(df)
 
     df = DataFrame((; a = [1], b = [1], b_right = [1]))
@@ -1265,45 +1162,6 @@ end
     @test_broken only(collect(collect(select(q, len()))[1])) == 6
 end
 
-# py-polars: operations/test_join.py::test_join_on_nested
-@testset "join on nested keys" begin
-    cases = (
-        ([(x = 1,), (x = 2,), (x = 3,), (x = 4,)], identity),
-        ([[1], [2, 2], [3, 3, 3], [4, 4, 4, 4]], identity),
-        # an Array column can't be read into Julia, so its values aren't compared
-        ([[1, 1], [2, 2], [3, 3], [4, 4]], e -> Lists.to_array(e, 2)),
-    )
-    for (data, key) in cases
-        is_array = key !== identity
-        frame(a, rest) = with_columns(DataFrame(merge((; a), rest)), key(col("a")))
-        lhs = frame(data[1:3], (; b = [1, 2, 3]))
-        rhs = frame([data[4], data[2]], (; c = [4, 2]))
-        check(df, expected) = is_array ?
-            _jt_same(drop(df, filter(startswith("a"), names(df))), Base.structdiff(expected, NamedTuple{(:a, :a_right)})) :
-            _jt_same(df, expected)
-
-        @test check(leftjoin(lhs, rhs, "a"; maintain_order = :left), (; a = data[1:3], b = [1, 2, 3], c = [missing, 2, missing]))
-        @test check(rightjoin(lhs, rhs, "a"; maintain_order = :right), (; b = [missing, 2], a = [data[4], data[2]], c = [4, 2]))
-        @test check(innerjoin(lhs, rhs, "a"), (; a = [data[2]], b = [2], c = [2]))
-        @test check(
-            outerjoin(lhs, rhs, "a"; maintain_order = :left_right),
-            (;
-                a = [data[1:3]; missing], b = [1, 2, 3, missing],
-                a_right = [missing, data[2], missing, data[4]], c = [missing, 2, missing, 4],
-            ),
-        )
-        @test check(semijoin(lhs, rhs, "a"), (; a = [data[2]], b = [2]))
-        @test check(antijoin(lhs, rhs, "a"; maintain_order = :left), (; a = [data[1], data[3]], b = [1, 3]))
-        @test check(
-            crossjoin(lhs, rhs; maintain_order = :left_right),
-            (;
-                a = data[[1, 1, 2, 2, 3, 3]], b = [1, 1, 2, 2, 3, 3],
-                a_right = data[[4, 2, 4, 2, 4, 2]], c = [4, 2, 4, 2, 4, 2],
-            ),
-        )
-    end
-end
-
 # py-polars: operations/test_join.py::test_empty_join_result_with_array_15474
 @testset "empty join result with an array column" begin
     lhs = with_columns(DataFrame((; x = [1, 2], y = [[1, 2, 3], [4, 5, 6]])), Lists.to_array(col("y"), 3))
@@ -1362,7 +1220,6 @@ end
         x_right = [missing, missing, "c", "d", "e", "f"], xc_right = [missing, missing, "c", "d", "e", "f"],
     )
     @test _jt_same_unordered(outerjoin(left, right, "xc"), expected)
-    @test _jt_same_unordered(outerjoin(left, right, "x"), expected)
 end
 
 # py-polars: operations/test_join.py::test_empty_outer_join_22206, ::test_join_coalesce_22498

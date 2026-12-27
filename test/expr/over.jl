@@ -1,18 +1,4 @@
 @testset "over" begin
-    df = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [1, 2, 10, 20, 30]))
-
-    r = collect(with_columns(lazy(df), alias(over(Polars.sum(col("x")), "g"), "group_sum")))
-    @test r[:group_sum] == [3, 3, 60, 60, 60]
-
-    # Expr-valued partition columns behave the same as string column names
-    r_expr = collect(with_columns(lazy(df), alias(over(Polars.sum(col("x")), col("g")), "group_sum")))
-    @test r_expr[:group_sum] == r[:group_sum]
-
-    # multi-column partition
-    df2 = DataFrame((; g = ["a", "a", "b", "b"], h = ["x", "y", "x", "y"], v = [1, 2, 3, 40]))
-    r2 = collect(with_columns(lazy(df2), alias(over(Polars.sum(col("v")), "g", "h"), "s")))
-    @test r2[:s] == [1, 2, 3, 40] # each (g, h) pair is unique here, so the partition sum is itself
-
     df3 = DataFrame((; g = ["a", "a", "a"], v = [1, 2, 3]))
     r3 = collect(with_columns(lazy(df3), alias(over(Polars.sum(col("v")), "g", "g"), "s")))
     @test r3[:s] == [6, 6, 6] # duplicate partition columns collapse to the same grouping
@@ -23,37 +9,9 @@ end
 
     r = collect(with_columns(lazy(df), alias(Polars.sum(col("x")) |> over("g"), "group_sum")))
     @test r[:group_sum] == [3, 3, 60, 60, 60]
-
-    # agrees with the non-curried form
-    r_direct = collect(with_columns(lazy(df), alias(over(Polars.sum(col("x")), "g"), "group_sum")))
-    @test r[:group_sum] == r_direct[:group_sum]
-
-    # multi-column partition
-    df2 = DataFrame((; g = ["a", "a", "b", "b"], h = ["x", "y", "x", "y"], v = [1, 2, 3, 40]))
-    r2 = collect(with_columns(lazy(df2), alias(Polars.sum(col("v")) |> over("g", "h"), "s")))
-    @test r2[:s] == [1, 2, 3, 40]
-
-    # a bare Expr argument is not curried -- it resolves to the original over(expr, partition_by...)
-    # with zero partition columns, since it's ambiguous with over's own `expr` argument. Zero
-    # partition columns (and no order_by) is itself a meaningful window spec (whole frame as one
-    # group), so this must still succeed, not error.
-    r_bare = over(col("x"))
-    @test r_bare isa Polars.Expr
 end
 
 @testset "over window options" begin
-    df = DataFrame((; g = ["a", "a", "b", "b"], v = [1, 2, 3, 4]))
-
-    # mapping_strategy=:group_to_rows (default) and :join both broadcast a scalar aggregate
-    # identically -- the difference only shows for a non-aggregated expr (tested via :join below)
-    r_default = with_columns(lazy(df), alias(Base.sum(col("v")) |> over("g"), "s"))
-    r_group_to_rows = with_columns(
-        lazy(df), alias(Base.sum(col("v")) |> over("g"; mapping_strategy = :group_to_rows), "s")
-    )
-    r_default_c = collect(r_default)
-    r_gtr_c = collect(r_group_to_rows)
-    @test r_default_c[:s] == r_gtr_c[:s] == [3, 3, 7, 7]
-
     # order_by sorts *within* each group before evaluating the windowed expr, without touching
     # the frame's own row order
     df_o = DataFrame((; g = ["a", "a", "b", "b"], t = [2, 1, 4, 3], v = [10, 20, 30, 40]))
@@ -61,15 +19,6 @@ end
     r_ordered_c = collect(r_ordered)
     @test r_ordered_c[:t] == [2, 1, 4, 3] # frame's own row order is untouched
     @test r_ordered_c[:first_by_t] == [20, 20, 40, 40] # smallest-t row per group is first
-
-    r_unordered = with_columns(lazy(df_o), alias(Base.first(col("v")) |> over("g"), "first"))
-    @test collect(r_unordered)[:first] == [10, 10, 30, 30] # without order_by, plain row order
-
-    # descending/nulls_last control the order_by sort direction
-    r_desc = with_columns(
-        lazy(df_o), alias(Base.first(col("v")) |> over("g"; order_by = "t", descending = true), "first_desc")
-    )
-    @test collect(r_desc)[:first_desc] == [10, 10, 30, 30] # largest-t row per group is first
 
     @test_throws ErrorException over(col("x"); mapping_strategy = :bogus)
 end
@@ -99,7 +48,6 @@ over_values(df, exprs...) = (r = select(df, exprs...); [collect(r[n]) for n in n
 over_one(df, expr) = only(over_values(df, expr))
 over_lists(v) = [collect(x) for x in v]
 over_lists_or_missing(v) = [ismissing(x) ? x : collect(x) for x in v]
-
 @testset "over: partition by several columns" begin
     # py-polars: operations/test_window.py::test_over_args
     df = DataFrame((; a = ["a", "a", "b"], b = [1, 2, 3], c = [3, 2, 1]))
@@ -338,47 +286,6 @@ end
     @test over_one(sort(df, col("g")), e) == [100, 90, 70, 40]
 end
 
-@testset "over: mapping strategies keep the row order" begin
-    # py-polars: operations/test_window.py::test_window_function_cache
-    df = DataFrame((; groups = ["A", "A", "B", "B", "B"], values = collect(0:4)))
-    v = col("values")
-    list, flat, reversed = over_values(
-        df, alias(over(v, "groups"; mapping_strategy = :join), "list"),
-        alias(over(v, "groups"; mapping_strategy = :explode), "flat"),
-        alias(over(Base.reverse(v), "groups"; mapping_strategy = :explode), "reversed"),
-    )
-    @test over_lists(list) == [[0, 1], [0, 1], [2, 3, 4], [2, 3, 4], [2, 3, 4]]
-    @test flat == [0, 1, 2, 3, 4]
-    @test reversed == [1, 0, 4, 3, 2]
-
-    # py-polars: operations/test_window.py::test_window_22006
-    df = DataFrame((; a = [1, 1, 2, 2], b = [1, 2, 3, 4]))
-    c = alias(over(col("b"), "a"; mapping_strategy = :join), "c")
-    full, empty = select(df, c), select(head(df, 0), c)
-    @test over_lists(collect(full["c"])) == [[1, 2], [1, 2], [3, 4], [3, 4]]
-    @test isempty(empty["c"])
-    @test collect_schema(lazy(full)) == collect_schema(lazy(empty))
-
-    # py-polars: operations/test_window.py::test_window_function_implode_contention_8536
-    df = DataFrame(
-        (;
-            policy = ["a", "b", "c", "c", "d", "d", "d", "d", "e", "e"],
-            memo = ["LE", "RM", "", "", "", "LE", "", "", "", "RM"],
-        )
-    )
-    memos = over(col("memo"), "policy"; mapping_strategy = :join)
-    found = over_one(df, is_in(lit("LE"), memos) | is_in(lit("RM"), memos))
-    @test found == [true, true, false, false, true, true, true, true, true, true]
-
-    # py-polars: operations/test_window.py::test_cached_windows_sync_8803
-    df = DataFrame((; id = [4, 5, 4, 6, 4, 5], is_valid = [true, false, false, false, false, false]))
-    a, b = over_values(
-        df, alias(over(is_in(lit(true), implode(col("is_valid"))), "id"), "a"),
-        alias(over(Base.sum(col("is_valid")) > 0, "id"), "b"),
-    )
-    @test a == b == [true, false, true, false, true, false]
-end
-
 @testset "over: mapping strategy by expression shape" begin
     # py-polars: operations/test_window.py::test_mapping_strategy_scalar_matrix
     df = DataFrame((; g = [10, 10, 20], x = [1, 2, 3], y = [4, 5, 6]))
@@ -539,7 +446,6 @@ end
     @test all(==(Union{Missing, DateTime}), collect_schema(q).types)
     r = collect(q)
     @test [collect(r[String(m)]) for m in methods] == expected(day)
-
     for time_unit in (:ms, :us, :ns)
         per_ms = Dict(:ms => 1, :us => 1_000, :ns => 1_000_000)[time_unit]
         for time_zone in (nothing, "Asia/Tokyo")

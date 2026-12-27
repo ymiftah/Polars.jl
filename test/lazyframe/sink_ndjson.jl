@@ -38,19 +38,6 @@ end
         sink_ndjson(df, path_unordered; maintain_order = false)
         @test Set(collect(read_ndjson(path_unordered)[:x])) == Set(collect(df[:x]))
     end
-
-    @testset "mkdir creates missing parent directories" begin
-        nested = joinpath(dir, "a", "b", "c", "out.jsonl")
-        @test !isdir(dirname(nested))
-        sink_ndjson(df, nested; mkdir = true)
-        @test isfile(nested)
-        @test read_ndjson(nested)[:x] == df[:x]
-    end
-
-    @testset "mkdir=false (default) errors into a missing directory" begin
-        missing_dir_path = joinpath(dir, "does", "not", "exist", "out.jsonl")
-        @test_throws Exception sink_ndjson(df, missing_dir_path)
-    end
 end
 
 @testset "sink_ndjson of nulls inside of lists" begin

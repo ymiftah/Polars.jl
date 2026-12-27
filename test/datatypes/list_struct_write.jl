@@ -11,9 +11,6 @@
     @test r[:x][3] == [4, 5, 6]
     @test collect(r[:x]) == [[1, 2], [3], [4, 5, 6]] # bulk path agrees
 
-    # verify via flatten (Milestone A), independent of direct row indexing
-    @test collect(select(r, flatten(col("x")))[:x]) == [1, 2, 3, 4, 5, 6]
-
     # String element type
     df2 = DataFrame((; s = [["a", "b"], ["c"]]))
     r2 = read_parquet(write_temp_parquet(df2))

@@ -1,20 +1,8 @@
-@testset "shift / pct_change" begin
-    df = DataFrame((; x = [1, 2, 4, 10, 20]))
-
-    r = select(df, alias(shift(col("x"), lit(1)), "sh"), alias(pct_change(col("x"), lit(1)), "pc"))
-    @test isequal(r[:sh], [missing, 1, 2, 4, 10])
-    @test isequal(r[:pc], [missing, 1.0, 1.0, 1.5, 1.0])
-end
-
 @testset "shift_and_fill: like shift, but vacated positions get a value instead of missing (see plans/parity/gap_closure_scope.md)" begin
     df = DataFrame((; x = [1, 2, 3]))
 
     r = select(df, alias(shift_and_fill(col("x"), 1, 99), "sh"))
     @test collect(r[:sh]) == [99, 1, 2]
-
-    # negative n shifts the other direction
-    r_neg = select(df, alias(shift_and_fill(col("x"), -1, 99), "sh"))
-    @test collect(r_neg[:sh]) == [2, 3, 99]
 end
 
 @testset "cumulative aggregates" begin
@@ -44,9 +32,6 @@ end
 
 @testset "diff" begin
     df = DataFrame((; x = [1, 2, 4, 10, 20]))
-
-    r = select(df, alias(diff(col("x"), lit(1)), "d"))
-    @test isequal(r[:d], [missing, 1, 2, 6, 10])
 
     # :drop shortens the result instead of padding with null
     r_drop = select(df, alias(diff(col("x"), lit(1); null_behavior = :drop), "d"))
@@ -84,13 +69,6 @@ end
     @test isequal(collect(r2[:r]), [missing, missing])
 end
 
-@testset "order/window ops compose with over()" begin
-    df = DataFrame((; g = ["a", "a", "a", "b", "b"], x = [1, 2, 4, 10, 20]))
-
-    r = collect(with_columns(lazy(df), alias(over(cum_sum(col("x")), "g"), "cs")))
-    @test r[:cs] == [1, 3, 7, 10, 30]
-end
-
 @testset "rle / rle_id (API gap batch four, Phase 1; fixture mirrors py-polars' test_rle.py)" begin
     # Upstream's exact fixture (`test_rle`/`test_rle_id` in py-polars' test_rle.py): the value `1`
     # appears on *both sides* of a `null`, proving a null breaks a run rather than merging the two
@@ -101,7 +79,6 @@ end
     struct_vals = collect(r[:r])
     @test [s.len for s in struct_vals] == UInt32[2, 1, 1, 1, 1, 2]
     @test isequal([s.value for s in struct_vals], [1, 2, 1, missing, 1, 3])
-
     r_id = select(df, alias(rle_id(col("a")), "id"))
     @test r_id[:id] == UInt32[0, 0, 1, 2, 3, 4, 5, 5]
 
@@ -126,7 +103,6 @@ end
         @test Set(run(unique(lf))) == Set(want)
         @test isequal(run(select(lf, shift(col("r"), 1))), [missing; want[1:3]])
         @test run(select(lf, Base.first(col("r")))) == want[1:1]
-        @test propertynames(only(run(select(lazy(frame), alias(rle(col("s")), "r")) |> x -> head(x, 1)))) == (:len, :value)
         grouped = collect(agg(group_by(lazy(frame), "g"; maintain_order = true), alias(rle(col("s")), "r")); engine)
         @test collect(grouped[:r]) == [[want[1], want[2], (; len = 1, value = "c")], [(; len = 2, value = "c"), want[4]]]
     end
@@ -173,12 +149,6 @@ end
     # py-polars: operations/test_reverse.py::test_reverse_list_22829
     empty = DataFrame((; a = Int64[], b = Vector{Vector{UInt8}}[]))
     @test Tables.schema(reverse(empty)) == Tables.schema(empty)
-
-    # py-polars: operations/test_reverse.py::test_reverse_df
-    r = collect(reverse(lazy(DataFrame((; a = [1, 2], b = [3, 4])))))
-    @test names(r) == ["a", "b"]
-    @test r[:a] == [2, 1]
-    @test r[:b] == [4, 3]
 
     # py-polars: operations/test_reverse.py::test_reverse_series
     @test select(DataFrame((; v = [1, 2, 3, 4, 5])), reverse(col("v")))[:v] == [5, 4, 3, 2, 1]

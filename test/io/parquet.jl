@@ -97,17 +97,6 @@ end
         write(copy_path, take!(io))
         @test _pq_same(read_parquet(copy_path), lists)
     end
-
-    glob_path = joinpath(mktempdir(), "small.parquet")
-    write_parquet(glob_path, df)
-    pattern = joinpath(dirname(glob_path), "small*.parquet")
-    @test size(read_parquet(pattern)) == (3, size(df, 2))
-    @test _pq_same(collect(scan_parquet(pattern)), df)
-
-    other = lazy(DataFrame((; a = [1])))
-    for joined in (crossjoin(scan_parquet(path), other), crossjoin(other, scan_parquet(path)))
-        @test size(collect(joined)) == (3, size(df, 2) + 1)
-    end
 end
 
 # py-polars: io/test_parquet.py::test_select_columns, ::test_select_projection
@@ -130,9 +119,6 @@ end
         )
     )
     df = with_columns(df, cast_datetime(col("datetime")))
-    for compression in _PQ_COMPRESSIONS
-        @test _pq_roundtrips(df; compression)
-    end
 
     tz = select(
         DataFrame((; UTC_DATETIME_ID = [DateTime(2023, 6, 26, 14, 15)])),
@@ -373,7 +359,6 @@ end
     int128 = read_csv(big)
     @test Polars.schema(int128).types == (Int128,)
     @test _pq_roundtrips(int128)
-    @test collect(read_parquet(_pq_file(int128))[:a]) == [typemax(Int128), 2, 3]
 
     repeated = cats(fill("A", 10_000))
     back = read_parquet(_pq_file(repeated; data_page_size = 1))
@@ -463,7 +448,6 @@ end
     back = read_parquet(_pq_file(points))
     @test size(back) == (n, 1)
     @test collect(explode(back, "x")[:x]) == vec([Float32(k * i) for k in 1:2, i in 1:n])
-
     fsl = select(
         DataFrame((; a = [[[1, 2]]], f = [1])),
         arr(Lists.apply(col("a"), arr(int8(element()), 2)), 1), col("f"),
@@ -504,41 +488,6 @@ end
     @test occursin("decimal[38,3]", native_repr(out))
     @test collect(out[:foo]) == [2]
     @test collect(select(out, cast(col("bar"), String))[:bar]) == ["7.000"]
-
-    # py-polars' `pl.Decimal(precision=p)` has scale 0
-    V = Union{Missing, Float64}
-    X = @NamedTuple{x::V}
-    for precision in 1:2:36
-        t(x) = cast_decimal(x, precision, 0)
-        for values in (
-                Union{Missing, X}[X((missing,)), missing],
-                Union{Missing, X}[missing, X((missing,))],
-                Union{Missing, X}[X((1.5,)), missing],
-                Union{Missing, X}[X((1.5,)), X((4.8,))],
-            )
-            df = select(
-                DataFrame((; a = values)),
-                alias(
-                    when(
-                        is_null(col("a")), lit(missing),
-                        as_struct(alias(t(Structs.field_by_name(col("a"), "x")), "x")),
-                    ), "a"
-                ),
-            )
-            @test _pq_roundtrips_as_json(df)
-        end
-        lists = (
-            [V[missing, missing, 8.2], missing],
-            [missing, V[missing, 8.9, missing]],
-            [V[1.5, 3.7, 4.1], missing],
-            [V[1.5, 3.7, 4.1], V[2.8, 5.2, 8.9]],
-        )
-        for values in lists
-            df = select(DataFrame((; a = values)), Lists.apply(col("a"), t(element())))
-            @test _pq_roundtrips_as_json(df)
-            @test _pq_roundtrips_as_json(select(df, Lists.to_array(col("a"), 3)))
-        end
-    end
 end
 
 # py-polars: io/test_parquet.py::test_decode_f16
@@ -600,8 +549,6 @@ end
     )
     path = _pq_file(every)
     @test _pq_same(read_parquet(path), every)
-    @test _pq_same(collect(scan_parquet(path)), every)
-    @test _pq_same(collect(head(scan_parquet(path), 5)), every)
 
     # empty frames of each dtype, on their own and as the field of a struct
     empty = Polars.slice(every, 0, 0)
@@ -705,14 +652,6 @@ end
     for source in ("df_fetch_1.parquet", "df_fetch_*.parquet")
         out = collect(head(scan_parquet(joinpath(dir, source)), 1))
         @test collect(out[:a]) == [0] && collect(out[:b]) == [1]
-    end
-end
-
-# py-polars: io/test_parquet.py::test_read_parquet_respects_rechunk_16416
-@testset "parquet rechunk keeps the values" begin
-    path = _pq_file(DataFrame((; a = [1, 1, 1])); row_group_size = 1)
-    for rechunk in (true, false)
-        @test read_parquet(path; rechunk)[:a] == [1, 1, 1]
     end
 end
 

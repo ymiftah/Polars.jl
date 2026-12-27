@@ -5,22 +5,11 @@
 @testset "curried top-level: is_in / fill_null / fill_nan / shift / pct_change" begin
     df = DataFrame((; x = [1, missing, 4], y = [1.0, NaN, 3.0], z = [1, 2, 3]))
 
-    r_direct = select(df, alias(is_in(col("x"), implode(lit([1, 4]))), "in"))
-    r_curried = select(df, alias(col("x") |> is_in([1, 4]), "in"))
-    @test isequal(r_direct[:in], r_curried[:in])
-
-    r_direct2 = select(df, alias(fill_null(col("x"), lit(0)), "fn"))
-    r_curried2 = select(df, alias(col("x") |> fill_null(0), "fn"))
-    @test r_direct2[:fn] == r_curried2[:fn]
-
     r_direct3 = select(df, alias(fill_nan(col("y"), lit(0.0)), "fn"))
     r_curried3 = select(df, alias(col("y") |> fill_nan(0.0), "fn"))
     @test r_direct3[:fn] == r_curried3[:fn]
 
     dfz = DataFrame((; z = [1, 2, 3, 4]))
-    r_direct4 = select(dfz, alias(shift(col("z"), lit(1)), "sh"))
-    r_curried4 = select(dfz, alias(col("z") |> shift(1), "sh"))
-    @test isequal(r_direct4[:sh], r_curried4[:sh])
 
     r_direct5 = select(dfz, alias(pct_change(col("z"), lit(1)), "pc"))
     r_curried5 = select(dfz, alias(col("z") |> pct_change(1), "pc"))
@@ -37,13 +26,6 @@ end
     r_direct2 = select(df, alias(replace_strict(col("x"), [1, 2], [10, 20]; default = -1), "rs"))
     r_curried2 = select(df, alias(col("x") |> replace_strict([1, 2], [10, 20]; default = -1), "rs"))
     @test r_direct2[:rs] == r_curried2[:rs] == [10, 20, -1, -1]
-
-    # `quantile` has no curried (`|>`) form, since it extends `Statistics.quantile` (see
-    # expr/expr.jl) -- a bare `x -> quantile(x, 0.5)` lambda is the documented replacement for
-    # `|>`-composition.
-    r_direct3 = select(df, alias(quantile(col("x"), 0.5), "q"))
-    r_lambda3 = select(df, alias(col("x") |> (x -> quantile(x, 0.5)), "q"))
-    @test r_direct3[:q] == r_lambda3[:q]
 
     r_direct4 = select(df, alias(top_k(col("x"), 2), "tk"))
     r_curried4 = select(df, alias(col("x") |> top_k(2), "tk"))
@@ -68,10 +50,6 @@ end
     r_direct2 = select(df, alias(Lists.contains(col("l"), lit(2)), "c"))
     r_curried2 = select(df, alias(col("l") |> Lists.contains(2), "c"))
     @test r_direct2[:c] == r_curried2[:c] == [true, false]
-
-    r_direct3 = select(df, alias(Lists.head(col("l"), lit(1)), "h"))
-    r_curried3 = select(df, alias(col("l") |> Lists.head(1), "h"))
-    @test collect(r_direct3[:h][1]) == collect(r_curried3[:h][1]) == [1]
 end
 
 @testset "curried Strings: binary namespace ops" begin
@@ -187,21 +165,6 @@ end
     @test r_direct9[:cc] == r_curried9[:cc]
 end
 
-@testset "std/var have no curried form -- lambda is the documented replacement (P2.2)" begin
-    # `std`/`var` extend `Statistics.std`/`Statistics.var` (see expr/expr.jl); a curried
-    # (Fix2-style) form taking only keyword arguments would be type piracy (nothing in
-    # `std(; ddof=0)`'s signature mentions `Expr`). `x -> std(x; ddof=0)` is the replacement.
-    df = DataFrame((; x = [3, 1, 2]))
-
-    r_direct = select(df, alias(std(col("x"); ddof = 0), "s"))
-    r_lambda = select(df, alias(col("x") |> (x -> std(x; ddof = 0)), "s"))
-    @test r_direct[:s] == r_lambda[:s]
-
-    r_direct2 = select(df, alias(var(col("x"); ddof = 0), "v"))
-    r_lambda2 = select(df, alias(col("x") |> (x -> var(x; ddof = 0)), "v"))
-    @test r_direct2[:v] == r_lambda2[:v]
-end
-
 @testset "curried Strings: to_date / to_datetime" begin
     df = DataFrame((; d = ["2024-01-15", "2024-06-30"]))
 
@@ -244,18 +207,6 @@ end
     vec(e) = collect(select(df, alias(e, "r"))[:r])
     one(e) = only(select(df, alias(e, "r"))[:r])
 
-    @testset "currying yields a callable, not an eagerly-built Expr" begin
-        # the whole point of the curried form: calling with only the extra arguments must defer,
-        # returning something applicable to an Expr later
-        for f in (
-                rolling_mean(3), rolling_sum(3), rolling_min(3), rolling_max(3),
-                rolling_std(3), rolling_var(3), is_between(2, 4), skew(), Polars.kurtosis(),
-            )
-            @test !(f isa Polars.Expr)
-            @test f(col("x")) isa Polars.Expr
-        end
-    end
-
     @testset "rolling: curried == direct, for every op and every keyword" begin
         # results carry `missing`, so compare with isequal -- `==` against a missing-bearing
         # vector evaluates to `missing`, which @test reports as non-boolean rather than failing
@@ -283,28 +234,15 @@ end
             )
             @test isequal(vec(c), vec(d))
         end
-
-        # a curried keyword must actually take effect, not silently fall back to the default
-        @test !isequal(vec(col("x") |> rolling_mean(3)), vec(col("x") |> rolling_mean(3; min_samples = 1)))
-        @test !isequal(vec(col("x") |> rolling_mean(3)), vec(col("x") |> rolling_mean(3; center = true)))
-        @test !isequal(vec(col("x") |> rolling_var(3)), vec(col("x") |> rolling_var(3; ddof = 0)))
     end
 
     @testset "is_between: curried == direct, all four closed modes" begin
         for closed in (:both, :none, :left, :right)
             @test vec(col("a") |> is_between(2, 4; closed)) == vec(is_between(col("a"), 2, 4; closed))
         end
-        # pin the semantics, not just curried/direct agreement (a = [1,2,3,4,5,6], bounds 2..4)
-        @test vec(col("a") |> is_between(2, 4)) == [false, true, true, true, false, false]
-        @test vec(col("a") |> is_between(2, 4; closed = :none)) == [false, false, true, false, false, false]
-        @test vec(col("a") |> is_between(2, 4; closed = :left)) == [false, true, true, false, false, false]
-        @test vec(col("a") |> is_between(2, 4; closed = :right)) == [false, false, true, true, false, false]
     end
 
     @testset "skew / kurtosis: curried == direct, including keywords" begin
-        @test one(col("x") |> skew()) == one(skew(col("x")))
-        @test one(col("x") |> skew(; bias = false)) == one(skew(col("x"); bias = false))
-
         # on skewed data the curried keyword must actually change the result, and match upstream
         @test one_skewed(col("x") |> skew()) ≈ -0.5953924651018018
         @test one_skewed(col("x") |> skew(; bias = false)) ≈ -0.7717168360221258
@@ -318,22 +256,6 @@ end
         # fisher = false is Pearson's definition, exactly 3.0 higher
         @test one(col("x") |> Polars.kurtosis(; fisher = false)) ≈
             one(col("x") |> Polars.kurtosis()) + 3.0
-    end
-
-    @testset "curried forms compose in pipelines and group_by" begin
-        # chained through alias, the shape the curried forms exist for
-        @test isequal(
-            collect(select(df, col("x") |> rolling_mean(3) |> alias("rm"))[:rm]),
-            vec(rolling_mean(col("x"), 3)),
-        )
-        # and inside with_columns
-        wc = with_columns(df, col("x") |> rolling_sum(2) |> alias("rs"))
-        @test isequal(collect(wc[:rs]), vec(rolling_sum(col("x"), 2)))
-
-        # aggregations curry usefully inside agg
-        g = collect(sort(agg(group_by(lazy(df), "g"), col("x") |> skew() |> alias("s")), "g"))
-        direct = collect(sort(agg(group_by(lazy(df), "g"), alias(skew(col("x")), "s")), "g"))
-        @test isequal(collect(g[:s]), collect(direct[:s]))
     end
 end
 

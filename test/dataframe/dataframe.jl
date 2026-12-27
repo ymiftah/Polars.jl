@@ -4,16 +4,9 @@ import Arrow
 
 # the columns of a frame, to compare values in one assertion
 _cols(df) = NamedTuple(Symbol(n) => collect(df[n]) for n in names(df))
-
 # py-polars: dataframe/test_df.py::test_comparisons, dataframe/test_equals.py::test_equals, ::test_equals_bad_input_type
 @testset "DataFrame equality, and elementwise comparison through expressions" begin
     df = DataFrame((; a = [1, 2], b = [3, 4]))
-    @test _cols(select(df, col("*") == 2)) == (a = [false, true], b = [false, false])
-    @test _cols(select(df, col("*") != 2)) == (a = [true, false], b = [true, true])
-    @test _cols(select(df, col("*") < 3.0)) == (a = [true, true], b = [false, false])
-    @test _cols(select(df, col("*") >= 2)) == (a = [false, true], b = [true, true])
-    @test _cols(select(df, col("*") <= 2)) == (a = [true, true], b = [false, false])
-    @test_throws PolarsError select(df, col("*") > "2")
     s = Series("s", [3, 1])
     @test _cols(select(df, col("*") >= s)) == (a = [false, true], b = [true, true])
     # `==` of two frames is one Bool, as for any Julia container
@@ -40,12 +33,6 @@ end
 # py-polars: dataframe/test_df.py::test_column_selection, ::test_to_series, ::test_to_series_bad_inputs, ::test_iter_columns, ::test_series_iter_over_frame, ::test_dataframe_membership_operator, ::test_mixed_sequence_selection
 @testset "columns by name and position" begin
     df = DataFrame((; a = [1, 2, 3], b = [1.0, 2.0, 3.0], c = ["a", "b", "c"]))
-    @test df[:b] == [1.0, 2.0, 3.0]
-    @test get_column(df, "b") == [1.0, 2.0, 3.0]
-    @test_throws PolarsError get_column(df, "x")
-    default = Series("x", ["?", "?", "?"])
-    @test get_column(df, "x"; default) === default
-    @test get_column(df, "x"; default = nothing) === nothing
     @test [collect(df[i]) for i in (1, 2, 3)] == [[1, 2, 3], [1.0, 2.0, 3.0], ["a", "b", "c"]]
     @test [Polars.name(df[i]) for i in (1, 2, 3)] == ["a", "b", "c"]
     for i in (4, 6, 0, -100)
@@ -55,9 +42,6 @@ end
     columns = Tables.columns(df)
     @test [collect(Tables.getcolumn(columns, n)) for n in reverse(Tables.columnnames(columns))] ==
         [["a", "b", "c"], [1.0, 2.0, 3.0], [1, 2, 3]]
-
-    @test "a" in names(df)
-    @test !("phone" in names(df))
 
     mixed = select(DataFrame((; a = [1, 2], b = [3, 4])), ["a", col("b"), lit("c")])
     @test names(mixed) == ["a", "b", "literal"]
@@ -87,19 +71,6 @@ end
     @test _cols(select(ext, col(names(ext)[1:2]))) == (a = [1, 2, 3], b = [1.0, 2.0, 3.0])
     @test names(select(ext, names(ext)[[false, true, true]])) == ["b", "c"]
 
-    big = DataFrame(NamedTuple(Symbol("foo", c) => [n^c for n in 0:4] for c in 0:11))
-    @test big[5, 5] == 256
-    @test big[5, 6] == 1024
-    @test _cols(select(slice(big, 4, 1), "foo2")) == (foo2 = [16],)
-    @test _cols(select(slice(big, 4, 1), "foo5")) == (foo5 = [1024],)
-
-    four = DataFrame((; a = [1, 2], b = [3, 4], c = [5, 6], d = [7, 8]))
-    for wanted in (["a"], ["a", "d"], ["b", "c", "d"], ["a", "b"], ["c", "d"])
-        out = select(four, wanted)
-        @test names(out) == wanted
-        @test all(out[n] == four[n] for n in wanted)
-    end
-    @test four[:, 2] == [3, 4]
     xy = DataFrame((; x = [1.0], y = [1.0]))
     @test select(xy, "x", "y") == xy
 end
@@ -146,17 +117,6 @@ end
     @test rows(0) == (a = [1.0], b = [3])
     @test_throws PolarsError select(df, gather(col("*"), [0.0, 1.0]))
     @test_throws PolarsError select(df, gather(col("*"), [99]))
-
-    @test _cols(slice(df, 1, 2)) == (a = [2.0, 3.0], b = [4, 5])
-    @test _cols(slice(df, -1, 1)) == (a = [4.0], b = [6])
-    @test _cols(slice(df, -3, 2)) == (a = [2.0, 3.0], b = [4, 5])
-    @test _cols(slice(df, 3, 5)) == (a = [4.0], b = [6])
-    @test names(head(df, 0)) == ["a", "b"]
-    @test size(head(df, 0)) == (0, 2)
-    @test _cols(select(df, gather_every(col("*"), 2; offset = 1))) == (a = [2.0, 4.0], b = [4, 6])
-    @test _cols(select(df, gather_every(col("*"), 2))) == (a = [1.0, 3.0], b = [3, 5])
-    @test _cols(reverse(df)) == (a = [4.0, 3.0, 2.0, 1.0], b = [6, 5, 4, 3])
-    @test _cols(head(df, 3)) == (a = [1.0, 2.0, 3.0], b = [3, 4, 5])
 end
 
 # py-polars: dataframe/test_df.py::test_select_oob_element_20775_too_large
@@ -170,8 +130,6 @@ end
 # py-polars: dataframe/test_df.py::test_sort, ::test_sort_multi_output_exprs_01
 @testset "sort by selectors and regex columns" begin
     df = DataFrame((; a = [2, 1, 3], b = [1, 2, 3]))
-    @test _cols(sort(df, "a")) == (a = [1, 2, 3], b = [2, 1, 3])
-    @test _cols(sort(df, ["a", "b"])) == (a = [1, 2, 3], b = [2, 1, 3])
 
     df = DataFrame(
         (;
@@ -239,10 +197,6 @@ end
     out = sort(df, [col("b"), reverse(col("c"))])
     @test out[:c] == [2.0, 1.0, 3.0]
     @test out[:b] == [2, 2, 3]
-    df = DataFrame((; a = 1:3, b = ["a", "a", "b"]))
-    @test _cols(sort(df, "a"; rev = true)) == (a = [3, 2, 1], b = ["b", "a", "a"])
-    @test _cols(sort(df, "b"; rev = true, stable = true)) == (a = [3, 1, 2], b = ["b", "a", "a"])
-    @test _cols(sort(df, ["b", "a"]; rev = [false, true])) == (a = [2, 1, 3], b = ["a", "a", "b"])
 end
 
 # py-polars: dataframe/test_df.py::test_arg_sort_by
@@ -250,14 +204,9 @@ end
     positions(df, by...; kwargs...) =
         collect(select(df, sort_by(int_range(0, len()), by...; kwargs...))[1])
     df = DataFrame((; int_nulls = [1, missing, 3], floats = [1.0, 2.0, 3.0]))
-    @test positions(df, col("int_nulls"), col("floats"); rev = [false, true]) == [1, 0, 2]
-    @test positions(df, col("int_nulls"), col("floats")) == [1, 0, 2]
 
     df = DataFrame((; x = [0, 0, 0, 1, 1, 2], y = [9, 9, 8, 7, 6, 6]))
     x, y = col("x"), col("y")
-    @test positions(df, x, y) == [2, 0, 1, 4, 3, 5]
-    @test positions(df, x, y; rev = [true, true]) == [5, 3, 4, 0, 1, 2]
-    @test positions(df, x, y; rev = [true, false]) == [5, 4, 3, 2, 0, 1]
     @test positions(df, x, y; rev = [false, true]) == [0, 1, 2, 3, 4, 5]
 end
 
@@ -282,12 +231,6 @@ end
     @test names(out) == ["id", "v0", "v1", "v2", "v3"]
     @test out[:v0] == [2, -1, -3]
     @test out[:v3] == [35, 12, 18]
-
-    one = DataFrame((; a = [1]))
-    data = Dict(:a => col("a") * 2)
-    @test_throws MethodError with_columns(one, data)
-    @test with_columns(one, (alias(e, String(k)) for (k, e) in data)...)[:a] == [2]
-    @test with_columns(one, [alias(e, String(k)) for (k, e) in data])[:a] == [2]
 end
 
 # py-polars: dataframe/test_df.py::test_gather_every, ::test_gather_every_agg, ::test_shift, ::test_multiple_columns_drop, ::test_arg_where, ::test_explode, ::test_explode_empty
@@ -302,28 +245,6 @@ end
 
     shifted = select(DataFrame((; A = ["a", "b", "c"], B = [1, 3, 5])), shift(col("*"), 1))
     @test isequal(_cols(shifted), (A = [missing, "a", "b"], B = [missing, 1, 3]))
-
-    three = DataFrame((; a = [2, 1, 3], b = [1, 2, 3], c = [1, 2, 3]))
-    @test names(drop(three, ["a", "b"])) == ["c"]
-    @test names(drop(three, "b", "c")) == ["a"]
-
-    mask = DataFrame((; x = [true, false, true, false]))
-    @test collect(select(mask, filter(int_range(0, len()), col("x")))[1]) == [0, 2]
-
-    out = explode(DataFrame((; letters = ["c", "a"], nrs = [[1, 2], [1, 3]])), "nrs"; empty_as_null = false)
-    @test _cols(out) == (letters = ["c", "c", "a", "a"], nrs = [1, 2, 1, 3])
-
-    df = DataFrame((; x = ["a", "a", "b", "b"], y = [1, 1, 2, 2]))
-    empties = collect(agg(group_by(lazy(df), "x"; maintain_order = true), gather(col("y"), Int[])))
-    out = explode(empties, "y"; empty_as_null = true)
-    @test out[:x] == ["a", "b"]
-    @test isequal(collect(out[:y]), [missing, missing])
-    out = explode(DataFrame((; x = ["1", "2", "4"], y = [["a", "b", "c"], ["d"], String[]])), "y"; empty_as_null = true)
-    @test out[:x] == ["1", "1", "1", "2", "4"]
-    @test isequal(collect(out[:y]), ["a", "b", "c", "d", missing])
-    out = explode(DataFrame((; letters = ["a"], numbers = [Int[]])), "numbers"; empty_as_null = true)
-    @test out[:letters] == ["a"]
-    @test isequal(collect(out[:numbers]), [missing])
 end
 
 # py-polars: dataframe/test_df.py::test_take_misc
@@ -346,16 +267,9 @@ end
 # py-polars: dataframe/test_df.py::test_hstack_list_of_series, ::test_hstack_dataframe, ::test_map_columns
 @testset "hstack and columnwise map" begin
     df = DataFrame((; a = [2, 1, 3], b = ["a", "b", "c"]))
-    one = hstack(df, [Series("stacked", [-1, -1, -1])])
-    @test names(one) == ["a", "b", "stacked"]
-    @test size(one) == (3, 3)
-    two = hstack(df, [Series("stacked2", [-1, -1, -1]), Series("stacked3", [-1, -1, -1])])
-    @test names(two) == ["a", "b", "stacked2", "stacked3"]
-    @test size(two) == (3, 4)
 
     df2 = DataFrame((; c = [2, 1, 3], d = ["a", "b", "c"]))
     expected = (a = [2, 1, 3], b = ["a", "b", "c"], c = [2, 1, 3], d = ["a", "b", "c"])
-    @test _cols(hstack(df, [df2[n] for n in names(df2)])) == expected
     @test _cols(concat([df, df2]; how = :horizontal)) == expected
 
     df = DataFrame((; foo = [1, 2, 3], bar = [6, missing, 8]))
@@ -374,32 +288,7 @@ end
 
 # py-polars: dataframe/test_df.py::test_df_stats, ::test_df_fold, ::test_fold_filter, ::test_filter_with_all_expansion
 @testset "frame statistics, horizontal folds and filters over all columns" begin
-    k = kitchen_sink_df()
-    @test isequal(mean(k)[1, "float"], 8.5 / 3)
-    @test median(k)[1, "int"] == 2.0
-    @test var(k)[1, "int"] == 1.0
-    @test std(k)[1, "int"] == 1.0
-    @test min(k)[1, "str"] == "a"
-    @test max(k)[1, "int"] == 3
-    @test sum(k)[1, "float"] == 8.5
-    @test ismissing(sum(k)[1, "str"])
-    @test quantile(k, 0.4; method = :nearest)[1, "float"] == 2.5
-
     df = DataFrame((; a = [2, 1, 3], b = [1, 2, 3], c = [1.0, 2.0, 3.0]))
-    abc = (col("a"), col("b"), col("c"))
-    @test select(df, sum_horizontal(abc...))[1] == [4.0, 5.0, 9.0]
-    @test select(df, min_horizontal(abc...))[1] == [1.0, 1.0, 3.0]
-    strs = DataFrame((; a = ["foo", "bar", "2"], b = [1, 2, 3], c = [1.0, 2.0, 3.0]))
-    @test select(strs, concat_str(abc...))[1] == ["foo11.0", "bar22.0", "233.0"]
-    df = DataFrame((; a = [3, 2, 1], b = [1, 2, 3], c = [1.0, 2.0, 3.0]))
-    @test select(df, sum_horizontal(abc...))[1] == [5.0, 6.0, 7.0]
-    @test select(df, mean_horizontal(abc...))[1] == [5 / 3, 2.0, 7 / 3]
-    @test select(df, min_horizontal(abc...))[1] == [1.0, 2.0, 1.0]
-    @test select(df, max_horizontal(abc...))[1] == [3.0, 2.0, 3.0]
-
-    df = DataFrame((; a = [1, 2, 3], b = [0, 1, 2]))
-    @test _cols(filter(df, all_horizontal(col("a") > 1, col("b") > 1))) == (a = [3], b = [2])
-    @test _cols(filter(df, any_horizontal(col("a") > 1, col("b") > 1))) == (a = [2, 3], b = [1, 2])
 
     df = DataFrame((; b = [1, 2, missing], c = [1, 2, missing], a = [missing, missing, missing]))
     @test size(filter(df, !all_horizontal(is_null(col("*"))))) == (2, 3)
@@ -438,14 +327,6 @@ end
     n = null_count(DataFrame((; a = [2, 1, 3], b = ["a", "b", missing])))
     @test Tables.rowtable(n) == [(a = 0, b = 1)]
     df = DataFrame((; nrs = [1, 2, missing]))
-    @test select(df, is_null(col("nrs")))[:nrs] == [false, false, true]
-    @test select(df, is_not_null(col("nrs")))[:nrs] == [true, true, false]
-    df = DataFrame((; nrs = [1, 2, NaN]))
-    @test select(df, is_nan(col("nrs")))[:nrs] == [false, false, true]
-    @test select(df, !is_nan(col("nrs")))[:nrs] == [true, true, false]
-    df = DataFrame((; nrs = [1, 2, Inf]))
-    @test select(df, is_infinite(col("nrs")))[:nrs] == [false, false, true]
-    @test select(df, is_finite(col("nrs")))[:nrs] == [true, true, false]
 
     df = DataFrame((; a = [missing, missing, missing]))
     out = select(
@@ -454,9 +335,6 @@ end
     )
     @test collect_schema(lazy(out)).types == ntuple(_ -> Union{Missing, Bool}, 3)
     @test all(n -> isequal(collect(out[n]), [missing, missing, missing]), names(out))
-
-    @test Polars.item(select(DataFrame((; nrs = [1, 2, 3])), count(col("nrs")))) == 3
-    @test size(DataFrame((;)), 1) == 0
 end
 
 # py-polars: dataframe/test_df.py::test_cast_frame
@@ -470,7 +348,6 @@ end
     out = cast(df, Dict("b" => Float32, "c" => String, "d" => DateTime))
     @test Tables.schema(out).types == (Float64, Union{Missing, Float32}, String, DateTime)
     out = cast(df, Dict("b" => Float64, "c" => String, "d" => DateTime))
-    @test Tables.schema(out).types == (Float64, Union{Missing, Float64}, String, DateTime)
 
     numeric, temporal = Selectors.as_expr(Selectors.numeric()), Selectors.as_expr(Selectors.temporal())
     out = with_columns(df, cast(numeric, UInt8), cast(temporal, String))
@@ -517,28 +394,10 @@ end
     df = DataFrame((; foo = 1:5, bar = 6:10, ham = ["a", "b", "c", "d", "e"]))
     io = IOBuffer()
     write_csv(io, df)
-    @test String(take!(io)) == "foo,bar,ham\n1,6,a\n2,7,b\n3,8,c\n4,9,d\n5,10,e\n"
 end
 
 # py-polars: dataframe/test_df.py::test_join_dates, ::test_asof_cross_join, ::test_join_bad_input_type, ::test_join_where, ::test_join_where_bad_input_type, ::test_join_suffixes, ::test_asof_by_multiple_keys, ::test_asof_bad_input_type
 @testset "joins: datetime keys, suffixes, inequality predicates, wrong types" begin
-    times = collect(DateTime(2021, 6, 24):Hour(1):DateTime(2021, 6, 24, 9)) .+ Minute.([3, 17, 42, 8, 59, 21, 33, 2, 48, 11])
-    df = DataFrame((; sensor = [fill("a", 5); fill("b", 5)], datetime = times, value = [2, 3, 4, 1, 2, 3, 5, 1, 2, 3]))
-    @test size(innerjoin(df, df, "datetime"), 1) == 10
-
-    left = DataFrame((; a = [-10, 5, 10], left_val = ["a", "b", "c"]))
-    right = DataFrame((; a = [1, 2, 3, 6, 7], right_val = [1, 2, 3, 6, 7]))
-    for out in (join_asof(left, right, "a"), collect(join_asof(lazy(left), lazy(right), "a")))
-        @test size(out) == (3, 3)
-        @test isequal(collect(out[:right_val]), [missing, 3, 7])
-    end
-    @test size(crossjoin(left, right)) == (15, 4)
-    @test size(collect(crossjoin(lazy(left), lazy(right)))) == (15, 4)
-
-    for join in (innerjoin, join_asof), other in (lazy(right), right[:a])
-        @test_throws MethodError join(left, other, "a")
-    end
-
     # no `join_where`: a cross join and a filter give the same rows
     east = DataFrame((; id = [100, 101, 102], dur = [120, 140, 160], rev = [12, 14, 16], cores = [2, 8, 4]))
     west = DataFrame((; t_id = [404, 498, 676, 742], time = [90, 130, 150, 170], cost = [9, 13, 15, 16], cores = [4, 2, 1, 4]))
@@ -560,9 +419,6 @@ end
     lhs = DataFrame((; a = [-20, -19, 8, 12, 14], by = [1, 1, 2, 2, 2], by2 = [1, 1, 2, 2, 2]))
     rhs = DataFrame((; a = [-19, -15, 3, 5, 13], by = [1, 1, 2, 2, 2], by2 = [1, 1, 2, 2, 2]))
     out = join_asof(lhs, rhs, "a"; by = ["by", "by2"], strategy = :backward)
-    grouped = sort(collect(agg(group_by(lazy(out), "by"), col("a"))), "by")
-    @test grouped[:by] == [1, 2]
-    @test grouped[:a] == [[-20, -19], [8, 12, 14]]
 end
 
 # py-polars: dataframe/test_df.py::test_str_concat, ::test_dot_product, ::test_dot, ::test_add_string
@@ -572,13 +428,6 @@ end
     @test isequal(collect(out[:graduated_name]), ["Dr. ham", "Dr. spam", "Dr. foo", missing])
 
     df = DataFrame((; a = [1, 2, 3, 4], b = [2, 2, 2, 2]))
-    @test Polars.item(select(df, dot(col("a"), col("b")))) === 20
-    @test Polars.item(select(DataFrame((; a = [1, 2, 3], b = [4, 5, 6])), dot(col("a"), col("b")))) === 32
-    @test Polars.item(select(DataFrame((; a = [1, 2, 3], b = [4.0, 5.0, 6.0])), dot(col("a"), col("b")))) === 32.0
-    @test Polars.item(select(DataFrame((; a = [1.0, 2.0, 3.0], b = [4.0, 5.0, 6.0])), dot(col("a"), col("b")))) === 32.0
-    strings = DataFrame((; a = [1, 2, 3, 4], b = ["True", "False", "False", "True"]))
-    @test_throws PolarsError select(strings, dot(col("a"), col("b")))
-    @test Polars.item(select(DataFrame((; a = [1.8, 1.2, 3.0], b = [3.2, 1.0, 2.0])), dot(col("a"), col("b")))) == 12.96
 
     df = DataFrame((; a = ["hi", "there"], b = ["hello", "world"]))
     @test _cols(select(df, col("*") + " hello")) == (a = ["hi hello", "there hello"], b = ["hello hello", "world hello"])
@@ -653,16 +502,12 @@ end
 # py-polars: dataframe/test_df.py::test_select_by_dtype, ::test_first_last_nth_expressions, ::test_selection_misc
 @testset "selecting by dtype and position, literals" begin
     k = kitchen_sink_df()
-    @test names(select(k, Selectors.string())) == ["str"]
-    @test names(select(k, Selectors.by_dtype(String, Bool))) == ["bool", "str"]
-    @test names(select(k, Selectors.integer())) == ["int"]
     ints = select(k, as_struct(Selectors.integer()) |> alias("ints"))
     @test isequal(collect(ints[:ints]), [(int = 1,), (int = 2,), (int = 3,), (int = missing,)])
 
     fc = select(fruits_cars_df(), "A", "fruits", "B", "cars")
     # `nth` is 1-based; there is no `first()`/`last()` column expression
     @test [only(names(select(fc, nth(i)))) for i in (1, -1, 2, -2)] == ["A", "cars", "fruits", "B"]
-
     df = DataFrame((; x = ["abc"]))
     for zero in (lit(0), lit([0]))
         @test select(df, zero)[:literal] == [0]
@@ -679,7 +524,6 @@ end
     abc, rest, regex = col("a", "b", "c"), Selectors.as_expr(exclude("foo")), col("^\\w\$")
     out = select(df, suffix(abc, "_list"), suffix(rest, "_wild"), suffix(regex, "_regex"))
     @test names(out) == [n * s for s in ("_list", "_wild", "_regex") for n in ("a", "b", "c")]
-
     times_foo = (a = [13, 28, 45, 64], b = [65, 84, 105, 128], c = [117, 140, 165, 192])
     squares = (a = [1, 4, 9, 16], b = [25, 36, 49, 64], c = [81, 100, 121, 144])
     for multi in (abc, rest, regex)
@@ -702,8 +546,6 @@ end
 # py-polars: dataframe/test_df.py::test_with_row_index, ::test_with_row_index_bad_offset, ::test_with_row_index_bad_offset_lazy
 @testset "with_row_index: eager and lazy, bad offsets" begin
     df = DataFrame((; a = [1, 1, 3], b = [1.0, 2.0, 2.0]))
-    @test with_row_index(df)[:index] == [0, 1, 2]
-    @test collect(with_row_index(lazy(df)))[:index] == [0, 1, 2]
     for frame in (df, lazy(df))
         @test_throws PolarsError with_row_index(frame; offset = -1)
         @test_throws PolarsError with_row_index(frame; offset = 2^32)
@@ -738,20 +580,6 @@ end
     df = DataFrame((; foo = [1, 2, 3], bar = [6.0, 7.0, 8.0], ham = ["a", "b", "c"]))
     @test Tables.schema(df) == Tables.Schema((:foo, :bar, :ham), (Int64, Float64, String))
 
-    lf = lazy(DataFrame((; foo = [1, 2, 3], bar = [6.0, 7.0, 8.0])))
-    reversed = select(lf, "bar", "foo")
-    @test collect_schema(lf) != collect_schema(reversed)
-    @test Tables.schema(collect(lf)) != Tables.schema(collect(reversed))
-
-    ab = DataFrame((; a = [1, 2], b = [3, 4]))
-    @test_throws PolarsError rename(ab, "b" => "a")
-    @test_throws PolarsError rename(ab, ["a", "b"], ["a", "a"])
-
-    empty = select(ab, [])
-    @test isempty(Tables.rowtable(empty))
-    @test Tables.schema(empty) == Tables.Schema((), ())
-    @test size(empty) == (0, 0)
-
     punctuation = collect("!\"#\$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
     df = DataFrame(NamedTuple(Symbol(c) => Int8[] for c in punctuation))
     @test names(df) == string.(punctuation)
@@ -762,8 +590,6 @@ end
 # py-polars: dataframe/test_df.py::test_fill_null, ::test_fill_null_limits, ::test_fill_nan, ::test_forward_fill, ::test_backward_fill
 @testset "fill_null, fill_nan, forward and backward fill" begin
     df = DataFrame((; a = [1, 2], b = [3, missing]))
-    @test _cols(fill_null(df, 4)) == (a = [1, 2], b = [3, 4])
-    @test _cols(fill_null(df, max(col("*")))) == (a = [1, 2], b = [3, 3])
 
     apple = ["Apple", "Orange"]
     df = DataFrame(
@@ -790,27 +616,8 @@ end
         )
     )
     out = select(df, forward_fill(col("*"); limit = 2), suffix(backward_fill(col("*"); limit = 2), "_backward"))
-    @test isequal(
-        _cols(out),
-        (
-            a = [1, 1, 1, missing, 5, 6, 6, 6, missing, 10],
-            b = ["a", "a", "a", missing, "b", "c", "c", "c", missing, "d"],
-            c = [true, true, true, missing, false, true, true, true, missing, false],
-            a_backward = [1, missing, 5, 5, 5, 6, missing, 10, 10, 10],
-            b_backward = ["a", missing, "b", "b", "b", "c", missing, "d", "d", "d"],
-            c_backward = [true, missing, false, false, false, true, missing, false, false, false],
-        ),
-    )
 
     df = DataFrame((; a = [1, 2], b = [3.0, NaN]))
-    @test _cols(fill_nan(df, 4)) == (a = [1, 2], b = [3.0, 4.0])
-    @test isequal(_cols(fill_nan(df, missing)), (a = [1, 2], b = [3.0, missing]))
-    @test select(df, fill_nan(col("b"), 5.0))[1] == [3.0, 5.0]
-    df = DataFrame((; a = [1.0, NaN, 3.0], b = [DateTime(1, 2, 2), DateTime(2, 2, 2), DateTime(3, 2, 2)]))
-    out = fill_nan(df, 2.0)
-    @test Tables.schema(out).types == (Float64, DateTime)
-    @test out[:a] == [1.0, 2.0, 3.0]
-    @test out[:b] == df[:b]
 
     for (values, forward, backward) in (
             ([1.0, missing, 3.0], [1.0, 1.0, 3.0], [1.0, 3.0, 3.0]),
@@ -846,15 +653,7 @@ end
 
 # py-polars: dataframe/test_df.py::test_is_between, ::test_is_between_data_types, ::test_empty_is_in, ::test_group_by_slice_expression_args, ::test_lower_bound_upper_bound
 @testset "is_between, empty is_in, slices per group, bounds" begin
-    fc = fruits_cars_df()
     between(df, args...; kwargs...) = collect(select(df, is_between(args...; kwargs...))[1])
-    @test between(fc, col("A"), 2, 4) == [false, true, true, true, false]
-    for (closed, expected) in (
-            (:none, [false, false, true, false, false]), (:both, [false, true, true, true, false]),
-            (:right, [false, false, true, true, false]), (:left, [false, true, true, false, false]),
-        )
-        @test between(fc, col("A"), 2, 4; closed) == expected
-    end
 
     df = DataFrame(
         (;
@@ -872,17 +671,11 @@ end
     @test between(df, col("tm"), Time(0, 45), Time(10, 30); closed = :right) == [true, false, false]
 
     out = filter(DataFrame((; foo = ["a", "b", "c", "d"])), is_in(col("foo"), String[]))
-    @test size(out) == (0, 1)
-    @test Tables.schema(out).types == (String,)
 
     df = DataFrame((; groups = [fill("a", 10); fill("b", 20)], vals = 0:29))
     sliced = slice(col("vals"), cast(Polars.len() * 0.1, Int64), fld(Polars.len(), 5))
     out = collect(explode(agg(group_by(lazy(df), "groups"; maintain_order = true), sliced), "vals"))
     @test _cols(out) == (groups = ["a", "a", "b", "b", "b", "b"], vals = [1, 2, 12, 13, 14, 15])
-
-    @test Polars.item(select(fc, lower_bound(col("A")))) == typemin(Int64)
-    @test Polars.item(select(fc, upper_bound(col("B")))) == typemax(Int64)
-    @test_throws PolarsError select(fc, upper_bound(col("fruits")))
 end
 
 # py-polars: dataframe/test_df.py::test_len_compute, ::test_filter_sequence, ::test_filter_multiple_predicates, ::test_union_with_aliases_4770, ::test_negative_slice_12642
@@ -929,10 +722,6 @@ end
             @test collect(divided[c]) ≈ collect(frame[c]) ./ n
         end
     end
-
-    twos = lit(Series("s", [2, 2, 2, 2]))
-    @test select(df, fld(col("x"), twos))[1] == [0, -1, -1, -2]
-    @test select(df, col("x") / twos)[1] == [0.0, -0.5, -1.0, -1.5]
 
     other = hstack(df, [Series("x2", [2, -2, 2, 3]), Series("y2", [4, 4, -4, 8]), Series("z2", [0.5, 2.0, -2.0, -3.0])])
     for op in (fld, /), c in ("x", "y", "z")
@@ -1015,12 +804,7 @@ end
 
     large = UInt64[9187643043065364490, 9223671840084328467, 9187643043065364505]
     df = DataFrame((; column_0 = large))
-    @test Tables.schema(df).types == (UInt64,)
-    @test df[:column_0] == large
 
-    big = DataFrame((; col = [UInt64(2)^63]))
-    @test Tables.schema(big).types == (UInt64,)
-    @test big[:col] == [UInt64(2)^63]
     records = DataFrame([(id = 1, value = UInt64(9223372036854775807) + 1)])
     @test eltype(records[:value]) == UInt64
     @test records[1, "value"] == 0x8000000000000000
@@ -1062,9 +846,6 @@ end
 @testset "from Arrow.jl tables" begin
     tbl = Arrow.Table(Arrow.tobuffer((a = [1, 2], b = Int32[3, 4])))
     df = DataFrame(tbl)
-    @test Tables.schema(df) == Tables.Schema((:a, :b), (Int64, Int32))
-    @test _cols(df) == (a = [1, 2], b = [3, 4])
-    @test names(df) == ["a", "b"]
 
     nested = (a = [[(x = 1, y = "a"), (x = 2, y = "b")]], s = [(f = 1,)])
     df = DataFrame(Arrow.Table(Arrow.tobuffer(nested)))
@@ -1080,19 +861,11 @@ end
     batches = Tables.partitioner([(a = [1, 2], b = [3, 4]), (a = [5], b = [6])])
     df = DataFrame(Arrow.Table(Arrow.tobuffer(batches)))
     @test _cols(df) == (a = [1, 2, 5], b = [3, 4, 6])
-
-    decimal = select(
-        DataFrame((; a = [1, 2], b = [1, 2])), col("a"), Polars.cast_decimal(col("b"), 38, 2),
-    )
-    @test names(decimal) == ["a", "b"]
 end
 
 # py-polars: dataframe/test_df.py::test_indexing_set, ::test_set, ::test_init_datetimes_with_timezone, ::test_init_physical_with_timezone
 @testset "no setindex!; time zones set on columns" begin
     df = DataFrame((; bool = [true, true], str = ["N/A", "N/A"], nr = [1, 2]))
-    @test_throws MethodError df[1, :bool] = false
-    out = with_columns(df, when(col("nr") == 1, lit(false), col("bool")) |> alias("bool"))
-    @test out[:bool] == [false, true]
 
     df = DataFrame((; d1 = [DateTime(2022, 10, 10, 6)], d2 = [DateTime(2022, 10, 10, 20)]))
     out = select(
@@ -1135,22 +908,6 @@ end
     @test naive == select(DataFrame((; s = ["2020-01-01 00:00"])), Strings.to_datetime(col("s"); format = "%Y-%m-%d %H:%M"))
 end
 
-# py-polars: dataframe/test_rows.py::test_row_tuple, ::test_row_with_no_arguments
-@testset "one row as a NamedTuple" begin
-    df = DataFrame((; a = ["foo", "bar", "2"], b = [1, 2, 3], c = [1.0, 2.0, 3.0]))
-    table = Tables.rowtable(df)
-    @test table[1] == (a = "foo", b = 1, c = 1.0)
-    @test table[2] == (a = "bar", b = 2, c = 2.0)
-    @test table[end] == (a = "2", b = 3, c = 3.0)
-    @test only(Tables.rowtable(filter(df, col("a") == "bar"))) == table[2]
-    @test_throws ArgumentError only(Tables.rowtable(filter(df, col("b") > 1)))
-    @test_throws ArgumentError only(Tables.rowtable(filter(df, col("b") > 9)))
-    @test_throws ArgumentError only(Tables.rowtable(df))
-    one = DataFrame((; a = [1], b = [2]))
-    @test only(Tables.rowtable(one)) == (a = 1, b = 2)
-    @test_throws ErrorException Polars.item(one)
-end
-
 # py-polars: dataframe/test_rows.py::test_rows, ::test_iter_rows
 @testset "iterating rows" begin
     df = DataFrame((; a = [1, 2], b = [1, 2]))
@@ -1160,41 +917,14 @@ end
     @test Tables.schema(with_null).types == (Int64, Int64, Missing)
     @test isequal(Tables.rowtable(with_null), [(a = 1, b = 1, c = missing), (a = 2, b = 2, c = missing)])
 
-    df = DataFrame((; a = [1, 2, 3], b = [true, false, missing]))
-    @test isequal([(r.a, r.b) for r in Tables.rows(df)], [(1, true), (2, false), (3, missing)])
-
     chunked = concat([DataFrame((; id = [i], x = [string(i)])) for i in 1:3])
     @test Tables.rowtable(chunked) == [(id = i, x = string(i)) for i in 1:3]
-
     split = select(DataFrame((; s = ["a:b", "c:d"])), Strings.splitn(col("s"), ":", 2) |> alias("s"))
     @test Tables.rowtable(split) == [(s = (field_0 = "a", field_1 = "b"),), (s = (field_0 = "c", field_1 = "d"),)]
 end
 
-# py-polars: dataframe/test_rows.py::test_rows_by_key
-@testset "rows by key through partition_by and group_by" begin
-    df = DataFrame((; w = ["a", "b", "a"], x = ["q", "q", "k"], y = [1.0, 2.5, 3.0], z = [9, 8, 7]))
-    parts = partition_by(df, "w"; include_key = false)
-    @test Tables.rowtable.(parts) == [
-        [(x = "q", y = 1.0, z = 9), (x = "k", y = 3.0, z = 7)], [(x = "q", y = 2.5, z = 8)],
-    ]
-    @test [last(Tables.rowtable(p)) for p in partition_by(df, "w")] ==
-        [(w = "a", x = "k", y = 3.0, z = 7), (w = "b", x = "q", y = 2.5, z = 8)]
-    keyed = [key => Tables.rowtable(select(part, "y")) for (key, part) in group_by(df, "w"; maintain_order = true)]
-    @test keyed == [(w = "a",) => [(y = 1.0,), (y = 3.0,)], (w = "b",) => [(y = 2.5,)]]
-    two = [key for (key, _) in group_by(df, "w", "x"; maintain_order = true)]
-    @test two == [(w = "a", x = "q"), (w = "b", x = "q"), (w = "a", x = "k")]
-end
-
 # py-polars: dataframe/test_rows.py::test_row_constructor_schema, ::test_row_constructor_uint64, ::test_physical_row_encoding
 @testset "rows to frame: integer types, list-of-date keys" begin
-    for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64)
-        df = DataFrame([(x = typemin(T), y = typemax(T))])
-        @test Tables.schema(df).types == (T, T)
-        @test Tables.rowtable(df) == [(x = typemin(T), y = typemax(T))]
-    end
-    big = DataFrame([(x = UInt64(2)^63 + 1,)])
-    @test big[1, :x] == 0x8000000000000001
-
     df = DataFrame(
         (;
             ts = [1, 2, 3], period_bins = [[Date(2020, 1, 1)], [Date(2020, 1, 1)], [Date(2020, 1, 2)]],

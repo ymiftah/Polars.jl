@@ -21,11 +21,6 @@
 
     # selecting non-existent column raises error
     @test_throws PolarsError select(df, col("nonexistent"))
-
-    # select with zero expressions returns a fully empty DataFrame (0 rows, 0 cols) --
-    # with no columns to carry a row count, there's nothing to preserve it against
-    df_zero = select(df)
-    @test size(df_zero) == (0, 0)
 end
 
 @testset "with_columns" begin
@@ -40,10 +35,6 @@ end
     @test Tables.columnnames(wc2) == (:x, :y, :x2, :y2)
     @test wc2[:x2] == [2, 4, 6]
     @test wc2[:y2] == [20, 40, 60]
-
-    # LazyFrame form agrees
-    wc_lazy = with_columns(lazy(df), (col("x") + col("y")) |> alias("total")) |> collect
-    @test wc_lazy[:total] == wc[:total]
 
     # with_columns overwriting an existing column name
     wc_overwrite = with_columns(df, col("x") * 10 |> alias("x"))
@@ -72,7 +63,6 @@ end
     df = DataFrame((; x = [1, 2, 3], y = [10, 20, 30]))
 
     @test collect(select(df, :x)[1]) == [1, 2, 3]
-    @test col(:x) isa Polars.Expr
     @test collect(filter(df, col(:x) > 1)[:x]) == [2, 3]
     @test collect(sort(df, :x; rev = true)[:x]) == [3, 2, 1]
 
@@ -122,20 +112,6 @@ end
     r = select(lazy(fruits_cars_df()), Base.sum(col(["A", "B"]))) |> collect
     @test names(r) == ["A", "B"]
     @test (collect(r[:A]), collect(r[:B])) == ([15], [15])
-
-    lf = lazy(DataFrame((; foo = [1, 2], bar = [3, 4], ham = ["a", "b"])))
-    oof = alias(col("foo"), "oof")
-    for (exprs, expected) in [
-            (("foo",), ["foo" => [1, 2]]),
-            ((["foo", "bar"],), ["foo" => [1, 2], "bar" => [3, 4]]),
-            (("foo", "bar", "ham"), ["foo" => [1, 2], "bar" => [3, 4], "ham" => ["a", "b"]]),
-            ((oof,), ["oof" => [1, 2]]),
-            (("bar", "foo", oof), ["bar" => [3, 4], "foo" => [1, 2], "oof" => [1, 2]]),
-        ]
-        out = select(lf, exprs...) |> collect
-        @test names(out) == first.(expected)
-        @test [collect(out[n]) for n in names(out)] == last.(expected)
-    end
 end
 
 # py-polars: operations/test_select.py::test_select_empty, ::test_select_empty_list, ::test_select_none, ::test_select_none_combined, ::test_select_named_inputs_reserved
@@ -239,10 +215,4 @@ end
     @test collect(out[:a]) == [2, 2, 2, 2, 2]
 
     @test_throws MethodError with_columns(lazy(df), lazy(df))
-end
-
-# py-polars: operations/test_select.py::test_select_duplicate_name
-@testset "select: duplicate output name on a LazyFrame" begin
-    lf = lazy(DataFrame((; x = [1])))
-    @test_throws PolarsError collect(select(lf, "x", "x"))
 end

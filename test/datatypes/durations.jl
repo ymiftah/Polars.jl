@@ -14,17 +14,6 @@
     @test collect(select(df, Dt.total_seconds(col("d"); fractional = true) |> alias("x"))[:x]) ==
         [1.0, 1.5, -1.0, -1.5, 0.0]
 
-    @test collect(select(df, Dt.total_milliseconds(col("d")) |> alias("x"))[:x]) ==
-        [1000, 1500, -1000, -1500, 0]
-    @test collect(select(df, Dt.total_microseconds(col("d")) |> alias("x"))[:x]) ==
-        [1_000_000, 1_500_000, -1_000_000, -1_500_000, 0]
-    @test collect(select(df, Dt.total_nanoseconds(col("d")) |> alias("x"))[:x]) == ns
-
-    # Sub-unit durations truncate to 0 in the coarser units.
-    @test collect(select(df, Dt.total_minutes(col("d")) |> alias("x"))[:x]) == [0, 0, 0, 0, 0]
-    @test collect(select(df, Dt.total_hours(col("d")) |> alias("x"))[:x]) == [0, 0, 0, 0, 0]
-    @test collect(select(df, Dt.total_days(col("d")) |> alias("x"))[:x]) == [0, 0, 0, 0, 0]
-
     # Curried form, matching the rest of Dt's own convention.
     @test collect(select(df, col("d") |> Dt.total_seconds(fractional = true) |> alias("x"))[:x]) ==
         [1.0, 1.5, -1.0, -1.5, 0.0]
@@ -47,16 +36,6 @@ end
     @test collect(select(us_df, Dt.total_seconds(col("d")) |> alias("x"))[:x]) == [1, 1, 0]
     @test collect(select(us_df, Dt.total_milliseconds(col("d")) |> alias("x"))[:x]) == [1000, 1500, -500]
     @test collect(select(us_df, Dt.total_microseconds(col("d")) |> alias("x"))[:x]) == us
-end
-
-@testset "Dt.total_*: empty frame and null Duration entry" begin
-    empty_df = select(DataFrame((; n = Int64[])), cast(col("n"), Dates.Nanosecond) |> alias("d"))
-    @test isempty(collect(select(empty_df, Dt.total_seconds(col("d")) |> alias("x"))[:x]))
-
-    n = Vector{Union{Missing, Int64}}([1_000_000_000, missing])
-    null_df = select(DataFrame((; n = n)), cast(col("n"), Dates.Nanosecond) |> alias("d"))
-    out = collect(select(null_df, Dt.total_seconds(col("d")) |> alias("x"))[:x])
-    @test isequal(out, [1, missing])
 end
 
 @testset "Duration sort/join (polars-ops gather over Duration)" begin

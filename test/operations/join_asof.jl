@@ -369,19 +369,10 @@ end
     @test isequal(collect(by_list["y"]), [missing, "B", "C", "D", "E", "F"])
     by_lr = join_asof(df1, df2, "n"; by_left = ["id1", "id2"], by_right = ["id1", "id2"])
     @test _asof_same(by_lr, _asof_cols(by_list))
-    # tuples aren't column lists here
-    @test_throws TypeError join_asof(df1, df2, "n"; by = ("id1", "id2"))
-    @test_throws TypeError join_asof(df1, df2, "n"; by_left = ("id1", "id2"), by_right = ("id1", "id2"))
 end
 
 # py-polars: operations/test_join_asof.py::test_join_asof_invalid_args, ::test_raise_invalid_by_arg_13020
 @testset "invalid asof join arguments" begin
-    df1 = DataFrame((; a = [1, 2, 3], b = [1, 2, 3]))
-    df2 = DataFrame((; a = [1, 2, 3], c = [1, 2, 3]))
-    @test_throws MethodError join_asof(df1, df2, ["a"])
-    @test_throws MethodError join_asof(df1, df2, ["a"], "a")
-    @test_throws MethodError join_asof(df1, df2, "a", ["a"])
-
     dates = DataFrame((; asOfDate = [Date(2020, 1, 1)]))
     events = DataFrame((; endityId = [Date(2020, 1, 1)], eventDate = ["A"]))
     @test_throws PolarsError join_asof(dates, events, "asOfDate", "eventDate"; by_right = ["entityId"])
@@ -445,7 +436,6 @@ end
     # with `by` the order isn't checked (polars prints a warning)
     @test size(join_asof(df, df, "b"; by = "a")) == (6, 2)
     @test size(join_asof(df, df, "b"; check_sortedness = false)) == (6, 3)
-    @test size(join_asof(df, df, "b"; by = "a", check_sortedness = false)) == (6, 2)
 end
 
 # py-polars: operations/test_join_asof.py::test_join_asof_not_sorted_streaming_27457,

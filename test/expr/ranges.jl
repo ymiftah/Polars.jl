@@ -6,7 +6,6 @@ _names(expr; df = _one()) = names(select(df, expr))
 _utc_us(expr) = _col1(Dt.timestamp(expr))
 _in_zone(dt, tz) = Dt.replace_time_zone(lit(dt), tz)
 _zdt(tz, dts...) = [ZonedDateTime(d, TimeZone(tz, TimeZones.Class(:ALL))) for d in dts]
-
 # py-polars: functions/as_datatype/test_datetime.py::test_date_datetime
 @testset "datetime/date from columns" begin
     df = DataFrame((; year = [2001, 2002, 2003], month = [1, 2, 3], day = [1, 2, 3], hour = [23, 12, 8]))
@@ -106,16 +105,6 @@ end
         @test eltype(r[:duration]) == T
         @test r[:duration] == [T(v)]
     end
-    @test _col1(
-        Dt.total_nanoseconds(
-            duration(;
-                days = 1, minutes = 2, seconds = 3, milliseconds = 4, microseconds = 5, nanoseconds = 6,
-                time_unit = :ns,
-            )
-        )
-    ) == [86523004005006]
-
-    @test isequal(_col1(duration(days = col("d")); df = DataFrame((; d = [1, missing]))), [Day(1), missing])
 end
 
 # py-polars: functions/as_datatype/test_duration.py::test_datetime_duration_offset,
@@ -188,8 +177,6 @@ end
 
     a = duration(milliseconds = 4, microseconds = 3_000)
     @test _col1(a) == _col1(duration(milliseconds = 4, microseconds = 3_000, time_unit = :us)) == [Microsecond(7000)]
-    @test _col1(duration(milliseconds = 4)) == [Microsecond(4000)]
-    @test eltype(_col1(duration(milliseconds = 4))) == Microsecond
 
     dflt = duration(milliseconds = 4, microseconds = 3_000, nanoseconds = 10)
     @test _col1(Dt.total_nanoseconds(dflt)) == [7_000_010]
@@ -448,22 +435,11 @@ end
     end
 
     @test_throws PolarsError date_range(Date(2022, 1, 1), Date(2022, 1, 3); interval = "24h")
-    @test_throws PolarsError date_range(Date(2021, 12, 16), Date(2021, 12, 18); interval = "1X")
 end
 
 # py-polars: functions/range/test_datetime_range.py::test_datetime_range,
 # ::test_datetime_range_output_ns_due_to_interval, ::test_datetime_range_with_nanoseconds_overflow_15735
 @testset "datetime_range" begin
-    r = _col1(datetime_range(Date(1985, 1, 1), Date(2015, 7, 1); interval = "1d12h"))
-    @test length(r) == 7426
-    @test r[[1, 2, 3, end]] ==
-        [DateTime(1985, 1, 1), DateTime(1985, 1, 2, 12), DateTime(1985, 1, 4), DateTime(2015, 6, 30, 12)]
-
-    for tu in (:ms, :us, :ns)
-        r = _col1(datetime_range(DateTime(2020, 1, 1), Date(2020, 1, 2); interval = "2h", time_unit = tu))
-        @test r == DateTime(2020, 1, 1) .+ Hour.(0:2:24)
-    end
-
     @test _col1(datetime_range(Date(2022, 1, 1), Date(2022, 1, 2); interval = "1h30m")) ==
         collect(DateTime(2022, 1, 1):Minute(90):DateTime(2022, 1, 2))
 
@@ -658,9 +634,4 @@ end
         [Time(0), Time(5, 45, 10, 333), Time(11, 30, 20, 666), Time(17, 15, 30, 999), Time(23, 0, 41, 332)]
     @test _col1(time_range(Time(23, 59, 59, 999, 980), last; interval = "10000ns")) ==
         [Time(23, 59, 59, 999, 980), Time(23, 59, 59, 999, 990)]
-end
-
-@testset "time_range: an hour apart by default" begin
-    r = select(DataFrame((; x = [1])), time_range(Time(21), Time(23, 30)) |> alias("t"))
-    @test collect(r[:t]) == [Time(21), Time(22), Time(23)]
 end

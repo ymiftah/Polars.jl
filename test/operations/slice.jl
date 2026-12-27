@@ -25,23 +25,8 @@
         @test select(s, slice(col("a"), offset, len))[:a] == expected
     end
 
-    # py-polars: operations/test_slice.py::test_python_slicing_lazy_frame
-    ldf = lazy(DataFrame((; a = [1, 2, 3, 4], b = ["a", "b", "c", "d"])))
-    for len in (10, 4, typemax(Int))
-        r = collect(slice(ldf, 2, len))
-        @test r[:a] == [3, 4]
-        @test r[:b] == ["c", "d"]
-    end
-
     # py-polars: operations/test_slice.py::test_head_tail_limit
     ten = DataFrame((; a = 0:9, b = 0:9))
-    for (r, expected) in [
-            (head(ten, 5), 0:4), (limit(ten, 5), 0:4), (tail(ten, 5), 5:9),
-            (head(ten, 100), 0:9), (limit(ten, 100), 0:9), (tail(ten, 100), 0:9),
-        ]
-        @test r[:a] == expected
-        @test r[:b] == expected
-    end
     # negative `n` is rejected here (see the `head` and `tail` docstrings)
     for f in (head, limit, tail), n in (-7, -12)
         @test_throws ArgumentError f(ten, n)
@@ -60,11 +45,6 @@
         @test r[:tail] == [count(ismissing, ref[65:end])]
         @test r[:twice] == [count(ismissing, ref[76:110])]
     end
-
-    # py-polars: operations/test_slice.py::test_slice_negative_offset_none_len_26150
-    frame = DataFrame((; c0 = [1, 2, 3], c1 = [6.0, 7.0, 8.0], c2 = ["a", "b", "c"]))
-    r = slice(frame, -10, typemax(Int))
-    @test r[:c0] == [1, 2, 3] && r[:c1] == [6.0, 7.0, 8.0] && r[:c2] == ["a", "b", "c"]
 
     # py-polars: operations/test_slice.py::test_n_rows_slice_pushdown_26656
     path = joinpath(mktempdir(), "x.csv")

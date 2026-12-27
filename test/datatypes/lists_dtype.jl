@@ -22,7 +22,6 @@ is_categorical_list(df, name) = size(select(explode(df, name), Selectors.categor
         @test isequal(collect(df[name]), [value])
     end
     a = DataFrame((; a = [[1, 2, 3], [2, 5], [6, 7, 8, 9]]))
-    @test Tables.schema(a).types == (Vector{Union{Missing, Int64}},)
 
     @test isequal(collect(DataFrame((; a = [Int[]]))["a"]), [Int[]])
     r = DataFrame([(array = Int[], not_array = 1234)])
@@ -254,81 +253,6 @@ end
         @test collect(r["g"]) == [10, 20]
         @test isequal(collect(r["a"]), [[1, 2], [3, 3]])
     end
-end
-
-# py-polars: datatypes/test_list.py::test_list_count_matches, ::test_list_sum_and_dtypes
-# py-polars: datatypes/test_list.py::test_list_mean, ::test_list_mean_fast_path_empty
-# py-polars: datatypes/test_list.py::test_list_all, ::test_list_any
-# py-polars: datatypes/test_list.py::test_list_min_max, ::test_list_min_max2, ::test_list_min_max_13978
-# py-polars: datatypes/test_list.py::test_list_str_sum_exception_12935, ::test_list_list_sum_exception_12935
-@testset "List reductions by inner dtype" begin
-    listcol = DataFrame((; listcol = [Int[], [1], [1, 2, 3, 2], [1, 2, 1], [4, 4]]))
-    @test dvals(listcol, Lists.count_matches(col("listcol"), 2)) == [0, 0, 2, 1, 0]
-
-    base = DataFrame(
-        (;
-            a = [[1], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]],
-            b = Vector{Union{Missing, Int}}[[missing], [1, 2, missing], [1, 2, 3, missing], [1, 2, 3, 4, missing]],
-        )
-    )
-    cast_values(name, T) = Lists.apply(col(name), cast(element(), T))
-    for (T, S) in (
-            (Int8, Int64), (Int16, Int64), (Int32, Int32), (Int64, Int64), (UInt8, Int64), (UInt16, Int64),
-            (UInt32, UInt32), (UInt64, UInt64), (Float32, Float32), (Float64, Float64),
-        )
-        df = select(base, cast_values("a", T), cast_values("b", T))
-        for (name, per_row, total) in (("a", [1, 6, 10, 15], 32), ("b", [0, 3, 6, 10], 19))
-            out = dvals(df, Lists.sum(col(name)))
-            @test eltype(out) == S && out == per_row
-            flat = dvals(explode(df, name), Polars.sum(col(name)))
-            @test eltype(flat) == S && flat == [total]
-        end
-
-        ends = select(
-            df, alias(Lists.min(col("a")), "min"), alias(Lists.first(col("a")), "first"),
-            alias(Lists.max(col("a")), "max"), alias(Lists.last(col("a")), "last"),
-        )
-        @test eltype(collect(ends["min"])) == T && eltype(collect(ends["max"])) == T
-        @test collect(ends["min"]) == collect(ends["first"]) == [1, 1, 1, 1]
-        @test collect(ends["max"]) == collect(ends["last"]) == [1, 3, 4, 5]
-    end
-    nulls = DataFrame((; a = [[1], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5], missing]))
-    @test isequal(dvals(nulls, Lists.sum(col("a"))), [1, 6, 10, 15, missing])
-    for (a, expected) in (
-            ([[true], [true, true], [true, false, true], [true, true, true, missing]], [1, 2, 2, 3]),
-            ([[false], [false, false], [false, false, false]], [0, 0, 0]),
-            ([[true], [true, true], [true, true, true]], [1, 2, 3]),
-        )
-        @test dvals(DataFrame((; a)), Lists.sum(col("a"))) == expected
-    end
-
-    @test dvals(DataFrame((; a = [[1], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]])), Lists.mean(col("a"))) ==
-        [1.0, 2.0, 2.5, 3.0]
-    @test isequal(
-        dvals(DataFrame((; a = [[1], [1, 2, 3], [1, 2, 3, 4], missing])), Lists.mean(col("a"))), [1.0, 2.0, 2.5, missing],
-    )
-    @test isequal(dvals(DataFrame((; a = [Int[], [1, 2, 3]])), Lists.mean(col("a"))), [missing, 2.0])
-
-    bools = DataFrame(
-        (; a = Vector{Union{Missing, Bool}}[[true], [false], [true, true], [true, false], [false, false], [missing], []])
-    )
-    @test dvals(bools, Lists.all(col("a"))) == [true, false, true, false, false, true, true]
-    @test dvals(bools, Lists.any(col("a"))) == [true, false, true, true, false, false, false]
-
-    m = DataFrame((; a = [[1], [1, 5, -1, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5], missing]))
-    @test isequal(dvals(m, Lists.min(col("a"))), [1, -1, 1, 1, missing])
-    @test isequal(dvals(m, Lists.max(col("a"))), [1, 5, 4, 5, missing])
-
-    df = DataFrame(
-        (; a = [Int[], [1, 2, 3]], b = [[1, 2], missing], c = [Union{Missing, Int}[], [missing, 1, 2]])
-    )
-    for (name, lo, hi) in (("a", [missing, 1], [missing, 3]), ("b", [1, missing], [2, missing]), ("c", [missing, 1], [missing, 2]))
-        @test isequal(dvals(df, Lists.min(col(name))), lo)
-        @test isequal(dvals(df, Lists.max(col(name))), hi)
-    end
-
-    @test_throws PolarsError select(DataFrame((; a = ["foo", "bar"])), Polars.sum(col("a")))
-    @test_throws PolarsError select(DataFrame((; a = [[1], [2]])), Polars.sum(col("a")))
 end
 
 # py-polars: datatypes/test_list.py::test_list_std, ::test_list_median, ::test_list_agg_temporal

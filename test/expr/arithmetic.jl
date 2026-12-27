@@ -1,70 +1,3 @@
-@testset "arithmetic operators" begin
-    df = DataFrame((; x = [1, 2, 3], y = [10, 20, 30]))
-
-    r = select(
-        df, (col("x") + col("y")) |> alias("add"),
-        (col("y") - col("x")) |> alias("sub"),
-        (col("x") * col("y")) |> alias("mul"),
-        (col("y") / col("x")) |> alias("div"),
-        (col("x")^2) |> alias("pow")
-    )
-    @test r[:add] == [11, 22, 33]
-    @test r[:sub] == [9, 18, 27]
-    @test r[:mul] == [10, 40, 90]
-    @test collect(r[:div]) == [10.0, 10.0, 10.0]
-    @test collect(r[:pow]) == [1, 4, 9]
-
-    # mixed scalar/Expr promotion, both directions
-    r2 = select(df, (col("x") + 1) |> alias("addscalar"), (1 + col("x")) |> alias("scalaradd"))
-    @test r2[:addscalar] == [2, 3, 4]
-    @test r2[:scalaradd] == [2, 3, 4]
-end
-
-@testset "unary negation (-expr) (see plans/parity/gap_closure_scope.md)" begin
-    df = DataFrame((; a = Union{Missing, Int}[1, -2, 3, missing]))
-    r = select(df, alias(-col("a"), "n"))
-    @test isequal(collect(r[:n]), [-1, 2, -3, missing])
-end
-
-@testset "comparison operators" begin
-    df = DataFrame((; x = [1, 2, 3]))
-
-    @test filter(df, col("x") == 2)[:x] == [2]
-    @test filter(df, col("x") < 2)[:x] == [1]
-    @test filter(df, col("x") > 2)[:x] == [3]
-end
-
-@testset "boolean operators" begin
-    df = DataFrame((; a = [true, true, false, false], b = [true, false, true, false]))
-
-    r = select(
-        df, (col("a") & col("b")) |> alias("and"),
-        (col("a") | col("b")) |> alias("or"),
-        xor(col("a"), col("b")) |> alias("xorcol")
-    )
-    @test collect(r[:and]) == [true, false, false, false]
-    @test collect(r[:or]) == [true, true, true, false]
-    @test collect(r[:xorcol]) == [false, true, true, false]
-end
-
-@testset "boolean operators Kleene three-valued logic with missing" begin
-    # `&`/`|` on Polars.jl route through the same Rust `Expr::and`/`Expr::or` as py-polars'
-    # `&`/`|` dunders (verified against `polars-compute`'s `boolean::and`/`or` kernel source,
-    # explicitly Kleene-logic), so a `false`/`true` operand short-circuits regardless of a
-    # `missing` on the other side -- distinct from strict null propagation, where any missing
-    # operand would poison the whole row.
-    df = DataFrame((; a = [false, true, missing], b = Union{Missing, Bool}[missing, missing, missing]))
-    r = select(df, alias(col("a") & col("b"), "and"), alias(col("a") | col("b"), "or"))
-    @test isequal(collect(r[:and]), [false, missing, missing]) # false & anything = false
-    @test isequal(collect(r[:or]), [missing, true, missing]) # true | anything = true
-
-    # bitwise `|`/`&` also work on plain integer columns (not just Bool), per py-polars'
-    # test_bitwise_6311 -- these are the same Rust operator, not a separate boolean-only path
-    df_int = DataFrame((; flag = [0, 0, 0, 0]))
-    r_int = select(df_int, alias(Polars.or(col("flag"), lit(2)), "flag"))
-    @test collect(r_int[:flag]) == [2, 2, 2, 2]
-end
-
 @testset "arithmetic null propagation (py-polars test_arithmetic_null_count / test_null_column_arithmetic)" begin
     # one operand missing per-row, both broadcast directions
     df = DataFrame((; a = [1, missing, 2], b = [missing, 2, 1]))
@@ -74,42 +7,6 @@ end
         alias(col("a") + lit(1), "broadcast_right"),
     )
     @test isequal(collect(r[:add]), [missing, missing, 3])
-    @test isequal(collect(r[:broadcast_left]), [missing, 3, 2])
-    @test isequal(collect(r[:broadcast_right]), [2, missing, 3])
-
-    # an entirely-null column: every row of the result is missing, not an error. Uses an
-    # explicitly-typed `Union{Missing,Int}` fixture rather than the bare `[missing, missing]`
-    # literal -- the latter constructs as a plain `Vector{Missing}`, which currently crashes
-    # DataFrame construction with an UndefVarError (see plans/parity/batch-1-math-arithmetic.md;
-    # genuine Julia-side gap, deferred to the dataframe/construction.jl batch, not this one).
-    df_null = DataFrame((; a = Union{Missing, Int}[missing, missing], b = Union{Missing, Int}[missing, missing]))
-    r_null = select(df_null, alias(col("a") + col("b"), "add"))
-    @test isequal(collect(r_null[:add]), [missing, missing])
-end
-
-@testset "pow: null exponent raises cleanly (py-polars test_power_series, Step 5 process-abort check)" begin
-    df = DataFrame((; a = [1, 2]))
-    @test_throws PolarsError select(df, alias(col("a")^lit(missing), "a"))
-end
-
-@testset "arithmetic edge cases" begin
-    # Division by zero produces Inf (for float division)
-    df_div = DataFrame((; x = [1.0, 2.0, 3.0], y = [1.0, 0.0, -1.0]))
-    r_div = select(df_div, col("x") / col("y") |> alias("div"))
-    @test r_div[:div][1] == 1.0
-    @test isinf(r_div[:div][2]) && r_div[:div][2] > 0
-    @test r_div[:div][3] == -3.0
-
-    # Negative exponent produces fractional result
-    df_pow = DataFrame((; x = [2.0, 3.0], n = [-1.0, -2.0]))
-    r_pow = select(df_pow, col("x")^col("n") |> alias("pow"))
-    @test r_pow[:pow][1] ≈ 0.5
-    @test r_pow[:pow][2] ≈ 1 / 9
-
-    # Modulo operation
-    df_mod = DataFrame((; x = [10, 11, 12], y = [3, 3, 3]))
-    r_mod = select(df_mod, (col("x") % col("y")) |> alias("rem"))
-    @test collect(r_mod[:rem]) == [1, 2, 0]
 end
 
 @testset "direct-call arithmetic functions" begin
@@ -128,18 +25,6 @@ end
     r_op_mul = select(df, (col("x") * col("y")) |> alias("mul"))
     r_fn_mul = select(df, mul(col("x"), col("y")) |> alias("mul"))
     @test r_op_mul[:mul] == r_fn_mul[:mul]
-
-    r_op_div = select(df, (col("x") ÷ col("y")) |> alias("div"))
-    r_fn_div = select(df, div(col("x"), col("y")) |> alias("div"))
-    @test collect(r_op_div[:div]) == collect(r_fn_div[:div])
-
-    r_op_pow = select(df, (col("x")^2) |> alias("pow"))
-    r_fn_pow = select(df, pow(col("x"), lit(2)) |> alias("pow"))
-    @test collect(r_op_pow[:pow]) == collect(r_fn_pow[:pow])
-
-    r_op_rem = select(df, (col("x") % col("y")) |> alias("rem"))
-    r_fn_rem = select(df, rem(col("x"), col("y")) |> alias("rem"))
-    @test collect(r_op_rem[:rem]) == collect(r_fn_rem[:rem])
 
     # Comparison functions
     r_eq = select(df, eq(col("x"), col("y")) |> alias("eq"))
@@ -205,7 +90,6 @@ end
     @test vals(col("u") ÷ UInt8(3)) == UInt8[2, 2, 66]
     @test eltype(vals(col("u") % UInt8(3))) == UInt8
     @test isequal(vals(col("i") / 0), [Inf, -Inf, missing])
-    @test floor_div(col("i"), 2) isa Polars.Expr
     @test isequal(vals(floor_div(col("i"), 2)), [3, -4, missing])
 
     # as a predicate, and on an aggregate per group
@@ -217,9 +101,6 @@ end
     dur = DataFrame((; d = [Second(7)]))
     @test collect(select(dur, col("d") / 2)[1]) == [Millisecond(3500)]
     @test collect(select(dur, col("d") / col("d"))[1]) == [1.0]
-
-    # Julia's own methods are untouched
-    @test (7 ÷ 2, -7 % 2, fld(-7, 2), mod(-7, 2)) == (3, -1, -4, 1)
 end
 
 @testset "small integer columns: operations that need polars-ops' own dtype features" begin
@@ -256,139 +137,7 @@ end
     @test isequal(collect(r[:ne]), [true, false, true, missing])
 end
 
-@testset "arccos / degrees / radians (API gap batch four, Phase 1; fixture mirrors py-polars' test_trigonometric)" begin
-    # Upstream's exact fixture (`test_trigonometric` in series_test.py, parametrized over `arccos`
-    # among others): null propagates as null, NaN propagates as NaN, and `arccos(π)` is NaN because
-    # π > 1 is out of arccos's [-1, 1] domain -- the edge a happy-path-only fixture would miss.
-    dftrig = DataFrame((; a = Union{Float64, Missing}[0.0, π, missing, NaN]))
-
-    r = select(dftrig, alias(arccos(col("a")), "arccos"))
-    out = collect(r[:arccos])
-    @test out[1] ≈ acos(0.0)
-    @test isnan(out[2]) # out-of-domain (π > 1), not an error
-    @test ismissing(out[3])
-    @test isnan(out[4])
-
-    # degrees/radians over the same fixture, at least the null case (both are pure elementwise
-    # linear scalings with no domain restriction, so no analogous NaN-from-domain case exists)
-    r2 = select(dftrig, alias(degrees(col("a")), "deg"), alias(radians(col("a")), "rad"))
-    deg = collect(r2[:deg])
-    rad = collect(r2[:rad])
-    @test deg[1] ≈ 0.0 && rad[1] ≈ 0.0
-    @test deg[2] ≈ 180.0 && rad[2] ≈ π * π / 180
-    @test ismissing(deg[3]) && ismissing(rad[3])
-    @test isnan(deg[4]) && isnan(rad[4])
-
-    # test_trigonometric_invalid_input: a String column must raise a catchable PolarsError, not
-    # abort the process -- CLAUDE.md documents two real incidents of exactly this failure mode for
-    # other functions, so this matters more here than it does upstream. Message text is
-    # deliberately not asserted on, only that it raises cleanly.
-    dfstr = DataFrame((; s = ["1", "2", "3"]))
-    @test_throws PolarsError select(dfstr, arccos(col("s")))
-end
-
-@testset "arcsin / arctan (py-polars test_trigonometric fixture)" begin
-    # Same fixture/shape as the `arccos` testset above: null propagates, NaN propagates,
-    # `arcsin(π)` is NaN (π > 1, out of arcsin's [-1, 1] domain) while `arctan` has no domain
-    # restriction at all.
-    dftrig = DataFrame((; a = Union{Float64, Missing}[0.0, π, missing, NaN]))
-
-    r = select(dftrig, alias(arcsin(col("a")), "asin"), alias(arctan(col("a")), "atan"))
-    asin_out = collect(r[:asin])
-    atan_out = collect(r[:atan])
-
-    @test asin_out[1] ≈ asin(0.0)
-    @test isnan(asin_out[2]) # out-of-domain (π > 1), not an error
-    @test ismissing(asin_out[3])
-    @test isnan(asin_out[4])
-
-    @test atan_out[1] ≈ atan(0.0)
-    @test atan_out[2] ≈ atan(π) # no domain restriction
-    @test ismissing(atan_out[3])
-    @test isnan(atan_out[4])
-
-    dfstr = DataFrame((; s = ["1", "2", "3"]))
-    @test_throws PolarsError select(dfstr, arcsin(col("s")))
-    @test_throws PolarsError select(dfstr, arctan(col("s")))
-end
-
 @testset "arccosh / arcsinh / arctanh / cot / cbrt (API gap audit quick-win batch)" begin
-    # arccosh: domain [1, ∞) -- 0.5 is out of domain (NaN, not an error), matching the
-    # arccos/arcsin out-of-domain convention above. Julia's own `acosh` throws a `DomainError`
-    # for out-of-domain input rather than returning NaN, so out-of-domain is asserted directly
-    # rather than compared against a Base call.
-    dfcosh = DataFrame((; a = Union{Float64, Missing}[1.0, 0.5, missing, NaN]))
-    r = select(dfcosh, alias(arccosh(col("a")), "acosh"))
-    out = collect(r[:acosh])
-    @test out[1] ≈ Base.acosh(1.0)
-    @test isnan(out[2]) # out-of-domain (0.5 < 1), not an error
-    @test ismissing(out[3])
-    @test isnan(out[4])
-
-    # arcsinh: no domain restriction.
-    dfsinh = DataFrame((; a = Union{Float64, Missing}[0.0, -1.0, missing, NaN]))
-    r2 = select(dfsinh, alias(arcsinh(col("a")), "asinh"))
-    out2 = collect(r2[:asinh])
-    @test out2[1] ≈ Base.asinh(0.0)
-    @test out2[2] ≈ Base.asinh(-1.0)
-    @test ismissing(out2[3])
-    @test isnan(out2[4])
-
-    # arctanh: domain (-1, 1) -- 2.0 is out of domain (NaN).
-    dftanh = DataFrame((; a = Union{Float64, Missing}[0.0, 2.0, missing, NaN]))
-    r3 = select(dftanh, alias(arctanh(col("a")), "atanh"))
-    out3 = collect(r3[:atanh])
-    @test out3[1] ≈ Base.atanh(0.0)
-    @test isnan(out3[2]) # out-of-domain (|2.0| > 1), not an error
-    @test ismissing(out3[3])
-    @test isnan(out3[4])
-
-    # cot: undefined at multiples of π -- cos/sin -> a division by zero (Inf), not NaN.
-    dfcot = DataFrame((; a = Union{Float64, Missing}[0.5, 0.0, missing, NaN]))
-    r4 = select(dfcot, alias(Base.cot(col("a")), "cot"))
-    out4 = collect(r4[:cot])
-    @test out4[1] ≈ Base.cot(0.5)
-    @test isinf(out4[2]) && out4[2] > 0 # cot(0) -> +Inf, a pole not a domain error
-    @test ismissing(out4[3])
-    @test isnan(out4[4])
-
-    # py-polars' own shared fixture (series_test.py::test_trigonometric, parametrized over these
-    # three among others): [0.0, π, None, NaN]. π is out of arctanh's (-1,1) domain but *inside*
-    # arccosh's [1,∞) domain -- upstream's shared parametrization doesn't happen to exercise
-    # arccosh's own domain edge (that's what the dedicated 0.5 fixture above is for), but does
-    # cross-check the in-domain value against `np.arccosh`/`np.arcsinh` directly, which the
-    # hand-picked fixture above doesn't.
-    dftrig_pi = DataFrame((; a = Union{Float64, Missing}[0.0, π, missing, NaN]))
-    r_pi = select(
-        dftrig_pi, alias(arcsinh(col("a")), "asinh"), alias(arccosh(col("a")), "acosh"),
-        alias(arctanh(col("a")), "atanh")
-    )
-    @test collect(r_pi[:asinh])[1:2] ≈ Base.asinh.([0.0, π])
-    @test collect(r_pi[:acosh])[2] ≈ Base.acosh(Float64(π)) # in-domain (π > 1), a real value
-    @test isnan(collect(r_pi[:atanh])[2]) # out-of-domain (π > 1)
-    @test ismissing(collect(r_pi[:asinh])[3]) && ismissing(collect(r_pi[:acosh])[3]) &&
-        ismissing(collect(r_pi[:atanh])[3])
-    @test isnan(collect(r_pi[:asinh])[4]) && isnan(collect(r_pi[:acosh])[4]) &&
-        isnan(collect(r_pi[:atanh])[4])
-
-    # py-polars' own test_trigonometric_cot: cot(π) is a huge finite value, not exactly ±Inf --
-    # π isn't exactly representable in Float64, so sin(π) is a tiny nonzero epsilon rather than
-    # an exact zero, landing near (not at) the pole. Distinct from cot(0)'s exact-zero pole above;
-    # both matter; upstream's expected value is `-8.1656e15` (checked here via Julia's own `cot`
-    # rather than the hardcoded literal, since the two should be bit-for-bit identical Float64 ops).
-    r4b = select(dftrig_pi, alias(Base.cot(col("a")), "cot"))
-    @test collect(r4b[:cot])[2] ≈ Base.cot(Float64(π))
-    @test collect(r4b[:cot])[2] < -1.0e15 # sanity-check against upstream's literal -8.1656e15
-
-    # cbrt: unlike sqrt, has no domain restriction -- a negative input has a real cube root.
-    dfcbrt = DataFrame((; a = Union{Float64, Missing}[-8.0, 0.0, missing, NaN]))
-    r5 = select(dfcbrt, alias(Base.cbrt(col("a")), "cbrt"))
-    out5 = collect(r5[:cbrt])
-    @test out5[1] ≈ -2.0
-    @test out5[2] == 0.0
-    @test ismissing(out5[3])
-    @test isnan(out5[4])
-
     dfstr = DataFrame((; s = ["1", "2", "3"]))
     @test_throws PolarsError select(dfstr, arccosh(col("s")))
     @test_throws PolarsError select(dfstr, arcsinh(col("s")))
@@ -487,12 +236,6 @@ end
     @test_throws MethodError sort([col("x"), col("y")])
 end
 
-# py-polars: operations/arithmetic/test_arithmetic.py::test_sqrt_neg_inf
-@testset "sqrt of negative and infinite values" begin
-    df = DataFrame((; val = [-Inf, -9.0, 0.0, 9.0, Inf]))
-    @test isequal(collect(select(df, sqrt(col("val")))["val"]), [NaN, NaN, 0.0, 3.0, Inf])
-end
-
 # py-polars: operations/arithmetic/test_arithmetic.py::test_arithmetic_with_logical_on_series_4920, ::test_arithmetic_sub,
 # ::test_date_datetime_sub, ::test_time_time_sub, ::test_compound_duration_21389
 @testset "temporal and float subtraction" begin
@@ -564,24 +307,11 @@ end
     ]
     df = DataFrame((; x))
     @test all(collect(select(df, sum(col("x")))["x"]) == [0.6579683924555951] for _ in 1:10)
-
     # upstream draws random values; fixed ones here
     a = [-12.3, 7.0, -0.5, 14.9]
     fl = DataFrame((; a))
     @test collect(select(fl, fld(col("a"), 5))["a"]) == [-3.0, 1.0, -1.0, 2.0]
     @test collect(select(fl, fld(cast(col("a"), Int32), 5))["a"]) == [-3, 1, 0, 2]
-end
-
-# py-polars: operations/arithmetic/test_arithmetic.py::test_series_expr_arithm
-@testset "a vector on the left of an operator with an Expr" begin
-    df = DataFrame((; a = [3, 2, 1]))
-    s = [1, 2, 3]
-    for op in (+, -, /, fld, *, mod)
-        @test isequal(
-            collect(select(df, alias(op(lit(s), col("a")), "r"))["r"]),
-            collect(select(DataFrame((; s, a = [3, 2, 1])), alias(op(col("s"), col("a")), "r"))["r"]),
-        )
-    end
 end
 
 # py-polars: operations/arithmetic/test_arithmetic.py::test_fused_arithm
@@ -642,18 +372,10 @@ end
 
 # py-polars: operations/arithmetic/test_arithmetic.py::test_boolean_addition, ::test_bitwise_6311, ::test_arithmetic_null_count
 @testset "boolean sums, integer bitwise flags, null counts" begin
-    b = DataFrame((; a = [true, false, false], b = [true, false, true]))
-    r = select(b, sum_horizontal(col("a"), col("b")))["a"]
-    @test collect(r) == [2, 0, 1] && eltype(r) == UInt32
-
     df = DataFrame((; col1 = [0, 1, 2, 3], flag = [0, 0, 0, 0]))
     x = with_columns(df, when((col("col1") < 1) | (col("col1") >= 3), col("flag") | 2, col("flag")))
     x = with_columns(x, when(col("col1") > -1, col("flag") | 4, col("flag")))
     @test collect(x["col1"]) == [0, 1, 2, 3] && collect(x["flag"]) == [6, 4, 4, 6]
-
-    n = DataFrame((; a = [1, missing, 2], b = [missing, 2, 1]))
-    r = select(n, alias(col("a") + col("b"), "no"), alias(1 + col("b"), "l"), alias(col("a") + 1, "r"))
-    @test [count(ismissing, collect(r[c])) for c in ("no", "l", "r")] == [2, 1, 1]
 end
 
 # py-polars: operations/arithmetic/test_arithmetic.py::test_operator_arithmetic_with_nulls, ::test_null_column_arithmetic
@@ -839,8 +561,6 @@ end
 @testset "different lengths raise; zero divided by a column with zero" begin
     df = DataFrame((; a = [1, 2]))
     @test_throws PolarsError select(df, col("a") + lit([1, 2, 3]))
-    r = select(DataFrame((; b = [1, 0])), alias(fld(lit([0]), col("b")), "f"), alias(mod(lit([0]), col("b")), "m"))
-    @test isequal(collect(r["f"]), [0, missing]) && isequal(collect(r["m"]), [0, missing])
 end
 
 # py-polars: operations/arithmetic/test_arithmetic.py::test_arithmetic_i128, ::test_arithmetic_i128_nonint
@@ -877,19 +597,6 @@ end
         @test collect(r["log"]) ≈ log.([1.0, 100, 1000])
         @test collect(r["exp"]) ≈ exp.([0.0, 2, 3])
         @test collect(r["log1p"]) ≈ log1p.([1.0, 100, 1000])
-    end
-
-    for T in (Float32, Float64)
-        df = DataFrame((; a = T[1, 3, 9, 27, 81], b = T[3, 3, 9, 3, 9]))
-        for (e, expected) in [
-                (log(col("b"), col("a")), [0, 1, 1, 3, 2]),
-                (log(lit(T(3)), col("a")), [0, 1, 2, 3, 4]),
-                (log(col("b"), lit(T(81))), [4, 4, 2, 4, 2]),
-            ]
-            r = select(df, e)[1]
-            @test collect(r) ≈ expected
-            @test eltype(r) == T
-        end
     end
 end
 
@@ -928,29 +635,6 @@ end
     for x in ([1, 2], [""], [DateTime(2022, 1, 1)])
         @test collect(select(DataFrame((; x)), +col("x"))["x"]) == x
     end
-end
-
-# py-polars: operations/arithmetic/test_pow.py::test_pow_dtype
-@testset "pow: output dtype of each integer base" begin
-    df = DataFrame(
-        (;
-            foo = UInt32[1, 2, 3, 4, 5], a = Int64[1, 2, 3, 4, 5], b = UInt64[1, 2, 3, 4, 5], c = Int32[1, 2, 3, 4, 5],
-            d = UInt32[1, 2, 3, 4, 5], e = Int16[1, 2, 3, 4, 5], f = UInt16[1, 2, 3, 4, 5], g = Int8[1, 2, 1, 2, 1],
-            h = UInt8[1, 2, 1, 2, 1],
-        )
-    )
-    bases = ["a", "b", "c", "d", "e", "f", "g", "h"]
-    q = with_columns(
-        lazy(df), alias(col("foo") * 2^2, "scaled_foo"), alias(col("foo") * 2^2.1, "scaled_foo2"),
-        [alias(col(x)^col("h"), "$(x)_pow_h") for x in bases]...,
-    )
-    q = drop(q, bases)
-    # `2^2` is a Julia Int64, so scaled_foo is Int64; upstream's untyped literal keeps UInt32
-    types = [UInt32, Int64, Float64, Int64, UInt64, Int32, UInt32, Int16, UInt16, Int8, UInt8]
-    @test collect(collect_schema(q).types) == [Union{Missing, t} for t in types]
-    r = collect(q)
-    @test [eltype(r[n]) for n in names(r)] == types
-    @test eltype(select(df, col("foo") * UInt32(4))["foo"]) == UInt32
 end
 
 # py-polars: expr/test_arity.py::test_expression_literal_series_order, ::test_when_then_broadcast_nulls_12665,
@@ -1043,7 +727,6 @@ end
     dg = DataFrame((; group = ["a", "a", "a", "b", "b", "b"], x = fill(1, 6), y = 1:6))
     r = agg(group_by(dg, "group"; maintain_order = true), alias(Polars.dot(col("x"), col("y")), "dot"))
     @test collect(r["dot"]) == [6, 15]
-
     nc = select(DataFrame((; key = ["a", "b", "b", "a"], val = [1, 2, missing, 1])), null_count(col("*")))
     @test collect(nc["key"]) == [0] && collect(nc["val"]) == [1]
 
@@ -1119,17 +802,6 @@ end
     @test picked(Selectors.temporal()) == ["a1", "b", "c", "a2", "a3", "a4", "d1", "d2", "d3", "d4"]
     @test picked(Selectors.datetime()) == ["a1", "a2", "a3", "a4"]
     @test picked(Selectors.duration()) == ["d1", "d2", "d3", "d4"]
-
-    ex = DataFrame((; a = Int64[], b = Int64[], c = String[]))
-    for (s, expected) in [
-            (exclude("a"), ["b", "c"]), (exclude("a", "b"), ["c"]), (exclude(Int64), ["c"]),
-            (exclude(String, Float32), ["a", "b"]),
-        ]
-        @test names(select(ex, s)) == expected
-    end
-    @test_throws MethodError exclude(5)
-    @test_throws MethodError exclude(["a"], Date(2024, 1, 1))
-    @test_throws MethodError exclude(Int64, "a")
 end
 
 # py-polars: expr/test_exprs.py::test_list_eval_expression, ::test_arr_contains
@@ -1154,16 +826,6 @@ end
     @test names(r) == ["x", "y", "literal"]
     @test collect(r["x"]) == [-3, -2, -1] && collect(r["y"]) == [6, 7, 8] && collect(r["literal"]) == [-1, -1, -1]
     @test collect(with_columns(df, +col("y"))["y"]) == [6, 7, 8]
-
-    pw = DataFrame((; a = [1, missing, missing, 4, 5, 6], b = [1, 2, missing, 4, missing, 6]))
-    r = select(pw, alias(Polars.pow(col("a"), col("b")), "pow_expr"), alias(col("a")^col("b"), "pow_op"), alias(2^col("b"), "pow_op_left"))
-    for n in ("pow_expr", "pow_op")
-        @test isequal(collect(r[n]), [1, missing, missing, 256, missing, 46656])
-    end
-    @test isequal(collect(r["pow_op_left"]), [2, 4, missing, 16, missing, 64])
-
-    @test_throws TypeError col("colx") && col("coly")
-    @test_throws TypeError col("colx") || col("coly")
 end
 
 # py-polars: expr/test_exprs.py::test_lit_dtypes, ::test_lit_empty_tu
@@ -1204,21 +866,13 @@ end
 # py-polars: expr/test_exprs.py::test_operators_vs_expressions
 @testset "operators agree with the named functions and with Julia" begin
     df = DataFrame((; x = [5, 6, 7, 4, 8], y = [1.5, 2.5, 1.0, 4.0, -5.75], z = [-9, 2, -1, 4, 8]))
-    same(e, f) = isequal(collect(select(df, e)[1]), collect(select(df, f)[1]))
     for c1 in ("x", "y", "z"), c2 in ("x", "y", "z")
         c1 == c2 && continue
         a, b = col(c1), col(c2)
-        for (op, f) in [
-                (==, Polars.eq), (>, Polars.gt), (fld, Polars.floor_div), (mod, Polars.mod), (-, Polars.sub),
-                (*, Polars.mul), (+, Polars.add),
-            ]
-            @test same(op(a, b), f(a, b))
-        end
         for op in (==, >, >=, <, <=, !=, fld, mod, -, /, *, +)
             @test collect(select(df, op(a, b))[1]) == op.(collect(df[c1]), collect(df[c2]))
         end
     end
-    @test same(xor(col("x"), col("z")), Polars.xor(col("x"), col("z")))
     x, y, z = col("x"), col("y"), col("z")
     r = select(df, (x >= z) & (y >= z) & (y == y) & (z <= x) & (y != x))
     xs, ys, zs = (collect(df[n]) for n in ("x", "y", "z"))

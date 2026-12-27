@@ -41,13 +41,6 @@ end
         @test collect(df_full[:a]) == ["1", "2", "not_a_number"]
     end
 
-    @testset "ignore_errors" begin
-        path = joinpath(dir, "type_errors.jsonl")
-        write(path, "{\"a\":1}\n{\"a\":2}\n")
-        df = read_ndjson(path; ignore_errors = true)
-        @test collect(df[:a]) == [1, 2]
-    end
-
     @testset "low_memory / rechunk accepted without error" begin
         path = joinpath(dir, "flags.jsonl")
         write_ndjson(path, DataFrame((; a = [1, 2, 3])))

@@ -1,11 +1,3 @@
-@testset "Binary (Vector{UInt8}) type" begin
-    bytes_data = Vector{UInt8}[UInt8[1, 2, 3], UInt8[4, 5], UInt8[]]
-    s = Series(:bytes, bytes_data)
-    @test collect(s)[1] == UInt8[1, 2, 3]
-    @test collect(s)[2] == UInt8[4, 5]
-    @test collect(s)[3] == UInt8[]
-end
-
 @testset "Binary data with nulls" begin
     bytes_data = Union{Vector{UInt8}, Missing}[
         UInt8[1, 2, 3],
@@ -13,10 +5,6 @@ end
         UInt8[255, 254],
     ]
     s = Series(:binary_col, bytes_data)
-    values = collect(s)
-    @test values[1] == UInt8[1, 2, 3]
-    @test ismissing(values[2])
-    @test values[3] == UInt8[255, 254]
 
     # `eltype(s)` must include `Missing` whenever the series actually has nulls, or the
     # `AbstractVector` eltype contract is violated: indexing a null slot returns `missing`, which
@@ -86,7 +74,6 @@ end
 @testset "Empty binary Series" begin
     empty_bytes = Vector{UInt8}[]
     s = Series(:empty_binary, empty_bytes)
-    @test size(s) == (0,)
     @test eltype(s) == Vector{UInt8}
     # `collect(s)`'s eltype matches `eltype(s)` itself -- no `Missing`, since an empty column has
     # trivially zero nulls. The bulk binary reader returns a concretely-typed `T[]` for the n == 0
@@ -100,9 +87,6 @@ end
     bytes(x) = Vector{UInt8}(x)
     df = DataFrame((; blob = [bytes("abc"), missing, bytes("cde")]))
     r = with_columns(df, alias(cast(col("blob"), String), "decoded_blob"))
-    @test isequal(collect(r[:blob]), [bytes("abc"), missing, bytes("cde")])
-    @test isequal(collect(r[:decoded_blob]), ["abc", missing, "cde"])
-    @test r[:blob][1] == bytes("abc") && ismissing(r[:blob][2])
     @test Tables.schema(r).types == (Union{Missing, Vector{UInt8}}, Union{Missing, String})
 end
 

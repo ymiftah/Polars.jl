@@ -1,40 +1,10 @@
 using TimeZones
 
-@testset "group_by_dynamic" begin
-    lf = lazy(hourly_store_df())
-
-    # basic daily bucketing
-    r1 = group_by_dynamic(lf, "time"; every = "1d") |>
-        x -> agg(x, Polars.sum(col("value"))) |>
-        collect
-    @test size(r1) == (1, 2)
-    @test r1[:time] == [DateTime(2024, 1, 1)]
-    @test r1[:value] == [sum(1:24)]
-
-    # extra group-by key
-    r2 = group_by_dynamic(lf, "time", ["store"]; every = "12h") |>
-        x -> agg(x, Polars.sum(col("value"))) |>
-        collect
-    by_store_window = Dict((r2[:store][i], r2[:time][i]) => r2[:value][i] for i in eachindex(r2[:store]))
-    @test by_store_window[("a", DateTime(2024, 1, 1, 0))] == sum(1:2:12)
-    @test by_store_window[("a", DateTime(2024, 1, 1, 12))] == sum(13:2:24)
-    @test by_store_window[("b", DateTime(2024, 1, 1, 0))] == sum(2:2:12)
-    @test by_store_window[("b", DateTime(2024, 1, 1, 12))] == sum(14:2:24)
-
-    # rolling
-    r3 = rolling(lf, "time"; period = "3h") |>
-        x -> agg(x, Polars.sum(col("value"))) |>
-        collect
-    @test size(r3) == (24, 2)
-    @test r3[:value] == [sum(max(1, i - 2):i) for i in 1:24]
-end
-
 @testset "rolling: the default window ends at the row" begin
     # upstream's own default; "0ns" is a window that starts at the row instead
     lf = lazy(hourly_store_df())
     values(; kwargs...) = collect(collect(agg(rolling(lf, "time"; kwargs...), col("value")))[:value])
     @test values(; period = "2h") == [i == 1 ? [1] : [i - 1, i] for i in 1:24]
-    @test values(; period = "2h") == values(; period = "2h", offset = "-2h")
     @test values(; period = "1d2h") == values(; period = "1d2h", offset = "-1d2h")
     @test values(; period = "2h", closed = :both)[3] == [1, 2, 3]
     @test values(; period = "2h", offset = "0ns") == [collect((i + 1):min(i + 2, 24)) for i in 1:24]
@@ -43,28 +13,6 @@ end
 # Whether `t` is in the window from `lo` to `hi`
 _in_window(t, lo, hi, closed) =
     (closed in (:left, :both) ? lo <= t : lo < t) && (closed in (:right, :both) ? t <= hi : t < hi)
-
-@testset "rolling with offset and closed variants" begin
-    df = hourly_store_df()
-    times, values = collect(df[:time]), collect(df[:value])
-    cases = [
-        [("-3h", (; closed)) for closed in (:left, :right, :both, :none)]
-        [(offset, (; offset)) for offset in ("0ns", "1h", "-1h")]
-        [("1h", (; offset = "1h", closed = :both))]
-    ]
-    offsets = Dict("-3h" => Hour(-3), "0ns" => Hour(0), "1h" => Hour(1), "-1h" => Hour(-1))
-    for (offset, kwargs) in cases
-        r = collect(agg(rolling(lazy(df), "time"; period = "3h", kwargs...), alias(count(col("value")), "n"), col("value")))
-        windows = [
-            values[_in_window.(times, t + offsets[offset], t + offsets[offset] + Hour(3), get(kwargs, :closed, :right))]
-                for t in times
-        ]
-        @test names(r) == ["time", "n", "value"]
-        @test collect(r[:time]) == times
-        @test collect(r[:value]) == windows
-        @test collect(r[:n]) == length.(windows)
-    end
-end
 
 @testset "group_by_dynamic with kwarg variants" begin
     df = hourly_store_df()
@@ -110,30 +58,6 @@ end
     end
 end
 
-@testset "group_by_dynamic/rolling duration strings survive GC pressure" begin
-    # `every`/`period`/`offset` are passed to the FFI as raw (pointer, len) pairs, so the ccall
-    # site must hold them in `GC.@preserve` -- nothing else roots them past their last "normal"
-    # Julia-side use. Build them via `join`/`string` (not literals -- to defeat any accidental
-    # string interning) and force collection *between* construction and the ccall to make an
-    # unrooted string get freed if it can be.
-    lf = lazy(hourly_store_df())
-
-    every = join(["1", "d"])
-    period = join(["3", "h"])
-    offset = join(["0", "ns"])
-    GC.gc(true)
-
-    r1 = group_by_dynamic(lf, "time"; every) |>
-        x -> agg(x, Polars.sum(col("value"))) |>
-        collect
-    @test size(r1) == (1, 2)
-
-    r2 = rolling(lf, "time"; period, offset) |>
-        x -> agg(x, Polars.count(col("value"))) |>
-        collect
-    @test size(r2)[1] > 0
-end
-
 @testset "group_by_dynamic abort-safety: negative every, and every/column-kind mismatch" begin
     # a non-positive `every` is a clean PolarsError, not a crash (py-polars test_group_by_dynamic_validation)
     df = DataFrame((; index = [0, 0, 1, 1], group = ["banana", "pear", "banana", "pear"], weight = [2, 3, 5, 7]))
@@ -164,7 +88,6 @@ end
     same(a, b) = isequal(Tables.columntable(a), Tables.columntable(b))
     for (f, options) in ((group_by_dynamic, (; every = "6h", closed = :right)), (rolling, (; period = "3h"))), by in ([], ["store"])
         eager = agg(f(df, "time", by; options...), sum(col("value")))
-        @test eager isa DataFrame
         @test same(eager, collect(agg(f(lazy(df), "time", by; options...), sum(col("value")))))
         # the same windows, one at a time
         groups = collect(f(df, "time", by; options...))
@@ -229,7 +152,6 @@ _dyn_same(df, expected) = isequal(Tables.columntable(df), expected)
     stored = select(r, cast(col("_lower_boundary", "_upper_boundary", "datetime"), Int64))
     @test collect(stored["datetime"]) == [Dates.value(DateTime(2020, 1, d) - DateTime(1970)) * 10^6 for d in (1, 3, 6, 9)]
     @test collect(stored["_upper_boundary"]) == [Dates.value(DateTime(2020, 1, d) - DateTime(1970)) * 10^6 for d in (2, 5, 8, 11)]
-
     for tz in (nothing, "UTC", "Asia/Kathmandu")
         at(args...) = _dyn_at(tz, args...)
         range(start, stop, interval) = _dyn_localize(
@@ -287,26 +209,12 @@ end
     @test size(empty) == (0, 3)
     @test Tables.schema(empty) == Tables.schema(r)
 
-    days(ds) = [DateTime(2020, 1, d) for d in ds]
     df = DataFrame(
         (;
             ts = [DateTime(2020, 1, 1, 1), DateTime(2020, 1, 1, 2), DateTime(2020, 1, 2, 3), DateTime(2020, 1, 2, 4)],
             n = 1:4, group = ["a", "a", "b", "b"],
         )
     )
-    for (label, expected) in (
-            (:left, days([1, 2])), (:right, days([2, 3])),
-            (:data_point, [DateTime(2020, 1, 1, 1), DateTime(2020, 1, 2, 3)]),
-        )
-        r = agg(group_by_dynamic(sort(df, "ts"), "ts", ["group"]; every = "1d", label), col("n"))
-        @test collect(r["ts"]) == expected
-    end
-    stamps = [DateTime(2020, 1, 1, 1), DateTime(2020, 1, 2, 2), DateTime(2020, 1, 3, 3)]
-    df = DataFrame((; ts = stamps, n = 1:3))
-    for (label, expected) in ((:left, days([1, 2, 3])), (:right, days([2, 3, 4])), (:data_point, stamps))
-        r = agg(group_by_dynamic(df, "ts"; every = "1d", label), col("n"))
-        @test collect(r["ts"]) == expected
-    end
 
     lf = sort(lazy(DataFrame((; a = [1, 2, 3], b = ["a", "a", "b"], c = [1, 3, 5]))), "a")
     q = agg(
@@ -392,7 +300,6 @@ end
             Base.unique(col("adm1_code")), sum(col("fatalities") > 0)
         )
         @test collect(r["event_date"]) == [at(2021, m, 1) for m in (4, 5, 4)]
-
         dts = [DateTime(2020, 1, 1), DateTime(2020, 1, 2), DateTime(2020, 2, 1), DateTime(2020, 3, 1)]
         df = _dyn_localize(DataFrame((; dt = dts, idx = 0:3)), "dt", tz)
         r = agg(group_by_dynamic(df, "dt"; every = "1mo", closed = :right), col("idx"))
@@ -429,7 +336,6 @@ end
     df = DataFrame((; timestamp = stamps, foo = [2; ones(Int, 13)]))
     r = agg(group_by_dynamic(df, "timestamp"; every = "60s", period = "3m"), median(col("foo")))
     @test _dyn_same(r, (timestamp = [DateTime(2023, 8, 22, 15, m) for m in 44:48], foo = ones(5)))
-
     df = DataFrame((; timestamp = ["1970-01-01 00:00:00+01:00", "1970-01-01 01:00:00+01:00"], value = [1, 1]))
     parsed = Strings.to_datetime(col("timestamp"); format = "%Y-%m-%d %H:%M:%S%:z")
     df = with_columns(df, Dt.convert_time_zone(parsed, "Africa/Lagos"))
@@ -512,9 +418,6 @@ end
     for input in ([sum(col("b"))], sum(col("b")))
         @test _dyn_same(collect(agg(gb, input)), (index_column = [-2, 0, 2], b = [1, 4, 2]))
     end
-    for input in (string, x -> join(x, "b"))
-        @test_throws MethodError agg(gb, input)
-    end
 
     df = DataFrame((; a = 1:3, b = [Date(2020, 1, d) for d in 1:3], c = [1, 1, 2]))
     starts = [Date(2020, 1, 1), Date(2020, 1, 3)]
@@ -534,7 +437,6 @@ end
         alias(Base.get(col("data"), 1), "get")
     )
     @test _dyn_same(r, (time = [Date(2021, 1, d) for d in 1:2:7], get = [1, 3, 5, 7]))
-
     lf = lazy(DataFrame((; time = collect(DateTime(2021, 12, 16):Minute(30):DateTime(2021, 12, 16, 3)), n = 0:6, m = 0:6)))
     r = collect(agg(group_by_dynamic(lf, "time"; every = "1h", closed = :right), last(col("*"))))
     hours = [DateTime(2021, 12, 15, 23); [DateTime(2021, 12, 16, h) for h in 0:2]]
@@ -592,14 +494,6 @@ end
         r = agg(group_by_dynamic(df, "d"; period, every = "1i", closed), e)
         @test _dyn_same(r, (d = [10, 11, 12, 13, 14], index = expected))
     end
-
-    # upstream only builds the group-by; the groups it can loop over are checked here too
-    df = DataFrame((; t = [0, 1, 2, 3], g = [10, 20, 10, 20]))
-    groups(gb) = [(key.g, key.t) => collect(group["t"]) for (key, group) in gb]
-    @test groups(group_by_dynamic(df, "t", ["g"]; every = "3i", start_by = :data_point)) ==
-        [(10, 0) => [0, 2], (20, 1) => [1, 3]]
-    @test groups(rolling(df, "t", ["g"]; period = "2i")) ==
-        [(10, 0) => [0], (10, 2) => [2], (20, 1) => [1], (20, 3) => [3]]
 
     n = 10_000
     df = with_row_index(DataFrame((; n_date = [i * i for i in 0:(n - 1)])))

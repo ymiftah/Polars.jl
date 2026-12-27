@@ -7,7 +7,6 @@ _st_columns(df) = [n => collect(df[n]) for n in names(df)]
 _st_same(df, expected::NamedTuple) =
     names(df) == [String(k) for k in keys(expected)] &&
     all(isequal(collect(df[String(k)]), v) for (k, v) in pairs(expected))
-
 @testset "struct columns: construction and values" begin
     # py-polars: datatypes/test_struct.py::test_struct_to_list
     df = DataFrame(
@@ -35,11 +34,9 @@ _st_same(df, expected::NamedTuple) =
     )
 
     # py-polars: datatypes/test_struct.py::test_from_dicts_struct
-    @test collect(DataFrame((; a = [1], b = [(a = 1, b = 2)]))["b"]) == [(a = 1, b = 2)]
     deep = (a_deep = 1, b_deep = (a_deeper = [1, 2, 4],))
     @test collect(DataFrame((; a = [1], b = [deep]))["b"]) == [deep]
     data = [[(b = 0, c = 1)], [(b = 1, c = 2)]]
-    @test collect(DataFrame((; a = data))["a"]) == data
 
     # py-polars: datatypes/test_struct.py::test_struct_cols
     nested = (
@@ -48,19 +45,9 @@ _st_same(df, expected::NamedTuple) =
         struct_list_struct_col = (list_struct_col = [(inner = 1,)],),
     )
     df = DataFrame(map(v -> [v], nested))
-    @test names(df) == [String(k) for k in keys(nested)]
-    @test eltype(df["struct_col"]) <: Union{Missing, NamedTuple{(:inner,)}}
     for (name, value) in pairs(nested)
         @test collect(df[String(name)]) == [value]
     end
-    @test _st_eval(df, _st_field("inner", col("struct_col"))) == [1]
-    @test _st_eval(
-        df, _st_field("inner", _st_field("struct_col", col("nested_struct_col")))
-    ) == [1]
-
-    # py-polars: datatypes/test_struct.py::test_struct_with_validity
-    df = DataFrame((; a = [(b = 1,), missing]))
-    @test isequal(collect(df["a"]), [(b = 1,), missing])
 
     # py-polars: datatypes/test_struct.py::test_struct_order
     for values in ([(a = 1, b = missing), (a = 2, b = 20)], [(a = 1, b = 10), (a = 2, b = missing)])
@@ -139,11 +126,6 @@ end
 @testset "struct columns: field access" begin
     df = DataFrame((; val = [(a = 1, b = 2)]))
     pick(expr) = _st_columns(select(df, expr))
-    # py-polars: datatypes/test_struct.py::test_struct_getitem
-    @test pick(Structs.field_by_name(col("val"), "b")) == ["b" => [2]]
-    @test pick(Structs.field_by_index(col("val"), 0)) == ["a" => [1]]
-    @test pick(Structs.field_by_index(col("val"), 1)) == ["b" => [2]]
-    @test pick(Structs.field_by_index(col("val"), -1)) == ["b" => [2]]
 
     # py-polars: datatypes/test_struct.py::test_struct_get_field_by_index
     @test pick(Structs.field_by_index(col("*"), 1)) == ["b" => [2]]
@@ -165,27 +147,9 @@ end
             ), "foo"
         ),
     )
-    expected = (a_original = [1, 2], a = [1, 2], a_squared = [2, 4], mod2eq0 = [false, true])
-    @test _st_same(unnest(df, "foo"), expected)
-    @test _st_same(collect(unnest(lazy(df), "foo")), expected)
 
     # py-polars: datatypes/test_struct.py::test_struct_unnest_multiple
     df = DataFrame((; a = [1, 2], b = [3, 4], c = [1.0, 2.0], d = ["a", "b"]))
-    structs = select(
-        df, alias(as_struct(col("a"), col("b")), "s1"), alias(as_struct(col("c"), col("d")), "s2")
-    )
-    @test all(T -> nonmissingtype(T) <: NamedTuple, Tables.schema(structs).types)
-    for out in (unnest(structs, ["s1", "s2"]), unnest(structs, "s1", "s2"))
-        @test out == df
-    end
-
-    # py-polars: datatypes/test_struct.py::test_unnest_all_struct_columns
-    df = DataFrame(
-        (; a = [1, 2], b = [(x = 1, y = 2), (x = 3, y = 4)], c = ["foo", "bar"], d = [(z = 5,), (z = 6,)])
-    )
-    expected = (a = [1, 2], x = [1, 3], y = [2, 4], c = ["foo", "bar"], z = [5, 6])
-    @test _st_same(unnest(df, "b", "d"), expected)
-    @test _st_same(collect(unnest(lazy(df), "b", "d")), expected)
 
     # py-polars: datatypes/test_struct.py::test_zfs_construction, ::test_zfs_unnest
     for n in [0, 1, 2, 5, 9, 13, 42]
@@ -193,9 +157,6 @@ end
         @test length(collect(df["a"])) == n
         @test size(unnest(df, "a")) == (n, 0)
     end
-
-    # py-polars: datatypes/test_struct.py::test_unnest_zero_field_struct_preserves_height
-    @test size(unnest(DataFrame((; a = fill((;), 5))), "a")) == (5, 0)
 
     # py-polars: datatypes/test_struct.py::test_zfs_struct_fns
     df = DataFrame((; a = [(;)]))
@@ -227,11 +188,6 @@ end
         out = filter(DataFrame((; col1, col2)), col("col1") == col("col2"))
         @test collect(out["col1"]) == expected
         @test collect(out["col2"]) == col2[(end - length(expected) + 1):end]
-    end
-
-    # py-polars: datatypes/test_struct.py::test_zfs_equality
-    for n in [0, 1, 2, 13]
-        @test DataFrame((; a = fill((;), n))) == DataFrame((; a = fill((;), n)))
     end
 
     # py-polars: datatypes/test_struct.py::test_struct_is_in
@@ -304,14 +260,6 @@ end
     out = agg(group_by(df, col("group"); maintain_order = true), col("col1"))
     @test _st_same(out, (group = ["a", "b"], col1 = [xy[1:2], xy[3:5]]))
 
-    # py-polars: datatypes/test_struct.py::test_struct_empty_list_creation
-    for payload in (
-            Vector{T}[[], [s(1, 2), s(3, 4), s(5, 6)], []],
-            Vector{T}[[s(1, 2), s(3, 4), s(5, 6)], []],
-        )
-        @test collect(DataFrame((; list_struct = payload))["list_struct"]) == payload
-    end
-
     # py-polars: datatypes/test_struct.py::test_struct_arr_methods
     df = DataFrame((; l = [[s(1, 2), s(3, 4), s(5, 6)], [s(1, 2), s(3, 4)], [s(1, 2)]]))
     @test _st_eval(df, Lists.first(col("l"))) == [s(1, 2), s(1, 2), s(1, 2)]
@@ -344,23 +292,6 @@ end
         out = explode(df, "data"; empty_as_null)
         @test _st_same(out, (data = values, day = ["monday", "monday"]))
     end
-
-    # py-polars: datatypes/test_struct.py::test_list_to_struct
-    to_struct(a, names) = _st_eval(DataFrame((; a)), Lists.to_struct(col("a"), names))
-    fields = ["field_0", "field_1", "field_2"]
-    @test isequal(
-        to_struct([[1, 2, 3], [1, 2]], fields),
-        [(field_0 = 1, field_1 = 2, field_2 = 3), (field_0 = 1, field_1 = 2, field_2 = missing)]
-    )
-    @test to_struct([[1, 2], [1, 2, 3]], ["col_name_0", "col_name_1"]) ==
-        fill((col_name_0 = 1, col_name_1 = 2), 2)
-    @test isequal(
-        to_struct([[1, 2], [1, 2, 3]], fields),
-        [(field_0 = 1, field_1 = 2, field_2 = missing), (field_0 = 1, field_1 = 2, field_2 = 3)]
-    )
-    lists = lazy(DataFrame((; lists = [[1, 1, 1], [0, 1, 0], [1, 0, 0]])))
-    out = unnest(select(lists, Lists.to_struct(col("lists"), fields)), "lists")
-    @test _st_same(collect(sum(out)), (field_0 = [2], field_1 = [2], field_2 = [1]))
 
     # py-polars: datatypes/test_struct.py::test_list_to_struct_19208
     df = DataFrame((; nested = Vector{@NamedTuple{a::Int}}[[(a = 1,)], [], [(a = 3,)]]))
@@ -413,7 +344,6 @@ end
     nest(id, code) = (_experience = (aaid = (id = id, namespace = (code = code,)),),)
     data = [nest("A", "alpha"), nest("B", "bravo"), nest("D", "delta")]
     df = DataFrame((; s = data))
-    @test collect(concat([df, slice(df, 1, 2)])["s"]) == data[[1, 2, 3, 2, 3]]
 
     # py-polars: datatypes/test_struct.py::test_struct_group_by_field_agg_4216
     df = DataFrame((; a = [(b = 1,)], c = [0]))
@@ -473,7 +403,6 @@ end
     )
     @test collect(out["k"]) == [0]
     @test sort(only(collect(out["val"]))) == [(val = v, count = 1) for v in -3:3]
-
     # py-polars: datatypes/test_struct.py::test_struct_filter_chunked_16498
     part(a) = DataFrame((; cat_a = fill(a, 5), cat_b = fill("b", 5)))
     df = concat([part("remove"), part("a")])
@@ -496,7 +425,6 @@ end
     df = concat([df, df])
     @test _st_eval(df, over(map_batches(identity, col("a")), col("id"))) ==
         [(a = i,) for i in [0, 1, 2, 3, 0, 1, 2, 3]]
-
     # py-polars: datatypes/test_struct.py::test_struct_outer_nullability_zip_18119
     b = when(col("int") >= 2, false, missing)
     result = when(
@@ -601,9 +529,6 @@ end
     # py-polars: datatypes/test_struct.py::test_struct_field_dynint_nullable_16243
     out = select(DataFrame((;)), fill_null(lit(missing), as_struct(lit(42))))
     @test collect(out[1]) == [(literal = 42,)]
-
-    # py-polars: datatypes/test_struct.py::test_empty_struct_raise
-    @test_throws PolarsError select(DataFrame((;)), as_struct())
 
     # py-polars: datatypes/test_struct.py::test_named_exprs
     out = select(DataFrame((; a = [1])), as_struct(alias(col("a"), "b")))

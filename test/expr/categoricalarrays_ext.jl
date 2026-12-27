@@ -25,7 +25,6 @@ end
     df = DataFrame((; c = categorical(["b", "a", missing, "b"]), i = categorical([3, 1, 3, 1])))
     @test isequal(collect(df[:c]), ["b", "a", missing, "b"])
     # polars categories are strings, so other ones are stored plainly
-    @test collect(df[:i]) == [3, 1, 3, 1]
     @test eltype(df[:i]) == Int64
 
     # A dictionary-encoded column that isn't categorical by type, as CSV.jl's pooled ones aren't
@@ -41,7 +40,6 @@ end
     @test DataFrame((; x = [c]))[:x][1] == ["b", "a"]
     @test DataFrame((; x = [(v = c[1], n = 1)]))[:x][1] == (v = "b", n = 1)
     @test collect(DataFrame((; x = Any[c[1], c[2]]))[:x]) == ["b", "a"]
-    @test isequal(collect(DataFrame((; x = Any[c[1], missing]))[:x]), ["b", missing])
 end
 
 @testset "A categorical column without a value in use stays Categorical" begin

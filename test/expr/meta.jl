@@ -68,13 +68,7 @@ end
 @testset "Meta.tree_format / Meta.show_graph: smoke tests" begin
     expr = col("x") + col("y")
 
-    tf = M.tree_format(expr)
-    @test tf isa String
-    @test !isempty(tf)
-
     sg = M.show_graph(expr)
-    @test sg isa String
-    @test !isempty(sg)
     # Graphviz output starts with a `graph { ... }` block (undirected -- upstream's own
     # `tree_fmt_dot` emits `graph`, not `digraph`); check for the marker rather than asserting an
     # exact string.

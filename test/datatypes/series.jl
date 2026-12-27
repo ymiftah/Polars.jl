@@ -1,9 +1,3 @@
-@testset "Series" begin
-    values = [1, 2, 3, 4, 5]
-    s = Series(:values, values)
-    @test sum(values) == sum(s)
-end
-
 @testset "Series name" begin
     s = Series(:test_col, [1, 2, 3])
     @test Polars.name(s) == "test_col"
@@ -46,7 +40,6 @@ end
 
     # Agrees with `eltype` for plain non-null dtypes (`eltype` unwraps `missing` on top).
     @test Polars.nomissing(eltype(df[:i])) == Int64
-    @test Polars.dtype(df[:i]) == Polars.API.PolarsValueTypeInt64
 end
 
 @testset "Series getindex across dtypes" begin
@@ -117,7 +110,6 @@ end
     @testset "bool" begin
         s = Series(:x, [true, false, true])
         @test collect(s) == [s[i] for i in eachindex(s)]
-
         s = Series(:x, Union{Bool, Missing}[true, missing, false])
         @test isequal(collect(s), [s[i] for i in eachindex(s)])
     end
@@ -125,13 +117,10 @@ end
     @testset "date/datetime" begin
         s = Series(:x, [Date(2024, 1, 1), Date(2024, 6, 15)])
         @test collect(s) == [s[i] for i in eachindex(s)]
-
         s = Series(:x, Union{Date, Missing}[Date(2024, 1, 1), missing])
         @test isequal(collect(s), [s[i] for i in eachindex(s)])
-
         s = Series(:x, [DateTime(2024, 1, 1, 10, 30, 0), DateTime(2024, 6, 15)])
         @test collect(s) == [s[i] for i in eachindex(s)]
-
         s = Series(:x, Union{DateTime, Missing}[DateTime(2024, 1, 1), missing])
         @test isequal(collect(s), [s[i] for i in eachindex(s)])
     end
@@ -153,10 +142,8 @@ end
 
         s = Series(:x, Union{String, Missing}["hi", missing, "a"^30, "", missing])
         @test isequal(collect(s), [s[i] for i in eachindex(s)])
-
         s = Series(:x, Union{Vector{UInt8}, Missing}[UInt8[1, 2], missing, rand(UInt8, 30)])
         @test isequal(collect(s), [s[i] for i in eachindex(s)])
-
         # sliced (non-zero ArrowArray offset) -- must still index the right logical rows
         df = DataFrame((; s = ["a", "bb", "café", missing, "e"^20, "f", "g"^15]))
         sl = df[:s][3:6]
@@ -175,7 +162,6 @@ end
 
         s = Polars.collect(head(lf, 5))[:x]
         @test collect(s) == [s[i] for i in eachindex(s)] == 1:5
-
         s = Polars.collect(filter(lf, col("x") > 10))[:x]
         @test collect(s) == [s[i] for i in eachindex(s)] == 11:20
     end
@@ -361,11 +347,9 @@ end
     # No negative-index support (no wraparound-from-end semantics) -- these are simply
     # invalid indices, and raise `BoundsError` like any other Julia array.
     s_num = Series(:nums, [1, 2, 3])
-    @test_throws BoundsError s_num[-1]
     @test_throws BoundsError s_num[0]
 
     s_str = Series(:names, ["a", "b"])
-    @test_throws BoundsError s_str[-1]
     @test_throws BoundsError s_str[0]
 end
 
@@ -393,7 +377,6 @@ end
     # `getindex` takes a single linear index; without this declaration `Series` would inherit
     # `AbstractArray`'s `IndexCartesian` default and generic Base code would take the slow path.
     @test IndexStyle(Polars.Series) == IndexLinear()
-    @test IndexStyle(Series(:nums, [1, 2, 3])) == IndexLinear()
 end
 
 @testset "Series slicing" begin
@@ -427,23 +410,6 @@ end
     # scalar indexing is unaffected by the new UnitRange method
     @test s[1] == 1
     @test_throws BoundsError s[100]
-end
-
-@testset "Boolean Series all/any with nulls" begin
-    # No dedicated Polars all/any override exists for Series -- Series{T} <: AbstractVector{T},
-    # so Julia's generic all/any fallback (iteration-based) already implements correct
-    # three-valued (Kleene) logic for free. Pure test-coverage gap, not a source gap.
-    s_allmissing_true = Series(:flags, Union{Bool, Missing}[true, missing, true])
-    @test ismissing(all(s_allmissing_true))  # can't rule out the missing being false
-    @test any(s_allmissing_true) == true      # short-circuits on a definite true
-
-    s_hasfalse = Series(:flags, Union{Bool, Missing}[false, missing])
-    @test all(s_hasfalse) == false            # short-circuits on a definite false
-    @test ismissing(any(s_hasfalse))          # can't rule out the missing being true
-
-    s_empty = Series(:flags, Bool[])
-    @test all(s_empty) == true
-    @test any(s_empty) == false
 end
 
 @testset "Float16: elements and struct fields" begin

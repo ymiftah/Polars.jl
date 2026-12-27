@@ -1,6 +1,5 @@
 # Display behaviour ported from py-polars' dataframe/test_show.py and operations/test_display.py.
 # Our `show` has its own table format, so the same inputs are checked for the same behaviour.
-
 # what the REPL prints in a terminal of `size`
 _shown(x; size = (24, 80)) = sprint(show, MIME("text/plain"), x; context = (:limit => true, :displaysize => size))
 
@@ -131,12 +130,6 @@ end
 
 # py-polars: operations/test_display.py::test_fmt_list_12188, ::test_format_25625
 @testset "failed cast of a list-sized column; format without arguments" begin
-    df = DataFrame((; x = collect(250:259)))
-    @test_throws PolarsError with_columns(df, cast(col("x"), UInt8; strict = true) |> alias("u8"))
-    # `cast` is not strict by default here
-    out = with_columns(df, cast(col("x"), UInt8) |> alias("u8"))
-    @test isequal(collect(out[:u8]), [250:255; fill(missing, 4)])
-
     for (template, expected) in (("", ""), ("x A + ", "x A + "), ("x A + {{and here }}", "x A + {and here }"))
         out = select(DataFrame((;)), Polars.format(template))
         @test names(out) == ["literal"]

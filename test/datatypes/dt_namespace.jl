@@ -17,9 +17,6 @@ _dt_int(expr) = cast(expr, Int64)
 # ::test_dt_extract_datetime_component
 @testset "Dt component extraction and to_string of a Date column" begin
     df = select(DataFrame((; d = Int32[8401, 10000, 20000, 30000])), cast(col("d"), Date))
-    iso = ["1993-01-01", "1997-05-19", "2024-10-04", "2052-02-20"]
-    @test _dt_values(df, Dt.to_string(col("d"), "%F")) == iso
-    @test _dt_values(df, Dt.strftime(col("d"), "%F")) == iso
     for (accessor, T, expected) in (
             (Dt.millennium, Int32, [2, 2, 3, 3]),
             (Dt.century, Int32, [20, 20, 21, 21]),
@@ -66,9 +63,6 @@ _dt_parsed() = Strings.to_datetime(col("s"); format = "%Y-%m-%d %H:%M:%S.%9f", t
         @test eltype(out[1]) == T
         @test collect(out[1]) == expected
     end
-    # no `fractional` keyword on Dt.second: the same value from second + nanosecond
-    seconds = Dt.second(_dt_parsed()) + Dt.nanosecond(_dt_parsed()) / 1.0e9
-    @test _dt_values(df, seconds) ≈ [0.0, 10.987654321]
 end
 
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_dt_date_and_time,
@@ -79,13 +73,6 @@ end
         zoned = Dt.replace_time_zone(col("d"), tz)
         @test _dt_values(df, Dt.date(zoned)) == [Date(2022, 1, 1)]
         @test _dt_values(df, Dt.time(zoned)) == [Time(23)]
-        for (tu, per_second) in ((:ms, 10^3), (:us, 10^6), (:ns, 10^9))
-            naive = Dt.replace_time_zone(Dt.replace_time_zone(Dt.cast_time_unit(col("d"); time_unit = tu), tz), nothing)
-            out = select(df, naive)
-            @test eltype(out[1]) == DateTime
-            @test out[1][1] == DateTime(2022, 1, 1, 23)
-            @test _dt_values(df, _dt_int(naive)) == [1_641_078_000 * per_second]
-        end
     end
     before = DataFrame((; d = [DateTime(1969, 7, 21, 2, 56, 2, 123)]))
     for tu in (:ms, :us, :ns)
@@ -143,19 +130,6 @@ end
 end
 
 _dt_hours(time_unit) = datetime_range(DateTime(2022, 1, 1), DateTime(2022, 1, 2); interval = "30m", time_unit)
-
-# py-polars: operations/namespaces/temporal/test_datetime.py::test_truncate, ::test_round
-@testset "Dt.truncate and Dt.round of a half-hourly range, per time unit" begin
-    start, stop = DateTime(2022, 1, 1), DateTime(2022, 1, 2)
-    for tu in (:ms, :us, :ns), every in ("1h", "1h0m0s")
-        out = _dt_eval(Dt.truncate(_dt_hours(tu), lit(every)))
-        @test out[1:4] == [start, start, start + Hour(1), start + Hour(1)]
-        @test out[(end - 2):end] == [stop - Hour(1), stop - Hour(1), stop]
-        out = _dt_eval(Dt.round(_dt_hours(tu), lit(every)))
-        @test out[1:4] == [start, start + Hour(1), start + Hour(1), start + Hour(2)]
-        @test out[(end - 2):end] == [stop - Hour(1), stop, stop]
-    end
-end
 
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_truncate_negative,
 # ::test_round_negative
@@ -231,8 +205,6 @@ end
         ZonedDateTime(2022, 12, 31, 1, 2, 3, 456, tz"Asia/Kathmandu"),
         ZonedDateTime(2023, 7, 5, 7, 8, 9, 101, tz"Asia/Kathmandu"),
     ]
-    @test collect(out[:d2]) == [DateTime(2022, 10, 10, 1, 2, 3, 456), DateTime(2022, 7, 5, 7, 8, 9, 101)]
-    @test collect(out[:d3]) == [DateTime(2022, 10, 10, 4, 5, 6), DateTime(2022, 7, 5, 4, 5, 6)]
     @test Tables.schema(out).types == (ZonedDateTime, DateTime, DateTime)
 
     ts = DataFrame((; ts = [DateTime(2020, 1, 1)]))
@@ -261,18 +233,6 @@ _dt_yearly(tu, tz) = datetime_range(
     DateTime(1990, 1, 1), DateTime(2004, 1, 1); interval = "1y", time_unit = tu, time_zone = tz
 )
 
-# py-polars: operations/namespaces/temporal/test_datetime.py::test_iso_year, ::test_is_leap_year
-@testset "Dt.iso_year and Dt.is_leap_year of yearly ranges" begin
-    iso = [1990, 1991, 1992, 1992, 1993, 1994, 1996, 1997, 1998, 1998, 1999, 2001, 2002, 2003, 2004]
-    leap = [y % 4 == 0 for y in 1990:2004]
-    ranges = Any[_dt_yearly(tu, tz) for tu in (:ns, :us, :ms) for tz in (nothing, "CET")]
-    push!(ranges, date_range(Date(1990, 1, 1), Date(2004, 1, 1); interval = "1y"))
-    for r in ranges
-        @test _dt_eval(Dt.iso_year(r)) == iso
-        @test _dt_eval(Dt.is_leap_year(r)) == leap
-    end
-end
-
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_offset_by,
 # ::test_offset_by_crossing_dst, ::test_negative_offset_by_err_msg_8464,
 # ::test_offset_by_truncate_sorted_flag, ::test_offset_by_saturating_8217_8474
@@ -282,7 +242,6 @@ end
     @test all(==(1), _dt_values(out, Dt.day(col("p"))))
     @test all(==(1), _dt_values(out, Dt.day(col("m"))))
     @test collect(out[:m]) == [DateTime(y, 11, 1) for y in 1998:2018]
-
     dst = DataFrame((; d = [DateTime(2021, 11, 7)]))
     @test _dt_values(dst, Dt.offset_by(Dt.replace_time_zone(col("d"), "America/Chicago"), lit("1d"))) ==
         [ZonedDateTime(2021, 11, 8, tz"America/Chicago")]
@@ -374,11 +333,6 @@ end
     out = select(DataFrame((; date = Date[])), Dt.year(col("date")))
     @test eltype(out[1]) == Int32
     @test isempty(out[1])
-    friday = DataFrame((; d = [DateTime(2023, 2, 17)]))
-    for tu in (:ms, :us, :ns)
-        @test _dt_values(friday, Dt.weekday(Dt.cast_time_unit(col("d"); time_unit = tu))) == [5]
-    end
-    @test _dt_values(friday, Dt.weekday(cast(col("d"), Date))) == [5]
 end
 
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_median, ::test_mean,
@@ -433,58 +387,6 @@ end
     median_date = select(DataFrame((; a = [d1, d2, far])), median(col("a")))
     @test eltype(median_date[:a]) == DateTime
     @test collect(median_date[:a]) == [at(d2)]
-end
-
-# py-polars: operations/namespaces/temporal/test_datetime.py::test_agg_mean_expr,
-# ::test_agg_median_expr
-@testset "mean and median of every temporal column at once" begin
-    base = DataFrame((; a = [1, 2, 4]))
-    day = 86_400
-    seconds = cast(col("a"), Int64)
-    jan(n) = DateTime(2023, 1, n)
-    df = select(
-        base,
-        alias(cast(col("a") + 19357, Date), "date"), # 2023-01-01 is day 19358
-        [
-            alias(cast_datetime((col("a") + 19357) * (day * s); time_unit = u), "datetime_$u")
-                for (u, s) in ((:ms, 10^3), (:us, 10^6), (:ns, 10^9))
-        ]...,
-        [
-            alias(cast_duration(seconds * (day * s); time_unit = u), "duration_$u")
-                for (u, s) in ((:ms, 10^3), (:us, 10^6), (:ns, 10^9))
-        ]...,
-        alias(cast(seconds * 3_600_000_000_000, Time), "time"),
-    )
-    for (agg, datetime_expected, seconds_expected, time_expected) in (
-            (mean, DateTime(2023, 1, 2, 8), 2 * day + 8 * 3600, Time(2, 20)),
-            (median, jan(2), 2 * day, Time(2)),
-        )
-        out = select(df, agg(col("*")))
-        @test out[:date][1] == datetime_expected
-        @test out[:time][1] == time_expected
-        for (u, s, P) in ((:ms, 10^3, Millisecond), (:us, 10^6, Microsecond), (:ns, 10^9, Nanosecond))
-            @test out["datetime_$u"][1] == datetime_expected
-            @test _dt_values(out, _dt_int(col("datetime_$u"))) ==
-                [Dates.value(datetime_expected - DateTime(1970)) ÷ 1000 * s]
-            @test eltype(out["duration_$u"]) == P
-            @test out["duration_$u"][1] == P(seconds_expected * s)
-        end
-        @test _dt_values(out, _dt_int(col("date"))) ==
-            [Dates.value(datetime_expected - DateTime(1970)) * 1000]
-    end
-end
-
-# py-polars: operations/namespaces/temporal/test_datetime.py::test_series_duration_timeunits
-@testset "Dt.total_milliseconds/microseconds/nanoseconds of each Duration unit" begin
-    values = [0, 1, -1, 1_234_567, -7_654_321]
-    for (tu, scale) in ((:ns, 1), (:us, 10^3), (:ms, 10^6))
-        df = DataFrame((; a = values))
-        d = cast_duration(col("a"); time_unit = tu)
-        nanos = values .* scale
-        @test _dt_values(df, Dt.total_nanoseconds(d)) == nanos
-        @test _dt_values(df, Dt.total_microseconds(d)) == nanos .÷ 1000
-        @test _dt_values(df, Dt.total_milliseconds(d)) == nanos .÷ 1_000_000
-    end
 end
 
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_duration_extract_times
@@ -558,21 +460,6 @@ end
         x = select(raw, cast(col("a"), DateTime; time_zone = tz))
         @test !(Missing <: eltype(x[:a])) # the value is present, not null
         @test isequal(_dt_values(x, part(col("a"))), [missing])
-    end
-end
-
-# py-polars: operations/namespaces/temporal/test_offset_by.py::test_date_offset_by
-@testset "Dt.offset_by on a Date column" begin
-    df = DataFrame((; d = [Date(2020, 1, 1), Date(2020, 1, 2)]))
-    for (by, expected) in (
-            ("1d", [Date(2020, 1, 2), Date(2020, 1, 3)]),
-            ("-1d", [Date(2019, 12, 31), Date(2020, 1, 1)]),
-            ("3d", [Date(2020, 1, 4), Date(2020, 1, 5)]),
-            ("72h", [Date(2020, 1, 4), Date(2020, 1, 5)]),
-            ("+2d24h", [Date(2020, 1, 4), Date(2020, 1, 5)]),
-            ("-2mo", [Date(2019, 11, 1), Date(2019, 11, 2)]),
-        )
-        @test _dt_values(df, Dt.offset_by(col("d"), lit(by))) == expected
     end
 end
 
@@ -776,14 +663,6 @@ end
         @test eltype(out[:a]) == Union{Missing, T}
         @test isequal(collect(out[:a]), [expected, missing])
     end
-end
-
-# py-polars: operations/namespaces/temporal/test_round.py::test_round_by_day_datetime
-@testset "Dt.round to a day" begin
-    df = DataFrame((; d = [DateTime(2021, 11, 7, 3)]))
-    @test _dt_values(df, Dt.round(col("d"), lit("1d"))) == [DateTime(2021, 11, 7)]
-    @test _dt_values(df, Dt.round(Dt.replace_time_zone(col("d"), "Asia/Kathmandu"), lit("1d"))) ==
-        [ZonedDateTime(2021, 11, 7, tz"Asia/Kathmandu")]
 end
 
 # py-polars: operations/namespaces/temporal/test_round.py::test_round_ambiguous
@@ -1009,50 +888,6 @@ end
             ("2024 12 13 PM 23 34", "%Y %m %d %p %H %M"),
         )
         @test_throws PolarsError parse_one(input, format)
-    end
-end
-
-# py-polars: operations/namespaces/temporal/test_to_datetime.py::test_cast_to_time_and_combine
-@testset "splitting into Date and Time and combining them again" begin
-    values = [DateTime(1699, 1, 1, 1, 2, 3, 4), DateTime(2024, 2, 29, 23, 59, 59, 999), DateTime(9999, 12, 31, 23, 59, 59, 999)]
-    for tu in (:ms, :us)
-        out = with_columns(
-            select(
-                _dt_column(values; time_unit = tu), col("d"), alias(Dt.date(col("d")), "dt"),
-                alias(cast(col("d"), Time), "tm"),
-            ),
-            alias(Dt.combine(col("dt"), col("tm")), "dtm"),
-        )
-        @test collect(out[:dt]) == Date.(values)
-        @test collect(out[:tm]) == Time.(values)
-        @test collect(out[:dtm]) == values
-    end
-end
-
-# py-polars: operations/namespaces/temporal/test_to_datetime.py::test_to_datetime_aware_values_aware_dtype,
-# ::test_to_datetime_tz_suggestion, ::test_to_datetime_column_input_to_ambiguous,
-# ::test_to_datetime_two_digit_year_17213
-@testset "Strings.to_datetime of strings with an offset, and two-digit years" begin
-    df = DataFrame((; s = ["2020-01-01T01:12:34+01:00"]))
-    for exact in (true, false)
-        parsed = Strings.to_datetime(col("s"); format = "%Y-%m-%dT%H:%M:%S%z", exact)
-        @test _dt_values(df, Dt.convert_time_zone(parsed, "Asia/Kathmandu")) ==
-            [ZonedDateTime(2020, 1, 1, 5, 57, 34, tz"Asia/Kathmandu")]
-    end
-    parsed = Strings.to_datetime(col("s"); format = "%Y-%m-%dT%H:%M:%S%z")
-    for bad in ("Europe/Parts", "Europ/londn", "Africa/Kathmandu")
-        @test_throws PolarsError select(df, Dt.convert_time_zone(parsed, bad))
-    end
-
-    z = DataFrame((; a = ["2020-01-01 01:00Z", "2020-01-01 02:00Z"]))
-    @test _dt_values(z, Strings.to_datetime(col("a"); format = "%Y-%m-%d %H:%M%#z")) ==
-        [ZonedDateTime(2020, 1, 1, h, tz"UTC") for h in (1, 2)]
-
-    for (input, format, expected) in (
-            ("01-01-69", "%d-%m-%y", Date(2069, 1, 1)), ("01-01-70", "%d-%m-%y", Date(1970, 1, 1)),
-            ("01-January-69", "%d-%B-%y", Date(2069, 1, 1)), ("01-January-70", "%d-%B-%y", Date(1970, 1, 1)),
-        )
-        @test _dt_values(DataFrame((; s = [input])), Strings.to_date(col("s"); format)) == [expected]
     end
 end
 

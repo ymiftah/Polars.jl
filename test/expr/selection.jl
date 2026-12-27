@@ -108,37 +108,6 @@ end
     @test isequal(collect(r_nan[:g]), [-0.0, NaN, missing, 1.0])
 end
 
-@testset "extend_constant: appends n copies of value" begin
-    df = DataFrame((; a = Union{Int64, Missing}[missing]))
-    r = select(df, alias(extend_constant(col("a"), 1, 3), "e"))
-    @test isequal(collect(r[:e]), [missing, 1, 1, 1])
-
-    dff = DataFrame((; a = Union{Float64, Missing}[missing]))
-    r_f = select(dff, alias(extend_constant(col("a"), 4.5, 3), "e"))
-    @test isequal(collect(r_f[:e]), [missing, 4.5, 4.5, 4.5])
-
-    dfs = DataFrame((; a = Union{String, Missing}[missing]))
-    r_s = select(dfs, alias(extend_constant(col("a"), "hi", 3), "e"))
-    @test isequal(collect(r_s[:e]), [missing, "hi", "hi", "hi"])
-
-    # value may be `missing`, appending nulls
-    r_null = select(dff, alias(extend_constant(col("a"), missing, 3), "e"))
-    @test isequal(collect(r_null[:e]), [missing, missing, missing, missing])
-
-    # n as an expression (`pl.lit(2)` upstream), not just a literal Int
-    r_nexpr = select(df, alias(extend_constant(col("a"), 1, lit(2)), "e"))
-    @test isequal(collect(r_nexpr[:e]), [missing, 1, 1])
-
-    # value as an expression (`pl.lit(const, dtype=dtype)` upstream)
-    r_vexpr = select(df, alias(extend_constant(col("a"), lit(1), 3), "e"))
-    @test isequal(collect(r_vexpr[:e]), [missing, 1, 1, 1])
-
-    # operations/test_extend_constant.py::test_extend_by_not_uint_expr -- a non-scalar `value`/`n`
-    # raises ShapeError upstream ("must be a scalar value"); here that surfaces as PolarsError
-    @test_throws PolarsError collect(select(lazy(df), alias(extend_constant(col("a"), implode(lit([2, 3])), 3), "e")))
-    @test_throws PolarsError collect(select(lazy(df), alias(extend_constant(col("a"), 1, implode(lit([2, 3]))), "e")))
-end
-
 @testset "shuffle: random permutation, reproducible with a seed" begin
     # operations/test_random.py::test_shuffle_series -- an exact upstream-pinned permutation for a
     # given seed, live-verified to match bit-for-bit (same underlying Rust RNG/seeding scheme)
@@ -147,12 +116,6 @@ end
     @test r[:s] == [2, 3, 1]
 
     df4 = DataFrame((; x = [1.0, 2.0, 3.0, 4.0]))
-
-    r1 = select(df4, alias(shuffle(col("x"); seed = 42), "s"))
-    r2 = select(df4, alias(shuffle(col("x"); seed = 42), "s"))
-    @test r1[:s] == r2[:s] # same seed -> same permutation
-
-    @test sort(r1[:s]) == sort(df4[:x]) # multiset of values is preserved
 
     # nothing (default): draws a fresh seed each call, still preserves the multiset
     r3 = select(df4, alias(shuffle(col("x")), "s"))

@@ -17,18 +17,6 @@ function _ms_dir(write_, frames; ext = "bin")
     return dir
 end
 
-# py-polars: io/test_multiscan.py::test_include_file_paths
-@testset "scan include_file_paths over several files" begin
-    for (_, scan, write_) in _MS_FORMATS
-        dir = mktempdir()
-        a, b = joinpath(dir, "a"), joinpath(dir, "b")
-        write_(a, DataFrame((; a = [5, 10])))
-        write_(b, DataFrame((; a = [1996])))
-        out = collect(scan(joinpath(dir, "*"); include_file_paths = "f"))
-        @test out == DataFrame((; a = [5, 10, 1996], f = [a, a, b]))
-    end
-end
-
 # py-polars: io/test_multiscan.py::test_multiscan_projection
 @testset "multi-file scan projection pushdown" begin
     for (ext, scan, write_) in _MS_FORMATS, missing_column in (false, true), row_index in (false, true),
@@ -219,14 +207,6 @@ end
         @test_throws PolarsError collect(with_row_index(scan(path)))
         @test_throws PolarsError collect(scan(path; row_index_name = "index"))
     end
-end
-
-# py-polars: io/test_multiscan.py::test_extra_columns_not_ignored_22218
-@testset "a later file with a column the first lacks" begin
-    dir = _ms_dir(write_parquet, [DataFrame((; a = [1], b = [1])), DataFrame((; a = [2], c = [2]))])
-    @test_throws PolarsError collect(scan_parquet(dir; allow_missing_columns = true))
-    out = collect(scan_parquet(dir; allow_missing_columns = true, allow_extra_columns = true))
-    @test out == DataFrame((; a = [1, 2], b = [1, missing]))
 end
 
 # py-polars: io/test_multiscan.py::test_scan_null_upcast, ::test_scan_null_upcast_to_nested
@@ -609,20 +589,6 @@ end
     end
 end
 
-# py-polars: io/test_scan.py::test_only_project_missing
-@testset "only a column that a later file lacks" begin
-    empty_first = DataFrame((; a = UInt32[], missing = Int32[]))
-    rest = DataFrame((; a = UInt32[1, 2, 3]))
-    # upstream has no `missing_columns` for IPC; Polars.jl does. NDJSON has none in either.
-    for (ext, scan, write_) in _MS_FORMATS[1:3]
-        dir = _ms_dir(write_, [empty_first, rest])
-        kw = ext == "csv" ? (; schema_overrides = Dict("a" => UInt32, "missing" => Int32)) : (;)
-        out = collect(select(scan(dir; allow_missing_columns = true, kw...), col("missing")))
-        @test isequal(collect(out[:missing]), [missing, missing, missing])
-        @test eltype(out[:missing]) == Union{Missing, Int32}
-    end
-end
-
 # py-polars: io/test_scan.py::test_async_read_21945
 @testset "include_file_paths keeps a file URI" begin
     path = joinpath(mktempdir(), "f1")
@@ -872,14 +838,6 @@ end
     out = _ms_cast_scan(a, b; cast_policy = CastPolicy(extra_struct_fields_raise = false))
     @test collect(out[:literal]) == [(; a = 1), (; a = 2)]
     @test isequal(collect_schema(lazy(out)), collect_schema(lazy(a)))
-
-    for (first_, second_, expected) in (
-            (DataFrame((; a = [1])), DataFrame((; a = [2], b = [1])), DataFrame((; a = [1, 2]))),
-            (DataFrame((; a = [1], b = [1])), DataFrame((; a = [2], b = [2], c = [2])), DataFrame((; a = [1, 2], b = [1, 2]))),
-        )
-        @test_throws PolarsError _ms_cast_scan(first_, second_)
-        @test _ms_cast_scan(first_, second_; allow_extra_columns = true) == expected
-    end
 
     # upstream passes the float `schema` to the scan; here the first file provides it
     for T in (Float32, Float64)

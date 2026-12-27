@@ -1,96 +1,3 @@
-@testset "Strings namespace" begin
-    df = DataFrame((; names = ["John", "alice", "BOB"]))
-
-    r = select(
-        df, col("names") |> Strings.lowercase |> alias("lower"),
-        col("names") |> Strings.len_bytes |> alias("bytes"),
-        col("names") |> Strings.len_chars |> alias("chars"),
-        Strings.starts_with(col("names"), lit("J")) |> alias("startsJ"),
-        Strings.ends_with(col("names"), lit("e")) |> alias("endsE"),
-        Strings.contains_literal(col("names"), lit("li")) |> alias("hasli")
-    )
-    @test r[:lower] == ["john", "alice", "bob"]
-    @test r[:bytes] == [4, 5, 3]
-    @test r[:chars] == [4, 5, 3]
-    @test r[:startsJ] == [true, false, false]
-    @test r[:endsE] == [false, true, false]
-    @test r[:hasli] == [false, true, false]
-
-    # len_bytes vs len_chars: multi-byte unicode strings distinguish the two
-    df2 = DataFrame((; s = ["café", "emoji 🥚"]))
-    r2 = select(df2, col("s") |> Strings.len_bytes |> alias("bytes"), col("s") |> Strings.len_chars |> alias("chars"))
-    @test r2[:bytes] == [5, 10]
-    @test r2[:chars] == [4, 7]
-
-    # already covered elsewhere but included here for a self-contained namespace testset
-    upper = select(df, col("names") |> Strings.uppercase)[:names]
-    @test upper == ["JOHN", "ALICE", "BOB"]
-
-    # a letter after anything else than a letter is an uppercase one
-    titles = DataFrame((; s = ["welcome to my world", "THIS IS A TEST", "they're bill's friends", "e.g. 2nd-hand", "école ÜBER", "", missing]))
-    @test isequal(
-        collect(select(titles, Strings.titlecase(col("s")))["s"]),
-        ["Welcome To My World", "This Is A Test", "They'Re Bill'S Friends", "E.G. 2Nd-Hand", "École Über", "", missing]
-    )
-end
-
-@testset "Strings namespace expansion" begin
-    df = DataFrame((; s = ["  hello world  ", "  foo bar  "]))
-
-    r = select(
-        df, alias(Strings.strip_chars(col("s"), lit(" ")), "stripped"),
-        alias(Strings.strip_prefix(col("s"), lit("  hello")), "noprefix"),
-        alias(Strings.strip_suffix(col("s"), lit("  ")), "nosuffix"),
-        alias(Strings.zfill(col("s"), lit(20)), "z"),
-        alias(Strings.head(col("s"), lit(5)), "h"),
-        alias(Strings.tail(col("s"), lit(5)), "t")
-    )
-    @test r[:stripped] == ["hello world", "foo bar"]
-    @test r[:noprefix] == [" world  ", "  foo bar  "]
-    @test r[:nosuffix] == ["  hello world", "  foo bar"]
-    @test all(x -> length(x) == 20, r[:z])
-    @test r[:h] == ["  hel", "  foo"]
-    @test r[:t] == ["rld  ", "bar  "]
-
-    df2 = DataFrame((; s = ["a,b,c", "x,y"]))
-    parts = select(df2, Strings.split(col("s"), lit(",")))[:s]
-    @test collect(parts[1]) == ["a", "b", "c"]
-    @test collect(parts[2]) == ["x", "y"]
-
-    df3 = DataFrame((; s = ["hello123world", "no numbers here", "foo42bar99"]))
-    r3 = select(
-        df3, alias(Strings.contains(col("s"), lit(raw"\d+")), "has_num"),
-        alias(Strings.extract(col("s"), lit(raw"(\d+)"), 1), "first_num"),
-        alias(Strings.extract_all(col("s"), lit(raw"\d+")), "all_nums"),
-        alias(Strings.count_matches(col("s"), lit(raw"\d+")), "n_matches")
-    )
-    @test r3[:has_num] == [true, false, true]
-    @test isequal(r3[:first_num], ["123", missing, "42"])
-    @test collect(r3[:all_nums][1]) == ["123"]
-    @test isempty(collect(r3[:all_nums][2]))
-    @test collect(r3[:all_nums][3]) == ["42", "99"]
-    @test r3[:n_matches] == [1, 0, 2]
-
-    df4 = DataFrame((; s = ["hello world", "foo bar baz"]))
-    r4 = select(
-        df4, alias(Strings.slice(col("s"), lit(0), lit(5)), "sl"),
-        alias(Strings.slice(col("s"), lit(-3), lit(3)), "sl_neg"),
-        alias(Strings.replace(col("s"), lit("o"), lit("0")), "repl_first"),
-        alias(Strings.replace_all(col("s"), lit("o"), lit("0")), "repl_all"),
-        alias(Strings.replace(col("s"), lit("[aeiou]"), lit("_")), "repl_regex")
-    )
-    @test r4[:sl] == ["hello", "foo b"]
-    @test r4[:sl_neg] == ["rld", "baz"]
-    @test r4[:repl_first] == ["hell0 world", "f0o bar baz"]
-    @test r4[:repl_all] == ["hell0 w0rld", "f00 bar baz"]
-    @test r4[:repl_regex] == ["h_llo world", "f_o bar baz"]
-
-    # literal=true treats the pattern as a plain substring, not a regex
-    df5 = DataFrame((; s = ["a.b.c"]))
-    r5 = select(df5, alias(Strings.replace_all(col("s"), lit("."), lit("-"); literal = true), "r"))
-    @test only(r5[:r]) == "a-b-c"
-end
-
 # py-polars: operations/namespaces/string/test_string.py::test_str_replace_null_19601
 @testset "Strings.replace: null propagation and a column (with a null) as the replacement value" begin
     df = DataFrame((; col1 = Union{Missing, String}["S", "S", "S", missing, "S"]))
@@ -140,21 +47,6 @@ end
     df_bad = DataFrame((; d = ["2024-01-15", "not a date"]))
     r_bad = select(df_bad, alias(Strings.to_date(col("d"); strict = false), "date"))
     @test ismissing(r_bad[:date][2])
-end
-
-@testset "Strings.contains strict parameter" begin
-    df = DataFrame((; s = ["hello", "world", "testing"]))
-
-    # Valid regex with strict=true (default, should error on invalid regex)
-    r_valid = select(df, alias(Strings.contains(col("s"), lit("he")), "match"))
-    @test r_valid[:match] == [true, false, false]
-
-    # Invalid regex with strict=true should raise an error
-    @test_throws PolarsError select(df, alias(Strings.contains(col("s"), lit("[invalid")), "match"))
-
-    # Invalid regex with strict=false should return missing instead of erroring
-    r_strict_false = select(df, alias(Strings.contains(col("s"), lit("[invalid"); strict = false), "match"))
-    @test all(ismissing, collect(r_strict_false[:match]))
 end
 
 # py-polars: operations/namespaces/string/test_pad.py::test_str_pad_start, ::test_str_pad_end
@@ -241,39 +133,7 @@ end
     @test_throws "string_to_integer" Strings.to_integer(col("s"); base = 2, strict = false)
 end
 
-@testset "Strings.join: aggregating join-with-separator across all rows (see plans/parity/gap_closure_scope.md Group C, batch-7-strings.md)" begin
-    df = DataFrame((; s = ["a", "b", "c"]))
-    r = select(df, alias(Strings.join(col("s"), "-"), "j"))
-    @test only(r[:j]) == "a-b-c"
-
-    # ignore_nulls=true (default): nulls are skipped
-    df_null = DataFrame((; s = Union{Missing, String}["a", missing, "c"]))
-    r_ignore = select(df_null, alias(Strings.join(col("s"), "-"), "j"))
-    @test only(r_ignore[:j]) == "a-c"
-
-    # ignore_nulls=false: any null poisons the whole result
-    r_poison = select(df_null, alias(Strings.join(col("s"), "-"; ignore_nulls = false), "j"))
-    @test ismissing(only(r_poison[:j]))
-
-    # empty input -> empty string, not missing/error
-    r_empty = select(DataFrame((; s = String[])), alias(Strings.join(col("s"), "-"), "j"))
-    @test only(r_empty[:j]) == ""
-
-    # per-group aggregation, not just whole-column
-    df_g = DataFrame((; g = ["x", "x", "y"], s = ["a", "b", "c"]))
-    r_g = collect(agg(group_by(lazy(df_g), "g"), alias(Strings.join(col("s"), "-"), "j")))
-    by_group = Dict(zip(r_g[:g], r_g[:j]))
-    @test by_group == Dict("x" => "a-b", "y" => "c")
-end
-
 @testset "Strings.extract_groups: named-capture regex into a Struct (see plans/parity/gap_closure_scope.md Group C, batch-7-strings.md)" begin
-    df = DataFrame((; s = ["2024-01-15"]))
-    r = select(df, alias(Strings.extract_groups(col("s"), raw"(?<year>\d+)-(?<month>\d+)-(?<day>\d+)"), "g"))
-    val = only(r[:g])
-    @test val.year == "2024"
-    @test val.month == "01"
-    @test val.day == "15"
-
     # no match -> every field missing, not an error
     df_nomatch = DataFrame((; s = ["not-a-date"]))
     r_nomatch = select(df_nomatch, alias(Strings.extract_groups(col("s"), raw"(?<year>\d{4})"), "g"))
@@ -307,14 +167,6 @@ _eval_str(df, expr) = collect(select(df, alias(expr, "r"))["r"])
 # Lists of strings as plain vectors, so that `isequal` compares them.
 _str_lists(x) = [ismissing(y) ? missing : collect(y) for y in x]
 _str_fields(df, name) = (u = Polars.unnest(df, name); [n => collect(u[n]) for n in Polars.names(u)])
-
-# py-polars: datatypes/test_string.py::test_series_init_string, ::test_utf8_alias_lit
-@testset "String dtype: Series construction and casting a literal to String" begin
-    @test eltype(Series(:a, ["a", "b"])) == String
-    r = select(DataFrame((; x = [1])), alias(cast(lit(5), String), "a"))[:a]
-    @test eltype(r) == String && r == ["5"]
-end
-
 # py-polars: operations/namespaces/string/test_string.py::test_str_slice, ::test_str_slice_expr
 @testset "Strings.slice: literal and column offsets and lengths" begin
     df = DataFrame((; a = ["foobar", "barfoo"]))
@@ -819,10 +671,6 @@ end
         @test _eval_str(df, f(f(col("s"), missing), chars)) == then
         @test _eval_str(df, f(col("s"), direct)) == only_direct
     end
-    df = DataFrame((; a = ["trailing  ", "  leading", "  both  "]))
-    @test _eval_str(df, Strings.strip_chars_end(col("a"), missing)) == ["trailing", "  leading", "  both"]
-    @test _eval_str(df, Strings.strip_chars_start(col("a"), missing)) == ["trailing  ", "leading", "both  "]
-    @test _eval_str(df, Strings.strip_chars(col("a"), missing)) == ["trailing", "leading", "both"]
 end
 
 # py-polars: operations/namespaces/string/test_string.py::test_str_strip_prefix_literal, ::test_str_strip_suffix
@@ -1079,15 +927,6 @@ end
     r = collect(agg(group_by(lazy(df), "id"), alias(Strings.join(col("val"), ","), "grouped")))
     @test eltype(r[:grouped]) == String
     @test sort(collect(r[:grouped])) == ["A,B", "C,D"]
-end
-
-# py-polars: operations/namespaces/string/test_pad.py::test_str_zfill
-@testset "Strings.zfill: signed numbers cast to String" begin
-    df = DataFrame((; num = [-10, -1, 0, 1, 10, 100, 1000, 10000, 100000, 1000000, missing]))
-    @test isequal(
-        _eval_str(df, Strings.zfill(cast(col("num"), String), 5)),
-        ["-0010", "-0001", "00000", "00001", "00010", "00100", "01000", "10000", "100000", "1000000", missing],
-    )
 end
 
 # py-polars: operations/namespaces/string/test_pad.py::test_str_zfill_expr

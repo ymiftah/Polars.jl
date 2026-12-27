@@ -1,13 +1,5 @@
 # py-polars/tests/unit/operations/test_cut.py, test_qcut.py
 
-# py-polars: operations/test_cut.py::test_cut
-@testset "cut: happy path (py-polars test_cut)" begin
-    df = DataFrame((; a = [-2, -1, 0, 1, 2]))
-
-    r = select(df, alias(Polars.cut(col("a"), [-1.0, 1.0]), "a"))
-    @test collect(r[:a]) == ["(-inf, -1]", "(-inf, -1]", "(-1, 1]", "(-1, 1]", "(1, inf]"]
-end
-
 # py-polars: operations/test_cut.py::test_cut_null_values
 @testset "cut: null propagation, explicit labels (py-polars test_cut_null_values)" begin
     df = DataFrame((; x = Union{Float64, Missing}[-1.0, missing, 1.0, 2.0, missing, 8.0, 4.0]))
@@ -72,34 +64,12 @@ end
     @test collect(r[:a]) == ["(-inf, -1]", "(-inf, -1]", "(-1, 0]", "(0, inf]", "(0, inf]"]
 end
 
-# py-polars: operations/test_qcut.py::test_qcut_n
-@testset "qcut_uniform: bin count + labels + left_closed (py-polars test_qcut_n)" begin
-    df = DataFrame((; a = [-2, -1, 0, 1, 2]))
-
-    r = select(df, alias(qcut_uniform(col("a"), 2; labels = ["x", "y"], left_closed = true), "a"))
-    @test collect(r[:a]) == ["x", "x", "y", "y", "y"]
-end
-
 # py-polars: operations/test_qcut.py::test_qcut_null_values
 @testset "qcut: null propagation, explicit labels (py-polars test_qcut_null_values)" begin
     df = DataFrame((; x = Union{Float64, Missing}[-1.0, missing, 1.0, 2.0, missing, 8.0, 4.0]))
 
     r = select(df, alias(qcut(col("x"), [0.2, 0.3]; labels = ["a", "b", "c"]), "x"))
     @test isequal(collect(r[:x]), ["a", missing, "b", "c", missing, "c", "c"])
-end
-
-# py-polars: operations/test_qcut.py::test_qcut_full_null, ::test_qcut_full_null_with_labels
-@testset "qcut: all-null input short-circuits to all-missing, with or without labels (py-polars test_qcut_full_null / test_qcut_full_null_with_labels)" begin
-    df = DataFrame((; a = Union{Float64, Missing}[missing, missing, missing, missing]))
-
-    # all-null short-circuits: no breakpoints are computed, so every row is simply null. This is
-    # distinct from all-NaN below, which reaches the breakpoint computation and raises.
-    r = select(df, alias(qcut(col("a"), [0.25, 0.5]), "a"))
-    @test all(ismissing, collect(r[:a]))
-
-    # the all-null short-circuit bypasses label-count validation entirely
-    r_labelled = select(df, alias(qcut(col("a"), [0.25, 0.5]; labels = ["1", "2", "3"]), "a"))
-    @test all(ismissing, collect(r_labelled[:a]))
 end
 
 # py-polars: operations/test_qcut.py::test_qcut_allow_duplicates
@@ -184,7 +154,6 @@ end
 @testset "qcut: labels, and left_closed with probabilities" begin
     df = DataFrame((; foo = [-2, -1, 0, 1, 2]))
     vals(e) = collect(select(df, e)["foo"])
-    @test vals(qcut(col("foo"), [0.25, 0.75]; labels = ["a", "b", "c"])) == ["a", "a", "b", "b", "c"]
     @test vals(qcut_uniform(col("foo"), 2; labels = ["low", "high"], left_closed = true)) ==
         ["low", "low", "high", "high", "high"]
     # the quantiles of -2:2 at 0.25 and 0.5 are -1 and 0

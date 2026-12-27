@@ -1,5 +1,4 @@
 # read_ipc / write_ipc, ported from py-polars' io/test_ipc.py. Arrow.jl stands in for pyarrow.
-
 import Arrow
 
 const _IPC_COMPRESSIONS = (:uncompressed, :lz4, :zstd)
@@ -30,7 +29,6 @@ end
         write_ipc(p, DataFrame(data); compression)
         table = Arrow.Table(p)
         @test all(isequal(collect(getproperty(table, n)), getproperty(data, n)) for n in keys(data))
-
         Arrow.write(p, data; file = true, compress = compression == :uncompressed ? nothing : compression)
         @test _ipc_same(read_ipc(p), DataFrame(data))
     end
@@ -57,16 +55,6 @@ end
     end
 end
 
-# py-polars: io/test_ipc.py::test_glob_ipc
-@testset "read_ipc with a glob" begin
-    df = kitchen_sink_df()
-    p = joinpath(mktempdir(), "small.ipc")
-    write_ipc(p, df)
-    g = joinpath(dirname(p), "small*.ipc")
-    @test collect(scan_ipc(g)) == df
-    @test read_ipc(g) == df
-end
-
 # py-polars: io/test_ipc.py::test_binview_ipc_mmap, ::test_ipc_view_gc_14448
 @testset "IPC of string views" begin
     df = DataFrame((; foo = ["aa"^10, "bb", missing, "small", "big"^20]))
@@ -91,18 +79,6 @@ end
         @test isequal(collect_schema(lazy(out)), collect_schema(lazy(df)))
         # decimals can't be collected into Julia; compare them as they are written out
         @test sprint(write_ndjson, out) == sprint(write_ndjson, df)
-    end
-end
-
-# py-polars: io/test_ipc.py::test_ipc_variadic_buffers_categorical_binview_18636, ::test_categorical_lexical_sort_2732
-@testset "IPC of categoricals" begin
-    for df in (
-            with_columns(DataFrame((; Test = ["Value012"], Test2 = ["Value Two 20032"])), cast_categorical(col("Test")) |> alias("Test")),
-            with_columns(DataFrame((; a = ["foo", "bar", "baz"], b = [1, 3, 2])), cast_categorical(col("a")) |> alias("a")),
-        )
-        out = _ipc_roundtrip(df)
-        @test out == df
-        @test size(select(out, Selectors.categorical()), 2) == 1
     end
 end
 

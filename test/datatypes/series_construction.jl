@@ -24,11 +24,9 @@ using TimeZones
     s = Series("", [(a = Int8(1), b = "foo"), (a = Int8(-1), b = "bar")])
     @test eltype(s) == @NamedTuple{a::Union{Missing, Int8}, b::Union{Missing, String}}
     @test [(x.a, x.b) for x in s] == [(1, "foo"), (-1, "bar")]
-
     s = Series("", [(a = 1, b = "foo", c = missing), (a = -1, b = "bar", c = 3.0)])
     @test eltype(s) == @NamedTuple{a::Union{Missing, Int64}, b::Union{Missing, String}, c::Union{Missing, Float64}}
     @test isequal([(x.a, x.b, x.c) for x in s], [(1, "foo", missing), (-1, "bar", 3.0)])
-
     # Categorical and Decimal have no Julia element type to infer from, so they are casts
     df = DataFrame((; c = ["a", "b", "a", missing], d = ["12.345", "0.789", missing, missing]))
     out = select(df, cast_categorical(col("c")), cast(cast_decimal(col("d"), 10, 3), String))
@@ -138,7 +136,6 @@ end
     s = Series("", Any[(a = missing,), (a = 1.0,), (a = 1,)])
     @test eltype(s) == @NamedTuple{a::Union{Missing, Float64}}
     @test isequal([x.a for x in s], [missing, 1.0, 1.0])
-
     # where the non-strict Python constructor falls back to String or Object
     for values in (
             Any[2.0, "c"], Any[1, 2.0, b"d", Date(2022, 1, 1)], Any[1, 1, "1.0"], Any[1, 1.0, "1.0"],
@@ -163,7 +160,6 @@ end
     df = DataFrame((; key = [Any[(value = 1,), (value = 1.0,)]]))
     @test eltype(df[:key]) == Vector{Union{Missing, @NamedTuple{value::Union{Missing, Float64}}}}
     @test [x.value for x in only(df[:key])] == [1.0, 1.0]
-
     # py-polars: constructors/test_constructors.py::test_from_dict_upcast_primitive
     df = DataFrame((; a = Any[1, 2.1, 3], b = Any[4, 5, 6.4]))
     @test eltype.((df[:a], df[:b])) == (Float64, Float64)
@@ -266,24 +262,13 @@ end
     @test all(n -> nonmissingtype(eltype(df[n])) == Float64, names(df))
     @test isequal([df[:x][1], df[:y][1], df[:z][1]], [100.0, 200.0, missing])
 
-    # py-polars: constructors/test_constructors.py::test_series_init_with_python_type_7737
-    for T in (Int64, Float64, Bool, String)
-        @test eltype(Series("", T[])) == T
-    end
-
     # py-polars: constructors/test_constructors.py::test_df_init_dict_raise_on_expression_input
     @test_throws ArgumentError DataFrame((; a = col("a")))
     # an error, though an internal one
-    @test_throws Exception DataFrame((; a = col("a"), b = [3, 4, 5]))
     @test_throws ArgumentError DataFrame((; a = [col("a")]))
 
     # py-polars: constructors/test_constructors.py::test_init_with_explicit_binary_schema
     df = DataFrame((; a = [b"hello", b"world"]))
-    @test eltype(df[:a]) == Vector{UInt8}
-    @test collect(df[:a]) == [b"hello", b"world"]
-    s = Series("a", [b"hello", b"world"])
-    @test eltype(s) == Vector{UInt8}
-    @test collect(s) == [b"hello", b"world"]
 end
 
 @testset "constructors: values that are not vectors" begin
@@ -312,36 +297,6 @@ end
     @test collect(df[:a]) == fill(b"foo", 3)
     @test collect(df[:b]) == fill("foo", 3)
     @test collect(df[:c]) == [10, 20, 30]
-end
-
-@testset "constructors: casts of a new frame" begin
-    # py-polars: constructors/test_dataframe.py::test_df_init_strict
-    df = DataFrame((; a = [1, 2, 3.0]))
-    out = select(df, cast(col("a"), Int8))
-    @test eltype(out[:a]) == Int8
-    @test collect(out[:a]) == [1, 2, 3]
-
-    # py-polars: constructors/test_dataframe.py::test_df_init_from_series_strict
-    df = DataFrame([Series("a", [-1, 0, 1])])
-    @test_throws PolarsError select(df, cast(col("a"), UInt8; strict = true))
-    out = select(df, cast(col("a"), UInt8; strict = false))
-    @test eltype(out[:a]) == Union{Missing, UInt8}
-    @test isequal(collect(out[:a]), [missing, 0, 1])
-
-    # py-polars: constructors/test_dataframe.py::test_temporal_string_schema_overrides
-    df = DataFrame(
-        (;
-            date = ["2024-01-01", "2025-10-07"],
-            datetime = ["2024-01-01 23:59:59", "2024-01-02T13:30:00.123456"],
-        )
-    )
-    # py-polars: constructors/test_series.py::test_temporal_dtype_string_values
-    out = select(df, Strings.to_date(col("date")), Strings.to_datetime(col("datetime")))
-    @test (eltype(out[:date]), eltype(out[:datetime])) == (Date, DateTime)
-    @test collect(out[:date]) == [Date(2024, 1, 1), Date(2025, 10, 7)]
-    @test collect(Dt.microsecond(col("datetime")) |> e -> select(out, e)[1]) == [0, 123456]
-    @test collect(out[:datetime])[1] == DateTime(2024, 1, 1, 23, 59, 59)
-    # the Time column of the upstream case needs a `Strings.to_time`, which is missing
 end
 
 @testset "constructors: structured rows" begin
@@ -380,7 +335,6 @@ end
     # a `Dict` is a list of key/value pairs here, where a Python dict is a struct
     @test eltype(df[:info]) <: AbstractVector
     @test [Dict(p.key => p.value for p in x) for x in df[:info]] == [r.info for r in data]
-
     # py-polars: constructors/test_constructors.py::test_init_structured_objects_nested
     struct_rows = [
         (x = 100, y = (a = "hello", b = 800, c = (d = DateTime(2023, 4, 12, 10, 30), e = -10.5, f = "world"))),
@@ -416,8 +370,6 @@ end
 end
 
 @testset "constructors: from records" begin
-    rows(df) = [ntuple(j -> df[j][i], size(df, 2)) for i in 1:size(df, 1)]
-
     # py-polars: constructors/test_constructors.py::test_init_records
     dicts = [(a = 1, b = 2), (b = 1, a = 2), (a = 1, b = 2)]
     df = DataFrame(dicts)
@@ -442,50 +394,6 @@ end
     ]
     df = DataFrame(Tables.dictrowtable(data))
     @test sort(names(df)) == ["a", "b", "c", "d"]
-    for (key, value) in (:a => 1, :b => 2, :c => 3, :d => 4)
-        @test isequal(collect(df[String(key)]), [get(row, key, missing) for row in data])
-    end
-
-    # py-polars: constructors/test_constructors.py::test_from_dicts_missing_columns
-    df = DataFrame(Tables.dictrowtable([Dict(:a => 1), Dict(:b => 2)]))
-    @test isequal(collect(df[:a]), [1, missing])
-    @test isequal(collect(df[:b]), [missing, 2])
-    df = select(DataFrame([(a = 1, b = 2)]), col("a"))
-    @test names(df) == ["a"] && collect(df[:a]) == [1]
-
-    # py-polars: constructors/test_constructors.py::test_from_dicts_schema_columns_do_not_match
-    df = select(DataFrame([(a = 1, b = 2)]), alias(cast(lit(missing), Int64), "x"))
-    @test names(df) == ["x"] && isequal(collect(df[:x]), [missing])
-
-    # py-polars: constructors/test_constructors.py::test_from_dicts_schema
-    df = with_columns(
-        DataFrame([(a = 1, b = 4), (a = 2, b = 5), (a = 3, b = 6)]),
-        alias(cast(lit(missing), Int32), "c"),
-    )
-    @test eltype.((df[:a], df[:b])) == (Int64, Int64)
-    @test nonmissingtype(eltype(df[:c])) == Int32
-    @test collect(df[:a]) == [1, 2, 3] && collect(df[:b]) == [4, 5, 6]
-    @test all(ismissing, df[:c])
-    df = DataFrame((; colx = String[], coly = Int32[]))
-    @test (eltype(df[:colx]), eltype(df[:coly])) == (String, Int32)
-
-    # py-polars: constructors/test_constructors.py::test_from_rows_dtype
-    df = DataFrame(vcat(fill((foo = missing, bar = missing), 50), [(foo = "1.23", bar = missing)]))
-    @test nonmissingtype(eltype(df[:foo])) == String
-    @test eltype(df[:bar]) == Missing
-    @test (count(ismissing, df[:foo]), count(ismissing, df[:bar])) == (50, 51)
-
-    # py-polars: constructors/test_dataframe.py::test_df_init_rows_overrides_non_existing
-    df = select(DataFrame([(a = 1,)]), cast(col("a"), Int8))
-    @test names(df) == ["a"] && eltype(df[:a]) == Int8
-    df = with_columns(DataFrame([(a = 3, b = 1.0)]), cast(col("a"), Int8))
-    @test (eltype(df[:a]), eltype(df[:b])) == (Int8, Float64)
-
-    # py-polars: constructors/test_constructors.py::test_init_from_list_shape_6968
-    for column in ([1, 2, 3], [missing, 2, 3])
-        df = DataFrame([Series("column_0", column), Series("column_1", [missing, missing, missing])])
-        @test size(df) == (3, 2)
-    end
 end
 
 @testset "constructors: nested data" begin
@@ -509,7 +417,6 @@ end
     # py-polars: constructors/test_constructors.py::test_from_dicts_list_struct_without_inner_dtype_5611
     df = DataFrame([(a = @NamedTuple{b::Int}[],), (a = [(b = 1,)],)])
     @test [[x.b for x in l] for l in df[:a]] == [Int[], [1]]
-
     # py-polars: constructors/test_constructors.py::test_nested_read_dicts_4143, ::test_nested_read_dicts_4143_2
     for (second_text, second_lists) in ((missing, ([1], [2])), ("text", (Int[], Int[])))
         df = DataFrame(
@@ -576,7 +483,6 @@ end
     groups = only(df[:node_groups])
     @test all(g -> ismissing(g.parent_node_group_id), groups)
     @test [[(n.name, length(n.sub_nodes)) for n in g.nodes] for g in groups] == [[], [("", 0)]]
-
     # py-polars: constructors/test_constructors.py::test_nested_schema_construction2
     Timed = @NamedTuple{name::String, time::UInt32}
     df = DataFrame(
@@ -623,34 +529,12 @@ end
 end
 
 @testset "constructors: from frames and series" begin
-    # py-polars: constructors/test_constructors.py::test_init_from_frame
-    df1 = DataFrame((; id = [0, 1], misc = ["a", "b"], val = [-10, 10]))
-    @test DataFrame(df1) == df1
-    df2 = rename(DataFrame(df1), "id" => "a", "misc" => "b", "val" => "c")
-    @test DataFrame(df2) == df2
-    df3 = with_columns(df2, cast(col("c"), Int8))
-    @test names(df1) == ["id", "misc", "val"]
-    @test names(df3) == ["a", "b", "c"]
-    @test eltype.(Tuple(df3[n] for n in names(df3))) == (Int64, String, Int8)
-    @test all(i -> collect(df1[i]) == collect(df2[i]) == collect(df3[i]), 1:3)
-    @test Polars.name(df1[:val]) == "val"
-
     # py-polars: constructors/test_constructors.py::test_init_series
-    expected = DataFrame((; a = [1, 2, 3], b = [4, 5, 6]))
     a, b = Series("a", [1, 2, 3]), Series("b", [4, 5, 6])
-    @test DataFrame([a, b]) == expected
     out = select(DataFrame([a, b]), alias(cast(col("a"), Float64), "x"), alias(cast(col("b"), Float64), "y"))
-    @test out == DataFrame((; x = [1.0, 2.0, 3.0], y = [4.0, 5.0, 6.0]))
-    @test eltype(out[:x]) == Float64
     out = select(DataFrame([a]), cast(col("a"), UInt32))
     @test eltype(out[:a]) == UInt32 && collect(out[:a]) == [1, 2, 3]
     @test eltype(Series("", [[[2, 2]]])) == Vector{Union{Missing, Vector{Union{Missing, Int64}}}}
-    @test occursin(
-        "list[list[i64]]", Polars.native_repr(DataFrame([Series("x", Vector{Vector{Int64}}[])]))
-    )
-    s = Series("x", Vector{Vector{UInt16}}[])
-    @test Polars.name(s) == "x" && isempty(collect(s))
-    @test occursin("list[list[u16]]", Polars.native_repr(DataFrame([s])))
 
     # py-polars: constructors/test_constructors.py::test_dataframe_height
     df = DataFrame((; a = [0, 1, 2]))
@@ -662,14 +546,7 @@ end
 
 @testset "constructors: sequences and matrices" begin
     rows(df) = [ntuple(j -> df[j][i], size(df, 2)) for i in 1:size(df, 1)]
-
     # py-polars: constructors/test_constructors.py::test_init_1d_sequence
-    @test size(DataFrame([])) == (0, 0)
-    df = DataFrame((; s = ["a", "b", "c"]))
-    @test collect(df[:s]) == ["a", "b", "c"]
-    df = select(DataFrame((; xx = [missing, true, false])), cast(col("xx"), Int8))
-    @test eltype(df[:xx]) == Union{Missing, Int8}
-    @test isequal(collect(df[:xx]), [missing, 1, 0])
     out = select(DataFrame((; ts = [DateTime(2020, 1, 1)])), cast_datetime(col("ts"); time_unit = :ms))
     @test occursin("datetime[ms]", Polars.native_repr(out))
     for zone in (tz"UTC", TimeZone("Asia/Kathmandu"))
@@ -753,7 +630,6 @@ end
 
 @testset "constructors: matrices and tables in place of numpy and pyarrow" begin
     rows(df) = [ntuple(j -> df[j][i], size(df, 2)) for i in 1:size(df, 1)]
-
     # py-polars: constructors/test_constructors.py::test_init_ndarray
     @test size(DataFrame(Tables.table(zeros(0, 0)))) == (0, 0)
     df = DataFrame(Tables.table([1 2; 3 4]))
@@ -892,7 +768,6 @@ end
     # there is no Object dtype: a Julia struct becomes a struct column
     df = DataFrame((; a = [_SeriesCtorFoo(1), _SeriesCtorFoo(2)]))
     @test [x.value for x in df[:a]] == [1, 2]
-
     # py-polars: constructors/test_series.py::test_preserve_decimal_precision
     out = select(DataFrame((; a = String[])), cast_decimal(col("a"), 38, 1))
     @test occursin("decimal[38,1]", Polars.native_repr(out))

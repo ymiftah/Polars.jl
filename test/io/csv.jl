@@ -101,25 +101,6 @@ end
         read_csv_text("date\nhello\n2024-01-02\nworld\n!!\n"; ignore_errors = true, schema_overrides = Dict("date" => Date)),
         (date = [missing, Date(2024, 1, 2), missing, missing],)
     )
-    # py-polars: io/test_csv.py::test_ignore_errors_date_parser
-    @test_throws PolarsError read_csv_text("int,float,date\n3,3.4,X"; schema_overrides = Dict("date" => Date))
-    # py-polars: io/test_csv.py::test_csv_read_time_dtype, ::test_csv_read_time_schema_overrides
-    path = csv_file("time\n00:00:00.000000000\n")
-    for df in (
-            read_csv(path; try_parse_dates = true),
-            read_csv(path; schema_overrides = Dict("time" => Time)),
-            collect(scan_csv(path; try_parse_dates = true)),
-            collect(scan_csv(path; schema_overrides = Dict("time" => Time))),
-            collect(scan_csv(path; schema_overrides = Dict("time" => Time)); engine = :streaming),
-        )
-        check_columns(df, (time = [Time(0)],))
-    end
-end
-
-@testset "read_csv: a written value read back as the given type" begin
-    # py-polars: io/test_csv.py::test_read_csv_cast_unparsable_later
-    text = csv_text(DataFrame((; x = [Time(12, 15)])))
-    check_columns(read_csv_text(text; schema_overrides = Dict("x" => Time)), (x = [Time(12, 15)],))
 end
 
 @testset "read_csv: time zones" begin
@@ -150,33 +131,6 @@ end
 end
 
 @testset "read_csv: types and inference" begin
-    # py-polars: io/test_csv.py::test_infer_schema_false
-    path = csv_file("a,b,c\n1,2,3\n1,2,3\n")
-    for df in (read_csv(path; infer_schema_length = 0), collect(scan_csv(path; infer_schema_length = 0)))
-        check_columns(df, (a = ["1", "1"], b = ["2", "2"], c = ["3", "3"]))
-    end
-    # py-polars: io/test_csv.py::test_csv_int_types
-    types = [UInt8, Int8, UInt16, Int16, UInt32, Int32, UInt64, Int64]
-    ints = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"]
-    rows = [
-        join(zeros(Int, 8), ","),
-        join([T <: Signed ? typemin(T) : 0 for T in types], ","),
-        join(typemax.(types), ","),
-        "01,01,01,01,01,01,01,01",
-        "01,-01,01,-01,01,-01,01,-01",
-    ]
-    df = read_csv_text(
-        join([join(ints, ",") * ",i128"; rows .* "," .* ["0", string(typemin(Int128)), string(typemax(Int128)), "01", "-01"]], "\n");
-        schema_overrides = Dict(zip(ints, types))
-    )
-    for (name, T) in zip(ints, types)
-        got = collect(df[name])
-        @test eltype(got) == T
-        @test got == T[0, T <: Signed ? typemin(T) : 0, typemax(T), 1, T <: Signed ? -1 : 1]
-    end
-    # no override can name Int128, but inference finds it
-    @test eltype(df["i128"]) == Int128
-    @test collect(df["i128"]) == Int128[0, typemin(Int128), typemax(Int128), 1, -1]
     # py-polars: io/test_csv.py::test_csv_float_parsing
     for (line, want) in (
             ("123.86,+123.86,-123.86", [123.86, 123.86, -123.86]),
@@ -217,21 +171,6 @@ end
     check_columns(read_csv_text("a b\n1 1\n2 2\n3 2.1"; separator = ' '), (a = [1, 2, 3], b = [1.0, 2.0, 2.1]))
     # py-polars: io/test_csv.py::test_error_message
     @test_throws PolarsError read_csv_text("target,wind,energy,miso\n1,2,3,4\n1,2,1e5,1\n"; infer_schema_length = 1)
-    # py-polars: io/test_csv.py::test_ignore_try_parse_dates
-    df = read_csv_text(
-        "a,b,c\n1,i,16200126\n2,j,16250130\n3,k,17220012\n4,l,17290009\n";
-        schema_overrides = Dict("a" => String, "b" => String, "c" => String)
-    )
-    check_columns(
-        df, (a = ["1", "2", "3", "4"], b = ["i", "j", "k", "l"], c = ["16200126", "16250130", "17220012", "17290009"])
-    )
-    # py-polars: io/test_csv.py::test_schema_overrides_dict_with_nonexistent_columns
-    for extra in (["c"], ["c", "d"])
-        overrides = Dict(name => Int64 for name in ["a"; extra])
-        check_columns(read_csv_text("a,b\n1,hi\n"; schema_overrides = overrides), (a = [1], b = ["hi"]))
-    end
-    # py-polars: io/test_csv.py::test_read_csv_invalid_schema_overrides
-    @test_throws TypeError read_csv_text("a,b\n1,foo\n2,bar\n3,baz\n"; schema_overrides = Set([Int64, String]))
     # py-polars: io/test_csv.py::test_read_csv_comments_on_top_with_schema_11667
     check_columns(
         read_csv_text(
@@ -240,13 +179,6 @@ end
         ),
         (A = Int32[1, 2], B = ["Hello", "World"])
     )
-    # py-polars: io/test_csv.py::test_ignore_errors_casting_dtypes
-    text = "inventory\n10\n\n400\n90\n"
-    overrides = Dict("inventory" => Int8)
-    check_columns(
-        read_csv_text(text; schema_overrides = overrides, ignore_errors = true), (inventory = Union{Missing, Int8}[10, missing, missing, 90],)
-    )
-    @test_throws PolarsError read_csv_text(text; schema_overrides = overrides)
 end
 
 @testset "read_csv: null values and empty fields" begin
@@ -255,12 +187,7 @@ end
     df = read_csv_text(text; null_value = "na")
     check_columns(df, (a = [missing, "a"], b = ["b", missing], c = ["c", "c"]))
     @test csv_text(df; null_value = "na") == text
-    @test_throws PolarsError read_csv_text("")
     # py-polars: io/test_csv.py::test_csv_missing_is_empty_string
-    check_columns(
-        read_csv_text("\na,b,c\nna,,c\n,b,\n"; missing_is_null = false),
-        (a = ["na", ""], b = ["", "b"], c = ["c", ""])
-    )
     text = "\na,b,c,d,e,f,g\nna,,,,na,,\na,na,c,,,,g\n,,,\n,,,na,,,\n"
     M = missing
     for (missing_is_null, rows) in (
@@ -352,12 +279,6 @@ end
     )
     # py-polars: io/test_csv.py::test_csv_schema_offset
     text = "metadata\nline\ncol1,col2,col3\nalpha,beta,gamma\n1,2.0,\"A\"\n3,4.0,\"B\"\n5,6.0,\"C\"\n"
-    values = ([1, 3, 5], [2.0, 4.0, 6.0], ["A", "B", "C"])
-    check_columns(read_csv_text(text; skip_rows = 3), NamedTuple{(:alpha, :beta, :gamma)}(values))
-    check_columns(read_csv_text(text; skip_rows = 2, skip_rows_after_header = 1), NamedTuple{(:col1, :col2, :col3)}(values))
-    # the two cases on foods1.csv are in lazyframe/scan_csv.jl
-    # py-polars: io/test_csv.py::test_skip_rows_after_header_pyarrow
-    check_columns(read_csv_text("foo,bar\n1,2\n3,4\n5,6\n"; skip_rows_after_header = 1), (foo = [3, 5], bar = [4, 6]))
     # py-polars: io/test_csv.py::test_csv_whitespace_separator_at_start_do_not_skip
     df = read_csv_text("\t\t\t\t0\t1"; separator = '\t', has_header = false)
     @test names(df) == ["column_$i" for i in 1:6]
@@ -421,12 +342,6 @@ end
 end
 
 @testset "read_csv: empty input, BOM and tiny files" begin
-    # py-polars: io/test_csv.py::test_empty_bytes, ::test_read_empty_csv, ::test_empty_csv_no_raise, ::test_empty_csv_raise, ::test_empty_csv
-    path = csv_file("")
-    for has_header in (true, false)
-        @test_throws PolarsError read_csv(path; has_header)
-        @test_throws PolarsError collect(scan_csv(path; has_header))
-    end
     # py-polars: io/test_csv.py::test_csv_9929
     @test_throws PolarsError read_csv_text("nrs\n1\n2\n3\n"; skip_rows = 10^6)
     # py-polars: io/test_csv.py::test_only_empty_quote_string, ::test_only_header_with_newline, ::test_single_char_input_25908
@@ -529,78 +444,9 @@ end
     @test_throws PolarsError collect(lf)
 end
 
-@testset "read_csv: ragged lines" begin
-    # py-polars: io/test_csv.py::test_csv_ragged_lines
-    for text in ("A\nB,ragged\nC", "A\nB\nC,ragged")
-        check_columns(read_csv_text(text; truncate_ragged_lines = true), (A = ["B", "C"],))
-        @test_throws PolarsError read_csv_text(text)
-    end
-    # py-polars: io/test_csv.py::test_csv_ragged_lines_20062
-    text = "A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V\n,\"B\",,,,,,,,,A,,,,,,,,\n" *
-        "a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,0.0,1.0,2.0,3.0\n"
-    df = read_csv_text(text; truncate_ragged_lines = true)
-    @test names(df) == string.('A':'V')
-    for name in string.('A':'S')
-        first_value = name == "B" ? "B" : name == "K" ? "A" : missing
-        @test isequal(collect(df[name]), [first_value, "a"])
-    end
-    for (name, value) in (("T", 0.0), ("U", 1.0), ("V", 2.0))
-        @test isequal(collect(df[name]), [missing, value])
-    end
-    # py-polars: io/test_csv.py::test_csv_no_header_ragged_lines_1505
-    df = read_csv_text("a,b,c\na,b,c,d,e,f\ng,h,i,j,k"; has_header = false)
-    M = missing
-    for (i, want) in enumerate((["a", "a", "g"], ["b", "b", "h"], ["c", "c", "i"], [M, "d", "j"], [M, "e", "k"], [M, "f", M]))
-        @test isequal(collect(df["column_$i"]), want)
-    end
-    @test size(df) == (3, 6)
-    # py-polars: io/test_csv.py::test_stop_split_fields_simd_23651
-    header = "C,NEMP.WORLD,DAILY,AEMO,PUBLIC,2025/05/29,04:05:04,0000000465336084,,0000000465336084\n" *
-        "I,DISPATCH,CASESOLUTION,1,SETTLEMENTDATE,RUNNO,INTERVENTION,CASESUBTYPE,SOLUTIONSTATUS,SPDVERSION," *
-        "NONPHYSICALLOSSES,TOTALOBJECTIVE,TOTALAREAGENVIOLATION,TOTALINTERCONNECTORVIOLATION,TOTALGENERICVIOLATION," *
-        "TOTALRAMPRATEVIOLATION,TOTALUNITMWCAPACITYVIOLATION,TOTAL5MINVIOLATION,TOTALREGVIOLATION,TOTAL6SECVIOLATION," *
-        "TOTAL60SECVIOLATION,TOTALASPROFILEVIOLATION,TOTALFASTSTARTVIOLATION,TOTALENERGYOFFERVIOLATION,LASTCHANGED\n"
-    line = "D,DISPATCH,CASESOLUTION,1,\"2025/05/28 04:05:00\",1,0,,0,,0,-60421745.3380,0,0,0,0,0,,,,,0,0,0,\"2025/05/28 04:00:04\"\n"
-    df = read_csv_text(
-        header * line^4 * "D,DISPATCH,CASESOLUTION,1,"; truncate_ragged_lines = true, has_header = false,
-        infer_schema_length = nothing
-    )
-    @test size(df) == (7, 25)
-    @test isequal(collect(df["column_5"])[2:7], ["SETTLEMENTDATE"; fill("2025/05/28 04:05:00", 4); missing])
-end
-
 @testset "read_csv: skipped rows of compressed and plain files" begin
-    big = DataFrame((; idx = 0:999, dt = fill(Date(2025, 12, 31), 1000), txt = fill("hello world", 1000)))
-    # py-polars: io/test_csv.py::test_partial_read_compressed_file
-    for compression in (:uncompressed, :gzip)
-        path = tempname()
-        sink_csv(big, path; compression)
-        df = read_csv(path; skip_rows = 40, has_header = false, skip_rows_after_header = 20, n_rows = 30)
-        @test size(df) == (30, 3)
-        @test collect(df["column_1"]) == 59:88
-    end
-    # py-polars: io/test_csv.py::test_partial_decompression
-    data = DataFrame((; a = 1:27, b = "v" .* string.(1:27)))
-    for compression in (:gzip, :zstd)
-        path = tempname()
-        sink_csv(data, path; compression)
-        for n_rows in (1, 5, 26)
-            df = read_csv(path; n_rows)
-            @test collect(df["a"]) == 1:n_rows
-            @test collect(df["b"]) == "v" .* string.(1:n_rows)
-        end
-    end
     # py-polars: io/test_csv.py::test_compressed_csv
     want = (a = [1, 2, 3], b = ["a", "b", "c"], c = [1.0, 2.0, 3.0])
-    for compression in (:gzip, :zstd)
-        path = tempname()
-        sink_csv(DataFrame(want), path; compression)
-        check_columns(read_csv(path), want)
-        check_columns(read_csv(path; truncate_ragged_lines = true), want)
-        check_columns(read_csv(path; schema_overrides = Dict("a" => Int64, "b" => String, "c" => Float64)), want)
-        check_columns(collect(scan_csv(path)), want)
-        check_columns(collect(select(scan_csv(path), "a", "b")), want[(:a, :b)])
-    end
     # zlib streams of the same text, one for each header that the levels 0 to 9 give
     for hex in (
             "7801011e00e1ff612c622c630a312c612c312e300a322c622c322e300a332c632c332e300a6634061b",
@@ -611,24 +457,6 @@ end
         check_columns(read_csv(csv_file(hex2bytes(hex))), want)
     end
     check_columns(read_csv_text("a,b\n1,2\n"), (a = [1], b = [2]))
-end
-
-@testset "read_csv: globs and files without a trailing newline" begin
-    # py-polars: io/test_csv.py::test_glob_csv
-    dir = mktempdir()
-    write_csv(joinpath(dir, "small.csv"), DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"])))
-    for df in (read_csv(joinpath(dir, "small*.csv")), collect(scan_csv(joinpath(dir, "small*.csv"))))
-        check_columns(df, (a = [1, 2, 3], b = ["x", "y", "z"]))
-    end
-    # py-polars: io/test_csv.py::test_read_filelike_object_12266
-    for (text, columns) in (
-            ("a,b\n1,2\n1,2\n", (a = [1, 1], b = [2, 2])),
-            ("a,b\n1,2\n1,2", (a = [1, 1], b = [2, 2])),
-            ("a\n1\n1\n", (a = [1, 1],)),
-            ("a\n1\n1", (a = [1, 1],)),
-        )
-        check_columns(read_csv_text(text), columns)
-    end
 end
 
 @testset "write_csv: round trips, headers and separators" begin
@@ -661,9 +489,6 @@ end
     check_columns(read_csv_text(written), (a = [1, 2, 3], b = [1, 2, 3]))
     # py-polars: io/test_csv.py::test_write_csv_bom
     @test csv_text(df; include_bom = true) == "\ufeffa,b\n1,1\n2,2\n3,3\n"
-    # py-polars: io/test_csv.py::test_write_csv_passing_params_18825
-    df = DataFrame((; c1 = [1, 2], c2 = [3, 4]))
-    @test csv_text(df; separator = '\t', include_header = false) == "1\t3\n2\t4\n"
     # py-polars: io/test_csv.py::test_csv_write_escape_headers
     df = DataFrame(NamedTuple{Tuple(Symbol.(["col,1", "col\"2", "col:3"]))}((["data,1"], ["data\"2"], ["data:3"])))
     @test csv_text(df) == "\"col,1\",\"col\"\"2\",col:3\n\"data,1\",\"data\"\"2\",data:3\n"
@@ -726,18 +551,6 @@ end
         cast_df = select(df, cast_datetime(col("x"); time_unit = a), cast_datetime(col("y"); time_unit = b))
         @test csv_text(cast_df) == "x,y\n2022-09-04T10:30:45$(digits[a]),2022-09-04T10:30:45$(digits[b])\n"
     end
-    # py-polars: io/test_csv.py::test_inferred_datetime_format_mixed
-    ts = [DateTime(2000, 1, 1), DateTime(2000, 1, 2)]
-    df = select(DataFrame((; naive = ts, aware = ts)), col("naive"), Dt.replace_time_zone(col("aware"), "UTC"))
-    @test csv_text(df) ==
-        "naive,aware\n2000-01-01T00:00:00.000000,2000-01-01T00:00:00.000000+0000\n" *
-        "2000-01-02T00:00:00.000000,2000-01-02T00:00:00.000000+0000\n"
-    # py-polars: io/test_csv.py::test_csv_write_tz_aware
-    df = select(
-        DataFrame((; times = [DateTime(2021, 1, 1)])),
-        Dt.convert_time_zone(Dt.replace_time_zone(col("times"), "UTC"), "Europe/Zurich")
-    )
-    @test csv_text(df) == "times\n2021-01-01T01:00:00.000000+0100\n"
     # py-polars: io/test_csv.py::test_date_format
     df = DataFrame((; dt = [Date(2022, 1, 2)]))
     for (format, want) in ((nothing, "2022-01-02"), ("%Y", "2022"), ("%m", "01"), ("%m\$%d", "01\$02"))

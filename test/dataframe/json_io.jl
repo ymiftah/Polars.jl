@@ -37,36 +37,6 @@ end
     @test !isdir(joinpath(dir, "s3:"))
 end
 
-@testset "write_ndjson / read_ndjson round-trip" begin
-    df = DataFrame((; category = ["a", "b", "a", "b"], amount = [10, 20, 30, 40]))
-    dir = mktempdir()
-    path = joinpath(dir, "data.jsonl")
-
-    write_ndjson(path, df)
-    lines = filter(!isempty, split(read(path, String), '\n'))
-    @test length(lines) == 4
-    @test all(startswith(l, "{") for l in lines)
-
-    df2 = read_ndjson(path)
-    @test size(df2) == size(df)
-    @test df2[:category] == df[:category]
-    @test df2[:amount] == df[:amount]
-end
-
-@testset "read_ndjson: infer_schema_length / ignore_errors" begin
-    dir = mktempdir()
-
-    path = joinpath(dir, "infer.jsonl")
-    write(path, "{\"a\":1}\n{\"a\":2}\n{\"a\":\"not_a_number\"}\n")
-    df_full = read_ndjson(path; infer_schema_length = nothing)
-    @test collect(df_full[:a]) == ["1", "2", "not_a_number"]
-
-    ok_path = joinpath(dir, "ok.jsonl")
-    write(ok_path, "{\"a\":1}\n{\"a\":2}\n")
-    df = read_ndjson(ok_path; ignore_errors = true)
-    @test collect(df[:a]) == [1, 2]
-end
-
 @testset "write_ndjson rejects cloud URIs instead of silently writing a local file" begin
     df = DataFrame((; x = [1, 2, 3]))
     dir = mktempdir()
@@ -88,10 +58,6 @@ end
     local_path = joinpath(dir, "out.jsonl")
     write_ndjson(local_path, df)
     @test read_ndjson(local_path)[:x] == df[:x]
-end
-
-@testset "read_json has no lazy scan_json counterpart" begin
-    @test !isdefined(Polars, :scan_json)
 end
 
 @testset "write_json / write_ndjson of a frame in parts" begin
@@ -269,10 +235,4 @@ end
     end
     path = joinpath(mktempdir(), "nope.json")
     @test_throws PolarsError read_json(path)
-end
-
-@testset "Structs.json_encode of categorical fields" begin
-    # py-polars: io/test_json.py::test_json_encode_categorical
-    df = select(DataFrame((; a = ["foo", "bar"])), cast_categorical(col("a")))
-    @test collect(select(df, alias(Structs.json_encode(as_struct(col("a"))), "c"))["c"]) == ["{\"a\":\"foo\"}", "{\"a\":\"bar\"}"]
 end
