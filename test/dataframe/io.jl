@@ -230,10 +230,60 @@ ispath("/dev/full") && @testset "a full disk is an error" begin
     end
 end
 
+# polars 0.55 writes a wrong null count for a dictionary encoded column of more than one page.
+@testset "filter a parquet file with many missing values" begin
+    frame(n) = DataFrame(
+        (;
+            text = [isodd(i) ? missing : "v$(i % 100)" for i in 1:n], int = [isodd(i) ? missing : i % 100 for i in 1:n],
+            row = 1:n,
+        )
+    )
+    n = 400_000
+    df = frame(n)
+    # polars merges the short parts at the start only
+    parts = concat([[frame(10) for _ in 1:5]; frame(600_000)])
+    path = joinpath(mktempdir(), "f")
+    all_options = (
+        (;), (; row_group_size = n), (; row_group_size = 10^9), (; data_page_size = 1000),
+        (; data_page_size = 1024^2, row_group_size = 250_000), (; data_page_size = 4 * 1024^2, row_group_size = 250_000),
+    )
+    writes = [
+        [() -> write_parquet(path, df; options...) for options in all_options]
+        [() -> sink_parquet(df, path; options...) for options in all_options]
+        [() -> write_parquet(path, parts), () -> sink_parquet(parts, path)]
+    ]
+    for write_ in writes
+        write_()
+        total = size(collect(scan_parquet(path)), 1)
+        for (column, value) in (("text", "v0"), ("int", 0))
+            found(predicate) = size(collect(select(filter(scan_parquet(path), predicate), col("row"))), 1)
+            @test found(col(column) == lit(value)) == total ÷ 100
+            @test found(is_not_null(col(column))) == found(is_null(col(column))) == total ÷ 2
+        end
+    end
+    dir = joinpath(mktempdir(), "parts")
+    keyed = with_columns(df, alias(lit("k"), "key"))
+    sink_parquet(keyed, PartitionByKey(dir; by = "key"); row_group_size = n)
+    @test size(collect(filter(scan_parquet(dir), col("text") == "v0")), 1) == n ÷ 100
+end
+
+@testset "write_ipc to a pipe" begin
+    df = DataFrame((; x = 1:3, s = ["a", "b", "c"]))
+    path, copy = joinpath(mktempdir(), "pipe"), tempname()
+    for kwargs in ((;), (; record_batch_size = 2))
+        run(`mkfifo $path`)
+        reader = run(pipeline(`cat $path`; stdout = copy); wait = false)
+        write_ipc(path, df; kwargs...)
+        wait(reader)
+        @test read_ipc(copy) == df
+        rm(path)
+    end
+end
+
 @testset "a partition can't be written outside of the target" begin
     dir = mktempdir()
-    df = DataFrame([Symbol("../../up") => [1, 2], :x => [1, 2]])
-    @test_throws PolarsError sink_parquet(df, PartitionByKey(joinpath(dir, "a", "b"); by = "../../up"))
+    df = DataFrame(NamedTuple{(Symbol("../../up"), :x)}(([1, 2], [1, 2])))
+    @test_throws "is not inside of" sink_parquet(df, PartitionByKey(joinpath(dir, "a", "b"); by = "../../up"))
     @test isempty(readdir(dir))
 end
 

@@ -31,6 +31,12 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   collecting its values directly (e.g. write straight to parquet), or `explode(df, "col")` it to
   get its elements as rows.
 
+- **Filtering a scan of a Parquet file from another program that uses polars 0.55 can miss rows**, up to
+  all of them, if a column has many missing values. polars writes a wrong number of missing values for
+  row groups of more than about 200,000 rows, or with small data pages. Read such a file with
+  `scan_parquet(path; use_statistics = false)`. `write_parquet` and `sink_parquet` of this package avoid
+  the problem, but files written by version 0.9.0 or older can have it.
+
 - **The rows of `slice(scan_ndjson(path), offset, length)` are off if the file has blank lines**, which
   polars counts as rows there.
 

@@ -193,3 +193,13 @@ end
     @test size(r) == size(df)
     @test all(collect(r[:bool]))
 end
+
+# py-polars: io/test_lazy_parquet.py::test_sink_parquet_writes_strings_as_largeutf8_by_default
+# The arrow types in the file can't be read here; only the values come back.
+@testset "sink_parquet strings and binary" begin
+    path = joinpath(mktempdir(), "x.parquet")
+    sink_parquet(lazy(DataFrame((; string = ["A"], binary = [b"B"]))), path)
+    out = collect(scan_parquet(path))
+    @test collect(out[:string]) == ["A"] && collect(out[:binary]) == [b"B"]
+    @test Polars.schema(out).types == (String, Vector{UInt8})
+end

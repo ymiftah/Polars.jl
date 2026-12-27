@@ -165,6 +165,25 @@ function _parquet_compression_enum(compression::Symbol)
 end
 
 """
+    _page_options(rows, data_page_size, statistics)
+
+The page size and the `statistics` to write row groups of up to `rows` rows with.
+
+polars 0.55 gives each page of a dictionary encoded column the null count of the whole column, and then
+adds them up. If a column with half of its values missing has two pages, all of them seem to be, and a
+`filter` of a scan of the file skips the rows. So such a column, which takes up to 5 bytes a row, has to
+fit into one page, or to go without statistics.
+"""
+function _page_options(rows, data_page_size, statistics)
+    needed = 5 * Int(min(rows, typemax(UInt32)))
+    data_page_size === nothing || return data_page_size, statistics && data_page_size >= needed
+    return needed > 1024^2 ? needed : nothing, statistics # 1024^2 is the default of polars
+end
+# Without a `row_group_size`, a sink writes 122_880 rows at a time, or up to a third more.
+_sink_page_options(row_group_size, data_page_size, statistics) =
+    _page_options(something(row_group_size, 163_840), data_page_size, statistics)
+
+"""
     write_parquet(io::IO, df::DataFrame;
                   compression::Symbol=:zstd,
                   compression_level::Union{Nothing,Integer}=nothing,
@@ -180,8 +199,12 @@ Writes a dataframe to a parquet file provided as an `IO`.
 - `compression_level`: tunes the chosen algorithm's compression level. Only valid for
   `:gzip`/`:brotli`/`:zstd` — an error for the others.
 - `statistics`: whether to compute and write column statistics (default `true`).
-- `row_group_size`: maximum rows per row group (default: a single row group).
-- `data_page_size`: maximum bytes per data page (default: polars' own default, ~1 MiB).
+- `row_group_size`: the number of rows per row group (default: about 262,144, and about 122,880 for
+  [`sink_parquet`](@ref)).
+- `data_page_size`: maximum bytes per data page (default: 1 MiB, or more for large row groups).
+
+Note: no statistics are written if `data_page_size` is less than 5 bytes per row of a row group, because
+polars would write wrong ones.
 
 For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.parquet"`) is
 routed to [`sink_parquet`](@ref) instead of local file IO, accepting `sink_parquet`'s full keyword
@@ -199,6 +222,9 @@ function write_parquet(
     compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) :
         Ref(Int32(compression_level))
     row_group_size_ref = row_group_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(row_group_size))
+    # A row group has less than twice the rows asked for, unless the frame has a longer chunk.
+    rows = min(size(df, 1), max(2 * something(row_group_size, 512^2), 10_000_000))
+    data_page_size, statistics = _page_options(rows, data_page_size, statistics)
     data_page_size_ref = data_page_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(data_page_size))
 
     return _write_through(io) do user, callback
@@ -257,6 +283,7 @@ function sink_parquet(
     compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) :
         Ref(Int32(compression_level))
     row_group_size_ref = row_group_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(row_group_size))
+    data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
     data_page_size_ref = data_page_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(data_page_size))
 
     return _overwriting(path) do path
@@ -311,6 +338,7 @@ function sink_parquet(
     compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) :
         Ref(Int32(compression_level))
     row_group_size_ref = row_group_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(row_group_size))
+    data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
     data_page_size_ref = data_page_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(data_page_size))
     max_rows_ref = target.max_rows_per_file === nothing ? Ptr{UInt64}(C_NULL) :
         Ref(UInt64(target.max_rows_per_file))

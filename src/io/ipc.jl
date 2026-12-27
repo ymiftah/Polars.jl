@@ -109,21 +109,38 @@ function write_ipc(
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing
     )
+    # polars 0.55: only its sink splits a frame into record batches.
+    record_batch_size === nothing || return mktempdir() do dir
+        path = joinpath(dir, "f")
+        sink_ipc(df, path; compression, compression_level, record_batch_size)
+        open(file -> write(io, file), path)
+        return nothing
+    end
     compression_enum = _ipc_compression_enum(compression)
     compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) : Ref(Int32(compression_level))
-    record_batch_size_ref = record_batch_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(record_batch_size))
 
     return _write_through(io) do user, callback
-        GC.@preserve compression_level_ref record_batch_size_ref begin
+        GC.@preserve compression_level_ref begin
             polars_dataframe_write_ipc(
-                df, user, callback, compression_enum, compression_level_ref, record_batch_size_ref
+                df, user, callback, compression_enum, compression_level_ref, Ptr{Csize_t}(C_NULL)
             )
         end
     end
 end
-function write_ipc(p::String, df::DataFrame; kwargs...)
+function write_ipc(
+        p::String, df::DataFrame;
+        compression::Symbol = :uncompressed,
+        compression_level::Union{Nothing, Integer} = nothing,
+        record_batch_size::Union{Nothing, Integer} = nothing
+    )
     occursin("://", p) && error("write_ipc writes local files; use sink_ipc for cloud URIs")
-    return _overwriting(p -> open(io -> write_ipc(io, df; kwargs...), p, "w"), p)
+    return _overwriting(p) do p
+        # A pipe or a device. The sink would hang on a pipe.
+        ispath(p) && return open(io -> write_ipc(io, df; compression, compression_level, record_batch_size), p, "w")
+        # For the same SystemError as from the other writers, if there can't be a file.
+        close(open(p, "w"))
+        sink_ipc(df, p; compression, compression_level, record_batch_size)
+    end
 end
 
 """
