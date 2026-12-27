@@ -209,10 +209,9 @@ module Dt
 
     @wrap_expr_method replace(
         expr::Expr;
-        year::Expr = convert(Expr, missing), month::Expr = convert(Expr, missing),
-        day::Expr = convert(Expr, missing), hour::Expr = convert(Expr, missing),
-        minute::Expr = convert(Expr, missing), second::Expr = convert(Expr, missing),
-        microsecond::Expr = convert(Expr, missing), ambiguous::Expr = convert(Expr, "raise")
+        year::Expr = missing, month::Expr = missing, day::Expr = missing, hour::Expr = missing,
+        minute::Expr = missing, second::Expr = missing, microsecond::Expr = missing,
+        ambiguous::Expr = "raise"
     ) polars_expr_dt_replace "Replaces the given date/time components of each value in `expr` with new ones. Each of `year`/`month`/`day`/`hour`/`minute`/`second`/`microsecond` may be a plain integer or a full column expression; the default `missing` keeps that component's existing value unchanged. `ambiguous` controls how a resulting local time that occurs twice (e.g. a DST fall-back) is resolved, same values as [`replace_time_zone`](@ref)'s `ambiguous`." curried = true
     export replace
 end # module Dt

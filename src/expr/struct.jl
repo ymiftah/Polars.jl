@@ -1,5 +1,5 @@
 module Structs
-    using ..Polars: @wrap_expr_method, API, Expr, _names
+    using ..Polars: @wrap_expr_method, API, ColId, Expr, _names
 
     """
         field_by_name(expr::Polars.Expr, name::String)::Polars.Expr
@@ -24,7 +24,7 @@ module Structs
     Renames the fields of the struct series with the provided new names.
     """
     rename_fields(expr, new_names) =
-        Expr(API.polars_expr_struct_rename_fields(expr, _names(new_names)...))
+        Expr(API.polars_expr_struct_rename_fields(expr, _names(convert(Vector{ColId}, new_names))...))
     rename_fields(new_names) = Base.Fix2(rename_fields, new_names)
 
     """

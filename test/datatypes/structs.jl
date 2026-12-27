@@ -12,6 +12,9 @@
     @test fb[:b] == ["x", "y", "z"]
 
     renamed = select(r, Structs.rename_fields(col("s"), ["first", "second"]))
+    for names in ([:first, :second], Any["first", :second], split("first second")) # any vector of names
+        @test isequal(select(r, Structs.rename_fields(col("s"), names))[:s], renamed[:s])
+    end
     @test Set(propertynames(renamed[:s][1])) == Set([:first, :second])
     @test renamed[:s][1].first == 1
     @test renamed[:s][1].second == "x"

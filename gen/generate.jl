@@ -27,19 +27,20 @@ gc_safe(bindings) = replace(bindings, "@ccall libpolars." => "@ccall gc_safe = t
 # care of, or have a second result.
 function check_errors(bindings)
     fallible = r"""
-    ^function[ ](\w+)\((.*),[ ]out\)\n
-    \s+(@ccall[ ].*,[ ]out::Ptr\{(.+)\}\)::Ptr\{polars_error_t\})\n
+    ^function[ ](\w+)\((?:(.*),[ ])?out\)\n
+    \s+(@ccall[ ].*[ (]out::Ptr\{(.+)\}\)::Ptr\{polars_error_t\})\n
     end$"""mx
     for (; match, captures) in collect(eachmatch(fallible, bindings))
         name, args, call, type = captures
         occursin("IOCallback", call) && continue
+        inputs, all = args === nothing ? ("", "out") : (args, "$args, out")
         checked = """
-        function $name($args)
+        function $name($inputs)
             out = Ref{$type}()
             polars_error($call)
             return out[]
         end"""
-        bindings = replace(bindings, "    $name($args, out)\n\n" => "    $name($args)\n\n", match => checked)
+        bindings = replace(bindings, "    $name($all)\n\n" => "    $name($inputs)\n\n", match => checked)
     end
     return bindings
 end

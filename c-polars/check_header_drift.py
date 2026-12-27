@@ -89,11 +89,11 @@ NO_MANGLE_FN = re.compile(
 # so the symbol name only ever appears as a macro argument. Any `some_macro!(polars_xxx, ...)`
 # invocation defines `polars_xxx`; the macro bodies themselves are matched by NO_MANGLE_FN above
 # but with the literal `$n` placeholder, which never collides with a real symbol name.
-MACRO_GENERATED_FN = re.compile(r"\b\w+!\(\s*(?:///[^\n]*\s*)*(polars_\w+)")
+MACRO_GENERATED_FN = re.compile(r"\b\w+!\(\s*(?:(?:///[^\n]*|#\[[^\]]*\])\s*)*(polars_\w+)")
 # A `#[cfg(...)]`-gated symbol is absent from a default build, so the header -- which describes
 # exactly that build -- legitimately omits it. Such symbols are exempt from the missing-from-header check, but are
 # still reported so an intentional gate can't quietly hide a symbol nobody meant to gate.
-CFG_GATED = re.compile(r'#\[cfg\((?!test\b)[^\]]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(\w+)|\w+!\(\s*(polars_\w+))')
+CFG_GATED = re.compile(r'#\[cfg\((?!test\b)[^\]]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(\w+)|\w+!\(\s*(?:(?:///[^\n]*|#\[[^\]]*\])\s*)*(polars_\w+))')
 # any `#[no_mangle]` fn that is *not* extern "C" -- exported with the Rust ABI, which is unsound
 # to call from C even when it happens to work on a given target
 NO_MANGLE_NON_EXTERN = re.compile(

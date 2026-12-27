@@ -372,12 +372,7 @@ Base.getindex(::LazySeries, i::Int) = (GC.gc(false); Series("c$i", collect(1:100
         while time_ns() - start < 50_000 # not `sleep`, whose shortest time of 1 ms makes this miss most errors
         end
     end
-    start = time()
-    i = 1
-    while time() - start < 8
-        global i += 1
-        round_(i)
-    end
+    foreach(round_, 2:11) # without the protection, the first of them fails already
     done[] = true
     wait(collector)
     print("no crash")
@@ -385,7 +380,9 @@ Base.getindex(::LazySeries, i::Int) = (GC.gc(false); Series("c$i", collect(1:100
     cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no --threads=2 -e $script`
     # glibc otherwise stops unmapping after the first large text.
     cmd = addenv(cmd, "MALLOC_MMAP_THRESHOLD_" => "65536")
-    @test read(ignorestatus(cmd), String) == "no crash"
+    output = IOBuffer()
+    process = run(pipeline(ignorestatus(cmd); stdout = output))
+    @test (process.exitcode, process.termsignal, String(take!(output))) == (0, 0, "no crash")
 end
 
 @testset "DataFrame(series) keeps series alive that only exist while it runs" begin
