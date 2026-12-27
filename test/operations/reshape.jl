@@ -426,3 +426,188 @@ end
         @test isempty(collect(collect(lazy(drop_nulls(frame, :a, "b")))[:id]))
     end
 end
+
+# py-polars: operations/test_unpivot.py::test_unpivot
+@testset "unpivot: values, and no index at all" begin
+    df = DataFrame((; A = ["a", "b", "c"], B = [1, 3, 5], C = [2, 4, 6]))
+    for out in (unpivot(df, "A"; on = ["B", "C"]), collect(unpivot(lazy(df), ["A"]; on = ["B", "C"])))
+        @test names(out) == ["A", "variable", "value"]
+        @test collect(out[:A]) == ["a", "b", "c", "a", "b", "c"]
+        @test collect(out[:variable]) == ["B", "B", "B", "C", "C", "C"]
+        @test collect(out[:value]) == [1, 3, 5, 2, 4, 6]
+    end
+    @test collect(unpivot(df, "A"; on = "B")[:value]) == [1, 3, 5]
+    for out in (unpivot(df, String[]), collect(unpivot(lazy(df), String[])))
+        @test names(out) == ["variable", "value"]
+        @test collect(out[:variable]) == repeat(["A", "B", "C"], inner = 3)
+        @test collect(out[:value]) == ["a", "b", "c", "1", "3", "5", "2", "4", "6"]
+    end
+    named = unpivot(df, String[]; variable_name = "bar", value_name = "foo")
+    @test names(named) == ["bar", "foo"]
+    @test collect(named[:foo]) == ["a", "b", "c", "1", "3", "5", "2", "4", "6"]
+end
+
+# py-polars: operations/test_unpivot.py::test_unpivot_projection_pd_7747, ::test_unpivot_no_on, ::test_unpivot_raise_list, ::test_unpivot_empty_18170, ::test_unpivot_categorical, ::test_unpivot_index_not_found_23165, ::test_unpivot_variable_value_name_25681, ::test_unpivot_projection_pushdown_schema_25720
+@testset "unpivot: dtypes, errors and pushdown" begin
+    lf = lazy(DataFrame((; number = [1, 2, 1, 2, 1], age = [40, 30, 21, 33, 45], weight = [100, 103, 95, 90, 110])))
+    r = collect(select(unpivot(with_columns(lf, alias(col("age"), "wgt")), "number"; on = "wgt"), "number", "value"))
+    @test collect(r[:number]) == [1, 2, 1, 2, 1]
+    @test collect(r[:value]) == [40, 30, 21, 33, 45]
+
+    r = collect(unpivot(lazy(DataFrame((; a = [1, 2, 3]))), "a"))
+    @test names(r) == ["a", "variable", "value"]
+    @test eltype.([r[:a], r[:variable], r[:value]]) == [Int64, String, Missing]
+    @test size(r) == (0, 3)
+
+    nested = lazy(DataFrame((; a = ["x", "y"], b = [["test", "test2"], ["test3", "test4"]])))
+    @test_throws PolarsError collect(unpivot(nested, String[]))
+
+    r = unpivot(DataFrame(NamedTuple()), String[])
+    @test names(r) == ["variable", "value"]
+    @test eltype.([r[:variable], r[:value]]) == [String, Missing]
+
+    df = DataFrame((; index = [0, 1], var"1" = ["a", "b"], var"2" = ["b", "c"]))
+    df = with_columns(df, cast_categorical(col("1")), cast_categorical(col("2")))
+    r = unpivot(df, "index"; on = ["1", "2"])
+    @test names(select(r, Selectors.categorical())) == ["value"]
+    @test eltype.([r[:index], r[:variable], r[:value]]) == [Int64, String, String]
+    @test collect(r[:index]) == [0, 1, 0, 1]
+    @test collect(r[:variable]) == ["1", "1", "2", "2"]
+    @test collect(r[:value]) == ["a", "b", "b", "c"]
+
+    @test_throws PolarsError unpivot(DataFrame((; a = [1])), "b")
+
+    q = unpivot(lazy(DataFrame(NamedTuple())), String[]; variable_name = "foo")
+    @test collect_schema(q).names == (:foo, :value)
+    r = collect(q)
+    @test names(r) == ["foo", "value"]
+    @test eltype.([r[:foo], r[:value]]) == [String, Missing]
+
+    left = lazy(DataFrame((; date = ["2025-01-01"], var"1" = [true])))
+    right = lazy(DataFrame((; date = ["2025-01-01"], id = ["1"], x = [1.0])))
+    q = leftjoin(unpivot(left, "date"; variable_name = "id", value_name = "mask"), right, ["date", "id"])
+    @test collect_schema(q).names == (:date, :id, :mask, :x)
+    @test nonmissingtype.(collect_schema(q).types) == (String, String, Bool, Float64)
+    r = collect(q)
+    @test [collect(r[i]) for i in 1:4] == [["2025-01-01"], ["1"], [true], [1.0]]
+end
+
+# py-polars: operations/test_unpivot.py::test_unpivot_empty_on_25474
+@testset "unpivot: `on` picked by a selector, or empty" begin
+    df = DataFrame((; a = ["x", "y"], b = [1, 3], c = [2, 4], d = ["str_a", "str_b"]))
+    for frame in (identity, lazy)
+        run(index, on) = collect(lazy(unpivot(frame(df), index; on, variable_name = "var", value_name = "val")))
+        r = run("a", names(select(df, Selectors.numeric())))
+        @test collect(r[:a]) == ["x", "y", "x", "y"]
+        @test collect(r[:var]) == ["b", "b", "c", "c"]
+        @test collect(r[:val]) == [1, 3, 2, 4]
+        r = run("a", String[])
+        # `String[]` is the default and means every other column. Upstream's `on=[]` (which is what
+        # its selector of no columns expands to) unpivots nothing.
+        @test_broken size(r) == (0, 3)
+        @test collect(r[:var]) == ["b", "b", "c", "c", "d", "d"]
+        @test collect(r[:val]) == ["1", "3", "2", "4", "str_a", "str_b"]
+        r = run(["b", "a"], String[])
+        @test names(r) == ["b", "a", "var", "val"]
+        @test collect(r[:b]) == [1, 3, 1, 3]
+        @test collect(r[:var]) == ["c", "c", "d", "d"]
+        @test collect(r[:val]) == ["2", "4", "str_a", "str_b"]
+    end
+end
+
+# py-polars: operations/test_unpivot.py::test_unpivot_predicate_pd, ::test_unpivot_filter_opt
+@testset "unpivot followed by a filter" begin
+    day_a, day_b = Date(2995, 4, 3), Date(2333, 4, 3)
+    df = DataFrame((; a = ["x", "y", "z"], b = [1, 3, 1], c = [2, 4, 7], d = [day_a, day_a, day_b]))
+    other = DataFrame((; a = [5, 2, 8, 2], b = [99, 33, 77, 44]))
+    for frame in (identity, lazy)
+        r = collect(lazy(filter(unpivot(frame(df), ["b", "a"]), col("b") == 1)))
+        @test collect(r[:b]) == [1, 1, 1, 1]
+        @test collect(r[:a]) == ["x", "z", "x", "z"]
+        @test collect(r[:variable]) == ["c", "c", "d", "d"]
+        @test collect(r[:value]) == [2, 7, 374466, 132675]
+        r = collect(lazy(filter(unpivot(frame(df), ["b", "a"]; on = names(select(df, Selectors.date()))), col("b") == 1)))
+        @test collect(r[:variable]) == ["d", "d"]
+        @test collect(r[:value]) == [day_a, day_b]
+
+        r = collect(lazy(filter(unpivot(frame(other), "a"; on = "b"), col("a") == 2)))
+        @test names(r) == ["a", "variable", "value"]
+        @test collect(r[:a]) == [2, 2]
+        @test collect(r[:variable]) == ["b", "b"]
+        @test collect(r[:value]) == [33, 44]
+        r = collect(lazy(filter(unpivot(frame(other), ["b", "a"]; on = "b"), col("b") != 33)))
+        @test collect(r[:b]) == [99, 77, 44]
+        @test collect(r[:a]) == [5, 8, 2]
+        @test collect(r[:value]) == [99, 77, 44]
+    end
+end
+
+# py-polars: operations/test_transpose.py::test_transpose_supertype, ::test_transpose_tz_naive_and_tz_aware, ::test_transpose_struct, ::test_transpose_logical_data, ::test_transpose_multiple_chunks, ::test_nested_struct_transpose_21923
+@testset "transpose: supertypes of temporal and struct columns" begin
+    r = transpose(DataFrame((; a = [1, 2, 3], b = ["foo", "bar", "ham"])))
+    @test [name => collect(r[name]) for name in names(r)] == ["column_0" => ["1", "foo"], "column_1" => ["2", "bar"], "column_2" => ["3", "ham"]]
+
+    df = DataFrame((; a = [DateTime(2020)], b = [DateTime(2020)]))
+    zoned = with_columns(df, Dt.replace_time_zone(col("b"), "Asia/Kathmandu"))
+    @test_throws PolarsError transpose(zoned)
+
+    structs = [(a = Date(2022, 1, 1), b = true), (a = Date(2022, 1, 2), b = false), (a = Date(2022, 1, 3), b = false)]
+    r = transpose(DataFrame((; a = ["foo", "bar", "ham"], b = structs)))
+    @test [collect(r[i]) for i in 1:3] == [["foo", "{2022-01-01,true}"], ["bar", "{2022-01-02,false}"], ["ham", "{2022-01-03,false}"]]
+    r = transpose(DataFrame((; b = structs)))
+    @test names(r) == ["column_0", "column_1", "column_2"]
+    @test [only(r[i]) for i in 1:3] == structs
+
+    r = transpose(
+        DataFrame(
+            (;
+                a = [Date(2022, 2, 1), Date(2022, 2, 2), Date(2022, 1, 3)],
+                b = [DateTime(2022, 1, 1), DateTime(2022, 1, 2), DateTime(2022, 1, 3)],
+            )
+        )
+    )
+    @test eltype(r[1]) == DateTime
+    @test [collect(r[i]) for i in 1:3] == [
+        [DateTime(2022, 2, 1), DateTime(2022, 1, 1)],
+        [DateTime(2022, 2, 2), DateTime(2022, 1, 2)],
+        [DateTime(2022, 1, 3), DateTime(2022, 1, 3)],
+    ]
+
+    one = DataFrame((; a = ["1"]))
+    r = transpose(vstack(one, one))
+    @test names(r) == ["column_0", "column_1"]
+    @test (collect(r[1]), collect(r[2])) == (["1"], ["1"])
+
+    nested = DataFrame((; x = [(a = (b = 1, c = 2),)]))
+    @test Polars.item(transpose(nested)) == Polars.item(nested)
+end
+
+# py-polars: operations/test_transpose.py::test_transpose_arguments, ::test_transpose_categorical_data, ::test_transpose_name_from_column_13777, ::test_transpose_duplicate_names_24907
+@testset "transpose: header and column names" begin
+    df = DataFrame((; a = [1, 2, 3], b = [1, 2, 3]))
+    values_ = [[1, 1], [2, 2], [3, 3]]
+    header(out) = [name => collect(out[name]) for name in names(out)]
+    @test header(transpose(df; keep_names_as = "column")) ==
+        ["column" => ["a", "b"]; ["column_0", "column_1", "column_2"] .=> values_]
+    @test header(transpose(df; new_col_names = ["a", "b", "c"])) == (["a", "b", "c"] .=> values_)
+    @test header(transpose(df; keep_names_as = "foo", new_col_names = ["a", "b", "c"])) ==
+        ["foo" => ["a", "b"]; ["a", "b", "c"] .=> values_]
+    generated = ["my_column_$i" for i in 0:2]
+    @test header(transpose(df; new_col_names = generated)) == (generated .=> values_)
+
+    cats = DataFrame((; x = ["a", "b", "c", "d"], y = ["c", "g", "c", "d"], z = ["d", "b", "c", "d"]))
+    cats = with_columns(cats, cast_categorical(col("x")), cast_categorical(col("y")), cast_categorical(col("z")))
+    r = transpose(cats)
+    @test names(select(r, Selectors.categorical())) == ["column_0", "column_1", "column_2", "column_3"]
+    @test [collect(r[i]) for i in 1:4] == [["a", "c", "d"], ["b", "g", "b"], ["c", "c", "c"], ["d", "d", "d"]]
+
+    # Upstream's `column_names="id"` takes the names from a column; here they are read off first.
+    csv = read_csv(write_temp_csv(DataFrame((; id = ["hi"], kc = [3]))))
+    r = transpose(select(csv, "kc"); new_col_names = collect(csv[:id]))
+    @test names(r) == ["hi"]
+    @test collect(r[:hi]) == [3]
+
+    indexed = with_row_index(DataFrame((; x = ["a", "a", "b"])))
+    @test_throws PolarsError transpose(select(indexed, "index"); new_col_names = collect(indexed[:x]))
+    @test_throws PolarsError transpose(indexed; new_col_names = ["x", "x", "x"])
+end

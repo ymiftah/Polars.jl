@@ -1,3 +1,5 @@
+using TimeZones
+
 @testset "get_column / Polars.item (API gap batch four, Phase 5)" begin
     df = DataFrame((; x = [1, 2, 3], y = ["a", "b", "c"]))
 
@@ -107,6 +109,7 @@ end
     @test_broken size(drop(df, ["*"])) == (3, 0)
 end
 
+# py-polars: operations/test_drop.py::test_drop_nulls_empty_subset
 @testset "drop_nulls: empty explicit subset does NOT no-op here (py-polars test_drop_nulls_empty_subset diverges)" begin
     # Upstream distinguishes subset=None (check all columns, the default) from subset=[]
     # (explicitly check zero columns -> nothing can be null -> unchanged). Our FFI layer collapses
@@ -801,4 +804,376 @@ end
     @test size(unique(df, some[1:1])) == (1, 3)
     @test names(rename(df, some, ["x", "y"])) == ["x", "y", "c"]
     @test size(sort(df, some)) == (2, 3)
+end
+
+# py-polars: dataframe/test_item.py::test_df_item, ::test_df_item_empty, ::test_df_item_incorrect_shape_rows, ::test_df_item_incorrect_shape_columns, ::test_df_item_with_indices, ::test_df_item_with_single_index, ::test_df_item_empty_struct_null, ::test_df_item_out_of_bounds
+@testset "Polars.item: shapes, row/column pairs and bounds" begin
+    @test Polars.item(DataFrame((; a = [1]))) == 1
+    for bad in (DataFrame(NamedTuple()), DataFrame((; a = [1, 2])), DataFrame((; a = [1], b = [2])))
+        @test_throws ErrorException Polars.item(bad)
+    end
+
+    df = DataFrame((; a = [1, 2, 3], b = [4, 5, 6]))
+    # Upstream's negative rows are counted from the end; Julia indices don't do that.
+    for (row, column, expected) in [(1, 1, 1), (2, "a", 2), (3, 2, 6), (2, "b", 5)]
+        @test Polars.item(df, row, column) == expected
+    end
+    @test_throws MethodError Polars.item(df, 1)
+    @test_throws MethodError Polars.item(df; column = "b")
+    @test_throws MethodError Polars.item(df, nothing, 1)
+    for (row, column) in [(1, 11), (11, 1), (11, 11), (-9, 1), (-9, 11), (0, 1), (1, 0)]
+        @test_throws BoundsError Polars.item(df, row, column)
+    end
+
+    nulled = DataFrame((; a = Union{Missing, @NamedTuple{x::Int}}[missing]))
+    @test Polars.item(nulled) === missing
+    @test Polars.item(nulled[:a]) === missing
+end
+
+# py-polars: dataframe/test_partition_by.py::test_partition_by, ::test_partition_by_include_key_false, ::test_partition_by_single
+@testset "partition_by: values per part" begin
+    df = DataFrame((; foo = ["A", "A", "B", "B", "C"], N = [1, 2, 2, 4, 2], bar = ["k", "l", "m", "m", "l"]))
+    parts(v) = [map(collect, Tables.columntable(x)) for x in v]
+    @test parts(partition_by(df, ["foo", "bar"])) == [
+        (foo = ["A"], N = [1], bar = ["k"]),
+        (foo = ["A"], N = [2], bar = ["l"]),
+        (foo = ["B", "B"], N = [2, 4], bar = ["m", "m"]),
+        (foo = ["C"], N = [2], bar = ["l"]),
+    ]
+    @test parts(partition_by(df, "foo", "bar"; include_key = false)) == [(N = [1],), (N = [2],), (N = [2, 4],), (N = [2],)]
+    @test parts(partition_by(df, "foo")) == [
+        (foo = ["A", "A"], N = [1, 2], bar = ["k", "l"]),
+        (foo = ["B", "B"], N = [2, 4], bar = ["m", "m"]),
+        (foo = ["C"], N = [2], bar = ["l"]),
+    ]
+end
+
+# py-polars: dataframe/test_partition_by.py::test_partition_by_as_dict, ::test_partition_by_as_dict_include_keys_false, ::test_partition_by_as_dict_include_keys_false_large, ::test_partition_by_tuple_typing_24112
+@testset "partition_by and group_by iteration by key" begin
+    df = DataFrame((; a = ["one", "two", "one", "two"], b = [1, 2, 3, 4]))
+    values_of(part) = map(collect, Tables.columntable(part))
+    # There is no `as_dict`: iterating a `group_by` gives each part with its key.
+    by_all = Dict(Tuple(key) => part for (key, part) in group_by(df, "a", "b"))
+    @test values_of(by_all[("one", 1)]) == (a = ["one"], b = [1])
+    by_a = Dict(Tuple(key) => part for (key, part) in group_by(df, "a"))
+    @test values_of(by_a[("one",)]) == (a = ["one", "one"], b = [1, 3])
+    @test values_of(partition_by(df, "a"; include_key = false)[1]) == (b = [1, 3],)
+
+    values = UInt8.(rand(0:99, 100_000))
+    big = DataFrame((; a = values, b = values, c = values, d = values))
+    partitions = partition_by(big, ["a", "b"]; include_key = false)
+    @test length(partitions) == length(Base.unique(values))
+    @test sum(size(p, 1) for p in partitions) == 100_000
+    @test all(names(p) == ["c", "d"] && allequal(collect(p[:c])) && collect(p[:c]) == collect(p[:d]) for p in partitions)
+
+    ids = DataFrame((; id = ["a", "b", "a"], val = [1, 2, 3]))
+    keys_ = [key.id for (key, _) in group_by(ids, "id"; maintain_order = true)]
+    @test keys_ == ["a", "b"]
+    @test eltype(keys_) == String
+end
+
+# py-polars: dataframe/test_upsample.py::test_upsample, ::test_upsample_crossing_dst, ::test_upsample_time_zones
+@testset "upsample with groups and time zones" begin
+    local_(tz, x) = tz === nothing ? x : ZonedDateTime.(x, TimeZone(tz))
+    zoned(df, tz) = tz === nothing ? df : with_columns(df, Dt.replace_time_zone(col("time"), tz))
+    df = DataFrame(
+        (;
+            time = DateTime.(2021, [2, 4, 5, 6], 1),
+            admin = ["Åland", "Netherlands", "Åland", "Netherlands"],
+            test2 = [0, 1, 2, 3],
+        )
+    )
+    for tz in (nothing, "Europe/Warsaw")
+        up = select(upsample(zoned(df, tz), "time"; every = "1mo", by = ["admin"]), forward_fill(col("*")))
+        @test names(up) == ["time", "admin", "test2"]
+        @test collect(up[:time]) == local_(tz, DateTime.(2021, [2, 3, 4, 5, 4, 5, 6], 1))
+        @test collect(up[:admin]) == [fill("Åland", 4); fill("Netherlands", 3)]
+        @test collect(up[:test2]) == [0, 0, 0, 2, 1, 1, 3]
+    end
+
+    days = DataFrame((; time = DateTime.(2021, 11, [6, 7, 8]), values = [1, 2, 3]))
+    for tz in (nothing, "America/Chicago")
+        out = upsample(zoned(days, tz), "time"; every = "1d")
+        @test collect(out[:time]) == local_(tz, DateTime.(2021, 11, [6, 7, 8]))
+        @test collect(out[:values]) == [1, 2, 3]
+    end
+
+    half_hours = DataFrame(
+        (;
+            time = collect(DateTime(2021, 12, 16):Minute(30):DateTime(2021, 12, 16, 3)),
+            groups = ["a", "a", "a", "b", "b", "a", "a"],
+            values = collect(1.0:7.0),
+        )
+    )
+    for tz in (nothing, "Pacific/Rarotonga")
+        out = select(upsample(zoned(half_hours, tz), "time"; every = "60m"), forward_fill(col("*")))
+        @test collect(out[:time]) == local_(tz, DateTime(2021, 12, 16) .+ Hour.(0:3))
+        @test collect(out[:groups]) == ["a", "a", "b", "a"]
+        @test collect(out[:values]) == [1.0, 3.0, 5.0, 7.0]
+    end
+end
+
+# py-polars: dataframe/test_upsample.py::test_upsample_index, ::test_upsample_index_invalid
+@testset "upsample on an integer index" begin
+    for T in (Int32, Int64, UInt32, UInt64), fill_ in (forward_fill, backward_fill)
+        df = DataFrame((; index = T[1, 2, 4, 5, 7], groups = ["a", "a", "a", "b", "b"]))
+        up = upsample(df, "index"; by = ["groups"], every = "1i")
+        r = sort(select(up, fill_(col("*"))), ["groups", "index"])
+        @test collect(r[:index]) == T.(1:7)
+        @test eltype(r[:index]) == T
+        @test collect(r[:groups]) == ["a", "a", "a", "a", "b", "b", "b"]
+    end
+
+    df = DataFrame((; index = [1, 2, 4, 5, 7], groups = ["a", "a", "a", "b", "b"]))
+    for stable in (true, false)
+        @test_throws PolarsError upsample(df, "index"; every = "1h", stable)
+    end
+end
+
+# py-polars: dataframe/test_upsample.py::test_upsample_sorted_only_within_group, ::test_upsample_sorted_only_within_group_but_no_group_by_provided, ::test_upsample_date, ::test_upsample_with_group_by_15530, ::test_upsample_empty_dataframe_with_group_by_26342
+@testset "upsample: sortedness, groups and empty input" begin
+    df = DataFrame(
+        (;
+            time = DateTime.(2021, [4, 2, 5, 6], 1),
+            admin = ["Netherlands", "Åland", "Åland", "Netherlands"],
+            test2 = [1, 0, 2, 3],
+        )
+    )
+    up = select(upsample(df, "time"; every = "1mo", by = ["admin"]), forward_fill(col("*")))
+    @test collect(up[:time]) == DateTime.(2021, [4, 5, 6, 2, 3, 4, 5], 1)
+    @test collect(up[:admin]) == [fill("Netherlands", 3); fill("Åland", 4)]
+    @test collect(up[:test2]) == [1, 1, 3, 0, 0, 0, 2]
+    @test_throws PolarsError upsample(df, "time"; every = "1mo")
+
+    dates = upsample(DataFrame((; date = [Date(2025, 1, 1), Date(2026, 1, 1)])), "date"; every = "3mo")
+    @test collect(dates[:date]) == [Date(2025, 1, 1), Date(2025, 4, 1), Date(2025, 7, 1), Date(2025, 10, 1), Date(2026, 1, 1)]
+
+    times = DateTime(2025, 1, 1, 9) .+ Minute.([0, 0, 2, 2])
+    g = DataFrame((; time = times, symbol = ["AAPL", "MSFT", "AAPL", "MSFT"], price = [100.0, 50.0, 102.0, 52.0]))
+    r = upsample(g, "time"; every = "1m", by = ["symbol"])
+    @test collect(r[:time]) == DateTime(2025, 1, 1, 9) .+ Minute.([0, 1, 2, 0, 1, 2])
+    @test collect(r[:symbol]) == ["AAPL", "AAPL", "AAPL", "MSFT", "MSFT", "MSFT"]
+    @test isequal(collect(r[:price]), [100.0, missing, 102.0, 50.0, missing, 52.0])
+    r = upsample(g, "time"; every = "1d", by = ["time"])
+    @test collect(r[:time]) == times
+    @test collect(r[:symbol]) == ["AAPL", "MSFT", "AAPL", "MSFT"]
+    @test collect(r[:price]) == [100.0, 50.0, 102.0, 52.0]
+    r = upsample(select(g, "time"), "time"; every = "1d", by = ["time"])
+    @test names(r) == ["time"]
+    @test collect(r[:time]) == times
+    @test_throws PolarsError upsample(g, "time"; every = "1d", by = ["time", "time"])
+
+    empty_ = DataFrame((; time = DateTime[], my_group = Int32[], my_id = String[]))
+    @test_throws PolarsError upsample(empty_, "time"; every = "15m", by = ["my_group"])
+end
+
+# py-polars: dataframe/test_vstack.py::test_vstack, ::test_vstack_in_place, ::test_vstack_self, ::test_vstack_self_in_place, ::test_vstack_column_number_mismatch, ::test_vstack_column_name_mismatch, ::test_vstack_with_null_column, ::test_vstack_with_nested_nulls, ::test_vstack_bad_input_type
+@testset "vstack: self, mismatches, nulls and bad arguments" begin
+    df1 = DataFrame((; foo = [1, 2], bar = [6, 7], ham = ["a", "b"]))
+    df2 = DataFrame((; foo = [3, 4], bar = [8, 9], ham = ["c", "d"]))
+    r = vstack(df1, df2)
+    @test names(r) == ["foo", "bar", "ham"]
+    @test collect(r[:foo]) == [1, 2, 3, 4]
+    @test collect(r[:bar]) == [6, 7, 8, 9]
+    @test collect(r[:ham]) == ["a", "b", "c", "d"]
+    r = vstack(df1, df1)
+    @test collect(r[:foo]) == [1, 2, 1, 2]
+    @test collect(r[:ham]) == ["a", "b", "a", "b"]
+    # `vstack` returns a new frame, there is no `in_place`
+    @test size(df1) == (2, 3)
+
+    @test_throws PolarsError vstack(df1, drop(df1, "ham"))
+    @test_throws PolarsError vstack(df1, with_columns(df1, alias(col("foo"), "oof")))
+
+    nested = vstack(DataFrame((; x = [[3.5f0]])), DataFrame((; x = [[missing]])))
+    @test eltype(nested[:x]) <: AbstractVector{Union{Missing, Float32}}
+    @test isequal(collect.(collect(nested[:x])), [[3.5f0], [missing]])
+
+    @test_throws MethodError vstack(df1, df1[:foo])
+    @test_throws MethodError vstack(df1, lazy(df2))
+end
+
+# py-polars: dataframe/test_extend.py::test_extend_various_dtypes, ::test_extend_slice_offset_8745, ::test_extend_self, ::test_extend_column_number_mismatch, ::test_extend_column_name_mismatch, ::test_extend_bad_input_type, ::test_extend_nested_mismatch, ::test_initialize_df_18736
+@testset "appending rows (vstack in place of extend)" begin
+    categorical(df) = with_columns(df, cast_categorical(col("cat")))
+    df1 = DataFrame((; foo = [1, 2], bar = [true, false], ham = ["a", "b"], cat = ["A", "B"], dates = DateTime.(2021, [1, 2], 1)))
+    df2 = DataFrame((; foo = [3, 4], bar = [true, missing], ham = ["c", "d"], cat = ["C", "B"], dates = DateTime.([2022, 2021], [9, 2], 1)))
+    r = vstack(categorical(df1), categorical(df2))
+    @test collect(r[:foo]) == [1, 2, 3, 4]
+    @test isequal(collect(r[:bar]), [true, false, true, missing])
+    @test collect(r[:ham]) == ["a", "b", "c", "d"]
+    @test collect(r[:cat]) == ["A", "B", "C", "B"]
+    @test collect(r[:dates]) == DateTime.([2021, 2021, 2022, 2021], [1, 2, 9, 2], 1)
+
+    sliced = Polars.slice(DataFrame((; age = [1, 2, 3])), 0, 2)
+    @test collect(vstack(sliced, DataFrame((; age = [8])))[:age]) == [1, 2, 8]
+
+    df = DataFrame((; a = [1, 2], b = [true, false]))
+    r = vstack(df, df)
+    @test (collect(r[:a]), collect(r[:b])) == ([1, 2, 1, 2], [true, false, true, false])
+    @test_throws PolarsError vstack(df, drop(df, "a"))
+    @test_throws PolarsError vstack(df, with_columns(df, alias(col("a"), "c")))
+    @test_throws MethodError vstack(df, df[:a])
+    @test_throws MethodError vstack(df, lazy(df))
+
+    floats = DataFrame((; s = [1.0]))
+    @test collect(select(floats, extend_constant(col("s"), 1, 2))[:s]) == [1.0, 1.0, 1.0]
+    @test_throws PolarsError select(floats, extend_constant(col("s"), [true], 2))
+
+    nothing_ = DataFrame(NamedTuple())
+    for n in 0:2
+        @test size(with_columns(nothing_, lit(Series("", Vector{Missing}(missing, n))))) == (n, 1)
+    end
+end
+
+# py-polars: operations/test_drop.py::test_drop, ::test_drop_columns, ::test_drop_without_parameters, ::test_drop_strict, ::test_drop_regex_14069
+@testset "drop: names, nothing and unknown columns" begin
+    r = drop(DataFrame((; a = [2, 1, 3], b = ["a", "b", "c"], c = [1, 2, 3])), "a")
+    @test size(r) == (3, 2)
+    @test collect(r[:b]) == ["a", "b", "c"]
+
+    abc = DataFrame((; a = [1], b = [2], c = [3]))
+    lf = lazy(abc)
+    @test collect_schema(drop(lf, ["a", "b"])).names == (:c,)
+    @test collect_schema(drop(lf, "a")).names == (:b, :c)
+    @test names(drop(abc, "a", "b")) == ["c"]
+    @test names(drop(abc, "a", "b", "c")) == String[]
+    # `drop` takes names only; the complement of a selector does the same as dropping by it.
+    not_c = Selectors.all() - Selectors.starts_with("c")
+    @test collect_schema(select(lf, Selectors.all() - not_c)).names == (:c,)
+    regex = DataFrame((; a = [1], a2 = [2], b = [3]))
+    @test names(select(regex, Selectors.all() - Selectors.matches("^a.*\$"))) == ["b"]
+
+    df = DataFrame((; a = [1, 2]))
+    for out in (drop(df, String[]), collect(drop(lazy(df), String[])))
+        @test names(out) == ["a"]
+        @test collect(out[:a]) == [1, 2]
+    end
+    @test names(drop(df, "a")) == String[]
+    @test_throws PolarsError drop(df, "b")
+    @test names(drop(df, "a"; strict = false)) == String[]
+    @test names(drop(df, "b"; strict = false)) == ["a"]
+end
+
+# py-polars: operations/test_drop.py::test_drop_explode_6641, ::test_drop_nulls, ::test_drop_nulls_lazy, ::test_drop_nulls_misc, ::test_drop_nan_ignore_null_3525
+@testset "drop_nulls and dropping after an explode" begin
+    e = DataFrame(
+        (;
+            chromosome = ["chr1", "chr1"],
+            identifier = [["chr1:10426:10429:ACC>A"], ["chr1:10426:10429:ACC>*"]],
+            alternate = [["A"], ["T"]],
+            quality = Union{Missing, Float32}[missing, missing],
+        )
+    )
+    lf = explode(lazy(e), ["identifier", "alternate"]; empty_as_null = false)
+    lf = with_columns(lf, alias(as_struct(col("identifier"), col("alternate")), "test"))
+    r = collect(select(drop(lf, ["identifier", "alternate"]), concat_list([col("test"), col("test")])))
+    @test names(r) == ["test"]
+    a = (identifier = "chr1:10426:10429:ACC>A", alternate = "A")
+    t = (identifier = "chr1:10426:10429:ACC>*", alternate = "T")
+    @test collect.(collect(r[:test])) == [[a, a], [t, t]]
+
+    df = DataFrame((; foo = [1, 2, 3], bar = [6, missing, 8], ham = ["a", "b", "c"]))
+    for out in (drop_nulls(df), collect(drop_nulls(lazy(df))), drop_nulls(df, names(select(df, Selectors.contains("a")))))
+        @test collect(out[:foo]) == [1, 3]
+        @test collect(out[:bar]) == [6, 8]
+        @test collect(out[:ham]) == ["a", "c"]
+    end
+    for subset in ("foo", ["foo"])
+        out = drop_nulls(df, subset)
+        @test collect(out[:foo]) == [1, 2, 3]
+        @test isequal(collect(out[:bar]), [6, missing, 8])
+    end
+
+    nrs = DataFrame((; nrs = [missing, 1, 2, 3, missing, 4, 5, missing]))
+    @test collect(select(nrs, drop_nulls(col("nrs")))[:nrs]) == [1, 2, 3, 4, 5]
+    floats = DataFrame((; a = [1.0, NaN, 2.0, missing, 3.0, 4.0]))
+    @test isequal(collect(select(floats, drop_nans(col("a")))[:a]), [1.0, 2.0, missing, 3.0, 4.0])
+end
+
+# py-polars: operations/test_rename.py::test_rename_invalidate_cache_15884, ::test_rename_lf, ::test_with_column_renamed_lf, ::test_with_column_renamed, ::test_rename_df, ::test_rename_lf_lambda, ::test_rename_df_lambda, ::test_rename_swap, ::test_rename_same_name
+@testset "rename on lazy frames, and by a function of the names" begin
+    lf = rename(lazy(DataFrame((; a = [1], b = [1]))), "b" => "b1")
+    lf = with_columns(lf, alias(Base.first(drop_nulls(col("b1"))), "c"), alias(Base.last(drop_nulls(col("b1"))), "d"))
+    r = collect(select(lf, "c", "d"))
+    @test (collect(r[:c]), collect(r[:d])) == ([1], [1])
+
+    abc = DataFrame((; a = [1], b = [2], c = [3]))
+    @test names(collect(rename(lazy(abc), "a" => "foo", "b" => "bar"))) == ["foo", "bar", "c"]
+    # `rename` takes no function; applying it to the names first is the same.
+    f(name) = name == "a" ? "foo" : name == "b" ? "bar" : name
+    @test names(rename(abc, names(abc), map(f, names(abc)))) == ["foo", "bar", "c"]
+    lazy_names = string.(collect(collect_schema(lazy(abc)).names))
+    @test names(collect(rename(lazy(abc), lazy_names, map(f, lazy_names)))) == ["foo", "bar", "c"]
+
+    @test names(collect(rename(lazy(fruits_cars_df()), "A" => "C")))[3] == "C"
+    r = rename(DataFrame((; a = [1, 2], b = [3, 4])), "b" => "c")
+    @test names(r) == ["a", "c"]
+    @test (collect(r[:a]), collect(r[:c])) == ([1, 2], [3, 4])
+    kitchen = rename(kitchen_sink_df(), "str" => "bars", "int" => "foos")
+    @test names(select(kitchen, "foos", "bars")) == ["foos", "bars"]
+
+    flags = lazy(DataFrame((; weekday = [1], priority = [2], roundNumber = [3], flag = [4])))
+    flags = rename(flags, "weekday" => "priority", "priority" => "weekday", "roundNumber" => "round_number")
+    r = collect(select(flags, "priority", "weekday", "round_number"))
+    @test [collect(r[i])[1] for i in 1:3] == [1, 2, 3]
+
+    nrs = lazy(DataFrame((; nrs = [1, 2, 3, 4, 5], groups = ["A", "A", "B", "C", "B"], test = [1, 2, 3, 4, 5])))
+    for renamed in (rename(nrs, "groups" => "groups"), rename(nrs, "nrs" => "nrs", "groups" => "groups"))
+        r = collect(select(renamed, "groups"))
+        @test names(r) == ["groups"]
+        @test collect(r[:groups]) == ["A", "A", "B", "C", "B"]
+    end
+end
+
+# py-polars: operations/test_rename.py::test_rename_schema_order_6660, ::test_rename_schema_17427
+@testset "rename: planned schema and pushdown" begin
+    empty_ = DataFrame((; a = Missing[], b = Missing[], c = Missing[], d = Missing[]))
+    renamed = rename(lazy(empty_), ["a", "b", "c", "d"], ["1", "2", "3", "4"])
+    computed = select(renamed, col("*"), alias(col("4"), "computed"))
+    for (lf, expected) in [(renamed, ["1", "2", "3", "4"]), (computed, ["1", "2", "3", "4", "computed"])]
+        planned, got = collect_schema(lf), Tables.schema(collect(lf))
+        @test string.(collect(planned.names)) == expected
+        @test planned.names == got.names
+        @test planned.types == got.types
+    end
+
+    lf = with_columns(lazy(DataFrame((; A = [1]))), alias(lit(2), "B"))
+    r = collect(select(rename(select(lf, "A", "B"), "A" => "C", "B" => "A"), "C", "A"))
+    @test names(r) == ["C", "A"]
+    @test (collect(r[:C]), collect(r[:A])) == ([1], [2])
+end
+
+# py-polars: lazyframe/test_rename.py::test_lazy_rename, ::test_remove_redundant_mapping_4668, ::test_rename_mapping_19400, ::test_rename_non_strict_20407
+@testset "lazy rename: strictness and mappings" begin
+    lf = lazy(DataFrame((; x = [1], y = [2])))
+    r = collect(select(rename(lf, "y" => "x", "x" => "y"), "x", "y"))
+    @test (collect(r[:x]), collect(r[:y])) == ([2], [1])
+    mapping = ("b" => "a", "y" => "x", "a" => "b", "x" => "y")
+    @test_throws PolarsError collect(rename(lf, mapping...))
+    r = collect(rename(lf, mapping...; strict = false))
+    @test (collect(r[:x]), collect(r[:y])) == ([2], [1])
+
+    spaced = lazy(DataFrame((; A = ["a"], var"B " = ["a"])))
+    old = string.(collect(collect_schema(spaced).names))
+    cleaned = rename(spaced, old, [join(split(s), " ") for s in old])
+    @test collect_schema(cleaned).names == (:A, :B)
+
+    out = collect(rename(lazy(DataFrame((; a = [1], b = [2]))), Dict("a" => "b", "b" => "c")...))
+    @test names(out) == ["b", "c"]
+    @test (collect(out[:b]), collect(out[:c])) == ([1], [2])
+
+    out = collect(select(rename(lazy(DataFrame((; TEST = [1]))), "NOT FOUND" => "TEST"; strict = false), "TEST"))
+    @test collect(out[:TEST]) == [1]
+end
+
+# py-polars: operations/test_chunks.py::test_chunks_align_16830
+@testset "filtering a chunked frame, then adding a column" begin
+    index = repeat(0:9, inner = 2)
+    df = DataFrame((; index_1 = index, index_2 = index))
+    df = concat([Polars.slice(df, 0, 10), Polars.slice(df, 10, 10)])
+    df = filter(df, col("index_1") == 0)
+    df = with_columns(df, alias(lit(Series("index_2", [0, 0])), "index_2"))
+    @test names(df) == ["index_1", "index_2"]
+    @test (collect(df[:index_1]), collect(df[:index_2])) == ([0, 0], [0, 0])
 end
