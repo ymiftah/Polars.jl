@@ -1,4 +1,4 @@
-using StatsBase
+import StatsBase
 
 @testset "StatsBase extension" begin
     @test Base.get_extension(Polars, :PolarsStatsBaseExt) !== nothing
