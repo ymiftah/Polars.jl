@@ -263,9 +263,9 @@ end
         @test isequal(collect(r[:a]), [missing, missing, missing])
         @test only(Tables.schema(r).types) == Union{Missing, Int32}
     end
-    # A plain integer fill value widens the column to Int64; upstream keeps Int32.
-    @test_broken only(Tables.schema(select(df, shift_and_fill(col("a"), missing, 1))).types) == Union{Missing, Int32}
-    @test_broken only(Tables.schema(select(df, shift_and_fill(col("a"), 1, 0))).types) == Int32
+    # a plain integer as fill value leaves the column's type as it is
+    @test only(Tables.schema(select(df, shift_and_fill(col("a"), missing, 1))).types) == Union{Missing, Int32}
+    @test only(Tables.schema(select(df, shift_and_fill(col("a"), 1, 0))).types) == Int32
 
     # py-polars: operations/test_shift.py::test_shift_n_nonscalar
     ab = DataFrame((; a = [1, 2, 3], b = [4, 5, 6]))

@@ -212,11 +212,13 @@ end
 # py-polars: operations/test_with_columns.py::test_with_columns_single_series
 @testset "with_columns: a Series keeps its name" begin
     lf = lazy(DataFrame((; a = [1, 2])))
-    out = with_columns(lf, lit(Series("b", [3, 4]))) |> collect
-    @test collect(out[2]) == [3, 4]
-    # We name the column "literal": `lit` of a Series goes through the `AbstractVector` method,
-    # which drops the name. Upstream keeps "b".
-    @test_broken names(out) == ["a", "b"]
+    b = Series("b", [3, 4])
+    for out in (with_columns(lf, b) |> collect, with_columns(lf, lit(b)) |> collect, with_columns(collect(lf), [b]))
+        @test names(out) == ["a", "b"]
+        @test collect(out[:b]) == [3, 4]
+    end
+    @test names(select(lf, b, Series("c", ["x", "y"])) |> collect) == ["b", "c"]
+    @test_throws PolarsError collect(with_columns(lf, Series("b", [1, 2, 3])))
 end
 
 # py-polars: operations/test_with_columns.py::test_with_columns_seq, ::test_with_columns_scalar_20981, ::test_lazy_with_columns_to_select_28285, ::test_with_columns_invalid_type

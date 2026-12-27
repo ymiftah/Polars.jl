@@ -313,3 +313,8 @@ end
     @test r(when(col("c"), col("f"), 0)) == Float32[1, 0]
     @test r(coalesce(col("n"), 2^40)) == [2^40, 3]
 end
+
+# py-polars: constructors/test_strictness.py::test_list_constructor_strictness
+@testset "a column of lists with different element types is refused" begin
+    @test_throws ArgumentError Series("a", [[1], ["two"]])
+end

@@ -653,10 +653,9 @@ end
         df = DataFrame((; d = [start], e = [expected]))
         @test utc_int(df, Dt.offset_by(zoned("d"), lit(by))) == utc_int(df, zoned("e"))
     end
-    # Broken: polars knows "Europe/Amsterdam", but the TimeZones extension builds it with
-    # `TimeZone(name)`, which refuses the names tzdata only keeps as links.
+    # tzdata only keeps this name as a link
     df = DataFrame((; d = [DateTime(2025, 1, 1)]))
-    @test_broken collect(select(df, zoned("d"))[:d]) ==
+    @test collect(select(df, zoned("d"))[:d]) ==
         [ZonedDateTime(2025, 1, 1, TimeZone("Europe/Amsterdam", TimeZones.Class(:ALL)))]
 end
 

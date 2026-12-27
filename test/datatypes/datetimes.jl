@@ -63,14 +63,20 @@ end
 @testset "Dt.truncate / Dt.round with different duration strings" begin
     df = DataFrame((; dt = [DateTime(2024, 1, 1, 5, 30, 45), DateTime(2024, 1, 1, 14, 45, 30)]))
 
-    for duration in ["1h", "2h", "1d", "1w"]
+    t1, t2 = DateTime(2024, 1, 1, 5), DateTime(2024, 1, 1, 14)
+    day = DateTime(2024, 1, 1) # a Monday
+    for (duration, expected) in (
+            ("1h", [t1, t2]), ("2h", [DateTime(2024, 1, 1, 4), t2]), ("1d", [day, day]), ("1w", [day, day]),
+        )
         r_trunc = select(df, alias(Dt.truncate(col("dt"), lit(duration)), "trunc"))
-        @test size(r_trunc) == (2, 1)
+        @test collect(r_trunc[:trunc]) == expected
     end
 
-    for duration in ["1h", "6h", "1d"]
+    for (duration, expected) in (
+            ("1h", [t1 + Hour(1), t2 + Hour(1)]), ("6h", [day + Hour(6), day + Hour(12)]), ("1d", [day, day + Day(1)]),
+        )
         r_round = select(df, alias(Dt.round(col("dt"), lit(duration)), "round"))
-        @test size(r_round) == (2, 1)
+        @test collect(r_round[:round]) == expected
     end
 
     r_offset_1d = select(df, alias(Dt.offset_by(col("dt"), lit("1d")), "offset_1d"))

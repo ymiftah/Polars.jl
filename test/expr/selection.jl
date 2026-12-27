@@ -109,9 +109,6 @@ end
 end
 
 @testset "extend_constant: appends n copies of value" begin
-    # operations/test_extend_constant.py::test_extend_constant (a slice of the parametrized cases:
-    # Int64/Float64/String/missing-const, since our literal `convert(Expr, ...)` overloads don't
-    # cover every dtype upstream parametrizes over, e.g. Int8/date/datetime/time/duration)
     df = DataFrame((; a = Union{Int64, Missing}[missing]))
     r = select(df, alias(extend_constant(col("a"), 1, 3), "e"))
     @test isequal(collect(r[:e]), [missing, 1, 1, 1])

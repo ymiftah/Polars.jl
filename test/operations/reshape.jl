@@ -502,9 +502,8 @@ end
         @test collect(r[:var]) == ["b", "b", "c", "c"]
         @test collect(r[:val]) == [1, 3, 2, 4]
         r = run("a", String[])
-        # `String[]` is the default and means every other column. Upstream's `on=[]` (which is what
-        # its selector of no columns expands to) unpivots nothing.
-        @test_broken size(r) == (0, 3)
+        # `String[]` means every other column. Upstream's `on=[]` (which is what its selector of no
+        # columns expands to) unpivots nothing.
         @test collect(r[:var]) == ["b", "b", "c", "c", "d", "d"]
         @test collect(r[:val]) == ["1", "3", "2", "4", "str_a", "str_b"]
         r = run(["b", "a"], String[])

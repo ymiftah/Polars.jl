@@ -73,11 +73,11 @@ end
     end
 
     # a genuinely SCHEMA-LESS frame (0 rows, 0 columns -- distinct from a 0-row frame that still
-    # has a real column schema, above) fails to concat here even though py-polars' `pl.concat`
-    # treats it as vacuously compatible with anything (py-polars test_concat_to_empty). Confirmed
-    # live divergence: eager concat goes through the lazy union, not `vstack` as upstream's does.
+    # has a real column schema, above) can be followed by any other
     schemaless = DataFrame(NamedTuple())
-    @test_broken collect(concat([schemaless, DataFrame((; a = [1]))])[:a]) == [1]
+    @test collect(concat([schemaless, DataFrame((; a = [1]))])[:a]) == [1]
+    @test size(concat([schemaless, schemaless])) == (0, 0)
+    @test_throws PolarsError concat([DataFrame((; a = [1])), schemaless])
 end
 
 # py-polars: functions/test_concat.py::test_concat_horizontally_strict

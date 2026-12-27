@@ -73,3 +73,43 @@ end
     r_lower_then_keep = select(df, col("MixedCase") |> to_lowercase |> keep_name)
     @test Tables.columnnames(r_lower_then_keep) == (:MixedCase,)
 end
+
+# py-polars: operations/namespaces/test_name.py::test_name_change_case, ::test_name_prefix_suffix
+@testset "case, prefix and suffix over every column" begin
+    df = filter(DataFrame((; ColX = Int32[1], ColY = ["a"])), lit(false))
+    every = Selectors.as_expr(Selectors.all())
+    schema(df) = names(df) .=> [eltype(df[n]) for n in names(df)]
+    r = with_columns(df, to_uppercase(every), to_lowercase(every))
+    @test schema(r) == ["ColX" => Int32, "ColY" => String, "COLX" => Int32, "COLY" => String, "colx" => Int32, "coly" => String]
+    r = with_columns(df, prefix(every, "#"), suffix(every, "!!"))
+    @test schema(r) ==
+        ["ColX" => Int32, "ColY" => String, "#ColX" => Int32, "#ColY" => String, "ColX!!" => Int32, "ColY!!" => String]
+end
+
+# py-polars: operations/namespaces/test_name.py::test_name_update_all, ::test_name_map_chain_21164,
+# ::test_when_then_keep_map_13858, ::test_keep_name_struct_field_23669
+@testset "renaming after binary expressions, wildcards, when/then and struct fields" begin
+    u = filter(DataFrame((; col1 = UInt32[1], col2 = [1.0], other = UInt64[1])), lit(false))
+    # upstream uses `append`; `+` gives the same names and supertypes
+    r = select(
+        u, col("col2") + col("other"), keep_name(col("col1") + col("other")),
+        prefix(col("col1") + col("other"), "prefix_"), suffix(col("col1") + col("other"), "_suffix"),
+    )
+    @test names(r) == ["col2", "col1", "prefix_col1", "col1_suffix"]
+    @test [eltype(r[n]) for n in names(r)] == [Float64, UInt64, UInt64, UInt64]
+
+    every = Selectors.as_expr(Selectors.all())
+    r = select(DataFrame((; MyCol = [0, 1, 2])), suffix(to_lowercase(every), "_suffix"))
+    @test names(r) == ["mycol_suffix"] && collect(r[:mycol_suffix]) == [0, 1, 2]
+
+    ab = DataFrame((; a = [1, 2, 3], b = [4, 5, 6]))
+    r = with_columns(ab, suffix(keep_name(when(lit(true), int_range(0, 3), every)), "_other"))
+    @test names(r) == ["a", "b", "a_other", "b_other"]
+    @test collect(r[:a_other]) == collect(r[:b_other]) == [0, 1, 2]
+    @test collect(r[:a]) == [1, 2, 3] && collect(r[:b]) == [4, 5, 6]
+
+    fb = DataFrame((; foo = [(; x = 1)], bar = [(; x = 2)]))
+    r = select(fb, keep_name(Structs.field_by_name(every, "x")))
+    @test names(r) == ["foo", "bar"]
+    @test collect(r[:foo]) == [1] && collect(r[:bar]) == [2]
+end

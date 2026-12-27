@@ -537,26 +537,19 @@ end
     df = _frame(a = [one_am, one_am, one_am, missing], b = ["earliest", "latest", "null", "raise"])
     @test all(ismissing, _column(df, _london(col("a"); ambiguous = "null")))
 
-    # broken: `Dt.replace_time_zone` takes only a String as `ambiguous`; upstream also takes an
-    # expression, which the polars function underneath does too.
-    @test_broken isequal(_column(df, _london(col("a"); ambiguous = col("b"))), [both; missing; missing])
+    @test isequal(_column(df, _london(col("a"); ambiguous = col("b"))), [both; missing; missing])
     bad = _frame(a = [one_am, one_am], b = ["earliest", "cabbage"])
-    @test_broken try
-        select(bad, _london(col("a"); ambiguous = col("b")))
-        false
-    catch e
-        e isa PolarsError
-    end
+    @test_throws PolarsError select(bad, _london(col("a"); ambiguous = col("b")))
     null = _frame(ts = [DateTime(2020, 10, 2, 1, 1)], ambiguous = Union{String, Missing}[missing])
-    @test_broken isequal(_column(null, _london(col("ts"); ambiguous = col("ambiguous"))), [missing])
+    @test isequal(_column(null, _london(col("ts"); ambiguous = col("ambiguous"))), [missing])
 
     two = _frame(ts = ["2020-10-25 01:00", "2020-10-25 01:00"], ambiguous = ["earliest", "latest"])
     parsed = Strings.to_datetime(col("ts"); format = "%Y-%m-%d %H:%M")
-    @test_broken _column(two, _london(parsed; ambiguous = col("ambiguous"))) == both
+    @test _column(two, _london(parsed; ambiguous = col("ambiguous"))) == both
     naive = _frame(ts = [one_am, one_am], ambiguous = ["earliest", "latest"])
-    @test_broken _column(naive, Dt.truncate(_london(col("ts"); ambiguous = col("ambiguous")), "1h")) == both
-    @test_broken _column(naive, _london(col("ts"); ambiguous = col("ambiguous"))) == both
-    # `datetime`'s `ambiguous` is a String too
+    @test _column(naive, Dt.truncate(_london(col("ts"); ambiguous = col("ambiguous")), "1h")) == both
+    @test _column(naive, _london(col("ts"); ambiguous = col("ambiguous"))) == both
+    # broken: `datetime` takes only a String as `ambiguous`, and so does the C function
     parts = _frame(year = [2020, 2020], ambiguous = ["earliest", "latest"])
     @test_broken _column(
         parts, datetime(col("year"), 10, 25; hour = 1, time_zone = "Europe/London", ambiguous = col("ambiguous"))
@@ -879,12 +872,12 @@ end
             @test read_zoned(df, zone) == ZonedDateTime(dt, TimeZone(zone))
         end
     end
-    # broken: TimeZones.jl calls these names "legacy", and the extension's `TimeZone(name)` refuses them
-    for zone in ("Europe/Amsterdam", "Pacific/Samoa", "Etc/UTC")
-        @test_broken read_zoned(frames[1][1], zone) == ZonedDateTime(stamps[1][2], _tz(zone))
+    # TimeZones.jl calls these names "legacy"
+    for zone in ("Pacific/Samoa", "Etc/UTC")
+        @test read_zoned(frames[1][1], zone) == ZonedDateTime(stamps[1][2], _tz(zone))
     end
     # broken: TimeZones.jl's tables end in 2037, so zones with DST can't be read after that
-    for zone in ("America/New_York", "Europe/Lisbon", "Pacific/Norfolk")
+    for zone in ("America/New_York", "Europe/Lisbon", "Pacific/Norfolk", "Europe/Amsterdam")
         @test_broken read_zoned(frames[1][1], zone) isa ZonedDateTime
     end
 
@@ -912,10 +905,10 @@ end
     @test v == ts
     @test timezone(v) == tz"America/New_York"
 
-    # broken: polars turns a fixed offset into UTC; here its name is passed on as a time zone name,
-    # which polars refuses
+    # polars has no fixed offsets
     fixed = ZonedDateTime(2020, 1, 1, tz"UTC-05:00")
-    @test_broken _frame(date = [fixed])[:date] == [fixed]
+    @test _frame(date = [fixed])[:date] == [fixed]
+    @test timezone(_frame(date = [fixed])[:date][1]) == tz"UTC"
 
     path = joinpath(mktempdir(), "utc.parquet")
     hours = ZonedDateTime.(DateTime(2022, 1, 1):Hour(1):DateTime(2022, 1, 1, 10), tz"UTC")

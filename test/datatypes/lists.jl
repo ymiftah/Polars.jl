@@ -1,8 +1,5 @@
 @testset "Lists namespace" begin
-    # There is no write-side arrow support for constructing a List column directly from a
-    # Vector{Vector{T}} via DataFrame(table) -- genuine list-typed columns only arise as query
-    # results (e.g. implode, or a group_by aggregation without a reduction). Build one that way,
-    # matching how a real user would end up with a List column.
+    # a List column as the result of a query
     base = DataFrame((; g = ["a", "a", "a", "b", "b"], v = [1, 2, 3, 4, 5]))
     lst = group_by(lazy(base), "g") |> x -> agg(x, implode(col("v"))) |> collect
 
@@ -620,9 +617,13 @@ end
     @test isequal(lvals(s, Lists.gather(col("a"), implode(lit([-1, 1])))), [[3, 2], [5, 5], [8, 7]])
     @test isequal(lvals(s, Lists.gather(col("a"), col("i"))), [[3, 2], [5, 5], [8, 7]])
     @test_throws PolarsError select(s, Lists.gather(col("a"), implode(lit([1, 2]))))
-    # py-polars takes a plain integer or list as the index; `Lists.gather` only takes an `Expr`
-    @test_broken isequal(lvals(s, Lists.gather(col("a"), 0)), [[1], [4], [6]])
-    @test_broken isequal(lvals(s, Lists.gather(col("a"), [0, 1])), [[1, 2], [4, 5], [6, 7]])
+    @test isequal(lvals(s, Lists.gather(col("a"), 0)), [[1], [4], [6]])
+    @test isequal(lvals(s, Lists.gather(col("a"), [0, 1])), [[1, 2], [4, 5], [6, 7]])
+    @test_throws PolarsError select(s, Lists.gather(col("a"), [1, 2]))
+    @test isequal(
+        lvals(s, Lists.gather(col("a"), [1, 2, missing]; null_on_oob = true)),
+        [[2, 3, missing], [5, missing, missing], [7, 8, missing]],
+    )
 
     strs = DataFrame((; a = [["A", "B", "C"], ["A"], ["B"], ["1", "2"], ["e"]]))
     @test isequal(

@@ -20,6 +20,8 @@ module Structs
         field_by_index(index::Integer)::Base.Fix2{typeof(field_by_index), Integer}
 
     Returns a new expression corresponding to values of the selected field.
+
+    Note: `index` counts from 0, unlike that of [`Polars.nth`](@ref).
     """
     function field_by_index(expr, fieldidx)
         field = API.polars_expr_struct_field_by_index(expr, fieldidx)

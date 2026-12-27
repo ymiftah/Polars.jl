@@ -133,10 +133,9 @@ end
         @test timezone(df2[:dt][1]) == TimeZone(tz)
     end
 
-    # A column of values with a fixed offset from UTC can't be made: the offset's name is sent as
-    # the column's time zone, which polars can't parse. py-polars converts them to UTC.
+    # polars has no time zones with a fixed offset from UTC
     offset = ZonedDateTime(naive, FixedTimeZone("UTC+04:30"))
-    @test_broken DataFrame((; dt = [offset]))[:dt][1] ==
+    @test DataFrame((; dt = [offset]))[:dt][1] ==
         ZonedDateTime(DateTime(2019, 12, 31, 19, 30), tz"UTC")
 end
 

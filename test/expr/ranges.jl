@@ -191,10 +191,8 @@ end
     @test _col1(duration(milliseconds = 4)) == [Microsecond(4000)]
     @test eltype(_col1(duration(milliseconds = 4))) == Microsecond
 
-    # broken: py-polars picks `time_unit = "ns"` when `nanoseconds` is given and no unit is; `duration`
-    # defaults to `:us` and drops the 10ns.
     dflt = duration(milliseconds = 4, microseconds = 3_000, nanoseconds = 10)
-    @test_broken _col1(Dt.total_nanoseconds(dflt)) == [7_000_010]
+    @test _col1(Dt.total_nanoseconds(dflt)) == [7_000_010]
 end
 
 # py-polars: functions/as_datatype/test_duration.py::test_duration_wildcard_expansion,
@@ -474,16 +472,14 @@ end
     @test length(r) == 61
     @test _col1(Dt.second(ns))[end] == 59
     @test _col1(cast(ns, String))[end] == "2022-01-01 00:00:59.247379260"
-    # broken: py-polars picks `time_unit = "ns"` for an interval in "ns"; `datetime_range` defaults to
-    # `:us`, which truncates the interval to 987456µs.
+    # `time_unit` is `:ns` by default for an interval in "ns"
     dflt = datetime_range(DateTime(2022, 1, 1), DateTime(2022, 1, 1, 0, 1); interval = "987456321ns")
-    @test_broken _col1(cast(dflt, String))[end] == "2022-01-01 00:00:59.247379260"
+    @test _col1(cast(dflt, String))[end] == "2022-01-01 00:00:59.247379260"
 
-    # same cause: an interval of 1ns raises without `time_unit = :ns`
     stop = cast_datetime(lit(1735689600000001); time_unit = :us)
     one_ns = datetime_range(DateTime(2025, 1, 1), stop; interval = "1ns", time_unit = :ns)
     @test length(_col1(one_ns)) == 1001
-    @test_broken length(_col1(datetime_range(DateTime(2025, 1, 1), stop; interval = "1ns"))) == 1001
+    @test length(_col1(datetime_range(DateTime(2025, 1, 1), stop; interval = "1ns"))) == 1001
 
     r = _col1(datetime_range(Date(2000, 1, 1), Date(2300, 1, 1); interval = "24h"))
     @test length(r) == 109574

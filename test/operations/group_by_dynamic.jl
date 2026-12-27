@@ -40,65 +40,73 @@ end
     @test values(; period = "2h", offset = "0ns") == [collect((i + 1):min(i + 2, 24)) for i in 1:24]
 end
 
+# Whether `t` is in the window from `lo` to `hi`
+_in_window(t, lo, hi, closed) =
+    (closed in (:left, :both) ? lo <= t : lo < t) && (closed in (:right, :both) ? t <= hi : t < hi)
+
 @testset "rolling with offset and closed variants" begin
-    lf = lazy(hourly_store_df())
-
-    for closed_val in [:left, :right, :both, :none]
-        r = rolling(lf, "time"; period = "3h", closed = closed_val) |>
-            x -> agg(x, Polars.count(col("value"))) |>
-            collect
-        @test size(r)[1] > 0
-        @test size(r)[2] == 2
+    df = hourly_store_df()
+    times, values = collect(df[:time]), collect(df[:value])
+    cases = [
+        [("-3h", (; closed)) for closed in (:left, :right, :both, :none)]
+        [(offset, (; offset)) for offset in ("0ns", "1h", "-1h")]
+        [("1h", (; offset = "1h", closed = :both))]
+    ]
+    offsets = Dict("-3h" => Hour(-3), "0ns" => Hour(0), "1h" => Hour(1), "-1h" => Hour(-1))
+    for (offset, kwargs) in cases
+        r = collect(agg(rolling(lazy(df), "time"; period = "3h", kwargs...), alias(count(col("value")), "n"), col("value")))
+        windows = [
+            values[_in_window.(times, t + offsets[offset], t + offsets[offset] + Hour(3), get(kwargs, :closed, :right))]
+                for t in times
+        ]
+        @test names(r) == ["time", "n", "value"]
+        @test collect(r[:time]) == times
+        @test collect(r[:value]) == windows
+        @test collect(r[:n]) == length.(windows)
     end
-
-    for offset_str in ["0ns", "1h", "-1h"]
-        r = rolling(lf, "time"; period = "3h", offset = offset_str) |>
-            x -> agg(x, Polars.count(col("value"))) |>
-            collect
-        @test size(r)[1] > 0
-        @test size(r)[2] == 2
-    end
-
-    r = rolling(lf, "time"; period = "3h", offset = "1h", closed = :both) |>
-        x -> agg(x, Polars.count(col("value"))) |>
-        collect
-    @test size(r)[1] > 0
 end
 
 @testset "group_by_dynamic with kwarg variants" begin
-    lf = lazy(hourly_store_df())
+    df = hourly_store_df()
+    lf = lazy(df)
+    times, values = collect(df[:time]), collect(df[:value])
+    day = DateTime(2024, 1, 1)
+    windowed(; kwargs...) = collect(agg(group_by_dynamic(lf, "time"; kwargs...), col("value")))
 
-    for closed_val in [:left, :right, :both, :none]
-        r = group_by_dynamic(lf, "time"; every = "6h", closed = closed_val) |>
-            x -> agg(x, Polars.count(col("value"))) |>
-            collect
-        @test size(r)[1] > 0
-        @test size(r)[2] == 2
+    for closed in (:left, :right, :both, :none)
+        r = windowed(; every = "6h", closed)
+        # only with `:right` is the first row in a window that starts before it
+        expected = [lo => values[_in_window.(times, lo, lo + Hour(6), closed)] for lo in day .+ Hour.((closed == :right ? -6 : 0):6:18)]
+        @test (collect(r[:time]) .=> collect(r[:value])) == filter(w -> !isempty(last(w)), expected)
     end
 
-    for label_val in [:left, :right, :data_point]
-        r = group_by_dynamic(lf, "time"; every = "6h", label = label_val) |>
-            x -> agg(x, Polars.count(col("value"))) |>
-            collect
-        @test size(r)[1] > 0
-        @test size(r)[2] == 2
+    chunks = [values[i:(i + 5)] for i in 1:6:24]
+    for (label, first_label) in ((:left, day), (:right, day + Hour(6)), (:data_point, day))
+        r = windowed(; every = "6h", label)
+        @test collect(r[:time]) == first_label .+ Hour.(0:6:18)
+        @test collect(r[:value]) == chunks
     end
+    # the first row in the window, not its start
+    r = windowed(; every = "5h", label = :data_point, start_by = :window_bound)
+    starts = [first(times[lo .<= times .< lo + Hour(5)]) for lo in collect(windowed(; every = "5h")[:time])]
+    @test collect(r[:time]) == starts
 
-    r_with_boundaries = group_by_dynamic(lf, "time"; every = "6h", include_boundaries = true) |>
-        x -> agg(x, Polars.count(col("value"))) |>
-        collect
-    r_without_boundaries = group_by_dynamic(lf, "time"; every = "6h", include_boundaries = false) |>
-        x -> agg(x, Polars.count(col("value"))) |>
-        collect
-    @test size(r_with_boundaries)[1] > 0
-    @test size(r_without_boundaries)[1] > 0
+    r = windowed(; every = "6h", include_boundaries = true)
+    @test names(r) == ["_lower_boundary", "_upper_boundary", "time", "value"]
+    @test collect(r[:_lower_boundary]) == collect(r[:time]) == day .+ Hour.(0:6:18)
+    @test collect(r[:_upper_boundary]) == day .+ Hour.(6:6:24)
+    @test names(windowed(; every = "6h", include_boundaries = false)) == ["time", "value"]
 
-    for start_by_val in [:window_bound, :data_point, :monday, :tuesday, :wednesday, :thursday, :friday, :saturday, :sunday]
-        r = group_by_dynamic(lf, "time"; every = "1d", start_by = start_by_val) |>
-            x -> agg(x, Polars.count(col("value"))) |>
-            collect
-        @test size(r)[1] > 0
-        @test size(r)[2] == 2
+    # 2024-01-01 is a Monday
+    weekdays = (:monday, :tuesday, :wednesday, :thursday, :friday, :saturday, :sunday)
+    for (i, start_by) in enumerate(weekdays)
+        r = windowed(; every = "1w", start_by)
+        @test collect(r[:time]) == [day - Day(mod(1 - i, 7))]
+        @test collect(r[:value]) == [values]
+    end
+    for start_by in (:window_bound, :data_point)
+        r = windowed(; every = "1d", start_by)
+        @test (collect(r[:time]), collect(r[:value])) == ([day], [values])
     end
 end
 

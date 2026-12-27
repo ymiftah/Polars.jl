@@ -52,18 +52,22 @@ function Statistics.var(expr::Expr; ddof::Integer = 1)
     return Expr(out)
 end
 
+"""A vector of quantiles has to be one list value, not a column of numbers."""
+_quantile_expr(q) = convert(Expr, q)
+_quantile_expr(q::AbstractVector) = implode(convert(Expr, q))
+
 """
     quantile(expr::Polars.Expr, q; method::Symbol=:nearest)::Polars.Expr
 
 Computes the `q`-th quantile (`q` an `Expr` or a numeric literal in `[0, 1]`) of the values, using
 the given interpolation `method`: one of `:nearest` (default), `:lower`, `:higher`, `:midpoint`,
-`:linear`, `:equiprobable`.
+`:linear`, `:equiprobable`. A vector of quantiles gives a list of the values at each of them.
 
 !!! note
     No curried (`|>`) form -- use `x -> quantile(x, 0.5)` instead.
 """
 function Statistics.quantile(expr::Expr, q; method::Symbol = :nearest)
-    q = convert(Expr, q)
+    q = _quantile_expr(q)
     method_enum = _quantile_method_enum(method)
     out = API.polars_expr_quantile(expr, q, method_enum)
     return Expr(out)

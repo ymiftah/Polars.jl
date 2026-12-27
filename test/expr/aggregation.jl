@@ -346,10 +346,8 @@ end
     @test val(true | x, "literal") == [true, true]
     @test val(xor(lit(false), x), "literal") == [false, true]
     @test val(xor(lit(true), x), "literal") == [true, false]
-    # WRAPPER: `xor` has no method with a plain value on the left (`&` and `|` do), so this is a
-    # MethodError where upstream returns the `literal` column
-    @test_broken collect(select(df, xor(false, x))[:literal]) == [false, true]
-    @test_broken collect(select(df, xor(true, x))[:literal]) == [true, false]
+    @test val(xor(false, x), "literal") == [false, true]
+    @test val(true ⊻ x, "literal") == [true, false]
 end
 
 # py-polars: datatypes/test_bool.py::test_bool_min_max_streaming_23343
@@ -823,8 +821,8 @@ end
     q = concat_list(Polars.min(col("y")), Polars.first(Polars.max(col("y"))))
     @test collect(only(select(df, Polars.quantile(col("x"), q))[:x])) == [2.0, 3.0]
     @test collect(only(select(df, Polars.quantile(col("x"), implode(lit([0.25, 0.75]))))[:x])) == [2.0, 3.0]
-    # WRAPPER: a plain Vector of quantiles is made a column literal rather than a list literal
-    @test_broken collect(only(select(df, Polars.quantile(col("x"), [0.25, 0.75]))[:x])) == [2.0, 3.0]
+    @test collect(only(select(df, Polars.quantile(col("x"), [0.25, 0.75]))[:x])) == [2.0, 3.0]
+    @test collect(only(Polars.quantile(select(df, "x"), [0.25, 0.75])[:x])) == [2.0, 3.0]
 end
 
 # py-polars: operations/aggregation/test_aggregations.py::test_boolean_aggs, ::test_duration_aggs
