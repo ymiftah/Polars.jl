@@ -346,6 +346,48 @@ end
 Base.size(v::LazySeries) = (v.n,)
 Base.getindex(::LazySeries, i::Int) = (GC.gc(false); Series("c$i", collect(1:1000) .+ i))
 
+@testset "Text and names stay alive while C reads them" begin
+    # Text of 1 MB, whose memory is unmapped as soon as it is freed, so that reading it too late is a
+    # crash. With short text it usually isn't noticed: the bytes stay until something else needs the place.
+    # In a process of its own, because of that crash, and because it takes a second Julia thread.
+    script = """
+    using Polars
+    big(i) = string("é", i, "_")^(1_000_000 ÷ ncodeunits(string("é", i, "_")))
+    df = DataFrame((; a = 1:3, b = ["x", "y", "z"]))
+    function round_(i)
+        renamed = rename(df, :a => Symbol("a", i), :b => Symbol(big(i)))
+        same = names(renamed) == [string("a", i), big(i)]
+        same &= names(drop(renamed, [Symbol(big(i))])) == [string("a", i)]
+        same &= names(rename(df, "a" => big(i))) == [big(i), "b"]
+        same &= names(select(df, alias(col("a"), big(i)))) == [big(i)]
+        same &= names(select(df, alias(col("a"), SubString(big(i), 1)))) == [big(i)]
+        same &= select(df, alias(lit(big(i)), "o"))[:o][1] == big(i)
+        same || error("round \$i has another text")
+    end
+    round_(1) # compiled before the collections start
+    done = Threads.Atomic{Bool}(false)
+    collector = Threads.@spawn while !done[]
+        GC.gc(false)
+        start = time_ns()
+        while time_ns() - start < 50_000 # not `sleep`, whose shortest time of 1 ms makes this miss most errors
+        end
+    end
+    start = time()
+    i = 1
+    while time() - start < 8
+        global i += 1
+        round_(i)
+    end
+    done[] = true
+    wait(collector)
+    print("no crash")
+    """
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no --threads=2 -e $script`
+    # glibc otherwise stops unmapping after the first large text.
+    cmd = addenv(cmd, "MALLOC_MMAP_THRESHOLD_" => "65536")
+    @test read(ignorestatus(cmd), String) == "no crash"
+end
+
 @testset "DataFrame(series) keeps series alive that only exist while it runs" begin
     for _ in 1:5
         df = DataFrame(LazySeries(4))
