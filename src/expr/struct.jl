@@ -1,5 +1,5 @@
 module Structs
-    using ..Polars: API, Expr, _str, _names
+    using ..Polars: @wrap_expr_method, API, Expr, _names
 
     """
         field_by_name(expr::Polars.Expr, name::String)::Polars.Expr
@@ -7,10 +7,7 @@ module Structs
 
     Returns a new expression corresponding to values of the selected field.
     """
-    function field_by_name(expr, name)
-        return Expr(API.polars_expr_struct_field_by_name(expr, _str(name)...))
-    end
-    field_by_name(name) = Base.Fix2(field_by_name, name)
+    @wrap_expr_method field_by_name(expr::Expr, name::AbstractString) polars_expr_struct_field_by_name curried = true
 
     """
         field_by_index(expr::Polars.Expr, index::Integer)::Polars.Expr
@@ -18,11 +15,7 @@ module Structs
 
     Returns a new expression corresponding to values of the selected field.
     """
-    function field_by_index(expr, fieldidx)
-        field = API.polars_expr_struct_field_by_index(expr, fieldidx)
-        return Expr(field)
-    end
-    field_by_index(fieldidx) = Base.Fix2(field_by_index, fieldidx)
+    @wrap_expr_method field_by_index(expr::Expr, index::Integer) polars_expr_struct_field_by_index curried = true
 
     """
         rename_fields(expr::Polars.Expr, new_names::Vector{String})::Polars.Expr
@@ -52,7 +45,7 @@ module Structs
 
     Encodes each struct value of `expr` as a JSON string.
     """
-    json_encode(expr::Expr) = Expr(API.polars_expr_struct_json_encode(expr))
+    @wrap_expr_method json_encode(expr::Expr) polars_expr_struct_json_encode
 
     export field_by_name, field_by_index, rename_fields, with_fields, json_encode
 

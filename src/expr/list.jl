@@ -1,6 +1,5 @@
 module Lists
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry,
-        API, Expr, _names, Nullable
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, API, Expr, _names
 
     @wrap_simple_ops begin
         gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::lengths, "Length of each list in `expr` (`null` list entries count, and a `null` list itself gives a `null` length -- an empty list gives `0`).")
@@ -25,28 +24,13 @@ module Lists
         gen_impl_expr_binary_list!(polars_expr_list_set_symmetric_difference, ListNameSpace::set_symmetric_difference, "Set symmetric difference (elements in exactly one of the two lists) between each row's lists."; curried = true)
     end
 
-    # `head` is pulled out of the `@wrap_simple_ops` block (rather than generated via
-    # `gen_impl_expr_binary_list!`, like the other binary ops above) because it collides with
-    # `Polars`'s own top-level `head` (for `DataFrame`/`LazyFrame`) -- not a Base name, so the macro's
-    # own Base-collision check can't catch it, and it must never be exported: it's designed for
-    # qualified use (`Lists.head`), matching `get`/`contains` below.
+    # Not in the block above, which would export them: `Polars` itself has a `head`, a `tail` and a `shift`.
     """
         head(expr::Polars.Expr, n)::Polars.Expr
 
     First `n` elements of each list in `expr` (fewer if the list is shorter than `n`).
     """
-    function head(a::Expr, b::Expr)
-        out = API.polars_expr_list_head(a, b)
-        return Expr(out)
-    end
-    head(a::Expr, b) = head(a, convert(Expr, b))
-
-    """
-        head(n)::Base.Fix2{typeof(head)}
-
-    Curried form of `head` for use with `|>` -- e.g. `col("x") |> Lists.head(2)`.
-    """
-    head(n) = Base.Fix2(head, convert(Expr, n))
+    @wrap_expr_method head(expr::Expr, n::Expr) polars_expr_list_head curried = true
 
     """
         tail(expr::Polars.Expr, n)::Polars.Expr
@@ -54,12 +38,7 @@ module Lists
     Last `n` elements of each list in `expr` (fewer if the list is shorter than `n`). Complements
     [`head`](@ref).
     """
-    function tail(a::Expr, b::Expr)
-        out = API.polars_expr_list_tail(a, b)
-        return Expr(out)
-    end
-    tail(a::Expr, b) = tail(a, convert(Expr, b))
-    tail(n) = Base.Fix2(tail, convert(Expr, n))
+    @wrap_expr_method tail(expr::Expr, n::Expr) polars_expr_list_tail curried = true
 
     """
         shift(expr::Polars.Expr, periods)::Polars.Expr
@@ -67,15 +46,9 @@ module Lists
     Shifts each list's elements by `periods` (negative shifts up), filling vacated positions with
     `null` -- the per-list analogue of the top-level [`shift`](@ref).
     """
-    function shift(a::Expr, b::Expr)
-        out = API.polars_expr_list_shift(a, b)
-        return Expr(out)
-    end
-    shift(a::Expr, b) = shift(a, convert(Expr, b))
-    shift(n) = Base.Fix2(shift, convert(Expr, n))
+    @wrap_expr_method shift(expr::Expr, n::Expr) polars_expr_list_shift curried = true
 
-    @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)."
-    @curry get(index; null_on_oob::Bool = false)
+    @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)." curried = true
 
     """
         gather(expr::Polars.Expr, index::Polars.Expr; null_on_oob::Bool=false)::Polars.Expr
@@ -88,10 +61,7 @@ module Lists
     `Lists`-namespace result) -- passing a bare, non-list literal like `lit([0, -1])` still works but
     prints an upstream deprecation warning (`list.gather with a flat datatype is deprecated`).
     """
-    function gather(expr::Expr, index::Expr; null_on_oob::Bool = false)
-        out = API.polars_expr_list_gather(expr, index, null_on_oob)
-        return Expr(out)
-    end
+    @wrap_expr_method gather(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_gather
 
     @wrap_expr_method gather_every(expr::Expr, n::Expr; offset::Expr = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)."
 
@@ -101,13 +71,10 @@ module Lists
 
     Randomly samples `n` elements from each list of `expr`.
     """
-    function sample_n(
-            expr::Expr, n; with_replacement::Bool = false, shuffle::Bool = false,
-            seed::Union{Nothing, Integer} = nothing
-        )
-        n = convert(Expr, n)
-        return Expr(API.polars_expr_list_sample_n(expr, n, with_replacement, shuffle, Nullable(seed)))
-    end
+    @wrap_expr_method sample_n(
+        expr::Expr, n::Expr; with_replacement::Bool = false, shuffle::Bool = false,
+        seed::Union{Nothing, Integer} = nothing
+    ) polars_expr_list_sample_n
 
     """
         sample_fraction(expr::Polars.Expr, fraction; with_replacement::Bool=false, shuffle::Bool=false,
@@ -115,30 +82,22 @@ module Lists
 
     Randomly samples a `fraction` of each list's elements from `expr`.
     """
-    function sample_fraction(
-            expr::Expr, fraction; with_replacement::Bool = false, shuffle::Bool = false,
-            seed::Union{Nothing, Integer} = nothing
-        )
-        fraction = convert(Expr, fraction)
-        return Expr(API.polars_expr_list_sample_fraction(expr, fraction, with_replacement, shuffle, Nullable(seed)))
-    end
+    @wrap_expr_method sample_fraction(
+        expr::Expr, fraction::Expr; with_replacement::Bool = false, shuffle::Bool = false,
+        seed::Union{Nothing, Integer} = nothing
+    ) polars_expr_list_sample_fraction
     export sample_fraction
 
-    @wrap_expr_method contains(expr::Expr, other::Expr; nulls_equal::Bool = true) polars_expr_list_contains "Check if the list array contains an element. If `nulls_equal` is `true` (default), `null` values are considered equal for the containment check."
-    @curry contains(other; nulls_equal::Bool = true)
+    @wrap_expr_method contains(expr::Expr, other::Expr; nulls_equal::Bool = true) polars_expr_list_contains "Check if the list array contains an element. If `nulls_equal` is `true` (default), `null` values are considered equal for the containment check." curried = true
 
-    @wrap_expr_method count_matches(expr::Expr, element::Expr) polars_expr_list_count_matches "Counts occurrences of `element` within each list of `expr`."
-    count_matches(element) = Base.Fix2(count_matches, convert(Expr, element))
+    @wrap_expr_method count_matches(expr::Expr, element::Expr) polars_expr_list_count_matches "Counts occurrences of `element` within each list of `expr`." curried = true
     export count_matches
 
-    @wrap_expr_method sort(expr::Expr; descending::Bool = false, nulls_last::Bool = false) polars_expr_list_sort "Sorts the elements within each list of `expr` independently (list order/row count is unchanged -- compare the top-level `sort` (see [DataFrame](@ref)/[LazyFrame](@ref)), which reorders whole rows instead)."
-    @curry sort(; descending::Bool = false, nulls_last::Bool = false)
+    @wrap_expr_method sort(expr::Expr; descending::Bool = false, nulls_last::Bool = false) polars_expr_list_sort "Sorts the elements within each list of `expr` independently (list order/row count is unchanged -- compare the top-level `sort` (see [DataFrame](@ref)/[LazyFrame](@ref)), which reorders whole rows instead)." curried = true
 
-    @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_list_join "Joins the string elements of each list in `expr` into a single string, separated by `separator`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, a `null` element makes that list's whole result `null` instead. Distinct from [`Strings.join`](@ref Polars.Strings.join) (an aggregation across *all* rows into one value) -- this joins each row's own list independently."
-    @curry join(separator; ignore_nulls::Bool = true)
+    @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_list_join "Joins the string elements of each list in `expr` into a single string, separated by `separator`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, a `null` element makes that list's whole result `null` instead. Distinct from [`Strings.join`](@ref Polars.Strings.join) (an aggregation across *all* rows into one value) -- this joins each row's own list independently." curried = true
 
-    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`head`](@ref)/[`tail`](@ref) for the fixed-endpoint special cases."
-    @curry slice(offset, length)
+    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`head`](@ref)/[`tail`](@ref) for the fixed-endpoint special cases." curried = true
     export slice
 
     """
@@ -149,11 +108,7 @@ module Lists
     first `n` elements of each list with `null`) or `:drop` (drops the first `n` elements instead,
     shortening each list).
     """
-    function diff(expr::Expr, n::Integer = 1; null_behavior::Symbol = :ignore)
-        out = API.polars_expr_list_diff(expr, Int64(n), null_behavior)
-        return Expr(out)
-    end
-
+    @wrap_expr_method diff(expr::Expr, n::Integer = 1; null_behavior::Symbol = :ignore) polars_expr_list_diff
 
     # `n_unique` and the four set operations are exported by `@wrap_simple_ops` itself (generated in
     # the block at the top of this file), so they are deliberately absent from the manual lists here;
@@ -163,21 +118,20 @@ module Lists
 
     @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_list_all "Whether every element within each list of `expr` is `true`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, three-valued (Kleene) logic applies: a list with no `false` element but at least one `null` gives `null` instead of `true`."
 
-
     """
         std(expr::Polars.Expr; ddof::Integer=1)::Polars.Expr
 
     Standard deviation of the values within each list of `expr`, with `ddof` degrees of freedom
     subtracted.
     """
-    std(expr::Expr; ddof::Integer = 1) = Expr(API.polars_expr_list_std(expr, UInt8(ddof)))
+    @wrap_expr_method std(expr::Expr; ddof::Integer = 1) polars_expr_list_std
 
     """
         var(expr::Polars.Expr; ddof::Integer=1)::Polars.Expr
 
     Variance of the values within each list of `expr`, with `ddof` degrees of freedom subtracted.
     """
-    var(expr::Expr; ddof::Integer = 1) = Expr(API.polars_expr_list_var(expr, UInt8(ddof)))
+    @wrap_expr_method var(expr::Expr; ddof::Integer = 1) polars_expr_list_var
 
     # Named `apply` rather than upstream's `eval` -- `eval`/`include` are reserved per-module names
     # in Julia and cannot be redefined. `reverse`/`unique`/`unique_stable` above are built from this
@@ -197,7 +151,7 @@ module Lists
         [Limitations](@ref)). Selecting/passing the column onward (e.g. `Selectors.array()`, writing
         straight to parquet) works fine; `df[:col]` on the result raises an error.
     """
-    to_array(expr::Expr, width::Integer) = Expr(API.polars_expr_list_to_array(expr, Csize_t(width)))
+    @wrap_expr_method to_array(expr::Expr, width::Integer) polars_expr_list_to_array
     export to_array
 
     """
