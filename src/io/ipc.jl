@@ -1,12 +1,3 @@
-function _ipc_compression_enum(compression::Symbol)
-    compression == :uncompressed && return API.PolarsIpcCompressionUncompressed
-    compression == :lz4 && return API.PolarsIpcCompressionLz4
-    compression == :zstd && return API.PolarsIpcCompressionZstd
-    return error(
-        "unknown compression $compression, expected one of (:uncompressed, :lz4, :zstd)"
-    )
-end
-
 """
     scan_ipc(path::String;
              n_rows::Union{Nothing,Integer}=nothing,
@@ -57,26 +48,14 @@ function scan_ipc(
     # upstream inconsistency between formats, not something fixable from `c-polars` without
     # patching vendored polars. The FFI parameter stays (always `false` here) so a future polars
     # upgrade that fixes this needs only a Julia-side change.
-    n_rows_ref = n_rows === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(n_rows))
-    row_index_name_arg = row_index_name === nothing ? Ptr{UInt8}(C_NULL) : row_index_name
-    row_index_name_len = row_index_name === nothing ? 0 : ncodeunits(row_index_name)
-    include_file_paths_arg = include_file_paths === nothing ? Ptr{UInt8}(C_NULL) : include_file_paths
-    include_file_paths_len = include_file_paths === nothing ? 0 : ncodeunits(include_file_paths)
-    hive_partitioning_ref = hive_partitioning === nothing ? Ptr{Bool}(C_NULL) : Ref(hive_partitioning)
-
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve n_rows_ref hive_partitioning_ref begin
-            polars_lazy_frame_scan_ipc(
-                path, ncodeunits(path), n_rows_ref, row_index_name_arg, row_index_name_len,
-                UInt32(row_index_offset), rechunk, cache, glob, include_file_paths_arg,
-                include_file_paths_len, hive_partitioning_ref, allow_missing_columns,
-                false, cloud_options, out
-            )
-        end
+    out = _with_cloud_options(storage_options) do cloud_options
+        polars_lazy_frame_scan_ipc(
+            _str(path)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, rechunk, cache, glob,
+            _str(include_file_paths)..., Nullable(hive_partitioning), allow_missing_columns, false,
+            cloud_options
+        )
     end
-    polars_error(err)
-    return LazyFrame(out[])
+    return LazyFrame(out)
 end
 
 """
@@ -109,16 +88,10 @@ function write_ipc(
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing
     )
-    compression_enum = _ipc_compression_enum(compression)
-    compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) : Ref(Int32(compression_level))
-    record_batch_size_ref = record_batch_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(record_batch_size))
-
     return _write_through(io) do user, callback
-        GC.@preserve compression_level_ref record_batch_size_ref begin
-            polars_dataframe_write_ipc(
-                df, user, callback, compression_enum, compression_level_ref, record_batch_size_ref
-            )
-        end
+        polars_dataframe_write_ipc(
+            df, user, callback, compression, Nullable(compression_level), Nullable(record_batch_size)
+        )
     end
 end
 function write_ipc(p::String, df::DataFrame; kwargs...)
@@ -155,21 +128,13 @@ function sink_ipc(
         maintain_order::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    compression_enum = _ipc_compression_enum(compression)
-    compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) : Ref(Int32(compression_level))
-    record_batch_size_ref = record_batch_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(record_batch_size))
-
     return _overwriting(path) do path
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = _with_cloud_options(storage_options) do cloud_options
-            GC.@preserve compression_level_ref record_batch_size_ref begin
-                polars_lazy_frame_sink_ipc(
-                    lf, path, ncodeunits(path), compression_enum, compression_level_ref,
-                    record_batch_size_ref, mkdir, maintain_order, cloud_options, out
-                )
-            end
+        out = _with_cloud_options(storage_options) do cloud_options
+            polars_lazy_frame_sink_ipc(
+                lf, _str(path)..., compression, Nullable(compression_level), Nullable(record_batch_size), mkdir,
+                maintain_order, cloud_options
+            )
         end
-        polars_error(err)
-        collect(LazyFrame(out[]); engine = :streaming)
+        collect(LazyFrame(out); engine = :streaming)
     end
 end

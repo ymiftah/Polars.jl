@@ -1,21 +1,3 @@
-"""
-    _name_ptrs(names)::Tuple{Vector{String}, Vector{Ptr{UInt8}}, Vector{Csize_t}}
-
-Builds the `(owned, ptrs, lens)` triple for passing a list of column names across the C ABI.
-
-`owned` is the `Vector{String}` that `ptrs`' raw pointers point into, and is what the caller must
-name in its `GC.@preserve` -- **not** the argument passed in here. For a `Vector{String}` input
-`owned === names`, but for any other `ColId` vector (`Vector{Symbol}`, most commonly) it is a
-freshly converted copy that nothing else references: preserving only the caller's own argument
-would leave every pointer in `ptrs` dangling the instant the GC runs between this call and the
-ccall that consumes it -- and the `Ref` allocation each call site makes in between is exactly such
-a safepoint. Returning the owner (rather than hiding it inside this function) is what makes that
-rooting impossible to forget; `_cut_labels` in expr/statistics.jl already used this shape.
-"""
-_name_ptrs(names::Vector{String}) =
-    (names, Ptr{UInt8}[pointer(s) for s in names], Csize_t[ncodeunits(s) for s in names])
-_name_ptrs(names::AbstractVector{<:ColId}) = _name_ptrs(String[String(name) for name in names])
-
 """The names in an argument that takes either one name or a vector of them."""
 _name_vector(name::ColId) = [name]
 _name_vector(names::AbstractVector{<:ColId}) = names
@@ -45,24 +27,7 @@ function Base.unique(
         lf::LazyFrame, subset::Vector{<:ColId} = String[];
         keep::Symbol = :any, maintain_order::Bool = false
     )
-    keep_enum = if keep == :first
-        API.PolarsUniqueKeepFirst
-    elseif keep == :last
-        API.PolarsUniqueKeepLast
-    elseif keep == :none
-        API.PolarsUniqueKeepNone
-    elseif keep == :any
-        API.PolarsUniqueKeepAny
-    else
-        error("unknown keep strategy $keep, expected one of (:first, :last, :none, :any)")
-    end
-    owned_names, ptrs, lens = _name_ptrs(subset)
-    GC.@preserve owned_names begin
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_unique(lf, ptrs, lens, length(ptrs), keep_enum, maintain_order, out)
-        polars_error(err)
-    end
-    return LazyFrame(out[])
+    return LazyFrame(polars_lazy_frame_unique(lf, _names(subset)..., keep, maintain_order))
 end
 
 function Base.unique(df::LazyFrame, subset::Vararg{ColId}; keep::Symbol = :any, maintain_order::Bool = false)
@@ -87,15 +52,8 @@ drop(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...; strict::
     drop(df, ColId[column, columns...]; strict)
 drop(df::DataFrame, columns::Vector{<:ColId}; strict::Bool = true) =
     drop(lazy(df), columns; strict) |> collect
-function drop(lf::LazyFrame, columns::Vector{<:ColId}; strict::Bool = true)
-    owned_names, ptrs, lens = _name_ptrs(columns)
-    GC.@preserve owned_names begin
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_drop(lf, ptrs, lens, length(ptrs), strict, out)
-        polars_error(err)
-    end
-    return LazyFrame(out[])
-end
+drop(lf::LazyFrame, columns::Vector{<:ColId}; strict::Bool = true) =
+    LazyFrame(polars_lazy_frame_drop(lf, _names(columns)..., strict))
 
 import Base: rename
 
@@ -113,17 +71,10 @@ Base.rename(df::DataFrame, existing::Vector{<:ColId}, new::Vector{<:ColId}; stri
     Base.rename(lazy(df), existing, new; strict) |> collect
 function Base.rename(lf::LazyFrame, existing::Vector{<:ColId}, new::Vector{<:ColId}; strict::Bool = true)
     length(existing) == length(new) || error("existing and new must have the same length")
-    existing_names, existing_ptrs, existing_lens = _name_ptrs(existing)
-    allunique(existing_names) || throw(ArgumentError("cannot rename a column twice, got $existing_names"))
-    new_names, new_ptrs, new_lens = _name_ptrs(new)
-    GC.@preserve existing_names new_names begin
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_rename(
-            lf, existing_ptrs, existing_lens, new_ptrs, new_lens, length(existing_ptrs), strict, out
-        )
-        polars_error(err)
-    end
-    return LazyFrame(out[])
+    existing, existing_lens, n = _names(existing)
+    allunique(existing) || throw(ArgumentError("cannot rename a column twice, got $existing"))
+    new, new_lens, _ = _names(new)
+    return LazyFrame(polars_lazy_frame_rename(lf, existing, existing_lens, new, new_lens, n, strict))
 end
 
 Base.rename(df::DataFrame, pairs::Vararg{Pair{<:ColId, <:ColId}}; strict::Bool = true) =
@@ -150,15 +101,8 @@ no way to distinguish "not provided" from "provided empty" once both collapse to
 drop_nulls(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...) =
     drop_nulls(df, ColId[column, columns...])
 drop_nulls(df::DataFrame, subset::Vector{<:ColId} = String[]) = drop_nulls(lazy(df), subset) |> collect
-function drop_nulls(lf::LazyFrame, subset::Vector{<:ColId} = String[])
-    owned_names, ptrs, lens = _name_ptrs(subset)
-    GC.@preserve owned_names begin
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_drop_nulls(lf, ptrs, lens, length(ptrs), out)
-        polars_error(err)
-    end
-    return LazyFrame(out[])
-end
+drop_nulls(lf::LazyFrame, subset::Vector{<:ColId} = String[]) =
+    LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(subset)...))
 
 """
     with_row_index(lf::LazyFrame, name::String="index"; offset::Integer=0)::LazyFrame
@@ -172,13 +116,8 @@ pushdown optimization.
 """
 with_row_index(df::DataFrame, name::ColId = "index"; offset::Integer = 0) =
     with_row_index(lazy(df), name; offset) |> collect
-function with_row_index(lf::LazyFrame, name::ColId = "index"; offset::Integer = 0)
-    name = String(name)
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = polars_lazy_frame_with_row_index(lf, name, ncodeunits(name), Int64(offset), true, out)
-    polars_error(err)
-    return LazyFrame(out[])
-end
+with_row_index(lf::LazyFrame, name::ColId = "index"; offset::Integer = 0) =
+    LazyFrame(polars_lazy_frame_with_row_index(lf, _str(String(name))..., offset, true))
 """
     concat(frames::Vector{LazyFrame}; how::Symbol=:vertical)::LazyFrame
     concat(frames::Vector{DataFrame}; how::Symbol=:vertical)::DataFrame
@@ -195,55 +134,23 @@ Concatenate multiple frames. `how` selects the mode:
 """
 concat(frames::Vector{DataFrame}; how::Symbol = :vertical) =
     collect(concat(map(lazy, frames); how))
-function concat(frames::Vector{LazyFrame}; how::Symbol = :vertical)
-    how_enum = if how == :vertical
-        API.PolarsConcatHowVertical
-    elseif how == :vertical_relaxed
-        API.PolarsConcatHowVerticalRelaxed
-    elseif how == :diagonal
-        API.PolarsConcatHowDiagonal
-    elseif how == :diagonal_relaxed
-        API.PolarsConcatHowDiagonalRelaxed
-    elseif how == :horizontal
-        API.PolarsConcatHowHorizontal
-    else
-        error("unknown concat how=$how, expected one of (:vertical, :vertical_relaxed, :diagonal, :diagonal_relaxed, :horizontal)")
-    end
-    GC.@preserve frames begin
-        frame_ptrs = Ptr{polars_lazy_frame_t}[_handle_ptr(frame) for frame in frames]
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_concat(frame_ptrs, length(frame_ptrs), how_enum, out)
-        polars_error(err)
-    end
-    return LazyFrame(out[])
-end
+concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) =
+    LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
 
 """
     hstack(df::DataFrame, columns::Vector{<:Series})::DataFrame
 
 Add multiple [`Series`](@ref) to `df`. The added series are required to have the same length.
 """
-function hstack(df::DataFrame, columns::Vector{<:Series})
-    GC.@preserve columns begin
-        ptrs = Ptr{polars_series_t}[_handle_ptr(s) for s in columns]
-        out = Ref{Ptr{polars_dataframe_t}}()
-        err = polars_dataframe_hstack(df, ptrs, length(ptrs), out)
-        polars_error(err)
-    end
-    return DataFrame(out[])
-end
+hstack(df::DataFrame, columns::Vector{<:Series}) =
+    DataFrame(polars_dataframe_hstack(df, columns, length(columns)))
 
 """
     vstack(df::DataFrame, other::DataFrame)::DataFrame
 
 Concatenate `other` to `df` vertically and return as a newly allocated [`DataFrame`](@ref).
 """
-function vstack(df::DataFrame, other::DataFrame)
-    out = Ref{Ptr{polars_dataframe_t}}()
-    err = polars_dataframe_vstack(df, other, out)
-    polars_error(err)
-    return DataFrame(out[])
-end
+vstack(df::DataFrame, other::DataFrame) = DataFrame(polars_dataframe_vstack(df, other))
 
 """
     fill_null(df::LazyFrame, value)::LazyFrame
@@ -315,10 +222,7 @@ through `Polars.cast` itself).
 function cast(df::LazyFrame, dtype::Type; strict::Bool = false)
     value_type = _plain_value_type_code(dtype)
     value_type === nothing && error("could not cast to type $dtype")
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = polars_lazy_frame_cast_all(df, value_type, strict, out)
-    polars_error(err)
-    return LazyFrame(out[])
+    return LazyFrame(polars_lazy_frame_cast_all(df, value_type, strict))
 end
 cast(df::DataFrame, dtype::Type; strict::Bool = false) = cast(lazy(df), dtype; strict) |> collect
 
@@ -415,7 +319,7 @@ even with `ddof=1` it is not an unbiased estimate of the standard deviation per 
 Statistics.std(df::LazyFrame; ddof::Integer = 1) = _frame_std!(clone(df), ddof)
 Statistics.std(df::DataFrame; ddof::Integer = 1) = _frame_std!(lazy(df), ddof) |> collect
 function _frame_std!(df::LazyFrame, ddof::Integer)
-    API.polars_lazy_frame_std(df, UInt8(ddof))
+    API.polars_lazy_frame_std(df, ddof)
     return df
 end
 
@@ -434,7 +338,7 @@ variables. Source: [Numpy](https://numpy.org/doc/stable/reference/generated/nump
 Statistics.var(df::LazyFrame; ddof::Integer = 1) = _frame_var!(clone(df), ddof)
 Statistics.var(df::DataFrame; ddof::Integer = 1) = _frame_var!(lazy(df), ddof) |> collect
 function _frame_var!(df::LazyFrame, ddof::Integer)
-    API.polars_lazy_frame_var(df, UInt8(ddof))
+    API.polars_lazy_frame_var(df, ddof)
     return df
 end
 
@@ -449,9 +353,7 @@ literal in `[0, 1]`), using the given interpolation `method` (see the per-`Expr`
 Statistics.quantile(df::LazyFrame, q; method::Symbol = :nearest) = _frame_quantile!(clone(df), q, method)
 Statistics.quantile(df::DataFrame, q; method::Symbol = :nearest) = _frame_quantile!(lazy(df), q, method) |> collect
 function _frame_quantile!(df::LazyFrame, q, method::Symbol)
-    q = convert(Expr, q)
-    method_enum = _quantile_method_enum(method)
-    API.polars_lazy_frame_quantile(df, q, method_enum)
+    API.polars_lazy_frame_quantile(df, convert(Expr, q), method)
     return df
 end
 

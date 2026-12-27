@@ -1,6 +1,6 @@
 module Lists
     using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry,
-        API, polars_expr_t, Expr, polars_error, _null_behavior_enum
+        API, Expr, _names, Nullable
 
     @wrap_simple_ops begin
         gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::lengths, "Length of each list in `expr` (`null` list entries count, and a `null` list itself gives a `null` length -- an empty list gives `0`).")
@@ -106,9 +106,7 @@ module Lists
             seed::Union{Nothing, Integer} = nothing
         )
         n = convert(Expr, n)
-        seed_ref = seed === nothing ? Ptr{UInt64}(C_NULL) : Ref(UInt64(seed))
-        out = GC.@preserve seed_ref API.polars_expr_list_sample_n(expr, n, with_replacement, shuffle, seed_ref)
-        return Expr(out)
+        return Expr(API.polars_expr_list_sample_n(expr, n, with_replacement, shuffle, Nullable(seed)))
     end
 
     """
@@ -122,11 +120,7 @@ module Lists
             seed::Union{Nothing, Integer} = nothing
         )
         fraction = convert(Expr, fraction)
-        seed_ref = seed === nothing ? Ptr{UInt64}(C_NULL) : Ref(UInt64(seed))
-        out = GC.@preserve seed_ref API.polars_expr_list_sample_fraction(
-            expr, fraction, with_replacement, shuffle, seed_ref
-        )
-        return Expr(out)
+        return Expr(API.polars_expr_list_sample_fraction(expr, fraction, with_replacement, shuffle, Nullable(seed)))
     end
     export sample_fraction
 
@@ -156,8 +150,7 @@ module Lists
     shortening each list).
     """
     function diff(expr::Expr, n::Integer = 1; null_behavior::Symbol = :ignore)
-        behavior = _null_behavior_enum(null_behavior)
-        out = API.polars_expr_list_diff(expr, Int64(n), behavior)
+        out = API.polars_expr_list_diff(expr, Int64(n), null_behavior)
         return Expr(out)
     end
 
@@ -214,16 +207,7 @@ module Lists
     `names[i]`. `length(names)` fixes the field count (and so the schema) -- a row whose list is
     shorter gets `missing` for the missing trailing fields; the extra elements of a longer one are dropped.
     """
-    function to_struct(expr::Expr, names::Vector{String})
-        GC.@preserve names begin
-            ptrs = Ptr{UInt8}[pointer(s) for s in names]
-            lens = Csize_t[ncodeunits(s) for s in names]
-            out = Ref{Ptr{polars_expr_t}}()
-            err = API.polars_expr_list_to_struct(expr, ptrs, lens, length(ptrs), out)
-            polars_error(err)
-        end
-        return Expr(out[])
-    end
+    to_struct(expr::Expr, names::Vector{String}) = Expr(API.polars_expr_list_to_struct(expr, _names(names)...))
     export to_struct
 
     # `get`/`contains`/`head` are intentionally not exported -- they collide with

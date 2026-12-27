@@ -47,17 +47,15 @@ function Polars.load_value(value::Polars.Value{ZonedDateTime})
     # "value is not of type datetime" instead of yielding `missing`.
     Polars.polars_value_type(value) == Polars.PolarsValueTypeNull && return missing
 
-    v = Ref{Int64}()
-    err = Polars.polars_value_datetime_get(value, v)
-    Polars.polars_error(err)
+    v = Polars.polars_value_datetime_get(value)
 
     tu = Polars.polars_value_time_unit(value)
     naive_utc = if tu == Polars.PolarsTimeUnitNanosecond
-        Polars._since_epoch(Dates.Nanosecond(v[]))
+        Polars._since_epoch(Dates.Nanosecond(v))
     elseif tu == Polars.PolarsTimeUnitMicrosecond
-        Polars._since_epoch(Dates.Microsecond(v[]))
+        Polars._since_epoch(Dates.Microsecond(v))
     elseif tu == Polars.PolarsTimeUnitMillisecond
-        Polars._since_epoch(Dates.Millisecond(v[]))
+        Polars._since_epoch(Dates.Millisecond(v))
     else
         error("invalid datetime")
     end

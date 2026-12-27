@@ -9,12 +9,9 @@ using TimeZones
     # `slice::from_raw_parts` requires a non-null aligned pointer even for len 0, and the Julia
     # side may pass null/dangling for an empty list -- constructing the slice regardless is UB,
     # so this must come back as a plain error return from polars itself, with the process intact.
-    out = Ref{Ptr{Polars.polars_expr_t}}()
-    err = Polars.API.polars_expr_sum_horizontal(Ptr{Ptr{Polars.polars_expr_t}}(C_NULL), 0, true, out)
-    @test err != C_NULL # polars rejects an empty horizontal fold -- but does not crash
-
-    err = Polars.API.polars_expr_all_horizontal(Ptr{Ptr{Polars.polars_expr_t}}(C_NULL), 0, out)
-    @test err != C_NULL
+    # polars rejects an empty horizontal fold -- but does not crash
+    @test_throws PolarsError Polars.API.polars_expr_sum_horizontal(C_NULL, 0, true)
+    @test_throws PolarsError Polars.API.polars_expr_all_horizontal(C_NULL, 0)
 
     # read_names with n == 0 is a legitimate no-op, not an error
     df = DataFrame((; x = [1, 2, 3]))
@@ -27,7 +24,6 @@ end
     # silent cast-to-unknown. Drive the C ABI directly: Julia's own `cast` whitelist would reject
     # these before they ever reach Rust.
     e = col("x")
-    out = Ref{Ptr{Polars.polars_expr_t}}()
 
     for code in (
             Polars.API.PolarsValueTypeDatetime,
@@ -36,9 +32,7 @@ end
             Polars.API.PolarsValueTypeStruct,
             Polars.API.PolarsValueTypeUnknown,
         )
-        err = Polars.API.polars_expr_cast(e, code, out)
-        @test err != C_NULL
-        Polars.API.polars_error_destroy(err)
+        @test_throws PolarsError Polars.API.polars_expr_cast(e, code)
     end
 
     # the arms that *are* encodable still work
@@ -50,9 +44,9 @@ end
             Polars.API.PolarsValueTypeDate,
             Polars.API.PolarsValueTypeTime,
         )
-        err = Polars.API.polars_expr_cast(e, code, out)
-        @test err == C_NULL
-        Polars.Expr(out[]) # roots the new handle for finalization
+        out = Polars.API.polars_expr_cast(e, code)
+        @test out != C_NULL
+        Polars.Expr(out) # roots the new handle for finalization
     end
 end
 
@@ -317,44 +311,11 @@ _noop_release_offset_carray(::Ptr{Polars.API.ArrowArray}) = nothing
     end
 end
 
-@testset "_name_ptrs hands back the vector its pointers point into" begin
-    # The pointers in `ptrs` are raw interior pointers into `owned`'s strings. Nothing else
-    # references `owned` when the input isn't already a `Vector{String}` (it is built right here),
-    # so returning it is what lets every caller root the *right* object in its `GC.@preserve`.
-    # Preserving only the caller's own argument would leave the pointers dangling for a
-    # `Vector{Symbol}`, with each call site's `Ref` allocation sitting between the conversion and
-    # the ccall as a live GC safepoint.
-    strs = ["alpha", "beta"]
-    owned, ptrs, lens = Polars._name_ptrs(strs)
-    @test owned === strs # already-owned input is passed straight through, not copied
-    @test ptrs == Ptr{UInt8}[pointer(s) for s in strs]
-    @test lens == Csize_t[5, 4]
-
-    syms = [:alpha, :beta]
-    owned_syms, ptrs_syms, lens_syms = Polars._name_ptrs(syms)
-    @test owned_syms isa Vector{String}
-    @test owned_syms == ["alpha", "beta"]
-    # the load-bearing assertion: the pointers address `owned_syms`, not some temporary
-    @test ptrs_syms == Ptr{UInt8}[pointer(s) for s in owned_syms]
-    @test lens_syms == Csize_t[5, 4]
-
-    # non-ASCII names are measured in bytes (ncodeunits), not characters
-    owned_utf8, _, lens_utf8 = Polars._name_ptrs([:é, Symbol("日本")])
-    @test owned_utf8 == ["é", "日本"]
-    @test lens_utf8 == Csize_t[2, 6]
-
-    # empty input is a valid no-op, not an error
-    owned_empty, ptrs_empty, lens_empty = Polars._name_ptrs(Symbol[])
-    @test owned_empty == String[]
-    @test isempty(ptrs_empty)
-    @test isempty(lens_empty)
-end
-
 @testset "Symbol column names survive a GC between marshalling and the ccall" begin
-    # Every verb below takes a `Vector{<:ColId}` and marshals it through `_name_ptrs`. With a
-    # `Vector{Symbol}` that conversion allocates, and only the `GC.@preserve` around the ccall
-    # keeps the converted strings from being reclaimed before polars reads them -- reclaiming them
-    # is a use-after-free that surfaces as garbage column names or a crash, nondeterministically.
+    # Every verb below takes a `Vector{<:ColId}` and marshals it through `_names`. With a
+    # `Vector{Symbol}` that conversion allocates, and only `ccall` keeps the converted strings from
+    # being reclaimed before polars reads them -- reclaiming them is a use-after-free that surfaces as
+    # garbage column names or a crash, nondeterministically.
     # Forcing a full GC on each iteration makes the window as hostile as it can be made from Julia.
     df = DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"], c = [1.5, 2.5, 3.5]))
     lists = DataFrame((; g = ["p", "q"], l = [[1, 2], [3]]))

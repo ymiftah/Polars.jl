@@ -1,6 +1,6 @@
 module Strings
     using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry,
-        API, polars_expr_t, Expr, polars_error, _time_unit_enum, _optional_string
+        API, Expr, _str
 
     @wrap_simple_ops begin
         gen_impl_expr_str!(polars_expr_str_to_uppercase, StringNameSpace::uppercase, "Converts each string of `expr` to uppercase.")
@@ -90,7 +90,7 @@ module Strings
 
     # Everything below stays hand-written: each needs marshalling `@wrap_expr_method`'s annotation-driven
     # table (see `_marshal_arg`) deliberately does not cover.
-    #   - `to_date`/`to_datetime`: `format` is optional, see `_optional_string`. `to_datetime` also
+    #   - `to_date`/`to_datetime`: `format` is optional, see `_str`. `to_datetime` also
     #     resolves an enum.
     #   - `replace_n`: the C parameter order (`pat, value, literal, n`) differs from the Julia one
     #     (`pat, value, n; literal`), and `n` needs `Int64`.
@@ -105,10 +105,7 @@ module Strings
     `true` (default), the entire string must match `format`.
     """
     function to_date(expr::Expr; format::Union{Nothing, AbstractString} = nothing, strict::Bool = true, exact::Bool = true)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_str_to_date(expr, _optional_string(format)..., strict, exact, out)
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_str_to_date(expr, _str(format)..., strict, exact))
     end
 
     """
@@ -131,13 +128,7 @@ module Strings
             expr::Expr; format::Union{Nothing, AbstractString} = nothing, time_unit::Symbol = :us,
             strict::Bool = true, exact::Bool = true
         )
-        time_unit_enum = _time_unit_enum(time_unit)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_str_to_datetime(
-            expr, _optional_string(format)..., time_unit_enum, strict, exact, out
-        )
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_str_to_datetime(expr, _str(format)..., time_unit, strict, exact))
     end
 
     """

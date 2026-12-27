@@ -122,14 +122,8 @@ const _NUMERIC_FORMATS = Dict{String, DataType}(
 )
 
 """Exports `series`' data via `polars_series_export_carray` and wraps the result as an
-`ExportedArray`, hoisting the out-param `Ref` + error-check dance shared by every
-`read_series` branch below."""
-function _export_carray(series::Series)
-    out = Ref{CArrowArray}()
-    err = polars_series_export_carray(series, out)
-    polars_error(err)
-    return ExportedArray(out[])
-end
+`ExportedArray`."""
+_export_carray(series::Series) = ExportedArray(polars_series_export_carray(series))
 
 """
     read_series(series::Series; zerocopy::Bool = false)
@@ -459,10 +453,7 @@ Always copies: each list row must be its own `Vector`, and a struct row is assem
 separate child columns.
 """
 function _read_nested(series::Series)
-    schema_out = Ref{CArrowSchema}()
-    err = polars_series_schema(series, schema_out)
-    polars_error(err)
-    schema = schema_out[]
+    schema = polars_series_schema(series)
     # Everything below borrows from both structures, hence the releases in `finally`.
     return try
         _bulk_readable(schema) || return nothing

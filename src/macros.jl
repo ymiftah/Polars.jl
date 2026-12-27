@@ -92,32 +92,6 @@
 #   - anything whose C parameter order differs from the Julia one (`Strings.replace_n`), or whose
 #     name collides with `Base`/`Polars` and so needs qualification (`Base.all`, `Lists.head`).
 
-"""
-    _enum_lookup(sym::Symbol, label::AbstractString, mapping::Pair{Symbol}...)
-
-Resolves `sym` against `mapping` (each entry `:key => value`), returning the matched `value`.
-Raises a plain `ErrorException` naming `label` and listing the valid keys if `sym` matches none
-of them. Every `Symbol`-keyword-to-C-enum conversion in this module (`time_unit`, quantile
-`method`, `strategy`, ...) goes through this instead of restating its own `if/elseif/error`
-chain.
-"""
-function _enum_lookup(sym::Symbol, label::AbstractString, mapping::Pair{Symbol}...)
-    for (key, value) in mapping
-        sym === key && return value
-    end
-    valid = join((string(':', key) for (key, _) in mapping), ", ")
-    error("unknown $label $sym, expected one of ($valid)")
-end
-
-"""
-    _optional_string(s::Union{Nothing, AbstractString})
-
-The two C arguments, pointer and length, that an optional string is passed as. A null pointer stands
-for `nothing`; an empty string is a value like any other.
-"""
-_optional_string(::Nothing) = (Ptr{UInt8}(C_NULL), 0)
-_optional_string(s::AbstractString) = (String(s), ncodeunits(s))
-
 """Processes one argument node from a `@curry` target signature, returning
 `(decl_node, name, forward_expr)`:
 - `decl_node` is what goes in the *curry's own* signature (same node, except an `::Expr`
@@ -247,7 +221,7 @@ function _marshal_arg(node::Base.Expr)
     if node.head === :(::)
         name, T = node.args[1], node.args[2]
         T === :Expr && return name, Any[:(convert(Expr, $name))]
-        T === :AbstractString && return node, Any[:(String($name)), :(ncodeunits($name))]
+        T === :AbstractString && return node, Any[:(_str($name)[1]), :(_str($name)[2])]
         T === :Char && return node, Any[:(codepoint($name))]
         return node, Any[name]
     elseif node.head === :kw
@@ -313,78 +287,22 @@ function _gen_expr_doc(gen_sig, desc)
 end
 
 """
-    _api_signature(cname) -> (arity, returns_error)
-
-Reflects on the generated binding `API.cname`: how many arguments it takes, and whether it
-reports failure by returning a `polars_error_t`.
-
-Both facts come from `src/api/generated.jl`, which is itself generated from
-`c-polars/include/polars.h` -- so whether a wrapper needs the out-param-and-`polars_error` shape
-is *read off the C header* rather than restated at the call site, and cannot drift from it. The
-generated bindings are plain, single-method, fixed-arity functions (no defaults, no varargs, no
-keywords), which is what makes both numbers exact; the return type is the declared `@ccall`
-return, so inference gives it precisely regardless of argument types.
-
-The two answers cross-check each other, which is what makes this safe to rely on: a fallible
-binding takes exactly one argument more than the call marshals (the out-param). So if the return
-type were ever read wrong, the arity assertion in [`_resolve_fallible`](@ref) fails and the build
-stops -- the failure mode is a loud error at expansion, never a silently mismatched body.
+The definition of `gen_sig`, which calls `API.cname` with `fwd_args`. The binding must exist and take that
+many arguments. Whether it can fail makes no difference: the bindings throw by themselves (see
+`gen/generate.jl`).
 """
-function _api_signature(cname::Symbol)
-    isdefined(API, cname) || error(
-        "no binding `API.$cname` -- check the name against c-polars/include/polars.h, and that " *
-            "the header and src/api/generated.jl have both been regenerated"
-    )
-    f = getfield(API, cname)
-    ms = methods(f)
-    length(ms) == 1 || error("`API.$cname` has $(length(ms)) methods; a generated binding has exactly one")
-    arity = length(first(ms).sig.parameters) - 1
-    return arity, only(Base.return_types(f, NTuple{arity, Any})) === Ptr{polars_error_t}
-end
-
-"""Decides which body [`@wrap_expr_method`](@ref) should emit for `cname`, given that the signature it
-was handed marshals to `nargs` C arguments. Every mismatch is an error naming what was expected,
-so a wrong argument list or a misspelled symbol fails at expansion rather than at the ccall."""
-function _resolve_fallible(macro_name, cname, nargs)
-    arity, returns_error = _api_signature(cname)
-    if returns_error
-        arity == nargs + 1 || error(
-            "$macro_name: `API.$cname` is fallible and takes $arity arguments, but the signature " *
-                "given marshals to $nargs (so $(nargs + 1) with the out-param). If it returns its " *
-                "result through an `IOCallback` rather than a trailing out-param -- as " *
-                "`polars_expr_meta_output_name` and the write/sink entry points do -- this macro " *
-                "cannot express it; write that wrapper by hand."
-        )
-        return true
-    end
-    arity == nargs || error(
-        "$macro_name: `API.$cname` takes $arity arguments but the signature given marshals to " *
-            "$nargs. Check the argument list and its order against c-polars/include/polars.h."
-    )
-    return false
-end
-
-"""Emits the function definition for `gen_sig`, choosing the fallible or infallible body from
-what the header says about `cname`. Shared by [`@wrap_expr_method`](@ref) and
-[`@wrap_rename_method`](@ref) so there is one definition of each body rather than one per macro."""
 function _gen_expr_body(macro_name, gen_sig, cname, fwd_args)
-    api_fn = Base.Expr(:(.), :API, QuoteNode(cname))
-    if _resolve_fallible(macro_name, cname, length(fwd_args))
-        ccall_expr = Base.Expr(:call, api_fn, fwd_args..., :out)
-        # Built with `Expr(:function, ...)` rather than `quote function $gen_sig ... end end`:
-        # a whole signature cannot be interpolated into the syntactic position after `function`,
-        # since the parser has to read a call shape there before any interpolation happens
-        # ("invalid signature in function definition"). `@wrap_simple_ops` builds its
-        # definitions the same way for the same reason.
-        body = quote
-            out = Ref{Ptr{polars_expr_t}}()
-            err = $ccall_expr
-            polars_error(err)
-            return Expr(out[])
-        end
-        return Base.Expr(:function, gen_sig, body)
-    end
-    return Base.Expr(:(=), gen_sig, :(Expr($(Base.Expr(:call, api_fn, fwd_args...)))))
+    isdefined(API, cname) || error(
+        "$macro_name: no binding `API.$cname` -- check the name against c-polars/include/polars.h, and " *
+            "that the header and src/api/generated.jl have both been regenerated"
+    )
+    arity = only(methods(getfield(API, cname))).nargs - 1
+    arity == length(fwd_args) || error(
+        "$macro_name: `API.$cname` takes $arity arguments but the signature given marshals to " *
+            "$(length(fwd_args)). Check the argument list and its order against c-polars/include/polars.h."
+    )
+    call = Base.Expr(:call, Base.Expr(:(.), :API, QuoteNode(cname)), fwd_args...)
+    return Base.Expr(:(=), gen_sig, :(Expr($call)))
 end
 
 """
@@ -492,36 +410,11 @@ site buys nothing.
 macro wrap_multi_expr_function(fname, cname, has_ignore_nulls, desc)
     @assert fname isa Symbol && has_ignore_nulls isa Bool "@wrap_multi_expr_function expects (fname::Symbol, cname::Symbol, has_ignore_nulls::Bool, desc::String) -- got ($fname, $cname, $has_ignore_nulls, $desc)"
 
-    ccall_args = Any[Base.Expr(:(.), :API, QuoteNode(cname)), :ptrs, :(length(ptrs))]
-    has_ignore_nulls && push!(ccall_args, :ignore_nulls)
-    push!(ccall_args, :out)
-    ccall_expr = Base.Expr(:call, ccall_args...)
-
-    fn_def = if has_ignore_nulls
-        quote
-            function $fname(exprs...; ignore_nulls::Bool = true)
-                exprs = _expr_vector(exprs)
-                GC.@preserve exprs begin
-                    ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
-                    out = Ref{Ptr{polars_expr_t}}()
-                    err = $ccall_expr
-                    polars_error(err)
-                end
-                return Expr(out[])
-            end
-        end
-    else
-        quote
-            function $fname(exprs...)
-                exprs = _expr_vector(exprs)
-                GC.@preserve exprs begin
-                    ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
-                    out = Ref{Ptr{polars_expr_t}}()
-                    err = $ccall_expr
-                    polars_error(err)
-                end
-                return Expr(out[])
-            end
+    kws, options = has_ignore_nulls ? ([Base.Expr(:kw, :(ignore_nulls::Bool), true)], [:ignore_nulls]) : ([], [])
+    fn_def = quote
+        function $fname(exprs...; $(kws...))
+            exprs = _expr_vector(exprs)
+            return Expr(API.$cname(exprs, length(exprs), $(options...)))
         end
     end
 

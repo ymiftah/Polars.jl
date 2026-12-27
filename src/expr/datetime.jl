@@ -1,5 +1,5 @@
 module Dt
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, polars_expr_t, Expr, polars_error, cast, floor_div, _time_unit_enum, _optional_string
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, cast, floor_div, _str
 
     @wrap_simple_ops begin
         gen_impl_expr_dt!(polars_expr_dt_year, DateLikeNameSpace::year, "Extracts the year component of each Date/Datetime value in `expr`.")
@@ -41,10 +41,7 @@ module Dt
     (e.g. `"%Y-%m-%d"`).
     """
     function strftime(expr::Expr, format::AbstractString)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_dt_strftime(expr, format, ncodeunits(format), out)
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_dt_strftime(expr, _str(format)...))
     end
 
     """
@@ -83,11 +80,7 @@ module Dt
     (1970-01-01) for each Date/Datetime value in `expr`.
     """
     function timestamp(expr::Expr; time_unit::Symbol = :us)
-        time_unit_enum = _time_unit_enum(time_unit)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_dt_timestamp(expr, time_unit_enum, out)
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_dt_timestamp(expr, time_unit))
     end
 
     """
@@ -107,11 +100,7 @@ module Dt
     [`with_time_unit`](@ref), which relabels without rescaling.
     """
     function cast_time_unit(expr::Expr; time_unit::Symbol)
-        time_unit_enum = _time_unit_enum(time_unit)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_dt_cast_time_unit(expr, time_unit_enum, out)
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_dt_cast_time_unit(expr, time_unit))
     end
 
     """
@@ -131,11 +120,7 @@ module Dt
     mean rather than converting them. Compare [`cast_time_unit`](@ref), which rescales.
     """
     function with_time_unit(expr::Expr; time_unit::Symbol)
-        time_unit_enum = _time_unit_enum(time_unit)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_dt_with_time_unit(expr, time_unit_enum, out)
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_dt_with_time_unit(expr, time_unit))
     end
 
     """
@@ -154,11 +139,7 @@ module Dt
     `time_unit` (one of `:ns`, `:us` (default), `:ms`).
     """
     function combine(expr::Expr, time::Expr; time_unit::Symbol = :us)
-        time_unit_enum = _time_unit_enum(time_unit)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_dt_combine(expr, time, time_unit_enum, out)
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_dt_combine(expr, time, time_unit))
     end
 
     """
@@ -264,10 +245,7 @@ module Dt
         (`using TimeZones`) -- a naive read otherwise errors with an explanatory message.
     """
     function convert_time_zone(expr::Expr, tz::AbstractString)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_dt_convert_time_zone(expr, tz, ncodeunits(tz), out)
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_dt_convert_time_zone(expr, _str(tz)...))
     end
 
     """
@@ -295,20 +273,8 @@ module Dt
             expr::Expr, tz::Union{Nothing, AbstractString} = nothing;
             ambiguous::AbstractString = "raise", non_existent::Symbol = :raise
         )
-        non_existent_enum = if non_existent == :raise
-            API.PolarsNonExistentRaise
-        elseif non_existent == :null
-            API.PolarsNonExistentNull
-        else
-            error("unknown non_existent mode $non_existent, expected one of (:raise, :null)")
-        end
-
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_dt_replace_time_zone(
-            expr, _optional_string(tz)..., convert(Expr, ambiguous), non_existent_enum, out
-        )
-        polars_error(err)
-        return Expr(out[])
+        out = API.polars_expr_dt_replace_time_zone(expr, _str(tz)..., convert(Expr, ambiguous), non_existent)
+        return Expr(out)
     end
 
     """

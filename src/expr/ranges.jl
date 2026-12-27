@@ -33,15 +33,10 @@ function datetime(
     minute = convert(Expr, minute)
     second = convert(Expr, second)
     microsecond = convert(Expr, microsecond)
-    unit_enum = _time_unit_enum(time_unit)
-    ambiguous = String(ambiguous)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_datetime(
-        year, month, day, hour, minute, second, microsecond, unit_enum,
-        _optional_string(time_zone)..., ambiguous, ncodeunits(ambiguous), out
+    out = API.polars_expr_datetime(
+        year, month, day, hour, minute, second, microsecond, time_unit, _str(time_zone)..., _str(ambiguous)...
     )
-    polars_error(err)
-    return Expr(out[])
+    return Expr(out)
 end
 
 export datetime
@@ -65,13 +60,10 @@ function duration(;
     milliseconds = convert(Expr, milliseconds)
     microseconds = convert(Expr, microseconds)
     nanoseconds = convert(Expr, nanoseconds)
-    unit_enum = _time_unit_enum(time_unit)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_duration(
-        weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds, unit_enum, out
+    out = API.polars_expr_duration(
+        weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds, time_unit
     )
-    polars_error(err)
-    return Expr(out[])
+    return Expr(out)
 end
 
 export duration
@@ -155,12 +147,9 @@ variant is not exposed by this package.
 function int_range(start, stop; step::Integer = 1, dtype::Type = Int64)
     start = convert(Expr, start)
     stop = convert(Expr, stop)
-    dtype_enum = _plain_value_type_code(dtype)
-    dtype_enum === nothing && error("could not use $dtype as an int_range dtype")
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_int_range(start, stop, Int64(step), dtype_enum, out)
-    polars_error(err)
-    return Expr(out[])
+    value_type = _plain_value_type_code(dtype)
+    value_type === nothing && error("could not use $dtype as an int_range dtype")
+    return Expr(API.polars_expr_int_range(start, stop, step, value_type))
 end
 
 export int_range
@@ -179,11 +168,7 @@ combination (`start` and `num_samples` without `stop`, etc.) and the per-row `da
 function date_range(start, stop; interval::AbstractString = "1d", closed::Symbol = :both)
     start = convert(Expr, start)
     stop = convert(Expr, stop)
-    closed_enum = _closed_window_enum(closed)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_date_range(start, stop, interval, ncodeunits(interval), closed_enum, out)
-    polars_error(err)
-    return Expr(out[])
+    return Expr(API.polars_expr_date_range(start, stop, _str(interval)..., closed))
 end
 
 export date_range
@@ -207,14 +192,8 @@ function datetime_range(
     )
     start = convert(Expr, start)
     stop = convert(Expr, stop)
-    closed_enum = _closed_window_enum(closed)
-    unit_enum = _time_unit_enum(time_unit)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_datetime_range(
-        start, stop, interval, ncodeunits(interval), closed_enum, unit_enum, _optional_string(time_zone)..., out
-    )
-    polars_error(err)
-    return Expr(out[])
+    out = API.polars_expr_datetime_range(start, stop, _str(interval)..., closed, time_unit, _str(time_zone)...)
+    return Expr(out)
 end
 
 export datetime_range
@@ -233,11 +212,7 @@ Note: only the singular, row-independent range is wrapped -- the per-row `time_r
 function time_range(start, stop; interval::AbstractString = "1h", closed::Symbol = :both)
     start = convert(Expr, start)
     stop = convert(Expr, stop)
-    closed_enum = _closed_window_enum(closed)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_time_range(start, stop, interval, ncodeunits(interval), closed_enum, out)
-    polars_error(err)
-    return Expr(out[])
+    return Expr(API.polars_expr_time_range(start, stop, _str(interval)..., closed))
 end
 
 export time_range

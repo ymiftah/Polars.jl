@@ -61,23 +61,9 @@ documentation. Setting the environment variable
 `POLARS_FORCE_STREAMING` to `1` makes every query use the streaming engine, including the eager
 `DataFrame` operations and those that ask for `:in_memory`.
 """
-function Base.collect(df::LazyFrame; engine = :default)
-    engine = if engine === :default
-        API.PolarsEngineAuto
-    elseif engine === :in_memory
-        API.PolarsEngineInMemory
-    elseif engine === :streaming
-        API.PolarsEngineStreaming
-    else
-        error("unknown engine $engine, expected one of (:default, :in_memory, :streaming)")
-    end
-    out = Ref{Ptr{polars_dataframe_t}}()
-    if _must_wait_as_task() # see expr/udf.jl
-        _collect_waiting(df, engine, out)
-    else
-        polars_error(polars_lazy_frame_collect(df, engine, out))
-    end
-    result = DataFrame(out[])
+function Base.collect(df::LazyFrame; engine::Symbol = :default)
+    run = _must_wait_as_task() ? _collect_waiting : polars_lazy_frame_collect # see expr/udf.jl
+    result = DataFrame(run(df, engine))
     _collect_garbage_if_memory_grew()
     return result
 end
@@ -107,10 +93,7 @@ schema refined by actual null counts.
 Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
 """
 function collect_schema(df::LazyFrame)
-    out = Ref{CArrowSchema}()
-    err = polars_lazy_frame_collect_schema(df, out)
-    polars_error(err)
-    return load_dataframe_schema(out[])
+    return load_dataframe_schema(polars_lazy_frame_collect_schema(df))
 end
 
 """

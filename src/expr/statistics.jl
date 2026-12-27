@@ -1,16 +1,5 @@
 import Statistics: cor, cov, mean, median, quantile, std, var
 
-"""Shared `method` resolver for [`quantile`](@ref) and [`rolling_quantile`](@ref)."""
-_quantile_method_enum(method::Symbol) = _enum_lookup(
-    method, "quantile method",
-    :nearest => API.PolarsQuantileMethodNearest,
-    :lower => API.PolarsQuantileMethodLower,
-    :higher => API.PolarsQuantileMethodHigher,
-    :midpoint => API.PolarsQuantileMethodMidpoint,
-    :linear => API.PolarsQuantileMethodLinear,
-    :equiprobable => API.PolarsQuantileMethodEquiprobable,
-)
-
 """
     mean(expr::Polars.Expr)::Polars.Expr
 
@@ -64,8 +53,7 @@ the given interpolation `method`: one of `:nearest` (default), `:lower`, `:highe
 """
 function Statistics.quantile(expr::Expr, q; method::Symbol = :nearest)
     q = convert(Expr, q)
-    method_enum = _quantile_method_enum(method)
-    out = API.polars_expr_quantile(expr, q, method_enum)
+    out = API.polars_expr_quantile(expr, q, method)
     return Expr(out)
 end
 
@@ -153,10 +141,7 @@ function value_counts(
         expr::Expr; sort::Bool = false, parallel::Bool = false, name::String = "count",
         normalize::Bool = false
     )
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_value_counts(expr, sort, parallel, name, ncodeunits(name), normalize, out)
-    polars_error(err)
-    return Expr(out[])
+    return Expr(API.polars_expr_value_counts(expr, sort, parallel, _str(name)..., normalize))
 end
 
 @curry value_counts(; sort::Bool = false, parallel::Bool = false, name::String = "count", normalize::Bool = false)
@@ -174,9 +159,7 @@ function sample_n(
         seed::Union{Nothing, Integer} = nothing
     )
     n = convert(Expr, n)
-    seed_ref = seed === nothing ? Ptr{UInt64}(C_NULL) : Ref(UInt64(seed))
-    out = GC.@preserve seed_ref API.polars_expr_sample_n(expr, n, with_replacement, shuffle, seed_ref)
-    return Expr(out)
+    return Expr(API.polars_expr_sample_n(expr, n, with_replacement, shuffle, Nullable(seed)))
 end
 
 @curry sample_n(n; with_replacement::Bool = false, shuffle::Bool = false, seed::Union{Nothing, Integer} = nothing)
@@ -195,9 +178,7 @@ function sample_frac(
         seed::Union{Nothing, Integer} = nothing
     )
     frac = convert(Expr, frac)
-    seed_ref = seed === nothing ? Ptr{UInt64}(C_NULL) : Ref(UInt64(seed))
-    out = GC.@preserve seed_ref API.polars_expr_sample_frac(expr, frac, with_replacement, shuffle, seed_ref)
-    return Expr(out)
+    return Expr(API.polars_expr_sample_frac(expr, frac, with_replacement, shuffle, Nullable(seed)))
 end
 
 @curry sample_frac(frac; with_replacement::Bool = false, shuffle::Bool = false, seed::Union{Nothing, Integer} = nothing)
@@ -332,9 +313,8 @@ function rolling_quantile(
         min_samples::Integer = window_size, center::Bool = false, method::Symbol = :nearest
     )
     0 <= quantile <= 1 || throw(ArgumentError("quantile should be between 0.0 and 1.0, got $quantile"))
-    method_enum = _quantile_method_enum(method)
     out = API.polars_expr_rolling_quantile(
-        expr, Csize_t(window_size), Csize_t(min_samples), center, Float64(quantile), method_enum
+        expr, Csize_t(window_size), Csize_t(min_samples), center, Float64(quantile), method
     )
     return Expr(out)
 end
@@ -362,16 +342,7 @@ Assigns ranks to the values, dealing with ties according to `method`: one of `:a
 `:min`, `:max`, `:dense` (default), `:ordinal`.
 """
 function rank(expr::Expr; method::Symbol = :dense, descending::Bool = false)
-    method_enum = _enum_lookup(
-        method, "rank method",
-        :average => API.PolarsRankMethodAverage,
-        :min => API.PolarsRankMethodMin,
-        :max => API.PolarsRankMethodMax,
-        :dense => API.PolarsRankMethodDense,
-        :ordinal => API.PolarsRankMethodOrdinal,
-    )
-    out = API.polars_expr_rank(expr, method_enum, descending)
-    return Expr(out)
+    return Expr(API.polars_expr_rank(expr, method, descending))
 end
 
 @curry rank(; method::Symbol = :dense, descending::Bool = false)
@@ -489,12 +460,8 @@ end
 
 export ewm_var
 
-# Builds the `(owned, label_ptrs, label_lens)` triple shared by `cut`/`qcut`/`qcut_uniform` --
-# `owned` being the `Vector{String}` the caller must name in its own `GC.@preserve`, see
-# `_name_ptrs`. `labels === nothing` becomes an empty list, i.e. `n_labels = 0`, the FFI convention
-# for "generate interval-string labels".
-_cut_labels(labels::Union{Nothing, Vector{String}}) =
-    _name_ptrs(labels === nothing ? String[] : labels)
+# Without labels, polars makes them up from the intervals.
+_cut_labels(labels::Union{Nothing, Vector{String}}) = _names(something(labels, String[]))
 
 """
     cut(expr::Polars.Expr, breaks::AbstractVector{<:Real}; labels::Union{Nothing,Vector{String}}=nothing,
@@ -522,16 +489,9 @@ function cut(
         expr::Expr, breaks::AbstractVector{<:Real};
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false
     )
-    breaks_f64 = Vector{Float64}(breaks)
-    labels_v, ptrs, lens = _cut_labels(labels)
-    GC.@preserve breaks_f64 labels_v begin
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_cut(
-            expr, pointer(breaks_f64), length(breaks_f64), ptrs, lens, length(ptrs), left_closed, out
-        )
-        polars_error(err)
-    end
-    return Expr(out[])
+    breaks = Vector{Float64}(breaks)
+    out = API.polars_expr_cut(expr, breaks, length(breaks), _cut_labels(labels)..., left_closed)
+    return Expr(out)
 end
 
 @curry cut(breaks::AbstractVector{<:Real}; labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false)
@@ -554,17 +514,11 @@ function qcut(
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false,
         allow_duplicates::Bool = false
     )
-    probs_f64 = Vector{Float64}(probs)
-    labels_v, ptrs, lens = _cut_labels(labels)
-    GC.@preserve probs_f64 labels_v begin
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_qcut(
-            expr, pointer(probs_f64), length(probs_f64), ptrs, lens, length(ptrs),
-            left_closed, allow_duplicates, out
-        )
-        polars_error(err)
-    end
-    return Expr(out[])
+    probs = Vector{Float64}(probs)
+    out = API.polars_expr_qcut(
+        expr, probs, length(probs), _cut_labels(labels)..., left_closed, allow_duplicates
+    )
+    return Expr(out)
 end
 
 @curry qcut(
@@ -586,15 +540,7 @@ function qcut_uniform(
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false,
         allow_duplicates::Bool = false
     )
-    labels_v, ptrs, lens = _cut_labels(labels)
-    GC.@preserve labels_v begin
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_qcut_uniform(
-            expr, Csize_t(n_bins), ptrs, lens, length(ptrs), left_closed, allow_duplicates, out
-        )
-        polars_error(err)
-    end
-    return Expr(out[])
+    return Expr(API.polars_expr_qcut_uniform(expr, n_bins, _cut_labels(labels)..., left_closed, allow_duplicates))
 end
 
 @curry qcut_uniform(

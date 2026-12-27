@@ -117,11 +117,7 @@ group_by(df::LazyFrame, exprs...; maintain_order::Bool = false) =
     groupby(df, collect(exprs)::Vector; maintain_order)
 function groupby(df::LazyFrame, exprs::Vector; maintain_order::Bool = false)
     exprs = _expr_vector(exprs)
-    GC.@preserve exprs begin
-        exprs_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
-        out = polars_lazy_frame_group_by(df, exprs_ptrs, length(exprs_ptrs), maintain_order)
-    end
-    return LazyGroupBy(out)
+    return LazyGroupBy(polars_lazy_frame_group_by(df, exprs, length(exprs), maintain_order))
 end
 
 """
@@ -135,11 +131,7 @@ agg(gb::GroupBy, exprs...) = collect(agg(gb.group(lazy(gb.df), gb.by), exprs...)
 agg(gb::LazyGroupBy, exprs...) = agg(gb, collect(exprs)::Vector)
 function agg(gb::LazyGroupBy, exprs::Vector)
     exprs = _expr_vector(exprs)
-    GC.@preserve exprs begin
-        exprs_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
-        out = polars_lazy_group_by_agg(gb, exprs_ptrs, length(exprs_ptrs))
-    end
-    return LazyFrame(out)
+    return LazyFrame(polars_lazy_group_by_agg(gb, exprs, length(exprs)))
 end
 
 """
@@ -180,52 +172,11 @@ function group_by_dynamic(
     index_expr = _as_expr(index_column)
     group_by = _expr_vector(group_by)
     period = something(period, every)
-
-    label_cenum = label === :left ? API.PolarsLabelLeft :
-        label === :right ? API.PolarsLabelRight :
-        label === :data_point ? API.PolarsLabelDataPoint :
-        error("invalid label $label, expected :left, :right, or :data_point")
-
-    closed_cenum = _closed_window_enum(closed)
-
-    start_by_cenum = start_by === :window_bound ? API.PolarsStartByWindowBound :
-        start_by === :data_point ? API.PolarsStartByDataPoint :
-        start_by === :monday ? API.PolarsStartByMonday :
-        start_by === :tuesday ? API.PolarsStartByTuesday :
-        start_by === :wednesday ? API.PolarsStartByWednesday :
-        start_by === :thursday ? API.PolarsStartByThursday :
-        start_by === :friday ? API.PolarsStartByFriday :
-        start_by === :saturday ? API.PolarsStartBySaturday :
-        start_by === :sunday ? API.PolarsStartBySunday :
-        error("invalid start_by $start_by")
-
-    # `every`/`period`/`offset` are passed as raw (pointer, len) pairs below (not through a
-    # `String`-accepting ccall wrapper that would `cconvert` them itself), so they must be listed
-    # here too -- otherwise nothing roots them past their last "normal" use and the GC is free to
-    # collect them before the ccall actually runs.
-    GC.@preserve index_expr group_by every period offset begin
-        group_by_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in group_by]
-        out = Ref{Ptr{polars_lazy_group_by_t}}()
-        err = polars_lazy_frame_group_by_dynamic(
-            df,
-            index_expr,
-            group_by_ptrs,
-            length(group_by_ptrs),
-            pointer(every),
-            ncodeunits(every),
-            pointer(period),
-            ncodeunits(period),
-            pointer(offset),
-            ncodeunits(offset),
-            label_cenum,
-            include_boundaries,
-            closed_cenum,
-            start_by_cenum,
-            out,
-        )
-        polars_error(err)
-    end
-    return LazyGroupBy(out[])
+    out = polars_lazy_frame_group_by_dynamic(
+        df, index_expr, group_by, length(group_by), _str(every)..., _str(period)..., _str(offset)...,
+        label, include_boundaries, closed, start_by
+    )
+    return LazyGroupBy(out)
 end
 
 """
@@ -259,29 +210,10 @@ function rolling(
     index_expr = _as_expr(index_column)
     group_by = _expr_vector(group_by)
     offset = something(offset, startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period")
-
-    closed_cenum = _closed_window_enum(closed)
-
-    # See the matching comment in `group_by_dynamic` above: `period`/`offset` are passed as raw
-    # (pointer, len) pairs, so they must be preserved through the ccall explicitly.
-    GC.@preserve index_expr group_by period offset begin
-        group_by_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in group_by]
-        out = Ref{Ptr{polars_lazy_group_by_t}}()
-        err = polars_lazy_frame_rolling(
-            df,
-            index_expr,
-            group_by_ptrs,
-            length(group_by_ptrs),
-            pointer(period),
-            ncodeunits(period),
-            pointer(offset),
-            ncodeunits(offset),
-            closed_cenum,
-            out,
-        )
-        polars_error(err)
-    end
-    return LazyGroupBy(out[])
+    out = polars_lazy_frame_rolling(
+        df, index_expr, group_by, length(group_by), _str(period)..., _str(offset)..., closed
+    )
+    return LazyGroupBy(out)
 end
 
 """
@@ -302,12 +234,8 @@ function partition_by(
         df::DataFrame, columns::AbstractVector{<:ColId}; include_key::Bool = true, maintain_order::Bool = true
     )
     isempty(columns) && throw(ArgumentError("partition_by needs at least one column"))
-    owned_names, ptrs, lens = _name_ptrs(columns)
     out, n = Ref{Ptr{Ptr{polars_dataframe_t}}}(), Ref{Csize_t}()
-    err = GC.@preserve owned_names polars_dataframe_partition_by(
-        df, ptrs, lens, length(ptrs), maintain_order, include_key, out, n
-    )
-    polars_error(err)
+    polars_error(polars_dataframe_partition_by(df, _names(columns)..., maintain_order, include_key, out, n))
     return try
         DataFrame[DataFrame(unsafe_load(out[], i)) for i in 1:n[]]
     finally

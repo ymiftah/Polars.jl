@@ -1,5 +1,5 @@
 module Structs
-    using ..Polars: API, polars_expr_t, Expr, polars_error, _handle_ptr, _name_ptrs
+    using ..Polars: API, Expr, _str, _names
 
     """
         field_by_name(expr::Polars.Expr, name::String)::Polars.Expr
@@ -8,10 +8,7 @@ module Structs
     Returns a new expression corresponding to values of the selected field.
     """
     function field_by_name(expr, name)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_struct_field_by_name(expr, name, ncodeunits(name), out)
-        polars_error(err)
-        return Expr(out[])
+        return Expr(API.polars_expr_struct_field_by_name(expr, _str(name)...))
     end
     field_by_name(name) = Base.Fix2(field_by_name, name)
 
@@ -33,15 +30,8 @@ module Structs
 
     Renames the fields of the struct series with the provided new names.
     """
-    function rename_fields(expr, new_names)
-        owned, ptrs, lens = _name_ptrs(convert(Vector{String}, new_names))
-        GC.@preserve owned begin
-            out = Ref{Ptr{polars_expr_t}}()
-            err = API.polars_expr_struct_rename_fields(expr, ptrs, lens, length(ptrs), out)
-            polars_error(err)
-        end
-        return Expr(out[])
-    end
+    rename_fields(expr, new_names) =
+        Expr(API.polars_expr_struct_rename_fields(expr, _names(new_names)...))
     rename_fields(new_names) = Base.Fix2(rename_fields, new_names)
 
     """
@@ -54,12 +44,7 @@ module Structs
     new field instead.
     """
     function with_fields(expr::Expr, fields::Expr...)
-        fields = collect(Expr, fields)
-        GC.@preserve fields begin
-            ptrs = Ptr{polars_expr_t}[_handle_ptr(f) for f in fields]
-            out = API.polars_expr_struct_with_fields(expr, ptrs, length(ptrs))
-        end
-        return Expr(out)
+        return Expr(API.polars_expr_struct_with_fields(expr, collect(Expr, fields), length(fields)))
     end
 
     """

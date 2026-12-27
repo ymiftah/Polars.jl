@@ -6,23 +6,10 @@ one is never exposed to the caller, so its whole lifetime is scoped to one ccall
 Julia wrapper struct with a finalizer is needed.
 """
 function _with_cloud_options(f, storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}})
-    if storage_options === nothing
-        return f(Ptr{polars_cloud_options_t}(C_NULL))
-    end
-    ks = String[]
-    vs = String[]
-    for (k, v) in storage_options
-        push!(ks, String(k))
-        push!(vs, String(v))
-    end
-    key_names, key_ptrs, key_lens = _name_ptrs(ks)
-    value_names, value_ptrs, value_lens = _name_ptrs(vs)
-    handle = GC.@preserve key_names value_names begin
-        out = Ref{Ptr{polars_cloud_options_t}}()
-        err = polars_cloud_options_new(key_ptrs, key_lens, value_ptrs, value_lens, length(ks), out)
-        polars_error(err)
-        out[]
-    end
+    storage_options === nothing && return f(C_NULL)
+    names, name_lens, n = _names(collect(keys(storage_options)))
+    settings, setting_lens, _ = _names(collect(values(storage_options)))
+    handle = polars_cloud_options_new(names, name_lens, settings, setting_lens, n)
     try
         return f(handle)
     finally
@@ -106,42 +93,17 @@ function scan_parquet(
         cast_policy::Union{Nothing, CastPolicy, AbstractDict} = nothing,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    parallel_enum = parallel == :auto ? API.PolarsParquetParallelAuto :
-        parallel == :none ? API.PolarsParquetParallelNone :
-        parallel == :columns ? API.PolarsParquetParallelColumns :
-        parallel == :row_groups ? API.PolarsParquetParallelRowGroups :
-        error(
-            "unknown parallel strategy $parallel, expected one of (:auto, :none, :columns, :row_groups)"
+    policy = cast_policy === nothing ? CastPolicy() :
+        cast_policy isa CastPolicy ? cast_policy :
+        _dict_to_cast_policy(cast_policy)
+    out = _with_cloud_options(storage_options) do cloud_options
+        polars_lazy_frame_scan_parquet(
+            _str(path)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, parallel, low_memory,
+            rechunk, cache, glob, use_statistics, allow_missing_columns, allow_extra_columns,
+            _str(include_file_paths)..., Nullable(hive_partitioning), Ref(_to_api_struct(policy)), cloud_options
         )
-
-    n_rows_ref = n_rows === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(n_rows))
-    row_index_name_arg = row_index_name === nothing ? Ptr{UInt8}(C_NULL) : row_index_name
-    row_index_name_len = row_index_name === nothing ? 0 : ncodeunits(row_index_name)
-    include_file_paths_arg = include_file_paths === nothing ? Ptr{UInt8}(C_NULL) : include_file_paths
-    include_file_paths_len = include_file_paths === nothing ? 0 : ncodeunits(include_file_paths)
-    hive_partitioning_ref = hive_partitioning === nothing ? Ptr{Bool}(C_NULL) : Ref(hive_partitioning)
-
-    cast_policy_ref = Ref(
-        _to_api_struct(
-            cast_policy === nothing ? CastPolicy() :
-                cast_policy isa CastPolicy ? cast_policy :
-                _dict_to_cast_policy(cast_policy)
-        )
-    )
-
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve n_rows_ref hive_partitioning_ref cast_policy_ref begin
-            polars_lazy_frame_scan_parquet(
-                path, ncodeunits(path), n_rows_ref, row_index_name_arg, row_index_name_len,
-                UInt32(row_index_offset), parallel_enum, low_memory, rechunk, cache, glob,
-                use_statistics, allow_missing_columns, allow_extra_columns, include_file_paths_arg,
-                include_file_paths_len, hive_partitioning_ref, cast_policy_ref, cloud_options, out
-            )
-        end
     end
-    polars_error(err)
-    return LazyFrame(out[])
+    return LazyFrame(out)
 end
 
 """
@@ -151,18 +113,6 @@ Reads a dataframe stored in a parquet file, or a directory/glob of parquet files
 keyword options as [`scan_parquet`](@ref) (`n_rows`, `row_index_name`, `hive_partitioning`, etc).
 """
 read_parquet(path; kwargs...) = collect(scan_parquet(path; kwargs...))
-
-function _parquet_compression_enum(compression::Symbol)
-    compression == :uncompressed && return API.PolarsParquetCompressionUncompressed
-    compression == :snappy && return API.PolarsParquetCompressionSnappy
-    compression == :gzip && return API.PolarsParquetCompressionGzip
-    compression == :brotli && return API.PolarsParquetCompressionBrotli
-    compression == :zstd && return API.PolarsParquetCompressionZstd
-    compression == :lz4_raw && return API.PolarsParquetCompressionLz4Raw
-    return error(
-        "unknown compression $compression, expected one of (:uncompressed, :snappy, :gzip, :brotli, :zstd, :lz4_raw)"
-    )
-end
 
 """
     write_parquet(io::IO, df::DataFrame;
@@ -195,19 +145,11 @@ function write_parquet(
         row_group_size::Union{Nothing, Integer} = nothing,
         data_page_size::Union{Nothing, Integer} = nothing
     )
-    compression_enum = _parquet_compression_enum(compression)
-    compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) :
-        Ref(Int32(compression_level))
-    row_group_size_ref = row_group_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(row_group_size))
-    data_page_size_ref = data_page_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(data_page_size))
-
     return _write_through(io) do user, callback
-        GC.@preserve compression_level_ref row_group_size_ref data_page_size_ref begin
-            polars_dataframe_write_parquet(
-                df, user, callback, compression_enum, compression_level_ref, statistics,
-                row_group_size_ref, data_page_size_ref
-            )
-        end
+        polars_dataframe_write_parquet(
+            df, user, callback, compression, Nullable(compression_level), statistics, Nullable(row_group_size),
+            Nullable(data_page_size)
+        )
     end
 end
 function write_parquet(p::String, df::DataFrame; kwargs...)
@@ -253,25 +195,14 @@ function sink_parquet(
         maintain_order::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    compression_enum = _parquet_compression_enum(compression)
-    compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) :
-        Ref(Int32(compression_level))
-    row_group_size_ref = row_group_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(row_group_size))
-    data_page_size_ref = data_page_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(data_page_size))
-
     return _overwriting(path) do path
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = _with_cloud_options(storage_options) do cloud_options
-            GC.@preserve compression_level_ref row_group_size_ref data_page_size_ref begin
-                polars_lazy_frame_sink_parquet(
-                    lf, path, ncodeunits(path), compression_enum, compression_level_ref, statistics,
-                    row_group_size_ref, data_page_size_ref, mkdir, maintain_order,
-                    cloud_options, out
-                )
-            end
+        out = _with_cloud_options(storage_options) do cloud_options
+            polars_lazy_frame_sink_parquet(
+                lf, _str(path)..., compression, Nullable(compression_level), statistics,
+                Nullable(row_group_size), Nullable(data_page_size), mkdir, maintain_order, cloud_options
+            )
         end
-        polars_error(err)
-        collect(LazyFrame(out[]); engine = :streaming)
+        collect(LazyFrame(out); engine = :streaming)
     end
 end
 
@@ -307,31 +238,15 @@ function sink_parquet(
         maintain_order::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    compression_enum = _parquet_compression_enum(compression)
-    compression_level_ref = compression_level === nothing ? Ptr{Int32}(C_NULL) :
-        Ref(Int32(compression_level))
-    row_group_size_ref = row_group_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(row_group_size))
-    data_page_size_ref = data_page_size === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(data_page_size))
-    max_rows_ref = target.max_rows_per_file === nothing ? Ptr{UInt64}(C_NULL) :
-        Ref(UInt64(target.max_rows_per_file))
-    approx_bytes_ref = target.approximate_bytes_per_file === nothing ? Ptr{UInt64}(C_NULL) :
-        Ref(UInt64(target.approximate_bytes_per_file))
-    keys = target.by
-
     return _overwriting_directory(target.base_path) do base_path
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = _with_cloud_options(storage_options) do cloud_options
-            GC.@preserve keys compression_level_ref row_group_size_ref data_page_size_ref max_rows_ref approx_bytes_ref begin
-                key_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in keys]
-                polars_lazy_frame_sink_parquet_partitioned(
-                    lf, base_path, ncodeunits(base_path), key_ptrs, length(key_ptrs),
-                    target.include_key, max_rows_ref, approx_bytes_ref, compression_enum,
-                    compression_level_ref, statistics, row_group_size_ref, data_page_size_ref,
-                    maintain_order, cloud_options, out
-                )
-            end
+        out = _with_cloud_options(storage_options) do cloud_options
+            polars_lazy_frame_sink_parquet_partitioned(
+                lf, _str(base_path)..., target.by, length(target.by), target.include_key,
+                Nullable(target.max_rows_per_file), Nullable(target.approximate_bytes_per_file), compression,
+                Nullable(compression_level), statistics, Nullable(row_group_size), Nullable(data_page_size),
+                maintain_order, cloud_options
+            )
         end
-        polars_error(err)
-        collect(LazyFrame(out[]); engine = :streaming)
+        collect(LazyFrame(out); engine = :streaming)
     end
 end

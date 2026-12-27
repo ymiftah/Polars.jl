@@ -279,7 +279,7 @@ end
 
 @testset "Symbol column identifiers (verbs.jl/reshape.jl)" begin
     # Every verb here accepts a `Symbol` wherever it accepts a column name. The verbs taking a
-    # list of names route through `_name_ptrs`, which converts to `String` first; a single-name
+    # list of names route through `_names`, which converts to `String` first; a single-name
     # verb like `with_row_index` has to do the same conversion itself before `ncodeunits`, which
     # has no `Symbol` method.
     df = DataFrame((; g = ["a", "a", "b", "b"], x = [1, 2, 3, 4]))
