@@ -28,7 +28,7 @@ FILES = ["lib.rs", "dataframe.rs", "expr.rs", "io.rs", "series.rs", "udf.rs", "v
 # metavariable (`fn $n(`) rather than an identifier -- those expand into real entry points too, and
 # were the ones an earlier ad-hoc sweep missed.
 FN = re.compile(r'^(\s*)pub (?:unsafe )?extern "C" fn (\$?\w+)(<[^>]*>)?\(')
-FALLIBLE_RET = "-> *const polars_error_t"
+FALLIBLE_RET = re.compile(r"-> \*const (?:\$crate::)?polars_error_t")
 
 
 def entry_points(lines):
@@ -78,7 +78,7 @@ def main():
         lines = path.read_text().split("\n")
         for lineno, fn, sig, body in entry_points(lines):
             total += 1
-            if FALLIBLE_RET not in sig:
+            if not FALLIBLE_RET.search(sig):
                 continue
             fallible += 1
             if "guard_error(" not in body:

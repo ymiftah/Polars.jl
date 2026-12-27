@@ -207,23 +207,12 @@ impl polars_ipc_compression_t {
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_quote_style_t {
-    PolarsQuoteStyleNecessary,
-    PolarsQuoteStyleAlways,
-    PolarsQuoteStyleNonNumeric,
-    PolarsQuoteStyleNever,
-}
-
-impl polars_quote_style_t {
-    pub(crate) fn to_quote_style(&self) -> QuoteStyle {
-        match self {
-            Self::PolarsQuoteStyleNecessary => QuoteStyle::Necessary,
-            Self::PolarsQuoteStyleAlways => QuoteStyle::Always,
-            Self::PolarsQuoteStyleNonNumeric => QuoteStyle::NonNumeric,
-            Self::PolarsQuoteStyleNever => QuoteStyle::Never,
-        }
+c_enum! {
+    pub enum polars_quote_style_t => QuoteStyle, pub(crate) fn to_quote_style {
+        PolarsQuoteStyleNecessary => Necessary,
+        PolarsQuoteStyleAlways => Always,
+        PolarsQuoteStyleNonNumeric => NonNumeric,
+        PolarsQuoteStyleNever => Never,
     }
 }
 
@@ -238,23 +227,12 @@ pub enum polars_parquet_compression_t {
     PolarsParquetCompressionLz4Raw,
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_parquet_parallel_strategy_t {
-    PolarsParquetParallelAuto,
-    PolarsParquetParallelNone,
-    PolarsParquetParallelColumns,
-    PolarsParquetParallelRowGroups,
-}
-
-impl polars_parquet_parallel_strategy_t {
-    pub(crate) fn to_parallel_strategy(&self) -> ParallelStrategy {
-        match self {
-            Self::PolarsParquetParallelAuto => ParallelStrategy::Auto,
-            Self::PolarsParquetParallelNone => ParallelStrategy::None,
-            Self::PolarsParquetParallelColumns => ParallelStrategy::Columns,
-            Self::PolarsParquetParallelRowGroups => ParallelStrategy::RowGroups,
-        }
+c_enum! {
+    pub enum polars_parquet_parallel_strategy_t => ParallelStrategy, pub(crate) fn to_parallel_strategy {
+        PolarsParquetParallelAuto => Auto,
+        PolarsParquetParallelNone => None,
+        PolarsParquetParallelColumns => Columns,
+        PolarsParquetParallelRowGroups => RowGroups,
     }
 }
 
@@ -268,149 +246,66 @@ pub enum polars_engine_t {
     PolarsEngineInMemory,
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_join_type_t {
-    PolarsJoinTypeInner,
-    PolarsJoinTypeLeft,
-    PolarsJoinTypeRight,
-    PolarsJoinTypeFull,
-    PolarsJoinTypeSemi,
-    PolarsJoinTypeAnti,
-    PolarsJoinTypeCross,
-}
-
-impl polars_join_type_t {
-    pub(crate) fn to_join_type(&self) -> JoinType {
-        match self {
-            polars_join_type_t::PolarsJoinTypeInner => JoinType::Inner,
-            polars_join_type_t::PolarsJoinTypeLeft => JoinType::Left,
-            polars_join_type_t::PolarsJoinTypeRight => JoinType::Right,
-            polars_join_type_t::PolarsJoinTypeFull => JoinType::Full,
-            polars_join_type_t::PolarsJoinTypeSemi => JoinType::Semi,
-            polars_join_type_t::PolarsJoinTypeAnti => JoinType::Anti,
-            polars_join_type_t::PolarsJoinTypeCross => JoinType::Cross,
-        }
+c_enum! {
+    pub enum polars_join_type_t => JoinType, pub(crate) fn to_join_type {
+        PolarsJoinTypeInner => Inner,
+        PolarsJoinTypeLeft => Left,
+        PolarsJoinTypeRight => Right,
+        PolarsJoinTypeFull => Full,
+        PolarsJoinTypeSemi => Semi,
+        PolarsJoinTypeAnti => Anti,
+        PolarsJoinTypeCross => Cross,
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_asof_strategy_t {
-    PolarsAsofStrategyBackward,
-    PolarsAsofStrategyForward,
-    PolarsAsofStrategyNearest,
-}
-
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_join_coalesce_t {
-    PolarsJoinCoalesceJoinSpecific,
-    PolarsJoinCoalesceCoalesceColumns,
-    PolarsJoinCoalesceKeepColumns,
-}
-
-impl polars_join_coalesce_t {
-    pub(crate) fn to_join_coalesce(&self) -> JoinCoalesce {
-        match self {
-            polars_join_coalesce_t::PolarsJoinCoalesceJoinSpecific => JoinCoalesce::JoinSpecific,
-            polars_join_coalesce_t::PolarsJoinCoalesceCoalesceColumns => {
-                JoinCoalesce::CoalesceColumns
-            }
-            polars_join_coalesce_t::PolarsJoinCoalesceKeepColumns => JoinCoalesce::KeepColumns,
-        }
+c_enum! {
+    pub enum polars_asof_strategy_t => AsofStrategy, pub(crate) fn to_asof_strategy {
+        PolarsAsofStrategyBackward => Backward,
+        PolarsAsofStrategyForward => Forward,
+        PolarsAsofStrategyNearest => Nearest,
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_join_validation_t {
-    PolarsJoinValidationManyToMany,
-    PolarsJoinValidationManyToOne,
-    PolarsJoinValidationOneToMany,
-    PolarsJoinValidationOneToOne,
-}
-
-impl polars_join_validation_t {
-    pub(crate) fn to_join_validation(&self) -> JoinValidation {
-        match self {
-            polars_join_validation_t::PolarsJoinValidationManyToMany => JoinValidation::ManyToMany,
-            polars_join_validation_t::PolarsJoinValidationManyToOne => JoinValidation::ManyToOne,
-            polars_join_validation_t::PolarsJoinValidationOneToMany => JoinValidation::OneToMany,
-            polars_join_validation_t::PolarsJoinValidationOneToOne => JoinValidation::OneToOne,
-        }
+c_enum! {
+    pub enum polars_join_coalesce_t => JoinCoalesce, pub(crate) fn to_join_coalesce {
+        PolarsJoinCoalesceJoinSpecific => JoinSpecific,
+        PolarsJoinCoalesceCoalesceColumns => CoalesceColumns,
+        PolarsJoinCoalesceKeepColumns => KeepColumns,
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_maintain_order_join_t {
-    PolarsMaintainOrderJoinNone,
-    PolarsMaintainOrderJoinLeft,
-    PolarsMaintainOrderJoinRight,
-    PolarsMaintainOrderJoinLeftRight,
-    PolarsMaintainOrderJoinRightLeft,
-}
-
-impl polars_maintain_order_join_t {
-    pub(crate) fn to_maintain_order_join(&self) -> MaintainOrderJoin {
-        match self {
-            polars_maintain_order_join_t::PolarsMaintainOrderJoinNone => MaintainOrderJoin::None,
-            polars_maintain_order_join_t::PolarsMaintainOrderJoinLeft => MaintainOrderJoin::Left,
-            polars_maintain_order_join_t::PolarsMaintainOrderJoinRight => MaintainOrderJoin::Right,
-            polars_maintain_order_join_t::PolarsMaintainOrderJoinLeftRight => {
-                MaintainOrderJoin::LeftRight
-            }
-            polars_maintain_order_join_t::PolarsMaintainOrderJoinRightLeft => {
-                MaintainOrderJoin::RightLeft
-            }
-        }
+c_enum! {
+    pub enum polars_join_validation_t => JoinValidation, pub(crate) fn to_join_validation {
+        PolarsJoinValidationManyToMany => ManyToMany,
+        PolarsJoinValidationManyToOne => ManyToOne,
+        PolarsJoinValidationOneToMany => OneToMany,
+        PolarsJoinValidationOneToOne => OneToOne,
     }
 }
 
-impl polars_asof_strategy_t {
-    pub(crate) fn to_asof_strategy(&self) -> AsofStrategy {
-        match self {
-            polars_asof_strategy_t::PolarsAsofStrategyBackward => AsofStrategy::Backward,
-            polars_asof_strategy_t::PolarsAsofStrategyForward => AsofStrategy::Forward,
-            polars_asof_strategy_t::PolarsAsofStrategyNearest => AsofStrategy::Nearest,
-        }
+c_enum! {
+    pub enum polars_maintain_order_join_t => MaintainOrderJoin, pub(crate) fn to_maintain_order_join {
+        PolarsMaintainOrderJoinNone => None,
+        PolarsMaintainOrderJoinLeft => Left,
+        PolarsMaintainOrderJoinRight => Right,
+        PolarsMaintainOrderJoinLeftRight => LeftRight,
+        PolarsMaintainOrderJoinRightLeft => RightLeft,
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_unique_keep_t {
-    PolarsUniqueKeepFirst,
-    PolarsUniqueKeepLast,
-    PolarsUniqueKeepNone,
-    PolarsUniqueKeepAny,
-}
-
-impl polars_unique_keep_t {
-    pub(crate) fn to_keep_strategy(&self) -> UniqueKeepStrategy {
-        match self {
-            polars_unique_keep_t::PolarsUniqueKeepFirst => UniqueKeepStrategy::First,
-            polars_unique_keep_t::PolarsUniqueKeepLast => UniqueKeepStrategy::Last,
-            polars_unique_keep_t::PolarsUniqueKeepNone => UniqueKeepStrategy::None,
-            polars_unique_keep_t::PolarsUniqueKeepAny => UniqueKeepStrategy::Any,
-        }
+c_enum! {
+    pub enum polars_unique_keep_t => UniqueKeepStrategy, pub(crate) fn to_keep_strategy {
+        PolarsUniqueKeepFirst => First,
+        PolarsUniqueKeepLast => Last,
+        PolarsUniqueKeepNone => None,
+        PolarsUniqueKeepAny => Any,
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_pivot_column_naming_t {
-    PolarsPivotColumnNamingCombine,
-    PolarsPivotColumnNamingAuto,
-}
-
-impl polars_pivot_column_naming_t {
-    pub(crate) fn to_pivot_column_naming(&self) -> PivotColumnNaming {
-        match self {
-            Self::PolarsPivotColumnNamingCombine => PivotColumnNaming::Combine,
-            Self::PolarsPivotColumnNamingAuto => PivotColumnNaming::Auto,
-        }
+c_enum! {
+    pub enum polars_pivot_column_naming_t => PivotColumnNaming, pub(crate) fn to_pivot_column_naming {
+        PolarsPivotColumnNamingCombine => Combine,
+        PolarsPivotColumnNamingAuto => Auto,
     }
 }
 
@@ -452,21 +347,11 @@ pub enum polars_concat_how_t {
     PolarsConcatHowHorizontal,
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_window_mapping_t {
-    PolarsWindowMappingGroupsToRows,
-    PolarsWindowMappingExplode,
-    PolarsWindowMappingJoin,
-}
-
-impl polars_window_mapping_t {
-    pub(crate) fn to_window_mapping(&self) -> WindowMapping {
-        match self {
-            Self::PolarsWindowMappingGroupsToRows => WindowMapping::GroupsToRows,
-            Self::PolarsWindowMappingExplode => WindowMapping::Explode,
-            Self::PolarsWindowMappingJoin => WindowMapping::Join,
-        }
+c_enum! {
+    pub enum polars_window_mapping_t => WindowMapping, pub(crate) fn to_window_mapping {
+        PolarsWindowMappingGroupsToRows => GroupsToRows,
+        PolarsWindowMappingExplode => Explode,
+        PolarsWindowMappingJoin => Join,
     }
 }
 

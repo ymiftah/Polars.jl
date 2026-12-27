@@ -26,6 +26,7 @@ use crate::{
     guard_error, make_error, polars_error_t,
     types::*,
     value::{polars_closed_window_t, polars_time_unit_t, polars_value_type_t},
+    Failed,
 };
 
 pub(crate) fn make_expr(expr: Expr) -> *const polars_expr_t {
@@ -37,15 +38,25 @@ pub unsafe extern "C" fn polars_expr_destroy(expr: *const polars_expr_t) {
     Opaque::destroy(expr.cast_mut());
 }
 
-macro_rules! gen_literal_get {
-    ($n: ident, $t: ident, $v: ident) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(value: $v) -> *const polars_expr_t {
-            make_expr(Expr::Literal(LiteralValue::Scalar(Scalar::new(
-                DataType::$t,
-                value.into(),
-            ))))
+/// The end of a `try_expr_fn!`: the `Expr` of `body` as a handle in `out`, or its error.
+pub(crate) unsafe fn write_expr(
+    out: *mut *const polars_expr_t,
+    body: impl FnOnce() -> Result<Expr, Failed>,
+) -> *const polars_error_t {
+    match body() {
+        Ok(expr) => {
+            *out = make_expr(expr);
+            std::ptr::null()
         }
+        Err(Failed(err)) => err,
+    }
+}
+
+macro_rules! gen_literal_get {
+    ($n:ident, $t:ident, $v:ident) => {
+        expr_fn!($n(value: $v) => {
+            Expr::Literal(LiteralValue::Scalar(Scalar::new(DataType::$t, value.into())))
+        });
     };
 }
 
@@ -57,174 +68,87 @@ gen_literal_get!(polars_expr_literal_u64, UInt64, u64);
 gen_literal_get!(polars_expr_literal_f32, Float32, f32);
 gen_literal_get!(polars_expr_literal_f64, Float64, f64);
 
-/// An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the
-/// integer or float column it is combined with, or a wider one if it doesn't fit in there.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_literal_untyped_int(value: i64) -> *const polars_expr_t {
-    make_expr(lit(value))
-}
+expr_fn!(
+    /// An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the
+    /// integer or float column it is combined with, or a wider one if it doesn't fit in there.
+    polars_expr_literal_untyped_int(value: i64) => lit(value)
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_literal_null() -> *const polars_expr_t {
-    make_expr(Expr::Literal(LiteralValue::untyped_null()))
-}
+expr_fn!(polars_expr_literal_null() => Expr::Literal(LiteralValue::untyped_null()));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_lit_series(
-    series: *const polars_series_t,
-) -> *const polars_expr_t {
+expr_fn!(polars_expr_lit_series(series: *const polars_series_t) => {
     let series = (*series).inner.clone();
-    make_expr(series.lit())
-}
+    series.lit()
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_literal_utf8(
-    s: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let value = tri!(read_str(s, len));
-        *out = make_expr(Expr::Literal(LiteralValue::Scalar(Scalar::new(
-            DataType::String,
-            AnyValue::StringOwned(PlSmallStr::from_str(value)),
-        ))));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_literal_utf8(s: *const u8, len: usize) => {
+    let value = read_str(s, len)?;
+    Expr::Literal(LiteralValue::Scalar(Scalar::new(
+        DataType::String,
+        AnyValue::StringOwned(PlSmallStr::from_str(value)),
+    )))
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_col(
-    name: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let name = tri!(read_str(name, len));
-        let expr = col(name);
-        *out = make_expr(expr);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_col(name: *const u8, len: usize) => {
+    let name = read_str(name, len)?;
+    col(name)
+});
 
-/// Several columns at once. As in `polars_expr_col`, a name that starts with `^` is a regex.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cols(
-    names: *const *const u8,
-    lens: *const usize,
-    n: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
-        *out = make_expr(cols(names).as_expr());
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Several columns at once. As in `polars_expr_col`, a name that starts with `^` is a regex.
+    polars_expr_cols(names: *const *const u8, lens: *const usize, n: usize) => {
+        let names = read_names(names, lens, n)?;
+        cols(names).as_expr()
+    }
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_nth(
-    n: i64,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        *out = make_expr(Expr::Selector(nth(n)));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_nth(n: i64) => Expr::Selector(nth(n)));
 
-/// A placeholder for "the values in this group", used to build the `agg` expression passed to
-/// `pivot` (e.g. `element().sum()`) -- substituted in-place with the actual value column filtered
-/// to the current group at plan-build time.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_element() -> *const polars_expr_t {
-    make_expr(element())
-}
+expr_fn!(
+    /// A placeholder for "the values in this group", used to build the `agg` expression passed to
+    /// `pivot` (e.g. `element().sum()`) -- substituted in-place with the actual value column filtered
+    /// to the current group at plan-build time.
+    polars_expr_element() => element()
+);
 
-/// `pl.len()`: the number of rows in the current context (a whole frame, or the current group
-/// inside `agg`) -- infallible, just `Expr::Len` (`polars-plan-0.54.4/src/dsl/functions/mod.rs`),
-/// ungated by any Cargo feature.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_len() -> *const polars_expr_t {
-    make_expr(polars_plan::dsl::functions::len())
-}
+expr_fn!(
+    /// `pl.len()`: the number of rows in the current context (a whole frame, or the current group
+    /// inside `agg`) -- infallible, just `Expr::Len` (`polars-plan-0.54.4/src/dsl/functions/mod.rs`),
+    /// ungated by any Cargo feature.
+    polars_expr_len() => polars_plan::dsl::functions::len()
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_coalesce(
-    exprs: *const *const polars_expr_t,
-    n: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        if n == 0 {
-            return make_error("coalesce requires at least one expression");
-        }
-        let exprs = read_exprs(exprs, n);
-        *out = make_expr(coalesce(&exprs));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_coalesce(exprs: *const *const polars_expr_t, n: usize) => {
+    if n == 0 {
+        return Err("coalesce requires at least one expression".into());
+    }
+    let exprs = read_exprs(exprs, n);
+    coalesce(&exprs)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_as_struct(
-    exprs: *const *const polars_expr_t,
-    n: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        if n == 0 {
-            return make_error("as_struct requires at least one field");
-        }
-        let exprs = read_exprs(exprs, n);
-        *out = make_expr(as_struct(exprs));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_as_struct(exprs: *const *const polars_expr_t, n: usize) => {
+    if n == 0 {
+        return Err("as_struct requires at least one field".into());
+    }
+    let exprs = read_exprs(exprs, n);
+    as_struct(exprs)
+});
 
 /// `all/any/min/max_horizontal`: fallible reductions over a `Vec<Expr>` with no extra options.
 macro_rules! gen_horizontal {
     ($n:ident, $f:path) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            exprs: *const *const polars_expr_t,
-            n: usize,
-            out: *mut *const polars_expr_t,
-        ) -> *const polars_error_t {
-            guard_error(|| {
-                let exprs = read_exprs(exprs, n);
-                match $f(&exprs) {
-                    Ok(result) => {
-                        *out = make_expr(result);
-                        std::ptr::null()
-                    }
-                    Err(err) => make_error(err),
-                }
-            })
-        }
+        try_expr_fn!($n(exprs: *const *const polars_expr_t, n: usize) => {
+            $f(&read_exprs(exprs, n))?
+        });
     };
 }
 
 /// `sum/mean_horizontal`: same, but carrying the extra `ignore_nulls` flag.
 macro_rules! gen_horizontal_ignore_nulls {
     ($n:ident, $f:path) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            exprs: *const *const polars_expr_t,
-            n: usize,
-            ignore_nulls: bool,
-            out: *mut *const polars_expr_t,
-        ) -> *const polars_error_t {
-            guard_error(|| {
-                let exprs = read_exprs(exprs, n);
-                match $f(&exprs, ignore_nulls) {
-                    Ok(result) => {
-                        *out = make_expr(result);
-                        std::ptr::null()
-                    }
-                    Err(err) => make_error(err),
-                }
-            })
-        }
+        try_expr_fn!($n(exprs: *const *const polars_expr_t, n: usize, ignore_nulls: bool) => {
+            $f(&read_exprs(exprs, n), ignore_nulls)?
+        });
     };
 }
 
@@ -236,483 +160,317 @@ gen_horizontal_ignore_nulls!(polars_expr_sum_horizontal, sum_horizontal);
 gen_horizontal_ignore_nulls!(polars_expr_mean_horizontal, mean_horizontal);
 gen_horizontal!(polars_expr_concat_list, concat_list);
 
-/// `pl.concat_str`: row-wise (horizontal) string concatenation across `exprs`, joined by
-/// `separator`. Unlike the `_horizontal` reductions above, upstream's `concat_str` is infallible
-/// (it just builds a `Function` plan node -- see `polars-plan-0.54.4/src/dsl/functions/concat.rs`,
-/// no `polars_ensure!` anywhere in it), but we keep the same fallible ABI shape as its siblings
-/// for uniformity rather than special-casing the one exception.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_concat_str(
-    exprs: *const *const polars_expr_t,
-    n: usize,
-    separator: *const u8,
-    separator_len: usize,
-    ignore_nulls: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
+try_expr_fn!(
+    /// `pl.concat_str`: row-wise (horizontal) string concatenation across `exprs`, joined by
+    /// `separator`. Unlike the `_horizontal` reductions above, upstream's `concat_str` is infallible
+    /// (it just builds a `Function` plan node -- see `polars-plan-0.54.4/src/dsl/functions/concat.rs`,
+    /// no `polars_ensure!` anywhere in it), but we keep the same fallible ABI shape as its siblings
+    /// for uniformity rather than special-casing the one exception.
+    polars_expr_concat_str(
+        exprs: *const *const polars_expr_t,
+        n: usize,
+        separator: *const u8,
+        separator_len: usize,
+        ignore_nulls: bool,
+    ) => {
         let exprs = read_exprs(exprs, n);
-        let separator = tri!(read_str(separator, separator_len));
-        *out = make_expr(concat_str(&exprs, separator, ignore_nulls));
-        std::ptr::null()
-    })
-}
+        let separator = read_str(separator, separator_len)?;
+        concat_str(&exprs, separator, ignore_nulls)
+    }
+);
 
-/// `pl.format`: fills a `{}`-templated format string with `exprs`, one per placeholder, in order.
-/// Fallible: a mismatched placeholder/argument count raises rather than panicking (see
-/// `polars-plan-0.54.4/src/dsl/functions/concat.rs::format_str`).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_format(
-    fmt: *const u8,
-    fmt_len: usize,
-    exprs: *const *const polars_expr_t,
-    n: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let fmt = tri!(read_str(fmt, fmt_len));
+try_expr_fn!(
+    /// `pl.format`: fills a `{}`-templated format string with `exprs`, one per placeholder, in order.
+    /// Fallible: a mismatched placeholder/argument count raises rather than panicking (see
+    /// `polars-plan-0.54.4/src/dsl/functions/concat.rs::format_str`).
+    polars_expr_format(
+        fmt: *const u8,
+        fmt_len: usize,
+        exprs: *const *const polars_expr_t,
+        n: usize,
+    ) => {
+        let fmt = read_str(fmt, fmt_len)?;
         let exprs = read_exprs(exprs, n);
-        match format_str(fmt, &exprs) {
-            Ok(expr) => {
-                *out = make_expr(expr);
-                std::ptr::null()
-            }
-            Err(err) => make_error(err),
-        }
-    })
-}
+        format_str(fmt, &exprs)?
+    }
+);
 
-/// `pl.concat_arr`: horizontally concatenates `exprs` into a single fixed-size `Array` column.
-/// Gated on `dtype-array` inside `concat_arr` itself (`feature_gated!`), already enabled for
-/// `Expr::reshape` (Task 2 of this same plan).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_concat_arr(
-    exprs: *const *const polars_expr_t,
-    n: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
+try_expr_fn!(
+    /// `pl.concat_arr`: horizontally concatenates `exprs` into a single fixed-size `Array` column.
+    /// Gated on `dtype-array` inside `concat_arr` itself (`feature_gated!`), already enabled for
+    /// `Expr::reshape` (Task 2 of this same plan).
+    polars_expr_concat_arr(exprs: *const *const polars_expr_t, n: usize) => {
         let exprs = read_exprs(exprs, n);
-        match concat_arr(exprs) {
-            Ok(expr) => {
-                *out = make_expr(expr);
-                std::ptr::null()
-            }
-            Err(err) => make_error(err),
-        }
-    })
-}
+        concat_arr(exprs)?
+    }
+);
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_interpolation_method_t {
-    PolarsInterpolationMethodLinear,
-    PolarsInterpolationMethodNearest,
-}
-
-impl polars_interpolation_method_t {
-    fn to_interpolation_method(&self) -> InterpolationMethod {
-        match self {
-            Self::PolarsInterpolationMethodLinear => InterpolationMethod::Linear,
-            Self::PolarsInterpolationMethodNearest => InterpolationMethod::Nearest,
-        }
+c_enum! {
+    pub enum polars_interpolation_method_t => InterpolationMethod, fn to_interpolation_method {
+        PolarsInterpolationMethodLinear => Linear,
+        PolarsInterpolationMethodNearest => Nearest,
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_interpolate(
-    expr: *const polars_expr_t,
-    method: polars_interpolation_method_t,
-) -> *const polars_expr_t {
-    make_expr(
-        (*expr)
-            .inner
-            .clone()
-            .interpolate(method.to_interpolation_method()),
-    )
-}
+expr_fn!(polars_expr_interpolate(expr: Expr, method: polars_interpolation_method_t) => {
+    expr.interpolate(method.to_interpolation_method())
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_alias(
-    expr: *const polars_expr_t,
-    name: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let name = tri!(read_str(name, len));
-        let aliased = (*expr).inner.clone().alias(name);
-        *out = make_expr(aliased);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_alias(expr: Expr, name: *const u8, len: usize) => {
+    let name = read_str(name, len)?;
+    expr.alias(name)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_prefix(
-    expr: *const polars_expr_t,
-    name: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let name = tri!(read_str(name, len));
-        let aliased = (*expr).inner.clone().name().prefix(name);
-        *out = make_expr(aliased);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_prefix(expr: Expr, name: *const u8, len: usize) => {
+    let name = read_str(name, len)?;
+    expr.name().prefix(name)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_suffix(
-    expr: *const polars_expr_t,
-    name: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let name = tri!(read_str(name, len));
-        let aliased = (*expr).inner.clone().name().suffix(name);
-        *out = make_expr(aliased);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_suffix(expr: Expr, name: *const u8, len: usize) => {
+    let name = read_str(name, len)?;
+    expr.name().suffix(name)
+});
 
-/// Prefixes every *field name* of a Struct-typed `expr` (not the expression's own output name --
-/// contrast [`polars_expr_prefix`], which does that). Gated `#[cfg(feature = "dtype-struct")]` in
-/// polars-plan, already active here (same feature the rest of the `Structs` namespace needs).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_prefix_fields(
-    expr: *const polars_expr_t,
-    name: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let name = tri!(read_str(name, len));
-        let aliased = (*expr).inner.clone().name().prefix_fields(name);
-        *out = make_expr(aliased);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Prefixes every *field name* of a Struct-typed `expr` (not the expression's own output name --
+    /// contrast [`polars_expr_prefix`], which does that). Gated `#[cfg(feature = "dtype-struct")]` in
+    /// polars-plan, already active here (same feature the rest of the `Structs` namespace needs).
+    polars_expr_prefix_fields(expr: Expr, name: *const u8, len: usize) => {
+        let name = read_str(name, len)?;
+        expr.name().prefix_fields(name)
+    }
+);
 
-/// Suffixes every *field name* of a Struct-typed `expr` (not the expression's own output name --
-/// contrast [`polars_expr_suffix`], which does that). Same feature gate as
-/// [`polars_expr_prefix_fields`] above.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_suffix_fields(
-    expr: *const polars_expr_t,
-    name: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let name = tri!(read_str(name, len));
-        let aliased = (*expr).inner.clone().name().suffix_fields(name);
-        *out = make_expr(aliased);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Suffixes every *field name* of a Struct-typed `expr` (not the expression's own output name --
+    /// contrast [`polars_expr_suffix`], which does that). Same feature gate as
+    /// [`polars_expr_prefix_fields`] above.
+    polars_expr_suffix_fields(expr: Expr, name: *const u8, len: usize) => {
+        let name = read_str(name, len)?;
+        expr.name().suffix_fields(name)
+    }
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_keep_name(expr: *const polars_expr_t) -> *const polars_expr_t {
-    let aliased = (*expr).inner.clone().name().keep();
-    make_expr(aliased)
-}
+expr_fn!(polars_expr_keep_name(expr: Expr) => expr.name().keep());
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_to_lowercase(
-    expr: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let aliased = (*expr).inner.clone().name().to_lowercase();
-    make_expr(aliased)
-}
+expr_fn!(polars_expr_to_lowercase(expr: Expr) => expr.name().to_lowercase());
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_to_uppercase(
-    expr: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let aliased = (*expr).inner.clone().name().to_uppercase();
-    make_expr(aliased)
-}
+expr_fn!(polars_expr_to_uppercase(expr: Expr) => expr.name().to_uppercase());
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cast(
-    expr: *const polars_expr_t,
-    dtype: polars_value_type_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        // Fallible since `to_dtype` rejects type codes it cannot encode, rather than silently
-        // producing a cast to `Unknown` (see `polars_value_type_t::to_dtype`).
-        let dtype = tri!(dtype.to_dtype());
-        *out = make_expr(cast((*expr).inner.clone(), dtype));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_cast(expr: Expr, dtype: polars_value_type_t) => {
+    // Fallible since `to_dtype` rejects type codes it cannot encode, rather than silently
+    // producing a cast to `Unknown` (see `polars_value_type_t::to_dtype`).
+    let dtype = dtype.to_dtype()?;
+    cast(expr, dtype)
+});
 
-/// Strict cast: raises on overflow/loss instead of `polars_expr_cast`'s non-strict "overflow
-/// becomes null" behavior. The two modes are separate functions rather than one function with a
-/// mode flag, mirroring upstream's own `Expr::strict_cast`/`Expr::cast` split (note upstream's
-/// *Python* `Expr.cast(dtype, strict=True)` defaults to the strict branch, so `cast` here is the
-/// non-default one).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_strict_cast(
-    expr: *const polars_expr_t,
-    dtype: polars_value_type_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let dtype = tri!(dtype.to_dtype());
-        *out = make_expr((*expr).inner.clone().strict_cast(dtype));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Strict cast: raises on overflow/loss instead of `polars_expr_cast`'s non-strict "overflow
+    /// becomes null" behavior. The two modes are separate functions rather than one function with a
+    /// mode flag, mirroring upstream's own `Expr::strict_cast`/`Expr::cast` split (note upstream's
+    /// *Python* `Expr.cast(dtype, strict=True)` defaults to the strict branch, so `cast` here is the
+    /// non-default one).
+    polars_expr_strict_cast(expr: Expr, dtype: polars_value_type_t) => {
+        let dtype = dtype.to_dtype()?;
+        expr.strict_cast(dtype)
+    }
+);
 
-/// Casts to `Datetime(unit, tz)`. A null `tz` casts to a naive (timezone-less) Datetime.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cast_datetime(
-    expr: *const polars_expr_t,
-    unit: polars_time_unit_t,
-    tz: *const u8,
-    tz_len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let unit = tri!(unit.to_time_unit());
-        let tz = tri!(read_opt_str(tz, tz_len));
-        let time_zone = tri!(TimeZone::opt_try_new(tz));
+try_expr_fn!(
+    /// Casts to `Datetime(unit, tz)`. A null `tz` casts to a naive (timezone-less) Datetime.
+    polars_expr_cast_datetime(
+        expr: Expr,
+        unit: polars_time_unit_t,
+        tz: *const u8,
+        tz_len: usize,
+    ) => {
+        let unit = unit.to_time_unit()?;
+        let tz = read_opt_str(tz, tz_len)?;
+        let time_zone = TimeZone::opt_try_new(tz)?;
         let dtype = DataType::Datetime(unit, time_zone);
-        *out = make_expr(cast((*expr).inner.clone(), dtype));
-        std::ptr::null()
-    })
-}
+        cast(expr, dtype)
+    }
+);
 
-/// Casts to `Duration(unit)`.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cast_duration(
-    expr: *const polars_expr_t,
-    unit: polars_time_unit_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let unit = tri!(unit.to_time_unit());
+try_expr_fn!(
+    /// Casts to `Duration(unit)`.
+    polars_expr_cast_duration(expr: Expr, unit: polars_time_unit_t) => {
+        let unit = unit.to_time_unit()?;
         let dtype = DataType::Duration(unit);
-        *out = make_expr(cast((*expr).inner.clone(), dtype));
-        std::ptr::null()
-    })
-}
+        cast(expr, dtype)
+    }
+);
 
-/// Component-wise `Datetime` constructor (`pl.datetime`). `ambiguous` controls how a DST
-/// fall-back local time resolves; passed through as a string-literal expression, matching
-/// upstream's own `DatetimeArgs::ambiguous: Expr` field.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_datetime(
-    year: *const polars_expr_t,
-    month: *const polars_expr_t,
-    day: *const polars_expr_t,
-    hour: *const polars_expr_t,
-    minute: *const polars_expr_t,
-    second: *const polars_expr_t,
-    microsecond: *const polars_expr_t,
-    time_unit: polars_time_unit_t,
-    tz: *const u8,
-    tz_len: usize,
-    ambiguous: *const u8,
-    ambiguous_len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let time_unit = tri!(time_unit.to_time_unit());
-        let tz = tri!(read_opt_str(tz, tz_len));
-        let time_zone = tri!(TimeZone::opt_try_new(tz));
-        let ambiguous = tri!(read_str(ambiguous, ambiguous_len));
+try_expr_fn!(
+    /// Component-wise `Datetime` constructor (`pl.datetime`). `ambiguous` controls how a DST
+    /// fall-back local time resolves; passed through as a string-literal expression, matching
+    /// upstream's own `DatetimeArgs::ambiguous: Expr` field.
+    polars_expr_datetime(
+        year: Expr,
+        month: Expr,
+        day: Expr,
+        hour: Expr,
+        minute: Expr,
+        second: Expr,
+        microsecond: Expr,
+        time_unit: polars_time_unit_t,
+        tz: *const u8,
+        tz_len: usize,
+        ambiguous: *const u8,
+        ambiguous_len: usize,
+    ) => {
+        let time_unit = time_unit.to_time_unit()?;
+        let tz = read_opt_str(tz, tz_len)?;
+        let time_zone = TimeZone::opt_try_new(tz)?;
+        let ambiguous = read_str(ambiguous, ambiguous_len)?;
         let args = DatetimeArgs {
-            year: (*year).inner.clone(),
-            month: (*month).inner.clone(),
-            day: (*day).inner.clone(),
-            hour: (*hour).inner.clone(),
-            minute: (*minute).inner.clone(),
-            second: (*second).inner.clone(),
-            microsecond: (*microsecond).inner.clone(),
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            microsecond,
             time_unit,
             time_zone,
             ambiguous: ambiguous.to_string().lit(),
         };
-        *out = make_expr(datetime(args));
-        std::ptr::null()
-    })
-}
+        datetime(args)
+    }
+);
 
-/// Component-wise `Duration` constructor (`pl.duration`).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_duration(
-    weeks: *const polars_expr_t,
-    days: *const polars_expr_t,
-    hours: *const polars_expr_t,
-    minutes: *const polars_expr_t,
-    seconds: *const polars_expr_t,
-    milliseconds: *const polars_expr_t,
-    microseconds: *const polars_expr_t,
-    nanoseconds: *const polars_expr_t,
-    time_unit: polars_time_unit_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let time_unit = tri!(time_unit.to_time_unit());
+try_expr_fn!(
+    /// Component-wise `Duration` constructor (`pl.duration`).
+    polars_expr_duration(
+        weeks: Expr,
+        days: Expr,
+        hours: Expr,
+        minutes: Expr,
+        seconds: Expr,
+        milliseconds: Expr,
+        microseconds: Expr,
+        nanoseconds: Expr,
+        time_unit: polars_time_unit_t,
+    ) => {
+        let time_unit = time_unit.to_time_unit()?;
         let args = DurationArgs {
-            weeks: (*weeks).inner.clone(),
-            days: (*days).inner.clone(),
-            hours: (*hours).inner.clone(),
-            minutes: (*minutes).inner.clone(),
-            seconds: (*seconds).inner.clone(),
-            milliseconds: (*milliseconds).inner.clone(),
-            microseconds: (*microseconds).inner.clone(),
-            nanoseconds: (*nanoseconds).inner.clone(),
+            weeks,
+            days,
+            hours,
+            minutes,
+            seconds,
+            milliseconds,
+            microseconds,
+            nanoseconds,
             time_unit,
         };
-        *out = make_expr(duration(args));
-        std::ptr::null()
-    })
-}
+        duration(args)
+    }
+);
 
-/// Generates a sequence of integers from `start` to `end` (exclusive), spaced `step` apart, typed
-/// `dtype`. `pl.int_range`.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_int_range(
-    start: *const polars_expr_t,
-    end: *const polars_expr_t,
-    step: i64,
-    dtype: polars_value_type_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let dtype = tri!(dtype.to_dtype());
-        let e = int_range((*start).inner.clone(), (*end).inner.clone(), step, dtype);
-        *out = make_expr(e);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Generates a sequence of integers from `start` to `end` (exclusive), spaced `step` apart, typed
+    /// `dtype`. `pl.int_range`.
+    polars_expr_int_range(start: Expr, end: Expr, step: i64, dtype: polars_value_type_t) => {
+        let dtype = dtype.to_dtype()?;
+        int_range(start, end, step, dtype)
+    }
+);
 
-/// Generates a `Date` column from `start` to `end`, spaced `interval` apart (a duration-literal
-/// string, e.g. `"1d"`). `closed_window` controls which end(s) of the range are inclusive.
-/// `pl.date_range`, scoped to the `start`/`end`/`interval` argument combination (no
-/// `num_samples`).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_date_range(
-    start: *const polars_expr_t,
-    end: *const polars_expr_t,
-    interval: *const u8,
-    interval_len: usize,
-    closed_window: polars_closed_window_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let interval_str = tri!(read_str(interval, interval_len));
-        let interval = tri!(Duration::try_parse(interval_str));
-        let e = tri!(date_range(
-            Some((*start).inner.clone()),
-            Some((*end).inner.clone()),
+try_expr_fn!(
+    /// Generates a `Date` column from `start` to `end`, spaced `interval` apart (a duration-literal
+    /// string, e.g. `"1d"`). `closed_window` controls which end(s) of the range are inclusive.
+    /// `pl.date_range`, scoped to the `start`/`end`/`interval` argument combination (no
+    /// `num_samples`).
+    polars_expr_date_range(
+        start: Expr,
+        end: Expr,
+        interval: *const u8,
+        interval_len: usize,
+        closed_window: polars_closed_window_t,
+    ) => {
+        let interval_str = read_str(interval, interval_len)?;
+        let interval = Duration::try_parse(interval_str)?;
+        date_range(
+            Some(start),
+            Some(end),
             Some(interval),
             None,
             closed_window.to_closed_window(),
-        ));
-        *out = make_expr(e);
-        std::ptr::null()
-    })
-}
+        )?
+    }
+);
 
-/// Generates a `Datetime` column from `start` to `end`, spaced `interval` apart, at resolution
-/// `time_unit` and (optionally) time zone `tz`/`tz_len` (empty = naive). `pl.datetime_range`,
-/// scoped the same way as [`polars_expr_date_range`].
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_datetime_range(
-    start: *const polars_expr_t,
-    end: *const polars_expr_t,
-    interval: *const u8,
-    interval_len: usize,
-    closed_window: polars_closed_window_t,
-    time_unit: polars_time_unit_t,
-    tz: *const u8,
-    tz_len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let interval_str = tri!(read_str(interval, interval_len));
-        let interval = tri!(Duration::try_parse(interval_str));
-        let unit = tri!(time_unit.to_time_unit());
-        let tz = tri!(read_opt_str(tz, tz_len));
-        let time_zone = tri!(TimeZone::opt_try_new(tz));
-        let e = tri!(datetime_range(
-            Some((*start).inner.clone()),
-            Some((*end).inner.clone()),
+try_expr_fn!(
+    /// Generates a `Datetime` column from `start` to `end`, spaced `interval` apart, at resolution
+    /// `time_unit` and (optionally) time zone `tz`/`tz_len` (empty = naive). `pl.datetime_range`,
+    /// scoped the same way as [`polars_expr_date_range`].
+    polars_expr_datetime_range(
+        start: Expr,
+        end: Expr,
+        interval: *const u8,
+        interval_len: usize,
+        closed_window: polars_closed_window_t,
+        time_unit: polars_time_unit_t,
+        tz: *const u8,
+        tz_len: usize,
+    ) => {
+        let interval_str = read_str(interval, interval_len)?;
+        let interval = Duration::try_parse(interval_str)?;
+        let unit = time_unit.to_time_unit()?;
+        let tz = read_opt_str(tz, tz_len)?;
+        let time_zone = TimeZone::opt_try_new(tz)?;
+        datetime_range(
+            Some(start),
+            Some(end),
             Some(interval),
             None,
             closed_window.to_closed_window(),
             Some(unit),
             time_zone,
-        ));
-        *out = make_expr(e);
-        std::ptr::null()
-    })
-}
+        )?
+    }
+);
 
-/// Generates a `Time` column from `start` to `end`, spaced `interval` apart. `pl.time_range`.
-/// Unlike `date_range`/`datetime_range`, upstream's `time_range` takes `start`/`end` directly
-/// (not `Option`) and is infallible once `interval` itself parses.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_time_range(
-    start: *const polars_expr_t,
-    end: *const polars_expr_t,
-    interval: *const u8,
-    interval_len: usize,
-    closed_window: polars_closed_window_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let interval_str = tri!(read_str(interval, interval_len));
-        let interval = tri!(Duration::try_parse(interval_str));
-        let e = time_range(
-            (*start).inner.clone(),
-            (*end).inner.clone(),
-            interval,
-            closed_window.to_closed_window(),
-        );
-        *out = make_expr(e);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Generates a `Time` column from `start` to `end`, spaced `interval` apart. `pl.time_range`.
+    /// Unlike `date_range`/`datetime_range`, upstream's `time_range` takes `start`/`end` directly
+    /// (not `Option`) and is infallible once `interval` itself parses.
+    polars_expr_time_range(
+        start: Expr,
+        end: Expr,
+        interval: *const u8,
+        interval_len: usize,
+        closed_window: polars_closed_window_t,
+    ) => {
+        let interval_str = read_str(interval, interval_len)?;
+        let interval = Duration::try_parse(interval_str)?;
+        time_range(start, end, interval, closed_window.to_closed_window())
+    }
+);
 
-/// Targeted cast to `Decimal(precision, scale)` (`dtype-decimal` is already enabled). polars'
-/// own invariant is `1 <= precision <= 38`; violating it surfaces as a normal cast error rather
-/// than a panic (`DataType::Decimal` itself does not validate -- `cast` does, at execution time).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cast_decimal(
-    expr: *const polars_expr_t,
-    precision: usize,
-    scale: usize,
-) -> *const polars_expr_t {
-    let dtype = DataType::Decimal(precision, scale);
-    make_expr(cast((*expr).inner.clone(), dtype))
-}
+expr_fn!(
+    /// Targeted cast to `Decimal(precision, scale)` (`dtype-decimal` is already enabled). polars'
+    /// own invariant is `1 <= precision <= 38`; violating it surfaces as a normal cast error rather
+    /// than a panic (`DataType::Decimal` itself does not validate -- `cast` does, at execution time).
+    polars_expr_cast_decimal(expr: Expr, precision: usize, scale: usize) => {
+        let dtype = DataType::Decimal(precision, scale);
+        cast(expr, dtype)
+    }
+);
 
-/// Casts to `Categorical`, using the global category registry shared by every Categorical column
-/// in the session.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cast_categorical(
-    expr: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let dtype = DataType::from_categories(Categories::global());
-    make_expr(cast((*expr).inner.clone(), dtype))
-}
+expr_fn!(
+    /// Casts to `Categorical`, using the global category registry shared by every Categorical column
+    /// in the session.
+    polars_expr_cast_categorical(expr: Expr) => {
+        let dtype = DataType::from_categories(Categories::global());
+        cast(expr, dtype)
+    }
+);
 
 macro_rules! gen_impl_expr {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(expr: *const polars_expr_t) -> *const polars_expr_t {
-            let expr = &(*expr).inner;
-            let out_expr = $t(expr.clone());
-            make_expr(out_expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(expr: Expr) => $t(expr));
     };
 }
 
@@ -727,138 +485,85 @@ gen_impl_expr!(polars_expr_arg_max, Expr::arg_max);
 gen_impl_expr!(polars_expr_nan_min, Expr::nan_min);
 gen_impl_expr!(polars_expr_nan_max, Expr::nan_max);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_std(
-    expr: *const polars_expr_t,
-    ddof: u8,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.std(ddof))
-}
+expr_fn!(polars_expr_std(expr: Expr, ddof: u8) => expr.std(ddof));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_var(
-    expr: *const polars_expr_t,
-    ddof: u8,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.var(ddof))
-}
+expr_fn!(polars_expr_var(expr: Expr, ddof: u8) => expr.var(ddof));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cov(
-    a: *const polars_expr_t,
-    b: *const polars_expr_t,
-    ddof: u8,
-) -> *const polars_expr_t {
-    let a = (*a).inner.clone();
-    let b = (*b).inner.clone();
-    make_expr(cov(a, b, ddof))
-}
+expr_fn!(polars_expr_cov(a: Expr, b: Expr, ddof: u8) => cov(a, b, ddof));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_pearson_corr(
-    a: *const polars_expr_t,
-    b: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let a = (*a).inner.clone();
-    let b = (*b).inner.clone();
-    make_expr(pearson_corr(a, b))
-}
+expr_fn!(polars_expr_pearson_corr(a: Expr, b: Expr) => pearson_corr(a, b));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_spearman_rank_corr(
-    a: *const polars_expr_t,
-    b: *const polars_expr_t,
-    propagate_nans: bool,
-) -> *const polars_expr_t {
-    let a = (*a).inner.clone();
-    let b = (*b).inner.clone();
-    make_expr(spearman_rank_corr(a, b, propagate_nans))
-}
+expr_fn!(polars_expr_spearman_rank_corr(a: Expr, b: Expr, propagate_nans: bool) => {
+    spearman_rank_corr(a, b, propagate_nans)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_skew(
-    expr: *const polars_expr_t,
-    bias: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.skew(bias))
-}
+expr_fn!(polars_expr_skew(expr: Expr, bias: bool) => expr.skew(bias));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_kurtosis(
-    expr: *const polars_expr_t,
-    fisher: bool,
-    bias: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.kurtosis(fisher, bias))
-}
+expr_fn!(polars_expr_kurtosis(expr: Expr, fisher: bool, bias: bool) => expr.kurtosis(fisher, bias));
 
-/// Exponentially-weighted moving average. `alpha` must already be resolved to a concrete decay
-/// factor in `(0, 1]` by the caller (the `com`/`span`/`half_life`/`alpha` parameterizations all
-/// reduce to this single value client-side).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_ewm_mean(
-    expr: *const polars_expr_t,
-    alpha: f64,
-    adjust: bool,
-    min_samples: usize,
-    ignore_nulls: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let options = EWMOptions {
-        alpha,
-        adjust,
-        bias: false,
-        min_periods: min_samples,
-        ignore_nulls,
-    };
-    make_expr(expr.ewm_mean(options))
-}
+expr_fn!(
+    /// Exponentially-weighted moving average. `alpha` must already be resolved to a concrete decay
+    /// factor in `(0, 1]` by the caller (the `com`/`span`/`half_life`/`alpha` parameterizations all
+    /// reduce to this single value client-side).
+    polars_expr_ewm_mean(
+        expr: Expr,
+        alpha: f64,
+        adjust: bool,
+        min_samples: usize,
+        ignore_nulls: bool,
+    ) => {
+        let options = EWMOptions {
+            alpha,
+            adjust,
+            bias: false,
+            min_periods: min_samples,
+            ignore_nulls,
+        };
+        expr.ewm_mean(options)
+    }
+);
 
-/// Exponentially-weighted moving standard deviation. See `polars_expr_ewm_mean` for `alpha`.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_ewm_std(
-    expr: *const polars_expr_t,
-    alpha: f64,
-    adjust: bool,
-    bias: bool,
-    min_samples: usize,
-    ignore_nulls: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let options = EWMOptions {
-        alpha,
-        adjust,
-        bias,
-        min_periods: min_samples,
-        ignore_nulls,
-    };
-    make_expr(expr.ewm_std(options))
-}
+expr_fn!(
+    /// Exponentially-weighted moving standard deviation. See `polars_expr_ewm_mean` for `alpha`.
+    polars_expr_ewm_std(
+        expr: Expr,
+        alpha: f64,
+        adjust: bool,
+        bias: bool,
+        min_samples: usize,
+        ignore_nulls: bool,
+    ) => {
+        let options = EWMOptions {
+            alpha,
+            adjust,
+            bias,
+            min_periods: min_samples,
+            ignore_nulls,
+        };
+        expr.ewm_std(options)
+    }
+);
 
-/// Exponentially-weighted moving variance. See `polars_expr_ewm_mean` for `alpha`.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_ewm_var(
-    expr: *const polars_expr_t,
-    alpha: f64,
-    adjust: bool,
-    bias: bool,
-    min_samples: usize,
-    ignore_nulls: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let options = EWMOptions {
-        alpha,
-        adjust,
-        bias,
-        min_periods: min_samples,
-        ignore_nulls,
-    };
-    make_expr(expr.ewm_var(options))
-}
+expr_fn!(
+    /// Exponentially-weighted moving variance. See `polars_expr_ewm_mean` for `alpha`.
+    polars_expr_ewm_var(
+        expr: Expr,
+        alpha: f64,
+        adjust: bool,
+        bias: bool,
+        min_samples: usize,
+        ignore_nulls: bool,
+    ) => {
+        let options = EWMOptions {
+            alpha,
+            adjust,
+            bias,
+            min_periods: min_samples,
+            ignore_nulls,
+        };
+        expr.ewm_var(options)
+    }
+);
 
 /// Reads an optional label list: `n == 0` means `None` (the caller lets the engine generate
 /// interval-string labels), matching the `read_names`-style `(ptrs, lens, n)` convention used
@@ -875,111 +580,84 @@ unsafe fn read_opt_labels(
     }
 }
 
-/// Bins continuous values into discrete categories given explicit breakpoints. `breaks` is a
-/// plain array of cut points (not including the implicit `-inf`/`inf` ends); the result is a
-/// labelled Enum column with one more category than there are breaks. `labels`, if given
-/// (`n_labels > 0`), must have `breaks.len() + 1` entries; otherwise labels are generated as
-/// interval strings, `"(-inf, b] "`/`"(b1, b2]"`/`"(bn, inf]"` (or `[...)"`-style if
-/// `left_closed`). Raises if `breaks` contains `NaN`/duplicates/`inf`, or if `labels`' length
-/// doesn't match.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cut(
-    expr: *const polars_expr_t,
-    breaks: *const f64,
-    n_breaks: usize,
-    labels: *const *const u8,
-    label_lens: *const usize,
-    n_labels: usize,
-    left_closed: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let expr = (*expr).inner.clone();
+try_expr_fn!(
+    /// Bins continuous values into discrete categories given explicit breakpoints. `breaks` is a
+    /// plain array of cut points (not including the implicit `-inf`/`inf` ends); the result is a
+    /// labelled Enum column with one more category than there are breaks. `labels`, if given
+    /// (`n_labels > 0`), must have `breaks.len() + 1` entries; otherwise labels are generated as
+    /// interval strings, `"(-inf, b] "`/`"(b1, b2]"`/`"(bn, inf]"` (or `[...)"`-style if
+    /// `left_closed`). Raises if `breaks` contains `NaN`/duplicates/`inf`, or if `labels`' length
+    /// doesn't match.
+    polars_expr_cut(
+        expr: Expr,
+        breaks: *const f64,
+        n_breaks: usize,
+        labels: *const *const u8,
+        label_lens: *const usize,
+        n_labels: usize,
+        left_closed: bool,
+    ) => {
         let breaks = read_f64_array(breaks, n_breaks);
-        let labels = tri!(read_opt_labels(labels, label_lens, n_labels));
-        *out = make_expr(expr.cut(breaks, labels, left_closed, false));
-        std::ptr::null()
-    })
-}
+        let labels = read_opt_labels(labels, label_lens, n_labels)?;
+        expr.cut(breaks, labels, left_closed, false)
+    }
+);
 
-/// Bins continuous values into discrete categories based on their quantiles. `probs` are the
-/// quantile cut points in `[0, 1]`; the result is a `Categorical` column. `allow_duplicates`
-/// controls whether repeated quantile breakpoints (common with few distinct values) are silently
-/// collapsed instead of raising. See `polars_expr_cut` for `labels`/error conditions.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_qcut(
-    expr: *const polars_expr_t,
-    probs: *const f64,
-    n_probs: usize,
-    labels: *const *const u8,
-    label_lens: *const usize,
-    n_labels: usize,
-    left_closed: bool,
-    allow_duplicates: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let expr = (*expr).inner.clone();
+try_expr_fn!(
+    /// Bins continuous values into discrete categories based on their quantiles. `probs` are the
+    /// quantile cut points in `[0, 1]`; the result is a `Categorical` column. `allow_duplicates`
+    /// controls whether repeated quantile breakpoints (common with few distinct values) are silently
+    /// collapsed instead of raising. See `polars_expr_cut` for `labels`/error conditions.
+    polars_expr_qcut(
+        expr: Expr,
+        probs: *const f64,
+        n_probs: usize,
+        labels: *const *const u8,
+        label_lens: *const usize,
+        n_labels: usize,
+        left_closed: bool,
+        allow_duplicates: bool,
+    ) => {
         let probs = read_f64_array(probs, n_probs);
-        let labels = tri!(read_opt_labels(labels, label_lens, n_labels));
-        *out = make_expr(expr.qcut(probs, labels, left_closed, allow_duplicates, false));
-        std::ptr::null()
-    })
-}
+        let labels = read_opt_labels(labels, label_lens, n_labels)?;
+        expr.qcut(probs, labels, left_closed, allow_duplicates, false)
+    }
+);
 
-/// Like `polars_expr_qcut`, but with `n_bins` uniformly-spaced quantile probabilities instead of
-/// an explicit `probs` array.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_qcut_uniform(
-    expr: *const polars_expr_t,
-    n_bins: usize,
-    labels: *const *const u8,
-    label_lens: *const usize,
-    n_labels: usize,
-    left_closed: bool,
-    allow_duplicates: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let expr = (*expr).inner.clone();
-        let labels = tri!(read_opt_labels(labels, label_lens, n_labels));
-        *out = make_expr(expr.qcut_uniform(n_bins, labels, left_closed, allow_duplicates, false));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Like `polars_expr_qcut`, but with `n_bins` uniformly-spaced quantile probabilities instead of
+    /// an explicit `probs` array.
+    polars_expr_qcut_uniform(
+        expr: Expr,
+        n_bins: usize,
+        labels: *const *const u8,
+        label_lens: *const usize,
+        n_labels: usize,
+        left_closed: bool,
+        allow_duplicates: bool,
+    ) => {
+        let labels = read_opt_labels(labels, label_lens, n_labels)?;
+        expr.qcut_uniform(n_bins, labels, left_closed, allow_duplicates, false)
+    }
+);
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_closed_interval_t {
-    PolarsClosedIntervalBoth,
-    PolarsClosedIntervalLeft,
-    PolarsClosedIntervalRight,
-    PolarsClosedIntervalNone,
-}
-
-impl polars_closed_interval_t {
-    fn to_closed_interval(&self) -> ClosedInterval {
-        match self {
-            polars_closed_interval_t::PolarsClosedIntervalBoth => ClosedInterval::Both,
-            polars_closed_interval_t::PolarsClosedIntervalLeft => ClosedInterval::Left,
-            polars_closed_interval_t::PolarsClosedIntervalRight => ClosedInterval::Right,
-            polars_closed_interval_t::PolarsClosedIntervalNone => ClosedInterval::None,
-        }
+c_enum! {
+    pub enum polars_closed_interval_t => ClosedInterval, fn to_closed_interval {
+        PolarsClosedIntervalBoth => Both,
+        PolarsClosedIntervalLeft => Left,
+        PolarsClosedIntervalRight => Right,
+        PolarsClosedIntervalNone => None,
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_is_between(
-    expr: *const polars_expr_t,
-    lower: *const polars_expr_t,
-    upper: *const polars_expr_t,
+expr_fn!(polars_expr_is_between(
+    expr: Expr,
+    lower: Expr,
+    upper: Expr,
     closed: polars_closed_interval_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let lower = (*lower).inner.clone();
-    let upper = (*upper).inner.clone();
-    make_expr(expr.is_between(lower, upper, closed.to_closed_interval()))
-}
+) => {
+    expr.is_between(lower, upper, closed.to_closed_interval())
+});
 
 /// Builds the shared fixed-window options for `rolling_mean`/`rolling_sum`/`rolling_min`/
 /// `rolling_max`. `rolling_var`/`rolling_std` build their own (see below) to additionally set
@@ -999,18 +677,10 @@ fn read_rolling_options(
 }
 
 macro_rules! gen_rolling {
-    ($n: ident, $f: ident) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            expr: *const polars_expr_t,
-            window_size: usize,
-            min_periods: usize,
-            center: bool,
-        ) -> *const polars_expr_t {
-            let expr = (*expr).inner.clone();
-            let options = read_rolling_options(window_size, min_periods, center);
-            make_expr(expr.$f(options))
-        }
+    ($n:ident, $f:ident) => {
+        expr_fn!($n(expr: Expr, window_size: usize, min_periods: usize, center: bool) => {
+            expr.$f(read_rolling_options(window_size, min_periods, center))
+        });
     };
 }
 
@@ -1020,20 +690,18 @@ gen_rolling!(polars_expr_rolling_min, rolling_min);
 gen_rolling!(polars_expr_rolling_max, rolling_max);
 
 macro_rules! gen_rolling_var {
-    ($n: ident, $f: ident) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            expr: *const polars_expr_t,
+    ($n:ident, $f:ident) => {
+        expr_fn!($n(
+            expr: Expr,
             window_size: usize,
             min_periods: usize,
             center: bool,
             ddof: u8,
-        ) -> *const polars_expr_t {
-            let expr = (*expr).inner.clone();
+        ) => {
             let mut options = read_rolling_options(window_size, min_periods, center);
             options.fn_params = Some(RollingFnParams::Var(RollingVarParams { ddof }));
-            make_expr(expr.$f(options))
-        }
+            expr.$f(options)
+        });
     };
 }
 
@@ -1042,90 +710,65 @@ gen_rolling_var!(polars_expr_rolling_std, rolling_std);
 
 gen_rolling!(polars_expr_rolling_median, rolling_median);
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_quantile_method_t {
-    PolarsQuantileMethodNearest,
-    PolarsQuantileMethodLower,
-    PolarsQuantileMethodHigher,
-    PolarsQuantileMethodMidpoint,
-    PolarsQuantileMethodLinear,
-    PolarsQuantileMethodEquiprobable,
-}
-
-impl polars_quantile_method_t {
-    pub(crate) fn to_quantile_method(&self) -> polars_compute::rolling::QuantileMethod {
-        use polars_compute::rolling::QuantileMethod::*;
-        match self {
-            polars_quantile_method_t::PolarsQuantileMethodNearest => Nearest,
-            polars_quantile_method_t::PolarsQuantileMethodLower => Lower,
-            polars_quantile_method_t::PolarsQuantileMethodHigher => Higher,
-            polars_quantile_method_t::PolarsQuantileMethodMidpoint => Midpoint,
-            polars_quantile_method_t::PolarsQuantileMethodLinear => Linear,
-            polars_quantile_method_t::PolarsQuantileMethodEquiprobable => Equiprobable,
-        }
+c_enum! {
+    pub enum polars_quantile_method_t => polars_compute::rolling::QuantileMethod, pub(crate) fn to_quantile_method {
+        PolarsQuantileMethodNearest => Nearest,
+        PolarsQuantileMethodLower => Lower,
+        PolarsQuantileMethodHigher => Higher,
+        PolarsQuantileMethodMidpoint => Midpoint,
+        PolarsQuantileMethodLinear => Linear,
+        PolarsQuantileMethodEquiprobable => Equiprobable,
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_rolling_quantile(
-    expr: *const polars_expr_t,
+expr_fn!(polars_expr_rolling_quantile(
+    expr: Expr,
     window_size: usize,
     min_periods: usize,
     center: bool,
     quantile: f64,
     method: polars_quantile_method_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
+) => {
     let options = read_rolling_options(window_size, min_periods, center);
-    make_expr(expr.rolling_quantile(method.to_quantile_method(), quantile, options))
-}
+    expr.rolling_quantile(method.to_quantile_method(), quantile, options)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_when_then_otherwise(
-    cond: *const polars_expr_t,
-    then: *const polars_expr_t,
-    otherwise: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let cond = (*cond).inner.clone();
-    let then = (*then).inner.clone();
-    let otherwise = (*otherwise).inner.clone();
-    make_expr(when(cond).then(then).otherwise(otherwise))
-}
+expr_fn!(polars_expr_when_then_otherwise(cond: Expr, then: Expr, otherwise: Expr) => {
+    when(cond).then(then).otherwise(otherwise)
+});
 
-/// Chained `when(c1).then(v1).when(c2).then(v2)....otherwise(otherwise)`, given as two parallel
-/// expr-slices (`conds`/`vals`) plus a final `otherwise`. `n == 0` returns `otherwise` unchanged.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_when_then(
-    conds: *const *const polars_expr_t,
-    vals: *const *const polars_expr_t,
-    n: usize,
-    otherwise: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let conds = read_exprs(conds, n);
-    let vals = read_exprs(vals, n);
-    let mut acc = (*otherwise).inner.clone();
-    for i in (0..n).rev() {
-        acc = when(conds[i].clone()).then(vals[i].clone()).otherwise(acc);
+expr_fn!(
+    /// Chained `when(c1).then(v1).when(c2).then(v2)....otherwise(otherwise)`, given as two parallel
+    /// expr-slices (`conds`/`vals`) plus a final `otherwise`. `n == 0` returns `otherwise` unchanged.
+    polars_expr_when_then(
+        conds: *const *const polars_expr_t,
+        vals: *const *const polars_expr_t,
+        n: usize,
+        otherwise: Expr,
+    ) => {
+        let conds = read_exprs(conds, n);
+        let vals = read_exprs(vals, n);
+        let mut acc = otherwise;
+        for i in (0..n).rev() {
+            acc = when(conds[i].clone()).then(vals[i].clone()).otherwise(acc);
+        }
+        acc
     }
-    make_expr(acc)
-}
+);
 
-/// `order_by` is a single optional expr (null = none). An empty `partition_by` with a null
-/// `order_by` is valid -- the whole frame is treated as one group (see the whole-frame-sentinel
-/// substitution below).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_over(
-    expr: *const polars_expr_t,
-    partition_by: *const *const polars_expr_t,
-    n_partition_by: usize,
-    order_by: *const polars_expr_t,
-    descending: bool,
-    nulls_last: bool,
-    mapping: polars_window_mapping_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
+try_expr_fn!(
+    /// `order_by` is a single optional expr (null = none). An empty `partition_by` with a null
+    /// `order_by` is valid -- the whole frame is treated as one group (see the whole-frame-sentinel
+    /// substitution below).
+    polars_expr_over(
+        expr: Expr,
+        partition_by: *const *const polars_expr_t,
+        n_partition_by: usize,
+        order_by: *const polars_expr_t,
+        descending: bool,
+        nulls_last: bool,
+        mapping: polars_window_mapping_t,
+    ) => {
         let mut partition_by = read_exprs(partition_by, n_partition_by);
         // An empty partition list is a real, meaningful window spec (the whole frame as one group),
         // but `over_with_options` does not treat `Some(vec![])` that way -- only its own `None` branch
@@ -1152,27 +795,21 @@ pub unsafe extern "C" fn polars_expr_over(
                 },
             ))
         };
-        let expr = (*expr).inner.clone();
-        let result =
-            tri!(expr.over_with_options(partition_by, order_by, mapping.to_window_mapping()));
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+        expr.over_with_options(partition_by, order_by, mapping.to_window_mapping())?
+    }
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_sort_by(
-    expr: *const polars_expr_t,
+expr_fn!(polars_expr_sort_by(
+    expr: Expr,
     by: *const *const polars_expr_t,
     n_by: usize,
     descending: *const bool,
     nulls_last: bool,
     maintain_order: bool,
-) -> *const polars_expr_t {
+) => {
     let by = read_exprs(by, n_by);
     let descending = read_bool_mask(descending, n_by);
-    let expr = (*expr).inner.clone();
-    let result = expr.sort_by(
+    expr.sort_by(
         by,
         SortMultipleOptions {
             descending,
@@ -1181,20 +818,12 @@ pub unsafe extern "C" fn polars_expr_sort_by(
             multithreaded: true,
             limit: None,
         },
-    );
-    make_expr(result)
-}
+    )
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_quantile(
-    expr: *const polars_expr_t,
-    quantile: *const polars_expr_t,
-    method: polars_quantile_method_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let quantile = (*quantile).inner.clone();
-    make_expr(expr.quantile(quantile, method.to_quantile_method()))
-}
+expr_fn!(polars_expr_quantile(expr: Expr, quantile: Expr, method: polars_quantile_method_t) => {
+    expr.quantile(quantile, method.to_quantile_method())
+});
 
 gen_impl_expr!(polars_expr_floor, Expr::floor);
 gen_impl_expr!(polars_expr_ceil, Expr::ceil);
@@ -1242,45 +871,19 @@ fn rle(expr: Expr) -> Expr {
     )
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_round_mode_t {
-    PolarsRoundModeHalfToEven,
-    PolarsRoundModeHalfAwayFromZero,
-    PolarsRoundModeToZero,
-}
-
-impl polars_round_mode_t {
-    fn to_round_mode(&self) -> RoundMode {
-        match self {
-            polars_round_mode_t::PolarsRoundModeHalfToEven => RoundMode::HalfToEven,
-            polars_round_mode_t::PolarsRoundModeHalfAwayFromZero => RoundMode::HalfAwayFromZero,
-            polars_round_mode_t::PolarsRoundModeToZero => RoundMode::ToZero,
-        }
+c_enum! {
+    pub enum polars_round_mode_t => RoundMode, fn to_round_mode {
+        PolarsRoundModeHalfToEven => HalfToEven,
+        PolarsRoundModeHalfAwayFromZero => HalfAwayFromZero,
+        PolarsRoundModeToZero => ToZero,
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_round(
-    expr: *const polars_expr_t,
-    decimals: u32,
-    mode: polars_round_mode_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.round(decimals, mode.to_round_mode()))
-}
+expr_fn!(polars_expr_round(expr: Expr, decimals: u32, mode: polars_round_mode_t) => {
+    expr.round(decimals, mode.to_round_mode())
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_clip(
-    expr: *const polars_expr_t,
-    min: *const polars_expr_t,
-    max: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let min = (*min).inner.clone();
-    let max = (*max).inner.clone();
-    make_expr(expr.clip(min, max))
-}
+expr_fn!(polars_expr_clip(expr: Expr, min: Expr, max: Expr) => expr.clip(min, max));
 
 // Unary negation (`-expr`). Not reachable by composing `0 .- expr` from the existing binary
 // `sub` -- that silently wraps on an unsigned column (e.g. `UInt8` `0-1` -> `255`) where
@@ -1288,35 +891,21 @@ pub unsafe extern "C" fn polars_expr_clip(
 // instead (upstream `test_neg_unsigned_int`, live-verified both directions before writing this).
 gen_impl_expr!(polars_expr_neg, Neg::neg);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_replace(
-    expr: *const polars_expr_t,
-    old: *const polars_expr_t,
-    new: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let old = (*old).inner.clone();
-    let new = (*new).inner.clone();
-    make_expr(expr.replace(old, new))
-}
+expr_fn!(polars_expr_replace(expr: Expr, old: Expr, new: Expr) => expr.replace(old, new));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_replace_strict(
-    expr: *const polars_expr_t,
-    old: *const polars_expr_t,
-    new: *const polars_expr_t,
+expr_fn!(polars_expr_replace_strict(
+    expr: Expr,
+    old: Expr,
+    new: Expr,
     default: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let old = (*old).inner.clone();
-    let new = (*new).inner.clone();
+) => {
     let default = if default.is_null() {
         None
     } else {
         Some((*default).inner.clone())
     };
-    make_expr(expr.replace_strict(old, new, default, Option::<DataTypeExpr>::None))
-}
+    expr.replace_strict(old, new, default, Option::<DataTypeExpr>::None)
+});
 
 gen_impl_expr!(polars_expr_n_unique, Expr::n_unique);
 gen_impl_expr!(polars_expr_unique, Expr::unique);
@@ -1329,36 +918,20 @@ gen_impl_expr!(polars_expr_count, Expr::count);
 gen_impl_expr!(polars_expr_first, Expr::first);
 gen_impl_expr!(polars_expr_last, Expr::last);
 
-/// The aggregation form of `item()`: errors if the expression evaluates to `!= 1` values, unless
-/// `allow_empty` is set, in which case zero values also succeeds (producing `null`). Distinct from
-/// `DataFrame`/`Series` `item()`, which is a `(1,1)`-shape accessor, not an aggregation -- the two
-/// share a name upstream but are different functions (see `plans/parity/batch-2-aggregation-
-/// statistics.md`'s Step-9 finding).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_item(
-    expr: *const polars_expr_t,
-    allow_empty: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().item(allow_empty))
-}
+expr_fn!(
+    /// The aggregation form of `item()`: errors if the expression evaluates to `!= 1` values, unless
+    /// `allow_empty` is set, in which case zero values also succeeds (producing `null`). Distinct from
+    /// `DataFrame`/`Series` `item()`, which is a `(1,1)`-shape accessor, not an aggregation -- the two
+    /// share a name upstream but are different functions (see `plans/parity/batch-2-aggregation-
+    /// statistics.md`'s Step-9 finding).
+    polars_expr_item(expr: Expr, allow_empty: bool) => expr.item(allow_empty)
+);
 
 gen_impl_expr!(polars_expr_not, Expr::not);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_all(
-    expr: *const polars_expr_t,
-    ignore_nulls: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().all(ignore_nulls))
-}
+expr_fn!(polars_expr_all(expr: Expr, ignore_nulls: bool) => expr.all(ignore_nulls));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_any(
-    expr: *const polars_expr_t,
-    ignore_nulls: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().any(ignore_nulls))
-}
+expr_fn!(polars_expr_any(expr: Expr, ignore_nulls: bool) => expr.any(ignore_nulls));
 
 gen_impl_expr!(polars_expr_is_finite, Expr::is_finite);
 gen_impl_expr!(polars_expr_is_infinite, Expr::is_infinite);
@@ -1369,57 +942,35 @@ gen_impl_expr!(polars_expr_null_count, Expr::null_count);
 gen_impl_expr!(polars_expr_drop_nans, Expr::drop_nans);
 gen_impl_expr!(polars_expr_drop_nulls, Expr::drop_nulls);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_arg_sort(
-    expr: *const polars_expr_t,
-    descending: bool,
-    nulls_last: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().arg_sort(descending, nulls_last))
-}
+expr_fn!(polars_expr_arg_sort(expr: Expr, descending: bool, nulls_last: bool) => {
+    expr.arg_sort(descending, nulls_last)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_value_counts(
-    expr: *const polars_expr_t,
+try_expr_fn!(polars_expr_value_counts(
+    expr: Expr,
     sort: bool,
     parallel: bool,
     name: *const u8,
     name_len: usize,
     normalize: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let name = tri!(read_str(name, name_len));
-        let result = (*expr)
-            .inner
-            .clone()
-            .value_counts(sort, parallel, name, normalize);
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+) => {
+    let name = read_str(name, name_len)?;
+    expr.value_counts(sort, parallel, name, normalize)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_implode(expr: *const polars_expr_t) -> *const polars_expr_t {
-    let expr = &(*expr).inner;
+expr_fn!(polars_expr_implode(expr: Expr) => {
     // The `true` is `implode`'s `maintain_order` flag (same knob `explode`'s `ExplodeOptions`
     // exposes below) -- an order-agnostic implode could be faster in a grouped context, but this
     // wrapper always preserves input order rather than exposing the tradeoff as a parameter.
-    make_expr(expr.clone().implode(true))
-}
+    expr.implode(true)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_flatten(
-    expr: *const polars_expr_t,
-    empty_as_null: bool,
-    keep_nulls: bool,
-) -> *const polars_expr_t {
-    let expr = &(*expr).inner;
-    make_expr(expr.clone().explode(ExplodeOptions {
+expr_fn!(polars_expr_flatten(expr: Expr, empty_as_null: bool, keep_nulls: bool) => {
+    expr.explode(ExplodeOptions {
         empty_as_null,
         keep_nulls,
-    }))
-}
+    })
+});
 
 gen_impl_expr!(polars_expr_reverse, Expr::reverse);
 
@@ -1429,17 +980,8 @@ gen_impl_expr!(polars_expr_lower_bound, Expr::lower_bound);
 gen_impl_expr!(polars_expr_upper_bound, Expr::upper_bound);
 
 macro_rules! gen_impl_expr_binary {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            a: *const polars_expr_t,
-            b: *const polars_expr_t,
-        ) -> *const polars_expr_t {
-            let a = &(*a).inner;
-            let b = &(*b).inner;
-            let out_expr = $t(a.clone(), b.clone());
-            make_expr(out_expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(a: Expr, b: Expr) => $t(a, b));
     };
 }
 
@@ -1465,35 +1007,28 @@ gen_impl_expr_binary!(polars_expr_clip_max, Expr::clip_max);
 
 gen_impl_expr_binary!(polars_expr_bottom_k, Expr::bottom_k);
 
-/// `shift(n, fill_value)` -- unlike the existing binary `shift(n)` (no fill), out-of-range rows
-/// get `fill_value` instead of `null`.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_shift_and_fill(
-    expr: *const polars_expr_t,
-    n: *const polars_expr_t,
-    fill_value: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let n = (*n).inner.clone();
-    let fill_value = (*fill_value).inner.clone();
-    make_expr(expr.shift_and_fill(n, fill_value))
-}
+expr_fn!(
+    /// `shift(n, fill_value)` -- unlike the existing binary `shift(n)` (no fill), out-of-range rows
+    /// get `fill_value` instead of `null`.
+    polars_expr_shift_and_fill(expr: Expr, n: Expr, fill_value: Expr) => {
+        expr.shift_and_fill(n, fill_value)
+    }
+);
 
 gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null);
 gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan);
 
-/// `limit` applies only to the `Backward`/`Forward` strategies and is ignored otherwise; a null
-/// `limit` means unlimited.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_fill_null_with_strategy(
-    expr: *const polars_expr_t,
-    strategy: polars_fill_null_strategy_t,
-    limit: *const u32,
-) -> *const polars_expr_t {
-    let limit = if limit.is_null() { None } else { Some(*limit) };
-    let expr = (*expr).inner.clone();
-    make_expr(expr.fill_null_with_strategy(strategy.to_fill_null_strategy(limit)))
-}
+expr_fn!(
+    /// `limit` applies only to the `Backward`/`Forward` strategies and is ignored otherwise; a null
+    /// `limit` means unlimited.
+    polars_expr_fill_null_with_strategy(
+        expr: Expr,
+        strategy: polars_fill_null_strategy_t,
+        limit: *const u32,
+    ) => {
+        expr.fill_null_with_strategy(strategy.to_fill_null_strategy(limit.as_ref().copied()))
+    }
+);
 // The trailing `false` is `nulls_equal`: a null in `a` is not considered "in" a set containing
 // null (matching Polars' default `is_in`). Exposing this flag is a possible future extension.
 gen_impl_expr_binary!(polars_expr_is_in, |a, b| Expr::is_in(
@@ -1543,339 +1078,177 @@ gen_impl_expr_binary!(polars_expr_top_k, Expr::top_k);
 gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2);
 gen_impl_expr_binary!(polars_expr_dot, Expr::dot);
 
-/// Infallible -- `Expr::entropy` only builds a plan node.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_entropy(
-    expr: *const polars_expr_t,
-    base: f64,
-    normalize: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.entropy(base, normalize))
-}
+expr_fn!(
+    /// Infallible -- `Expr::entropy` only builds a plan node.
+    polars_expr_entropy(expr: Expr, base: f64, normalize: bool) => expr.entropy(base, normalize)
+);
 
-/// Infallible -- `Expr::extend_constant` only builds a plan node.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_extend_constant(
-    expr: *const polars_expr_t,
-    value: *const polars_expr_t,
-    n: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let value = (*value).inner.clone();
-    let n = (*n).inner.clone();
-    make_expr(expr.extend_constant(value, n))
-}
+expr_fn!(
+    /// Infallible -- `Expr::extend_constant` only builds a plan node.
+    polars_expr_extend_constant(expr: Expr, value: Expr, n: Expr) => expr.extend_constant(value, n)
+);
 
-/// Infallible -- `Expr::shuffle` only builds a plan node. `seed` null means "draw one from the OS".
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_shuffle(
-    expr: *const polars_expr_t,
-    seed: *const u64,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let seed = if seed.is_null() { None } else { Some(*seed) };
-    make_expr(expr.shuffle(seed))
-}
+expr_fn!(
+    /// Infallible -- `Expr::shuffle` only builds a plan node. `seed` null means "draw one from the OS".
+    polars_expr_shuffle(expr: Expr, seed: *const u64) => expr.shuffle(seed.as_ref().copied())
+);
 
-/// Infallible -- `Expr::reshape` only builds a plan node.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_reshape(
-    expr: *const polars_expr_t,
-    dims: *const i64,
-    n_dims: usize,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let dims = std::slice::from_raw_parts(dims, n_dims);
-    make_expr(expr.reshape(dims))
-}
+expr_fn!(
+    /// Infallible -- `Expr::reshape` only builds a plan node.
+    polars_expr_reshape(expr: Expr, dims: *const i64, n_dims: usize) => {
+        let dims = std::slice::from_raw_parts(dims, n_dims);
+        expr.reshape(dims)
+    }
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cum_sum(
-    expr: *const polars_expr_t,
-    reverse: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().cum_sum(reverse))
-}
+expr_fn!(polars_expr_cum_sum(expr: Expr, reverse: bool) => expr.cum_sum(reverse));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cum_prod(
-    expr: *const polars_expr_t,
-    reverse: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().cum_prod(reverse))
-}
+expr_fn!(polars_expr_cum_prod(expr: Expr, reverse: bool) => expr.cum_prod(reverse));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cum_min(
-    expr: *const polars_expr_t,
-    reverse: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().cum_min(reverse))
-}
+expr_fn!(polars_expr_cum_min(expr: Expr, reverse: bool) => expr.cum_min(reverse));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cum_max(
-    expr: *const polars_expr_t,
-    reverse: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().cum_max(reverse))
-}
+expr_fn!(polars_expr_cum_max(expr: Expr, reverse: bool) => expr.cum_max(reverse));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_cum_count(
-    expr: *const polars_expr_t,
-    reverse: bool,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().cum_count(reverse))
-}
+expr_fn!(polars_expr_cum_count(expr: Expr, reverse: bool) => expr.cum_count(reverse));
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_null_behavior_t {
-    PolarsNullBehaviorDrop,
-    PolarsNullBehaviorIgnore,
-}
-
-impl polars_null_behavior_t {
-    fn to_null_behavior(&self) -> NullBehavior {
-        match self {
-            polars_null_behavior_t::PolarsNullBehaviorDrop => NullBehavior::Drop,
-            polars_null_behavior_t::PolarsNullBehaviorIgnore => NullBehavior::Ignore,
-        }
+c_enum! {
+    pub enum polars_null_behavior_t => NullBehavior, fn to_null_behavior {
+        PolarsNullBehaviorDrop => Drop,
+        PolarsNullBehaviorIgnore => Ignore,
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_diff(
-    expr: *const polars_expr_t,
-    n: *const polars_expr_t,
-    null_behavior: polars_null_behavior_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let n = (*n).inner.clone();
-    make_expr(expr.diff(n, null_behavior.to_null_behavior()))
-}
+expr_fn!(polars_expr_diff(expr: Expr, n: Expr, null_behavior: polars_null_behavior_t) => {
+    expr.diff(n, null_behavior.to_null_behavior())
+});
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_rank_method_t {
-    PolarsRankMethodAverage,
-    PolarsRankMethodMin,
-    PolarsRankMethodMax,
-    PolarsRankMethodDense,
-    PolarsRankMethodOrdinal,
-}
-
-impl polars_rank_method_t {
-    fn to_rank_method(&self) -> RankMethod {
-        match self {
-            polars_rank_method_t::PolarsRankMethodAverage => RankMethod::Average,
-            polars_rank_method_t::PolarsRankMethodMin => RankMethod::Min,
-            polars_rank_method_t::PolarsRankMethodMax => RankMethod::Max,
-            polars_rank_method_t::PolarsRankMethodDense => RankMethod::Dense,
-            polars_rank_method_t::PolarsRankMethodOrdinal => RankMethod::Ordinal,
-        }
+c_enum! {
+    pub enum polars_rank_method_t => RankMethod, fn to_rank_method {
+        PolarsRankMethodAverage => Average,
+        PolarsRankMethodMin => Min,
+        PolarsRankMethodMax => Max,
+        PolarsRankMethodDense => Dense,
+        PolarsRankMethodOrdinal => Ordinal,
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_rank(
-    expr: *const polars_expr_t,
-    method: polars_rank_method_t,
-    descending: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
+expr_fn!(polars_expr_rank(expr: Expr, method: polars_rank_method_t, descending: bool) => {
     let options = RankOptions {
         method: method.to_rank_method(),
         descending,
     };
-    make_expr(expr.rank(options, None))
-}
+    expr.rank(options, None)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_sample_n(
-    expr: *const polars_expr_t,
-    n: *const polars_expr_t,
+expr_fn!(polars_expr_sample_n(
+    expr: Expr,
+    n: Expr,
     with_replacement: bool,
     shuffle: bool,
     seed: *const u64,
-) -> *const polars_expr_t {
-    let seed = if seed.is_null() { None } else { Some(*seed) };
-    let expr = (*expr).inner.clone();
-    let n = (*n).inner.clone();
-    make_expr(expr.sample_n(n, with_replacement, Some(shuffle), seed))
-}
+) => {
+    expr.sample_n(n, with_replacement, Some(shuffle), seed.as_ref().copied())
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_sample_frac(
-    expr: *const polars_expr_t,
-    frac: *const polars_expr_t,
+expr_fn!(polars_expr_sample_frac(
+    expr: Expr,
+    frac: Expr,
     with_replacement: bool,
     shuffle: bool,
     seed: *const u64,
-) -> *const polars_expr_t {
-    let seed = if seed.is_null() { None } else { Some(*seed) };
-    let expr = (*expr).inner.clone();
-    let frac = (*frac).inner.clone();
-    make_expr(expr.sample_frac(frac, with_replacement, Some(shuffle), seed))
-}
+) => {
+    expr.sample_frac(
+        frac,
+        with_replacement,
+        Some(shuffle),
+        seed.as_ref().copied(),
+    )
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_gather(
-    expr: *const polars_expr_t,
-    idx: *const polars_expr_t,
-    null_on_oob: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let idx = (*idx).inner.clone();
-    make_expr(expr.gather(idx, null_on_oob))
-}
+expr_fn!(polars_expr_gather(expr: Expr, idx: Expr, null_on_oob: bool) => {
+    expr.gather(idx, null_on_oob)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_gather_every(
-    expr: *const polars_expr_t,
-    n: usize,
-    offset: usize,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.gather_every(n, offset))
-}
+expr_fn!(polars_expr_gather_every(expr: Expr, n: usize, offset: usize) => {
+    expr.gather_every(n, offset)
+});
 
-/// `Expr::filter` -- filters `expr`'s own values by `predicate`, both evaluated in the same
-/// context (typically inside `agg`, e.g. `col("x").filter(col("x") > 0).sum()`). Distinct from
-/// `polars_lazy_frame_filter`, which filters a whole frame's rows.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_filter(
-    expr: *const polars_expr_t,
-    predicate: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let predicate = (*predicate).inner.clone();
-    make_expr(expr.filter(predicate))
-}
+expr_fn!(
+    /// `Expr::filter` -- filters `expr`'s own values by `predicate`, both evaluated in the same
+    /// context (typically inside `agg`, e.g. `col("x").filter(col("x") > 0).sum()`). Distinct from
+    /// `polars_lazy_frame_filter`, which filters a whole frame's rows.
+    polars_expr_filter(expr: Expr, predicate: Expr) => expr.filter(predicate)
+);
 
-/// `Expr::sort` -- sorts `expr`'s own values (as opposed to `polars_expr_sort_by`, which sorts by
-/// a different key).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_sort(
-    expr: *const polars_expr_t,
-    descending: bool,
-    nulls_last: bool,
-    multithreaded: bool,
-    maintain_order: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.sort(SortOptions {
-        descending,
-        nulls_last,
-        multithreaded,
-        maintain_order,
-        limit: None,
-    }))
-}
+expr_fn!(
+    /// `Expr::sort` -- sorts `expr`'s own values (as opposed to `polars_expr_sort_by`, which sorts by
+    /// a different key).
+    polars_expr_sort(
+        expr: Expr,
+        descending: bool,
+        nulls_last: bool,
+        multithreaded: bool,
+        maintain_order: bool,
+    ) => {
+        expr.sort(SortOptions {
+            descending,
+            nulls_last,
+            multithreaded,
+            maintain_order,
+            limit: None,
+        })
+    }
+);
 
-/// `Expr::head` -- the first `length` elements of `expr`'s result (`length: null` = upstream's
-/// own default of 10).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_head(
-    expr: *const polars_expr_t,
-    length: *const usize,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.head(length.as_ref().copied()))
-}
+expr_fn!(
+    /// `Expr::head` -- the first `length` elements of `expr`'s result (`length: null` = upstream's
+    /// own default of 10).
+    polars_expr_head(expr: Expr, length: *const usize) => expr.head(length.as_ref().copied())
+);
 
-/// `Expr::tail` -- the last `length` elements of `expr`'s result (`length: null` = upstream's own
-/// default of 10).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_tail(
-    expr: *const polars_expr_t,
-    length: *const usize,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    make_expr(expr.tail(length.as_ref().copied()))
-}
+expr_fn!(
+    /// `Expr::tail` -- the last `length` elements of `expr`'s result (`length: null` = upstream's own
+    /// default of 10).
+    polars_expr_tail(expr: Expr, length: *const usize) => expr.tail(length.as_ref().copied())
+);
 
-/// `Expr::slice` -- both `offset` and `length` are themselves expressions (typically `lit`s);
-/// `offset` may be negative (counts from the end).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_slice(
-    expr: *const polars_expr_t,
-    offset: *const polars_expr_t,
-    length: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let offset = (*offset).inner.clone();
-    let length = (*length).inner.clone();
-    make_expr(expr.slice(offset, length))
-}
+expr_fn!(
+    /// `Expr::slice` -- both `offset` and `length` are themselves expressions (typically `lit`s);
+    /// `offset` may be negative (counts from the end).
+    polars_expr_slice(expr: Expr, offset: Expr, length: Expr) => expr.slice(offset, length)
+);
 
-/// `Expr::get` -- a scalar counterpart to `polars_expr_gather` (which takes a vector of indices);
-/// `index` is itself an expression (typically a `lit`), 0-based, and may be negative.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_get(
-    expr: *const polars_expr_t,
-    index: *const polars_expr_t,
-    null_on_oob: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let index = (*index).inner.clone();
-    make_expr(expr.get(index, null_on_oob))
-}
+expr_fn!(
+    /// `Expr::get` -- a scalar counterpart to `polars_expr_gather` (which takes a vector of indices);
+    /// `index` is itself an expression (typically a `lit`), 0-based, and may be negative.
+    polars_expr_get(expr: Expr, index: Expr, null_on_oob: bool) => expr.get(index, null_on_oob)
+);
 
-/// `Expr::top_k_by`/`Expr::bottom_k_by` share this shape: `k` (an expression, typically a `lit`),
-/// `by` (one or more key expressions), and a `descending` mask the same length as `by` (mirrors
-/// `polars_expr_sort_by`'s own per-key `descending`/`read_bool_mask` convention).
-unsafe fn top_or_bottom_k_by(
-    expr: *const polars_expr_t,
-    k: *const polars_expr_t,
+// `by` is one or more key expressions, and `descending` a mask of the same length, as in
+// `polars_expr_sort_by`.
+expr_fn!(polars_expr_top_k_by(
+    expr: Expr,
+    k: Expr,
     by: *const *const polars_expr_t,
     n_by: usize,
     descending: *const bool,
-    bottom: bool,
-) -> *const polars_expr_t {
-    let expr = (*expr).inner.clone();
-    let k = (*k).inner.clone();
-    let by = read_exprs(by, n_by);
-    let descending = read_bool_mask(descending, n_by);
-    let result = if bottom {
-        expr.bottom_k_by(k, by, descending)
-    } else {
-        expr.top_k_by(k, by, descending)
-    };
-    make_expr(result)
-}
+) => {
+    expr.top_k_by(k, read_exprs(by, n_by), read_bool_mask(descending, n_by))
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_top_k_by(
-    expr: *const polars_expr_t,
-    k: *const polars_expr_t,
+expr_fn!(polars_expr_bottom_k_by(
+    expr: Expr,
+    k: Expr,
     by: *const *const polars_expr_t,
     n_by: usize,
     descending: *const bool,
-) -> *const polars_expr_t {
-    top_or_bottom_k_by(expr, k, by, n_by, descending, false)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_bottom_k_by(
-    expr: *const polars_expr_t,
-    k: *const polars_expr_t,
-    by: *const *const polars_expr_t,
-    n_by: usize,
-    descending: *const bool,
-) -> *const polars_expr_t {
-    top_or_bottom_k_by(expr, k, by, n_by, descending, true)
-}
+) => {
+    expr.bottom_k_by(k, read_exprs(by, n_by), read_bool_mask(descending, n_by))
+});
 
 macro_rules! gen_impl_expr_list {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(a: *const polars_expr_t) -> *const polars_expr_t {
-            let expr = $t((*a).inner.clone().list());
-            make_expr(expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(a: Expr) => $t(a.list()));
     };
 }
 
@@ -1886,128 +1259,65 @@ gen_impl_expr_list!(polars_expr_list_arg_max, ListNameSpace::arg_max);
 gen_impl_expr_list!(polars_expr_list_arg_min, ListNameSpace::arg_min);
 gen_impl_expr_list!(polars_expr_list_sum, ListNameSpace::sum);
 gen_impl_expr_list!(polars_expr_list_mean, ListNameSpace::mean);
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_reverse(a: *const polars_expr_t) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().eval(element().reverse());
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_reverse(a: Expr) => a.list().eval(element().reverse()));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_unique(a: *const polars_expr_t) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().eval(element().unique());
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_unique(a: Expr) => a.list().eval(element().unique()));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_unique_stable(
-    a: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().eval(element().unique_stable());
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_unique_stable(a: Expr) => a.list().eval(element().unique_stable()));
 
 // `n_unique`/`any`/`all` have no native `ListNameSpace` method (unlike `reverse`/`unique` above)
 // -- built the same way python-polars itself builds them, as a per-list `agg` of the plain
 // (non-list) `Expr` reducer. `agg` (not `eval`, unlike `reverse`/`unique` above) is required
 // specifically because these reduce each list to one scalar: `eval` always re-wraps its result
 // in a length-1 list per row, while `agg` unwraps it back down to a flat scalar column.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_n_unique(
-    a: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().agg(element().n_unique());
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_n_unique(a: Expr) => a.list().agg(element().n_unique()));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_any(
-    a: *const polars_expr_t,
-    ignore_nulls: bool,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().agg(element().any(ignore_nulls));
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_any(a: Expr, ignore_nulls: bool) => {
+    a.list().agg(element().any(ignore_nulls))
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_all(
-    a: *const polars_expr_t,
-    ignore_nulls: bool,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().agg(element().all(ignore_nulls));
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_all(a: Expr, ignore_nulls: bool) => {
+    a.list().agg(element().all(ignore_nulls))
+});
 
 gen_impl_expr_list!(polars_expr_list_first, ListNameSpace::first);
 gen_impl_expr_list!(polars_expr_list_last, ListNameSpace::last);
 gen_impl_expr_list!(polars_expr_list_median, ListNameSpace::median);
 gen_impl_expr_list!(polars_expr_list_drop_nulls, ListNameSpace::drop_nulls);
 
-/// `Lists.eval`: runs `evaluation` once per row, with `element()` bound to that row's list values
-/// -- the same primitive the crate already uses internally for `reverse`/`unique`/`unique_stable`
-/// above, exposed directly. This is the multiplier for the "most of the list namespace is
-/// missing" finding (`plans/parity/batch-9-lists-structs.md`): `all`/`any` have no dedicated
-/// `ListNameSpace` method in this polars version at all and are *only* reachable this way
-/// (`eval(element().all(ignore_nulls))`), and `n_unique`/`filter` compose the same way.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_eval(
-    a: *const polars_expr_t,
-    evaluation: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().eval((*evaluation).inner.clone());
-    make_expr(expr)
-}
+expr_fn!(
+    /// `Lists.eval`: runs `evaluation` once per row, with `element()` bound to that row's list values
+    /// -- the same primitive the crate already uses internally for `reverse`/`unique`/`unique_stable`
+    /// above, exposed directly. This is the multiplier for the "most of the list namespace is
+    /// missing" finding (`plans/parity/batch-9-lists-structs.md`): `all`/`any` have no dedicated
+    /// `ListNameSpace` method in this polars version at all and are *only* reachable this way
+    /// (`eval(element().all(ignore_nulls))`), and `n_unique`/`filter` compose the same way.
+    polars_expr_list_eval(a: Expr, evaluation: Expr) => a.list().eval(evaluation)
+);
 
-/// `Lists.agg`: like `eval`, but the per-row expression is expected to reduce to a single scalar
-/// (`EvalVariant::ListAgg` instead of `::List`) -- needed for e.g. `n_unique` per row, which
-/// `eval` alone cannot express (it stays list-shaped).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_agg(
-    a: *const polars_expr_t,
-    evaluation: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().agg((*evaluation).inner.clone());
-    make_expr(expr)
-}
+expr_fn!(
+    /// `Lists.agg`: like `eval`, but the per-row expression is expected to reduce to a single scalar
+    /// (`EvalVariant::ListAgg` instead of `::List`) -- needed for e.g. `n_unique` per row, which
+    /// `eval` alone cannot express (it stays list-shaped).
+    polars_expr_list_agg(a: Expr, evaluation: Expr) => a.list().agg(evaluation)
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_sort(
-    a: *const polars_expr_t,
-    descending: bool,
-    nulls_last: bool,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().list().sort(SortOptions {
+expr_fn!(polars_expr_list_sort(a: Expr, descending: bool, nulls_last: bool) => {
+    a.list().sort(SortOptions {
         descending,
         nulls_last,
         ..Default::default()
-    });
-    make_expr(expr)
-}
+    })
+});
+
+expr_fn!(polars_expr_list_get(a: Expr, index: Expr, null_on_oob: bool) => {
+    a.list().get(index, null_on_oob)
+});
 
 macro_rules! gen_impl_expr_binary_list {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            a: *const polars_expr_t,
-            b: *const polars_expr_t,
-        ) -> *const polars_expr_t {
-            let expr = $t((*a).inner.clone().list(), (*b).inner.clone());
-            make_expr(expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(a: Expr, b: Expr) => $t(a.list(), b));
     };
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_get(
-    a: *const polars_expr_t,
-    index: *const polars_expr_t,
-    null_on_oob: bool,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .list()
-        .get((*index).inner.clone(), null_on_oob);
-    make_expr(expr)
 }
 
 gen_impl_expr_binary_list!(polars_expr_list_head, ListNameSpace::head);
@@ -2028,173 +1338,77 @@ gen_impl_expr_binary_list!(
     ListNameSpace::set_symmetric_difference
 );
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_std(
-    a: *const polars_expr_t,
-    ddof: u8,
-) -> *const polars_expr_t {
-    make_expr((*a).inner.clone().list().std(ddof))
-}
+expr_fn!(polars_expr_list_std(a: Expr, ddof: u8) => a.list().std(ddof));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_var(
-    a: *const polars_expr_t,
-    ddof: u8,
-) -> *const polars_expr_t {
-    make_expr((*a).inner.clone().list().var(ddof))
-}
+expr_fn!(polars_expr_list_var(a: Expr, ddof: u8) => a.list().var(ddof));
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_join(
-    a: *const polars_expr_t,
-    separator: *const polars_expr_t,
-    ignore_nulls: bool,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .list()
-        .join((*separator).inner.clone(), ignore_nulls);
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_join(a: Expr, separator: Expr, ignore_nulls: bool) => {
+    a.list().join(separator, ignore_nulls)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_slice(
-    a: *const polars_expr_t,
-    offset: *const polars_expr_t,
-    length: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .list()
-        .slice((*offset).inner.clone(), (*length).inner.clone());
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_slice(a: Expr, offset: Expr, length: Expr) => {
+    a.list().slice(offset, length)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_gather(
-    a: *const polars_expr_t,
-    index: *const polars_expr_t,
-    null_on_oob: bool,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .list()
-        .gather((*index).inner.clone(), null_on_oob);
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_gather(a: Expr, index: Expr, null_on_oob: bool) => {
+    a.list().gather(index, null_on_oob)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_gather_every(
-    a: *const polars_expr_t,
-    n: *const polars_expr_t,
-    offset: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .list()
-        .gather_every((*n).inner.clone(), (*offset).inner.clone());
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_gather_every(a: Expr, n: Expr, offset: Expr) => {
+    a.list().gather_every(n, offset)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_diff(
-    a: *const polars_expr_t,
-    n: i64,
-    null_behavior: polars_null_behavior_t,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .list()
-        .diff(n, null_behavior.to_null_behavior());
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_diff(a: Expr, n: i64, null_behavior: polars_null_behavior_t) => {
+    a.list().diff(n, null_behavior.to_null_behavior())
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_sample_n(
-    a: *const polars_expr_t,
-    n: *const polars_expr_t,
+expr_fn!(polars_expr_list_sample_n(
+    a: Expr,
+    n: Expr,
     with_replacement: bool,
     shuffle: bool,
     seed: *const u64,
-) -> *const polars_expr_t {
-    let seed = if seed.is_null() { None } else { Some(*seed) };
-    let expr = (*a).inner.clone().list().sample_n(
-        (*n).inner.clone(),
-        with_replacement,
-        Some(shuffle),
-        seed,
-    );
-    make_expr(expr)
-}
+) => {
+    let seed = seed.as_ref().copied();
+    a.list().sample_n(n, with_replacement, Some(shuffle), seed)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_sample_fraction(
-    a: *const polars_expr_t,
-    fraction: *const polars_expr_t,
+expr_fn!(polars_expr_list_sample_fraction(
+    a: Expr,
+    fraction: Expr,
     with_replacement: bool,
     shuffle: bool,
     seed: *const u64,
-) -> *const polars_expr_t {
-    let seed = if seed.is_null() { None } else { Some(*seed) };
-    let expr = (*a).inner.clone().list().sample_fraction(
-        (*fraction).inner.clone(),
-        with_replacement,
-        Some(shuffle),
-        seed,
-    );
-    make_expr(expr)
-}
+) => {
+    let seed = seed.as_ref().copied();
+    a.list()
+        .sample_fraction(fraction, with_replacement, Some(shuffle), seed)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_to_array(
-    a: *const polars_expr_t,
-    width: usize,
-) -> *const polars_expr_t {
-    make_expr((*a).inner.clone().list().to_array(width))
-}
+expr_fn!(polars_expr_list_to_array(a: Expr, width: usize) => a.list().to_array(width));
 
-/// Converts a `List` column to a `Struct` column, one field per list position, named `names[i]`.
-/// `names.len()` fixes the field count (and so the schema) -- a row whose list is shorter gets
-/// `null` for the missing trailing fields; longer is a runtime error (upstream's own behavior).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_to_struct(
-    a: *const polars_expr_t,
-    names: *const *const u8,
-    lens: *const usize,
-    num_names: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let names: Arc<[PlSmallStr]> = tri!(read_names(names, lens, num_names)).into();
-        *out = make_expr((*a).inner.clone().list().to_struct(names));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Converts a `List` column to a `Struct` column, one field per list position, named `names[i]`.
+    /// `names.len()` fixes the field count (and so the schema) -- a row whose list is shorter gets
+    /// `null` for the missing trailing fields; longer is a runtime error (upstream's own behavior).
+    polars_expr_list_to_struct(
+        a: Expr,
+        names: *const *const u8,
+        lens: *const usize,
+        num_names: usize,
+    ) => {
+        let names: Arc<[PlSmallStr]> = read_names(names, lens, num_names)?.into();
+        a.list().to_struct(names)
+    }
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_list_contains(
-    a: *const polars_expr_t,
-    other: *const polars_expr_t,
-    nulls_equal: bool,
-) -> *const polars_expr_t {
-    let expr = trimmed_lists((*a).inner.clone())
-        .list()
-        .contains((*other).inner.clone(), nulls_equal);
-    make_expr(expr)
-}
+expr_fn!(polars_expr_list_contains(a: Expr, other: Expr, nulls_equal: bool) => {
+    trimmed_lists(a).list().contains(other, nulls_equal)
+});
 
 macro_rules! gen_impl_expr_str {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(a: *const polars_expr_t) -> *const polars_expr_t {
-            let expr = $t((*a).inner.clone().str());
-            make_expr(expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(a: Expr) => $t(a.str()));
     };
 }
 
@@ -2206,15 +1420,8 @@ gen_impl_expr_str!(polars_expr_str_len_chars, StringNameSpace::len_chars);
 gen_impl_expr_str!(polars_expr_str_escape_regex, StringNameSpace::escape_regex);
 
 macro_rules! gen_impl_expr_binary_str {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            a: *const polars_expr_t,
-            b: *const polars_expr_t,
-        ) -> *const polars_expr_t {
-            let expr = $t((*a).inner.clone().str(), (*b).inner.clone());
-            make_expr(expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(a: Expr, b: Expr) => $t(a.str(), b));
     };
 }
 
@@ -2242,225 +1449,89 @@ gen_impl_expr_binary_str!(
     StringNameSpace::strip_chars_end
 );
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_replace_n(
-    a: *const polars_expr_t,
-    pat: *const polars_expr_t,
-    value: *const polars_expr_t,
-    literal: bool,
-    n: i64,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().str().replace_n(
-        (*pat).inner.clone(),
-        (*value).inner.clone(),
-        literal,
-        n,
-    );
-    make_expr(expr)
+expr_fn!(polars_expr_str_replace_n(a: Expr, pat: Expr, value: Expr, literal: bool, n: i64) => {
+    a.str().replace_n(pat, value, literal, n)
+});
+
+expr_fn!(
+    /// Struct-typed split: exactly `n` fields, the remainder (if any) folded into the last one.
+    /// Distinct from `polars_expr_str_split` above, which produces a variable-length `List<String>`.
+    polars_expr_str_splitn(a: Expr, by: Expr, n: usize) => a.str().splitn(by, n)
+);
+
+expr_fn!(polars_expr_str_split_exact(a: Expr, by: Expr, n: usize) => a.str().split_exact(by, n));
+
+try_expr_fn!(
+    /// Aggregating join-with-separator across *all* rows into a single value (upstream `str.join`,
+    /// the replacement for the deprecated `str.concat`) -- distinct from `Lists.join` above, which
+    /// joins each row's own list independently. `delimiter` is a plain string (not an `Expr`) because
+    /// the aggregation itself has no per-row context to evaluate a column expression against.
+    polars_expr_str_join(
+        a: Expr,
+        delimiter: *const u8,
+        delimiter_len: usize,
+        ignore_nulls: bool,
+    ) => {
+        let delimiter = read_str(delimiter, delimiter_len)?;
+        a.str().join(delimiter, ignore_nulls)
+    }
+);
+
+try_expr_fn!(
+    /// Named-capture-group regex extraction into a `Struct` column (one field per named group).
+    /// `pat` is a plain string, not an `Expr` -- upstream compiles the regex at plan time to
+    /// determine the output `Struct`'s schema (field names/count), so it cannot vary per row.
+    polars_expr_str_extract_groups(a: Expr, pat: *const u8, pat_len: usize) => {
+        let pat = read_str(pat, pat_len)?;
+        a.str().extract_groups(pat)?
+    }
+);
+
+expr_fn!(polars_expr_str_contains(a: Expr, pat: Expr, strict: bool) => {
+    a.str().contains(pat, strict)
+});
+
+expr_fn!(polars_expr_str_slice(a: Expr, offset: Expr, length: Expr) => {
+    a.str().slice(offset, length)
+});
+
+expr_fn!(
+    /// Position (not just presence, unlike `contains`) of the first regex match.
+    polars_expr_str_find(a: Expr, pat: Expr, strict: bool) => a.str().find(pat, strict)
+);
+
+fn read_char(codepoint: u32) -> Result<char, String> {
+    char::from_u32(codepoint)
+        .ok_or_else(|| format!("{codepoint} is not a valid Unicode scalar value"))
 }
 
-/// Struct-typed split: exactly `n` fields, the remainder (if any) folded into the last one.
-/// Distinct from `polars_expr_str_split` above, which produces a variable-length `List<String>`.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_splitn(
-    a: *const polars_expr_t,
-    by: *const polars_expr_t,
-    n: usize,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().str().splitn((*by).inner.clone(), n);
-    make_expr(expr)
-}
+try_expr_fn!(
+    /// `fill_char` crosses the FFI boundary as a `u32` codepoint (there is no C `char32_t` binding on
+    /// the Julia side) and is fallible since not every `u32` is a valid Unicode scalar value.
+    polars_expr_str_pad_start(a: Expr, length: Expr, fill_char: u32) => {
+        a.str().pad_start(length, read_char(fill_char)?)
+    }
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_split_exact(
-    a: *const polars_expr_t,
-    by: *const polars_expr_t,
-    n: usize,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().str().split_exact((*by).inner.clone(), n);
-    make_expr(expr)
-}
+try_expr_fn!(polars_expr_str_pad_end(a: Expr, length: Expr, fill_char: u32) => {
+    a.str().pad_end(length, read_char(fill_char)?)
+});
 
-/// Aggregating join-with-separator across *all* rows into a single value (upstream `str.join`,
-/// the replacement for the deprecated `str.concat`) -- distinct from `Lists.join` above, which
-/// joins each row's own list independently. `delimiter` is a plain string (not an `Expr`) because
-/// the aggregation itself has no per-row context to evaluate a column expression against.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_join(
-    a: *const polars_expr_t,
-    delimiter: *const u8,
-    delimiter_len: usize,
-    ignore_nulls: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let delimiter = tri!(read_str(delimiter, delimiter_len));
-        let expr = (*a).inner.clone().str().join(delimiter, ignore_nulls);
-        *out = make_expr(expr);
-        std::ptr::null()
-    })
-}
+expr_fn!(polars_expr_str_replace(a: Expr, pat: Expr, value: Expr, literal: bool) => {
+    a.str().replace(pat, value, literal)
+});
 
-/// Named-capture-group regex extraction into a `Struct` column (one field per named group).
-/// `pat` is a plain string, not an `Expr` -- upstream compiles the regex at plan time to
-/// determine the output `Struct`'s schema (field names/count), so it cannot vary per row.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_extract_groups(
-    a: *const polars_expr_t,
-    pat: *const u8,
-    pat_len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let pat = tri!(read_str(pat, pat_len));
-        let expr = tri!((*a).inner.clone().str().extract_groups(pat));
-        *out = make_expr(expr);
-        std::ptr::null()
-    })
-}
+expr_fn!(polars_expr_str_replace_all(a: Expr, pat: Expr, value: Expr, literal: bool) => {
+    a.str().replace_all(pat, value, literal)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_contains(
-    a: *const polars_expr_t,
-    pat: *const polars_expr_t,
-    strict: bool,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .str()
-        .contains((*pat).inner.clone(), strict);
-    make_expr(expr)
-}
+expr_fn!(polars_expr_str_extract(a: Expr, pat: Expr, group_index: usize) => {
+    a.str().extract(pat, group_index)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_slice(
-    a: *const polars_expr_t,
-    offset: *const polars_expr_t,
-    length: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .str()
-        .slice((*offset).inner.clone(), (*length).inner.clone());
-    make_expr(expr)
-}
-
-/// Position (not just presence, unlike `contains`) of the first regex match.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_find(
-    a: *const polars_expr_t,
-    pat: *const polars_expr_t,
-    strict: bool,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().str().find((*pat).inner.clone(), strict);
-    make_expr(expr)
-}
-
-/// `fill_char` crosses the FFI boundary as a `u32` codepoint (there is no C `char32_t` binding on
-/// the Julia side) and is fallible since not every `u32` is a valid Unicode scalar value.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_pad_start(
-    a: *const polars_expr_t,
-    length: *const polars_expr_t,
-    fill_char: u32,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let fill_char = match char::from_u32(fill_char) {
-            Some(c) => c,
-            None => return make_error(format!("{fill_char} is not a valid Unicode scalar value")),
-        };
-        let expr = (*a)
-            .inner
-            .clone()
-            .str()
-            .pad_start((*length).inner.clone(), fill_char);
-        *out = make_expr(expr);
-        std::ptr::null()
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_pad_end(
-    a: *const polars_expr_t,
-    length: *const polars_expr_t,
-    fill_char: u32,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let fill_char = match char::from_u32(fill_char) {
-            Some(c) => c,
-            None => return make_error(format!("{fill_char} is not a valid Unicode scalar value")),
-        };
-        let expr = (*a)
-            .inner
-            .clone()
-            .str()
-            .pad_end((*length).inner.clone(), fill_char);
-        *out = make_expr(expr);
-        std::ptr::null()
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_replace(
-    a: *const polars_expr_t,
-    pat: *const polars_expr_t,
-    value: *const polars_expr_t,
-    literal: bool,
-) -> *const polars_expr_t {
-    let expr =
-        (*a).inner
-            .clone()
-            .str()
-            .replace((*pat).inner.clone(), (*value).inner.clone(), literal);
-    make_expr(expr)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_replace_all(
-    a: *const polars_expr_t,
-    pat: *const polars_expr_t,
-    value: *const polars_expr_t,
-    literal: bool,
-) -> *const polars_expr_t {
-    let expr =
-        (*a).inner
-            .clone()
-            .str()
-            .replace_all((*pat).inner.clone(), (*value).inner.clone(), literal);
-    make_expr(expr)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_extract(
-    a: *const polars_expr_t,
-    pat: *const polars_expr_t,
-    group_index: usize,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .str()
-        .extract((*pat).inner.clone(), group_index);
-    make_expr(expr)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_count_matches(
-    a: *const polars_expr_t,
-    pat: *const polars_expr_t,
-    literal: bool,
-) -> *const polars_expr_t {
-    let expr = (*a)
-        .inner
-        .clone()
-        .str()
-        .count_matches((*pat).inner.clone(), literal);
-    make_expr(expr)
-}
+expr_fn!(polars_expr_str_count_matches(a: Expr, pat: Expr, literal: bool) => {
+    a.str().count_matches(pat, literal)
+});
 
 fn string_literal(s: &str) -> Expr {
     Expr::Literal(LiteralValue::Scalar(Scalar::new(
@@ -2469,66 +1540,46 @@ fn string_literal(s: &str) -> Expr {
     )))
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_to_date(
-    expr: *const polars_expr_t,
+try_expr_fn!(polars_expr_str_to_date(
+    expr: Expr,
     format: *const u8,
     format_len: usize,
     strict: bool,
     exact: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let format = tri!(read_opt_str(format, format_len));
-        let options = StrptimeOptions {
-            format,
-            strict,
-            exact,
-            cache: true,
-        };
-        let result = (*expr).inner.clone().str().to_date(options);
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+) => {
+    let format = read_opt_str(format, format_len)?;
+    let options = StrptimeOptions {
+        format,
+        strict,
+        exact,
+        cache: true,
+    };
+    expr.str().to_date(options)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_str_to_datetime(
-    expr: *const polars_expr_t,
+try_expr_fn!(polars_expr_str_to_datetime(
+    expr: Expr,
     format: *const u8,
     format_len: usize,
     time_unit: polars_time_unit_t,
     strict: bool,
     exact: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let format = tri!(read_opt_str(format, format_len));
-        let options = StrptimeOptions {
-            format,
-            strict,
-            exact,
-            cache: true,
-        };
-        let time_unit = tri!(time_unit.to_time_unit());
-        let result = (*expr).inner.clone().str().to_datetime(
-            Some(time_unit),
-            None,
-            options,
-            string_literal("raise"),
-        );
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+) => {
+    let format = read_opt_str(format, format_len)?;
+    let options = StrptimeOptions {
+        format,
+        strict,
+        exact,
+        cache: true,
+    };
+    let time_unit = time_unit.to_time_unit()?;
+    expr.str()
+        .to_datetime(Some(time_unit), None, options, string_literal("raise"))
+});
 
 macro_rules! gen_impl_expr_dt {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(a: *const polars_expr_t) -> *const polars_expr_t {
-            let expr = $t((*a).inner.clone().dt());
-            make_expr(expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(a: Expr) => $t(a.dt()));
     };
 }
 
@@ -2563,15 +1614,8 @@ gen_impl_expr_dt!(
 gen_impl_expr_dt!(polars_expr_dt_dst_offset, DateLikeNameSpace::dst_offset);
 
 macro_rules! gen_impl_expr_binary_dt {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            a: *const polars_expr_t,
-            b: *const polars_expr_t,
-        ) -> *const polars_expr_t {
-            let expr = $t((*a).inner.clone().dt(), (*b).inner.clone());
-            make_expr(expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(a: Expr, b: Expr) => $t(a.dt(), b));
     };
 }
 
@@ -2581,185 +1625,114 @@ gen_impl_expr_binary_dt!(polars_expr_dt_offset_by, DateLikeNameSpace::offset_by)
 
 // Both variants are only ever produced on the Julia side (`@cenum`) and received here as a
 // C-ABI parameter value, never constructed by Rust itself -- a false positive for dead_code.
-#[allow(dead_code)]
-#[repr(C)]
-pub enum polars_non_existent_t {
-    PolarsNonExistentRaise,
-    PolarsNonExistentNull,
-}
-
-impl polars_non_existent_t {
-    fn to_non_existent(&self) -> NonExistent {
-        match self {
-            polars_non_existent_t::PolarsNonExistentRaise => NonExistent::Raise,
-            polars_non_existent_t::PolarsNonExistentNull => NonExistent::Null,
-        }
+c_enum! {
+    pub enum polars_non_existent_t => NonExistent, fn to_non_existent {
+        PolarsNonExistentRaise => Raise,
+        PolarsNonExistentNull => Null,
     }
 }
 
-/// `convert_time_zone`: re-labels the same instant into a different (mandatory) time zone,
-/// e.g. UTC -> "America/New_York". Fails if `tz` is not a valid IANA time zone name.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_dt_convert_time_zone(
-    expr: *const polars_expr_t,
-    tz: *const u8,
-    tz_len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let tz = tri!(read_str(tz, tz_len));
-        let time_zone = match TimeZone::opt_try_new(Some(tz)) {
-            Ok(Some(time_zone)) => time_zone,
-            Ok(None) => return make_error("invalid time zone"),
-            Err(err) => return make_error(err),
-        };
-        let result = (*expr).inner.clone().dt().convert_time_zone(time_zone);
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// `convert_time_zone`: re-labels the same instant into a different (mandatory) time zone,
+    /// e.g. UTC -> "America/New_York". Fails if `tz` is not a valid IANA time zone name.
+    polars_expr_dt_convert_time_zone(expr: Expr, tz: *const u8, tz_len: usize) => {
+        let tz = read_str(tz, tz_len)?;
+        let time_zone = TimeZone::opt_try_new(Some(tz))?.ok_or("invalid time zone")?;
+        expr.dt().convert_time_zone(time_zone)
+    }
+);
 
-/// `replace_time_zone`: attaches/strips/re-attaches a time zone label to the *same* local
-/// wall-clock values (unlike `convert_time_zone`, which preserves the instant).
-/// A null `tz` means "strip the time zone back to naive" (`time_zone = None`).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_dt_replace_time_zone(
-    expr: *const polars_expr_t,
-    tz: *const u8,
-    tz_len: usize,
-    ambiguous: *const polars_expr_t,
-    non_existent: polars_non_existent_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let tz = tri!(read_opt_str(tz, tz_len));
-        let time_zone = tri!(TimeZone::opt_try_new(tz));
-        let result = (*expr).inner.clone().dt().replace_time_zone(
-            time_zone,
-            (*ambiguous).inner.clone(),
-            non_existent.to_non_existent(),
-        );
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// `replace_time_zone`: attaches/strips/re-attaches a time zone label to the *same* local
+    /// wall-clock values (unlike `convert_time_zone`, which preserves the instant).
+    /// A null `tz` means "strip the time zone back to naive" (`time_zone = None`).
+    polars_expr_dt_replace_time_zone(
+        expr: Expr,
+        tz: *const u8,
+        tz_len: usize,
+        ambiguous: Expr,
+        non_existent: polars_non_existent_t,
+    ) => {
+        let tz = read_opt_str(tz, tz_len)?;
+        let time_zone = TimeZone::opt_try_new(tz)?;
+        expr.dt()
+            .replace_time_zone(time_zone, ambiguous, non_existent.to_non_existent())
+    }
+);
 
-/// Fallible since `polars_time_unit_t` mirrors a Julia-side `@cenum` and must reject an
-/// out-of-range value rather than let `to_time_unit` panic across the FFI boundary.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_dt_timestamp(
-    expr: *const polars_expr_t,
-    unit: polars_time_unit_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let unit = tri!(unit.to_time_unit());
-        let result = (*expr).inner.clone().dt().timestamp(unit);
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Fallible since `polars_time_unit_t` mirrors a Julia-side `@cenum` and must reject an
+    /// out-of-range value rather than let `to_time_unit` panic across the FFI boundary.
+    polars_expr_dt_timestamp(expr: Expr, unit: polars_time_unit_t) => {
+        let unit = unit.to_time_unit()?;
+        expr.dt().timestamp(unit)
+    }
+);
 
-/// Changes the underlying `TimeUnit` and rescales the data accordingly (e.g. `:ms` -> `:ns`
-/// multiplies by 1e6). Compare [`polars_expr_dt_with_time_unit`], which relabels without rescaling.
-/// Fallible for the same reason as [`polars_expr_dt_timestamp`] above.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_dt_cast_time_unit(
-    expr: *const polars_expr_t,
-    unit: polars_time_unit_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let unit = tri!(unit.to_time_unit());
-        let result = (*expr).inner.clone().dt().cast_time_unit(unit);
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Changes the underlying `TimeUnit` and rescales the data accordingly (e.g. `:ms` -> `:ns`
+    /// multiplies by 1e6). Compare [`polars_expr_dt_with_time_unit`], which relabels without rescaling.
+    /// Fallible for the same reason as [`polars_expr_dt_timestamp`] above.
+    polars_expr_dt_cast_time_unit(expr: Expr, unit: polars_time_unit_t) => {
+        let unit = unit.to_time_unit()?;
+        expr.dt().cast_time_unit(unit)
+    }
+);
 
-/// Relabels the underlying `TimeUnit` without touching the data (e.g. reinterpreting `:ms` values
-/// as `:ns` without rescaling). Compare [`polars_expr_dt_cast_time_unit`], which rescales.
-/// Fallible for the same reason as [`polars_expr_dt_timestamp`] above.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_dt_with_time_unit(
-    expr: *const polars_expr_t,
-    unit: polars_time_unit_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let unit = tri!(unit.to_time_unit());
-        let result = (*expr).inner.clone().dt().with_time_unit(unit);
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Relabels the underlying `TimeUnit` without touching the data (e.g. reinterpreting `:ms` values
+    /// as `:ns` without rescaling). Compare [`polars_expr_dt_cast_time_unit`], which rescales.
+    /// Fallible for the same reason as [`polars_expr_dt_timestamp`] above.
+    polars_expr_dt_with_time_unit(expr: Expr, unit: polars_time_unit_t) => {
+        let unit = unit.to_time_unit()?;
+        expr.dt().with_time_unit(unit)
+    }
+);
 
-/// Combines a Date/Datetime `expr` with a Time `time`, producing a new Datetime at the given
-/// `TimeUnit`. Fallible for the same reason as [`polars_expr_dt_timestamp`] above.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_dt_combine(
-    expr: *const polars_expr_t,
-    time: *const polars_expr_t,
-    unit: polars_time_unit_t,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let unit = tri!(unit.to_time_unit());
-        let result = (*expr)
-            .inner
-            .clone()
-            .dt()
-            .combine((*time).inner.clone(), unit);
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(
+    /// Combines a Date/Datetime `expr` with a Time `time`, producing a new Datetime at the given
+    /// `TimeUnit`. Fallible for the same reason as [`polars_expr_dt_timestamp`] above.
+    polars_expr_dt_combine(expr: Expr, time: Expr, unit: polars_time_unit_t) => {
+        let unit = unit.to_time_unit()?;
+        expr.dt().combine(time, unit)
+    }
+);
 
-/// Replaces the named date/time components of a Date/Datetime `expr` with the values from the
-/// given expressions (each may be a full column expression, not just a scalar). `ambiguous`
-/// controls how a resulting local time that occurs twice (e.g. a DST fall-back) is resolved --
-/// same string values as `polars_expr_dt_replace_time_zone`'s `ambiguous` parameter. Infallible:
-/// unlike `combine`/`cast_time_unit`/`with_time_unit` above, every argument here is already an
-/// `Expr`, with no C-enum conversion that could reject an out-of-range value.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_dt_replace(
-    expr: *const polars_expr_t,
-    year: *const polars_expr_t,
-    month: *const polars_expr_t,
-    day: *const polars_expr_t,
-    hour: *const polars_expr_t,
-    minute: *const polars_expr_t,
-    second: *const polars_expr_t,
-    microsecond: *const polars_expr_t,
-    ambiguous: *const polars_expr_t,
-) -> *const polars_expr_t {
-    let result = (*expr).inner.clone().dt().replace(
-        (*year).inner.clone(),
-        (*month).inner.clone(),
-        (*day).inner.clone(),
-        (*hour).inner.clone(),
-        (*minute).inner.clone(),
-        (*second).inner.clone(),
-        (*microsecond).inner.clone(),
-        (*ambiguous).inner.clone(),
-    );
-    make_expr(result)
-}
+expr_fn!(
+    /// Replaces the named date/time components of a Date/Datetime `expr` with the values from the
+    /// given expressions (each may be a full column expression, not just a scalar). `ambiguous`
+    /// controls how a resulting local time that occurs twice (e.g. a DST fall-back) is resolved --
+    /// same string values as `polars_expr_dt_replace_time_zone`'s `ambiguous` parameter. Infallible:
+    /// unlike `combine`/`cast_time_unit`/`with_time_unit` above, every argument here is already an
+    /// `Expr`, with no C-enum conversion that could reject an out-of-range value.
+    polars_expr_dt_replace(
+        expr: Expr,
+        year: Expr,
+        month: Expr,
+        day: Expr,
+        hour: Expr,
+        minute: Expr,
+        second: Expr,
+        microsecond: Expr,
+        ambiguous: Expr,
+    ) => {
+        expr.dt().replace(
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            microsecond,
+            ambiguous,
+        )
+    }
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_dt_strftime(
-    expr: *const polars_expr_t,
-    format: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let format = tri!(read_str(format, len));
-        let result = (*expr).inner.clone().dt().strftime(format);
-        *out = make_expr(result);
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_dt_strftime(expr: Expr, format: *const u8, len: usize) => {
+    let format = read_str(format, len)?;
+    expr.dt().strftime(format)
+});
 
 /// `total_*` Duration-decomposition family (`total_days`/`total_hours`/`total_minutes`/
 /// `total_seconds`/`total_milliseconds`/`total_microseconds`/`total_nanoseconds`) -- each takes
@@ -2771,15 +1744,8 @@ pub unsafe extern "C" fn polars_expr_dt_strftime(
 /// in Cargo.toml is belt-and-suspenders explicitness (contrast `dtype-time`, which polars-ops does
 /// not get from any default and must be listed).
 macro_rules! gen_impl_expr_dt_fractional {
-    ($n: ident, $t: expr) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            a: *const polars_expr_t,
-            fractional: bool,
-        ) -> *const polars_expr_t {
-            let expr = $t((*a).inner.clone().dt(), fractional);
-            make_expr(expr)
-        }
+    ($n:ident, $t:expr) => {
+        expr_fn!($n(a: Expr, fractional: bool) => $t(a.dt(), fractional));
     };
 }
 
@@ -2806,61 +1772,43 @@ gen_impl_expr_dt_fractional!(
     DateLikeNameSpace::total_nanoseconds
 );
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_struct_field_by_name(
-    a: *const polars_expr_t,
-    name: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let name = tri!(read_str(name, len));
-        *out = make_expr((*a).inner.clone().struct_().field_by_name(name));
-        std::ptr::null()
-    })
-}
+try_expr_fn!(polars_expr_struct_field_by_name(a: Expr, name: *const u8, len: usize) => {
+    let name = read_str(name, len)?;
+    a.struct_().field_by_name(name)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_struct_field_by_index(
-    a: *const polars_expr_t,
-    fieldidx: i64,
-) -> *const polars_expr_t {
-    let expr = (*a).inner.clone().struct_().field_by_index(fieldidx);
-    make_expr(expr)
-}
+expr_fn!(polars_expr_struct_field_by_index(a: Expr, fieldidx: i64) => {
+    a.struct_().field_by_index(fieldidx)
+});
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_struct_rename_fields(
-    a: *const polars_expr_t,
+try_expr_fn!(polars_expr_struct_rename_fields(
+    a: Expr,
     names: *const *const u8,
     lens: *const usize,
     num_names: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        // `read_names` validates UTF-8 and returns the same error every peer function does;
-        // `from_utf8_unchecked` in its place is UB on invalid input.
-        let names = tri!(read_names(names, lens, num_names));
-        *out = make_expr((*a).inner.clone().struct_().rename_fields(names));
-        std::ptr::null()
-    })
-}
+) => {
+    // `read_names` validates UTF-8 and returns the same error every peer function does;
+    // `from_utf8_unchecked` in its place is UB on invalid input.
+    let names = read_names(names, lens, num_names)?;
+    a.struct_().rename_fields(names)
+});
 
 gen_impl_expr!(polars_expr_struct_json_encode, |e: Expr| e
     .struct_()
     .json_encode());
 
-/// Applies each of `fields` to the struct's selected field(s) in place (via `pl.field("x")...`
-/// inside each expression), leaving other fields untouched -- upstream `struct.with_fields`.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_struct_with_fields(
-    a: *const polars_expr_t,
-    fields: *const *const polars_expr_t,
-    n_fields: usize,
-) -> *const polars_expr_t {
-    let fields = read_exprs(fields, n_fields);
-    make_expr((*a).inner.clone().struct_().with_fields(fields))
-}
+expr_fn!(
+    /// Applies each of `fields` to the struct's selected field(s) in place (via `pl.field("x")...`
+    /// inside each expression), leaving other fields untouched -- upstream `struct.with_fields`.
+    polars_expr_struct_with_fields(
+        a: Expr,
+        fields: *const *const polars_expr_t,
+        n_fields: usize,
+    ) => {
+        let fields = read_exprs(fields, n_fields);
+        a.struct_().with_fields(fields)
+    }
+);
 
 // ------------------------------------------------------------------------------------------
 // Meta (`Expr.meta()` introspection namespace) -- see
@@ -2887,12 +1835,7 @@ pub unsafe extern "C" fn polars_expr_meta_has_multiple_outputs(expr: *const pola
     (*expr).inner.clone().meta().has_multiple_outputs()
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_meta_undo_aliases(
-    expr: *const polars_expr_t,
-) -> *const polars_expr_t {
-    make_expr((*expr).inner.clone().meta().undo_aliases())
-}
+expr_fn!(polars_expr_meta_undo_aliases(expr: Expr) => expr.meta().undo_aliases());
 
 /// Fails if the expression has no single well-defined output name (e.g. a wildcard or a
 /// selector-expanded expression).
@@ -2910,10 +1853,8 @@ pub unsafe extern "C" fn polars_expr_meta_output_name(
         let name = tri!((*expr).inner.clone().meta().output_name());
         let mut w = UserIOCallback(callback, user);
         // write_all, not write: a single write() may report a short count and silently drop the tail.
-        match w.write_all(name.as_bytes()) {
-            Ok(()) => std::ptr::null(),
-            Err(err) => make_error(err),
-        }
+        tri!(w.write_all(name.as_bytes()));
+        std::ptr::null()
     })
 }
 
@@ -2936,10 +1877,8 @@ pub unsafe extern "C" fn polars_expr_meta_tree_format(
             .into_tree_formatter(display_as_dot, None));
         let text = formatter.to_string();
         let mut w = UserIOCallback(callback, user);
-        match w.write_all(text.as_bytes()) {
-            Ok(()) => std::ptr::null(),
-            Err(err) => make_error(err),
-        }
+        tri!(w.write_all(text.as_bytes()));
+        std::ptr::null()
     })
 }
 
@@ -2966,10 +1905,8 @@ pub unsafe extern "C" fn polars_expr_meta_root_names_get(
             ));
         };
         let mut w = UserIOCallback(callback, user);
-        match w.write_all(name.as_bytes()) {
-            Ok(()) => std::ptr::null(),
-            Err(err) => make_error(err),
-        }
+        tri!(w.write_all(name.as_bytes()));
+        std::ptr::null()
     })
 }
 
@@ -2983,45 +1920,33 @@ pub unsafe extern "C" fn polars_expr_meta_root_names_get(
 // the `Expr` handle these functions hand back.
 // ------------------------------------------------------------------------------------------
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_selector_all() -> *const polars_expr_t {
-    make_expr(Expr::Selector(Selector::Wildcard))
-}
+expr_fn!(polars_expr_selector_all() => Expr::Selector(Selector::Wildcard));
 
-/// The identity element for selector combinators (`empty() | s == s`, `empty() & s == empty()`).
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_selector_empty() -> *const polars_expr_t {
-    make_expr(Expr::Selector(Selector::Empty))
-}
+expr_fn!(
+    /// The identity element for selector combinators (`empty() | s == s`, `empty() & s == empty()`).
+    polars_expr_selector_empty() => Expr::Selector(Selector::Empty)
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_selector_by_name(
+try_expr_fn!(polars_expr_selector_by_name(
     names: *const *const u8,
     lens: *const usize,
     n: usize,
     strict: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
-        *out = make_expr(Expr::Selector(selector_by_name(names, strict)));
-        std::ptr::null()
-    })
-}
+) => {
+    let names = read_names(names, lens, n)?;
+    Expr::Selector(selector_by_name(names, strict))
+});
 
-/// Selects columns by 0-based index; negative indices count back from the end.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_selector_by_index(
-    indices: *const i64,
-    n: usize,
-    strict: bool,
-) -> *const polars_expr_t {
-    let indices = read_i64_array(indices, n);
-    make_expr(Expr::Selector(Selector::ByIndex {
-        indices: indices.into(),
-        strict,
-    }))
-}
+expr_fn!(
+    /// Selects columns by 0-based index; negative indices count back from the end.
+    polars_expr_selector_by_index(indices: *const i64, n: usize, strict: bool) => {
+        let indices = read_i64_array(indices, n);
+        Expr::Selector(Selector::ByIndex {
+            indices: indices.into(),
+            strict,
+        })
+    }
+);
 
 #[repr(C)]
 #[allow(dead_code)]
@@ -3067,21 +1992,19 @@ fn escape_regex_literal(s: &str) -> String {
     out
 }
 
-/// Backs `matches` (verbatim regex) and the regex-sugar `starts_with`/`ends_with`/`contains`
-/// (anchored/escaped literal substrings) -- all four build a `Selector::Matches(pattern)`, differing
-/// only in how `pattern` is derived from the caller's raw string. Anchoring and escaping happen
-/// here, not on the Julia side: Julia has no built-in regex-metacharacter escaper (`escape_string`
-/// escapes string *literals*, not regex syntax), so hand-rolling that table would otherwise have
-/// to happen twice.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_selector_matches(
-    kind: polars_selector_match_kind_t,
-    pattern: *const u8,
-    len: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let pattern = tri!(read_str(pattern, len));
+try_expr_fn!(
+    /// Backs `matches` (verbatim regex) and the regex-sugar `starts_with`/`ends_with`/`contains`
+    /// (anchored/escaped literal substrings) -- all four build a `Selector::Matches(pattern)`, differing
+    /// only in how `pattern` is derived from the caller's raw string. Anchoring and escaping happen
+    /// here, not on the Julia side: Julia has no built-in regex-metacharacter escaper (`escape_string`
+    /// escapes string *literals*, not regex syntax), so hand-rolling that table would otherwise have
+    /// to happen twice.
+    polars_expr_selector_matches(
+        kind: polars_selector_match_kind_t,
+        pattern: *const u8,
+        len: usize,
+    ) => {
+        let pattern = read_str(pattern, len)?;
         let regex_str = match kind {
             polars_selector_match_kind_t::PolarsSelectorMatchKindRegex => pattern.to_string(),
             polars_selector_match_kind_t::PolarsSelectorMatchKindStartsWith => {
@@ -3094,12 +2017,9 @@ pub unsafe extern "C" fn polars_expr_selector_matches(
                 escape_regex_literal(pattern)
             }
         };
-        *out = make_expr(Expr::Selector(Selector::Matches(PlSmallStr::from_string(
-            regex_str,
-        ))));
-        std::ptr::null()
-    })
-}
+        Expr::Selector(Selector::Matches(PlSmallStr::from_string(regex_str)))
+    }
+);
 
 /// Zero-argument `DataTypeSelector` leaves. `Datetime`/`Duration`/`List`/`Array` match any
 /// unit/timezone rather than a specific one; List/Array do not support inner-selector composition.
@@ -3124,10 +2044,7 @@ pub enum polars_dtype_selector_kind_t {
     PolarsDtypeSelectorKindArray,
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_selector_dtype_simple(
-    kind: polars_dtype_selector_kind_t,
-) -> *const polars_expr_t {
+expr_fn!(polars_expr_selector_dtype_simple(kind: polars_dtype_selector_kind_t) => {
     use polars_dtype_selector_kind_t::*;
     let dts = match kind {
         PolarsDtypeSelectorKindNumeric => DataTypeSelector::Numeric,
@@ -3149,35 +2066,27 @@ pub unsafe extern "C" fn polars_expr_selector_dtype_simple(
         PolarsDtypeSelectorKindList => DataTypeSelector::List(None),
         PolarsDtypeSelectorKindArray => DataTypeSelector::Array(None, None),
     };
-    make_expr(Expr::Selector(Selector::ByDType(dts)))
-}
+    Expr::Selector(Selector::ByDType(dts))
+});
 
-/// `ByDType(AnyOf([...]))` -- backs `string`/`boolean`/`binary`/`date`/`time` (dtypes with no
-/// dedicated `DataTypeSelector` variant, so they must route through `AnyOf` rather than
-/// `dtype_simple` above) and the explicit `by_dtype([...])`. Fallible per-element: `to_dtype`
-/// rejects type codes that need parameters it can't carry (Datetime/Duration/Decimal/List/Struct)
-/// -- see `polars_value_type_t::to_dtype`'s own doc. That is intentional here too: those
-/// parametrized dtypes are reached via `dtype_simple` instead, so hitting this error path from
-/// e.g. `by_dtype([Datetime])` is a real, expected error, not a bug.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_selector_dtype_any_of(
-    value_types: *const polars_value_type_t,
-    n: usize,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(|| {
+try_expr_fn!(
+    /// `ByDType(AnyOf([...]))` -- backs `string`/`boolean`/`binary`/`date`/`time` (dtypes with no
+    /// dedicated `DataTypeSelector` variant, so they must route through `AnyOf` rather than
+    /// `dtype_simple` above) and the explicit `by_dtype([...])`. Fallible per-element: `to_dtype`
+    /// rejects type codes that need parameters it can't carry (Datetime/Duration/Decimal/List/Struct)
+    /// -- see `polars_value_type_t::to_dtype`'s own doc. That is intentional here too: those
+    /// parametrized dtypes are reached via `dtype_simple` instead, so hitting this error path from
+    /// e.g. `by_dtype([Datetime])` is a real, expected error, not a bug.
+    polars_expr_selector_dtype_any_of(value_types: *const polars_value_type_t, n: usize) => {
         let mut dtypes: Vec<DataType> = Vec::with_capacity(n);
         if n > 0 {
             for vt in std::slice::from_raw_parts(value_types, n) {
-                dtypes.push(tri!(vt.to_dtype()));
+                dtypes.push(vt.to_dtype()?);
             }
         }
-        *out = make_expr(Expr::Selector(Selector::ByDType(DataTypeSelector::AnyOf(
-            dtypes.into(),
-        ))));
-        std::ptr::null()
-    })
-}
+        Expr::Selector(Selector::ByDType(DataTypeSelector::AnyOf(dtypes.into())))
+    }
+);
 
 /// Extracts the `Selector` inside an `Expr::Selector(...)`, or a clear error otherwise. Backs the
 /// combinators below, which the gap-closure plan deliberately restricts to Selector-Selector
@@ -3200,23 +2109,11 @@ unsafe fn expect_selector(expr: *const polars_expr_t) -> Result<Selector, String
 }
 
 macro_rules! gen_selector_combinator {
-    ($n: ident, $variant: ident) => {
-        #[no_mangle]
-        pub unsafe extern "C" fn $n(
-            a: *const polars_expr_t,
-            b: *const polars_expr_t,
-            out: *mut *const polars_expr_t,
-        ) -> *const polars_error_t {
-            guard_error(|| {
-                let sa = tri!(expect_selector(a));
-                let sb = tri!(expect_selector(b));
-                *out = make_expr(Expr::Selector(Selector::$variant(
-                    Arc::new(sa),
-                    Arc::new(sb),
-                )));
-                std::ptr::null()
-            })
-        }
+    ($n:ident, $variant:ident) => {
+        try_expr_fn!($n(a: *const polars_expr_t, b: *const polars_expr_t) => {
+            let (a, b) = (expect_selector(a)?, expect_selector(b)?);
+            Expr::Selector(Selector::$variant(Arc::new(a), Arc::new(b)))
+        });
     };
 }
 

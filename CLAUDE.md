@@ -36,8 +36,9 @@ operation that can panic through one of those.
 
 **Marshalling.** `Vec<Expr>` args → `*const *const polars_expr_t` + length under `GC.@preserve`
 (convert incoming `String`/`Symbol` to `col(...)` first). Optional scalars → nullable pointers
-(`x === nothing ? Ptr{T}(C_NULL) : Ref(T(x))`). Rust enums need a hand-written `#[repr(C)] pub enum`
-mirror plus match-based conversion, passed **by value**. Strings → `(ptr, len)` pairs, i.e.
+(`x === nothing ? Ptr{T}(C_NULL) : Ref(T(x))`). Rust enums need a `#[repr(C)] pub enum`
+mirror plus match-based conversion, passed **by value** -- a `c_enum!` if every value stands for one
+of the polars enum, else by hand. Strings → `(ptr, len)` pairs, i.e.
 `(s, ncodeunits(s))` — **always `ncodeunits`, never `length`**, a *character* count that cuts
 non-ASCII args mid-codepoint and surfaces as `incomplete utf-8 byte sequence`; this was wrong at all
 24 sites once, and ASCII-only tests never catch it. Optional strings: null ptr = `None`
@@ -98,7 +99,8 @@ path is safe — exercise every option combination live.**
 
 1. Check the existing wrapped types suffice (usually yes — don't build new plumbing) and the Cargo
    feature is enabled; then write the Rust `extern "C"` fn in the right `c-polars/src/*.rs` and
-   regenerate the header and bindings.
+   regenerate the header and bindings. For one that builds an `Expr`, use `try_expr_fn!`
+   (`c-polars/src/lib.rs`): it adds `guard_error`, `out` and the clones of the handles by itself.
 2. Write the Julia entry point in the category-matching file; export it (or from the
    `Lists`/`Strings`/`Dt`/`Structs` submodule).
 3. Build, restart the REPL, and **exercise it live before writing tests** — this suite has real

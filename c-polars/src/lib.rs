@@ -72,6 +72,127 @@ macro_rules! tri {
     };
 }
 
+/// Defines an `extern "C"` function that builds an `Expr`: `expr_fn!`, or `try_expr_fn!` if it can fail.
+///
+/// ```ignore
+/// expr_fn!(polars_expr_std(expr: Expr, ddof: u8) => expr.std(ddof));
+/// try_expr_fn!(polars_expr_alias(expr: Expr, name: *const u8, len: usize) => {
+///     expr.alias(read_str(name, len)?)
+/// });
+/// ```
+///
+/// What is in the parentheses are the arguments of the C function, in the same order. `x: Expr` is a
+/// `*const polars_expr_t` in C. It is only borrowed: `x` is a clone of its `Expr`, as the methods of
+/// polars take them by value. Every other argument has the type that is written there.
+///
+/// After the `=>` comes the `Expr` to return. A doc comment for the header goes before the name, inside
+/// of the call.
+///
+/// - `expr_fn!` returns the handle. It has nothing to return an error in, so the body must not be able to
+///   panic (see `guard_error`).
+/// - `try_expr_fn!` returns a `*const polars_error_t`, and has `out: *mut *const polars_expr_t` as one
+///   more argument at the end. The body runs inside of `guard_error`, and `?` in it returns the error.
+///   **Use this one for anything new**, unless it certainly can't fail.
+///
+/// rustfmt leaves these calls alone, so they are formatted by hand.
+macro_rules! expr_fn {
+    ($(#[$meta:meta])* $n:ident($($args:tt)*) => $body:expr $(,)?) => {
+        expr_fn_impl!(@args plain [$(#[$meta])*] $n [] [] ($($args)*) $body);
+    };
+}
+
+macro_rules! try_expr_fn {
+    ($(#[$meta:meta])* $n:ident($($args:tt)*) => $body:expr $(,)?) => {
+        expr_fn_impl!(@args fallible [$(#[$meta])*] $n [] [] ($($args)*) $body);
+    };
+}
+
+/// Defines an `extern "C"` function that changes a lazy frame in place:
+/// `lazy_frame_fn!(polars_lazy_frame_std(df, ddof: u8) => df.std(ddof));`
+///
+/// The first argument is a `*mut polars_lazy_frame_t` in C and the plan of the frame in the body, which
+/// is the plan to put in its place. The others are as in `expr_fn!`. Nothing is returned, so the body
+/// must not be able to panic.
+macro_rules! lazy_frame_fn {
+    ($(#[$meta:meta])* $n:ident($df:ident $(, $($args:tt)*)?) => $body:expr $(,)?) => {
+        expr_fn_impl!(@args [in_place $df] [$(#[$meta])*] $n [] [] ($($($args)*)?) $body);
+    };
+}
+
+/// The common part of the three macros above. `@args` takes the arguments one by one, and collects the
+/// arguments of the C function and the `let`s that clone the `Expr`s. `@emit` writes the function.
+macro_rules! expr_fn_impl {
+    (@args $k:tt $m:tt $n:ident [$($sig:tt)*] [$($bind:tt)*] () $body:expr) => {
+        expr_fn_impl!(@emit $k $m $n [$($sig)*] [$($bind)*] $body);
+    };
+    (@args $k:tt $m:tt $n:ident [$($sig:tt)*] [$($bind:tt)*]
+        ($x:ident: Expr $(, $($rest:tt)*)?) $body:expr) => {
+        expr_fn_impl!(@args $k $m $n [$($sig)* $x: *const $crate::types::polars_expr_t,]
+            [$($bind)* let $x: ::polars::prelude::Expr = (*$x).inner.clone();]
+            ($($($rest)*)?) $body);
+    };
+    (@args $k:tt $m:tt $n:ident [$($sig:tt)*] [$($bind:tt)*]
+        ($x:ident: $t:ty $(, $($rest:tt)*)?) $body:expr) => {
+        expr_fn_impl!(@args $k $m $n [$($sig)* $x: $t,] [$($bind)*] ($($($rest)*)?) $body);
+    };
+    (@emit plain [$(#[$meta:meta])*] $n:ident [$($sig:tt)*] [$($bind:tt)*] $body:expr) => {
+        $(#[$meta])*
+        #[no_mangle]
+        pub unsafe extern "C" fn $n($($sig)*) -> *const $crate::types::polars_expr_t {
+            $($bind)*
+            $crate::expr::make_expr($body)
+        }
+    };
+    (@emit fallible [$(#[$meta:meta])*] $n:ident [$($sig:tt)*] [$($bind:tt)*] $body:expr) => {
+        $(#[$meta])*
+        #[no_mangle]
+        pub unsafe extern "C" fn $n(
+            $($sig)*
+            out: *mut *const $crate::types::polars_expr_t,
+        ) -> *const $crate::polars_error_t {
+            $crate::guard_error(|| {
+                $($bind)*
+                $crate::expr::write_expr(out, || Ok($body))
+            })
+        }
+    };
+    (@emit [in_place $df:ident] [$(#[$meta:meta])*] $n:ident [$($sig:tt)*] [$($bind:tt)*] $body:expr) => {
+        $(#[$meta])*
+        #[no_mangle]
+        pub unsafe extern "C" fn $n($df: *mut $crate::types::polars_lazy_frame_t, $($sig)*) {
+            $($bind)*
+            let plan = &mut (*$df).inner;
+            // The plan is moved out and the new one moved in, which saves a clone. See the comment in
+            // `polars_lazy_frame_sort`: this is only sound as long as it is not inside of `guard_error`.
+            let $df: ::polars::prelude::LazyFrame = std::mem::take(plan);
+            *plan = $body;
+        }
+    };
+}
+
+/// A `#[repr(C)]` mirror of an enum of polars with its conversion, a method of the mirror. Each line
+/// is a value of the mirror, as C and Julia see it, and the value of polars that it stands for.
+macro_rules! c_enum {
+    ($(#[$meta:meta])* pub enum $c:ident => $rust:ty, $vis:vis fn $conv:ident {
+        $($cv:ident => $rv:ident),+ $(,)?
+    }) => {
+        $(#[$meta])*
+        #[repr(C)]
+        #[allow(dead_code)] // the values are made in Julia
+        pub enum $c {
+            $($cv),+
+        }
+
+        impl $c {
+            $vis fn $conv(&self) -> $rust {
+                match self {
+                    $(Self::$cv => <$rust>::$rv),+
+                }
+            }
+        }
+    };
+}
+
 mod dataframe;
 mod expr;
 mod ffi_util;
@@ -109,6 +230,16 @@ fn make_error<E: ToString>(err: E) -> *const polars_error_t {
     }
     .into_handle()
     .cast_const()
+}
+
+/// The error of a fallible entry point on its way out, for `?`: anything that `make_error` takes
+/// becomes one.
+pub(crate) struct Failed(pub(crate) *const polars_error_t);
+
+impl<E: ToString> From<E> for Failed {
+    fn from(err: E) -> Self {
+        Failed(make_error(err))
+    }
 }
 
 /// Runs `f`, converting a Rust panic into a `polars_error_t` instead of letting it unwind across
