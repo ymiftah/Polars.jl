@@ -43,7 +43,9 @@ with other arguments crashes Julia, while a missing one is an error that names i
 To publish a release:
 
 1. Bump `version` in `c-polars/Cargo.toml` — the single source of truth for the artifact version,
-   read by the workflow for the tag, tarball names, and download URLs. Merge that.
+   read by the workflow for the tag, tarball names, and download URLs. If `Cargo.lock` has other crates
+   or versions since the last release, update `c-polars/THIRD_PARTY_LICENSES`, which the workflow puts into
+   the tarballs. Merge that.
 2. Run the **Release libpolars** workflow from `main`. It builds every target, verifies the exported
    symbol count matches the header, and publishes tag `libpolars-v<version>` with the tarballs.
 3. Take the generated `Artifacts.toml` from the run summary (or the downloadable artifact of the

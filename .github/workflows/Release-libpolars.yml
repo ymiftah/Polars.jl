@@ -81,6 +81,12 @@ jobs:
             ls -la c-polars/target/release/ || true
             exit 1
           fi
+          # The licenses of what is compiled into the library ask to come along with it.
+          licenses=staging/share/licenses/libpolars
+          mkdir -p "$licenses"
+          cp LICENSE c-polars/THIRD_PARTY_LICENSES "$licenses/"
+          sysroot=$(cd c-polars && rustc --print sysroot)
+          cp "$sysroot/share/doc/rust/COPYRIGHT-library.html" "$licenses/RUST_STANDARD_LIBRARY.html"
 
       - name: Symbol parity check
         # The dynamic symbol table IS the product: `strip = "symbols"` must drop only debug and
