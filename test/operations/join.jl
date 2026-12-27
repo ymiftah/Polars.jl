@@ -316,6 +316,8 @@ end
     # nor is a Bool one
     @test_throws ArgumentError values(Int64, true)
     @test_throws ArgumentError values(Int64, false)
+    # Polars takes an Int64
+    @test_throws ArgumentError values(UInt64, typemax(UInt64))
 end
 
 @testset "join_asof with a number as tolerance of temporal keys" begin

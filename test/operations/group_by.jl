@@ -154,6 +154,12 @@ end
     many = DataFrame((; g = repeat(1:(n ÷ 5), 5), x = 1:n))
     @test all(collect(group["x"]) == key.g:(n ÷ 5):n for (key, group) in Iterators.take(group_by(many, "g"), 100))
     @test sum(_ -> 1, group_by(many, "g")) == n ÷ 5
+
+    # the keys are computed once, as that can take long
+    calls = Threads.Atomic{Int}(0)
+    key = map_batches(g -> (Threads.atomic_add!(calls, 1); g), col("h"); return_type = Int64)
+    @test groups(key) == groups("h")
+    @test calls[] == 1
 end
 
 @testset "partition_by" begin

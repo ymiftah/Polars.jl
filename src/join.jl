@@ -236,6 +236,8 @@ function join_asof(
     by_left_names, by_left_ptrs, by_left_lens = _name_ptrs(by_left)
     by_right_names, by_right_ptrs, by_right_lens = _name_ptrs(by_right)
     tolerance isa Bool && throw(ArgumentError("tolerance must be a number or a duration string, got $tolerance"))
+    tolerance isa Integer && tolerance > typemax(Int64) &&
+        throw(ArgumentError("tolerance must be at most $(typemax(Int64)), got $tolerance"))
     tolerance_int = tolerance isa Integer ? Ref(Int64(tolerance)) : Ptr{Int64}(C_NULL)
     tolerance_float = tolerance isa Real && !(tolerance isa Integer) ? Ref(Float64(tolerance)) : Ptr{Float64}(C_NULL)
     suffix_arg = suffix === nothing ? Ptr{UInt8}(C_NULL) : suffix

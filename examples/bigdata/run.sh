@@ -2,7 +2,7 @@
 # run.sh [small|full] [case...]: makes the data of each case (once), runs it in Julia and in Python, and compares the results.
 # JULIA and PYTHON choose the programs. PDSH is the folder of a clone of polars-benchmark, which the pdsh case needs.
 # full needs 15 GB of memory and up to 25 GB of disk for a case; delete build/full after it.
-cd "$(dirname "$0")"; here=$PWD; size=${1:-small}; shift
+cd "$(dirname "$0")"; here=$PWD; size=${1:-small}; [ $# = 0 ] || shift
 case $size in small) scale=0.1 ;; full) scale=10 ;; *) echo "small or full?"; exit 1 ;; esac
 [ $# = 0 ] && set -- pdsh files functions dbbench billion timeseries events s3
 mkdir -p build/$size; cd build/$size; rm -rf out

@@ -11,15 +11,15 @@ The original cells run in Python Polars 1.43.2, and every table is compared with
 
 ## Result
 
-Run on 2026-12-26 with the Polars.jl of this repository (newer than 0.8.0, Rust Polars 0.55.2) and Julia 1.13.5.
+Run on 2026-12-27 with the Polars.jl of this repository (newer than 0.8.0, Rust Polars 0.55.2) and Julia 1.13.5.
 
 | Cells | |
 |--:|---|
 | 1,052 | in both books |
 | 116 | left out: plotting, pandas and other packages, cloud services, shell commands |
 | **936** | **about Polars** |
-| 797 (85 %) | work with what Polars.jl has |
-| 101 (11 %) | work another way, which ran here; the port says how |
+| 799 (85 %) | work with what Polars.jl has |
+| 99 (11 %) | work another way, which ran here; the port says how |
 | 38 (4 %) | have no alternative that was tested |
 
 No cell crashed Julia. Of the tables and values that Python also gives, none has wrong numbers. These differ:
@@ -65,7 +65,7 @@ Where a default differs from Python's (see below), the port passes the argument,
 **Functions**
 
 - Expressions: `mode`, `hash`, `approx_n_unique`, `search_sorted`, `unique_counts`, `repeat_by`, `arg_true`, `rolling`, `rolling_map`,
-  `contains_any`, `to_time`, `to_titlecase`, `int_ranges`, `datetime_ranges`, `len` of a column.
+  `contains_any`, `to_time`, `int_ranges`, `datetime_ranges`, `len` of a column.
 - Frames: `align_frames`, `concat` with `align`, `unstack`, `collect_all`, `estimated_size`, `glimpse`, `profile`, `set_sorted`.
 - Tools: settings for how tables print, a picture of a query plan (`explain` gives text), `assert_frame_equal`.
 

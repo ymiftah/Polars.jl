@@ -16,6 +16,7 @@ jobs:
     runs-on: "ubuntu-latest"
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      examples: ${{ steps.filter.outputs.examples }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -24,6 +25,12 @@ jobs:
           filters: |
             rust:
               - 'c-polars/**'
+              - '.github/workflows/Tests.yml'
+            examples:
+              - 'c-polars/**'
+              - 'src/**'
+              - 'Project.toml'
+              - 'examples/bigdata/**'
               - '.github/workflows/Tests.yml'
 
   lint:
@@ -187,6 +194,8 @@ jobs:
   examples:
     # The queries of examples/bigdata at their small size, whose results have to be those of Python.
     # Without its case s3, which reads a bucket of somebody else.
+    needs: changes
+    if: needs.changes.outputs.examples == 'true'
     runs-on: "ubuntu-latest"
 
     steps:
@@ -203,16 +212,23 @@ jobs:
         with:
           version: "1"
       - uses: julia-actions/cache@v2
+      - name: Keep what comes from the repositories of others
+        uses: actions/cache@v4
+        with:
+          path: |
+            examples/bigdata/polars-benchmark
+            examples/bigdata/build/stations.csv
+          key: bigdata-a252141a
       - name: Run examples/bigdata
         working-directory: ./examples/bigdata
         run: |
           uv venv --python 3.13 "$RUNNER_TEMP/python"
           source "$RUNNER_TEMP/python/bin/activate"
           uv pip install -r requirements.txt
-          git clone --quiet https://github.com/pola-rs/polars-benchmark "$RUNNER_TEMP/polars-benchmark"
-          git -C "$RUNNER_TEMP/polars-benchmark" checkout --quiet a252141a
+          [ -d polars-benchmark ] || git clone --quiet https://github.com/pola-rs/polars-benchmark
+          git -C polars-benchmark checkout --quiet a252141a
           julia --project=. -e 'using Pkg; Pkg.instantiate()'
-          PDSH="$RUNNER_TEMP/polars-benchmark" ./run.sh small pdsh files functions dbbench billion timeseries events
+          PDSH="$PWD/polars-benchmark" ./run.sh small pdsh files functions dbbench billion timeseries events
 
   docs:
     runs-on: "ubuntu-latest"

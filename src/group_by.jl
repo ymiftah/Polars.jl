@@ -52,13 +52,14 @@ Base.eltype(::Type{<:GroupBy}) = Pair{<:NamedTuple, DataFrame}
 
 function Base.iterate(gb::GroupBy)
     # The number of each row is a column next to the keys, not one of the frame, where a key like
-    # `Selectors.integer()` would pick it up.
-    row = _unused_name(names(select(gb.df, gb.by...)))
+    # `Selectors.integer()` would pick it up. The schema has the names without computing the keys.
+    key_names = String[String(name) for name in collect_schema(select(lazy(gb.df), gb.by...)).names]
+    row = _unused_name(key_names)
     numbered = select(lazy(gb.df), gb.by..., alias(int_range(0, len()), row))
-    by = Expr[_plain_col(name) for name in names(collect(head(numbered, 0))) if name != row]
+    by = Expr[_plain_col(name) for name in key_names]
     groups = collect(agg(gb.group(numbered, by), _exact_col(row)))
-    key_names = filter(!=(row), names(groups))
-    keys = NamedTuple{Tuple(Symbol.(key_names))}(Tuple(groups[name] for name in key_names))
+    key_names = filter(!=(row), names(groups)) # also the boundaries of windows, if included
+    keys = NamedTuple{Tuple(Symbol.(key_names))}(Tuple(collect(groups[name]) for name in key_names))
     rows = select(groups, _exact_col(row))
     sizes = collect(select(rows, Lists.lengths(_exact_col(row)))[1])
     return iterate(gb, (; keys, rows, sizes, i = 1, block = DataFrame[], block_end = 0))
@@ -307,7 +308,9 @@ function partition_by(
         df, ptrs, lens, length(ptrs), maintain_order, include_key, out, n
     )
     polars_error(err)
-    frames = DataFrame[DataFrame(unsafe_load(out[], i)) for i in 1:n[]]
-    polars_dataframe_array_free(out[], n[])
-    return frames
+    return try
+        DataFrame[DataFrame(unsafe_load(out[], i)) for i in 1:n[]]
+    finally
+        polars_dataframe_array_free(out[], n[])
+    end
 end
