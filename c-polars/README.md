@@ -13,11 +13,10 @@ Regenerate after any change to `c-polars/src/*.rs`:
 
 ## Prerequisites
 
-- **Rust**: stable toolchain only (see `c-polars/rust-toolchain`). Do NOT use `cargo +nightly` — polars-ops has nightly feature detection that breaks on stable-impersonating nightly, and the `RUSTC_BOOTSTRAP=1` used by the regen script is deliberately narrow.
+- **Rust, through [rustup](https://rustup.rs)**: rustup installs the nightly toolchain of `c-polars/rust-toolchain` at the first `cargo build`. It is the one that this release of polars is made for. Stable doesn't build it, and another nightly may not.
 - **cbindgen**: used to generate the C header from Rust (installed as a dev dependency in `c-polars/Cargo.toml`).
 - **Julia**: for binding generation (see `gen/` directory).
 - **Python 3**: for pre-checks (`check_header_drift.py`, `check_panic_guards.py`).
-- **rustup**: `rustup update stable` if you haven't updated in a while. Some operations (`std::hint::cold_path`, `AtomicU64::try_update` in `polars-ooc`) require a recent-enough stable (≥ 1.95); an old stable fails with cryptic `E0658 use of unstable library feature` errors with no toolchain hint.
 
 ## Regeneration workflow
 
@@ -107,8 +106,8 @@ This checks that every fallible entry point (returning `*const polars_error_t`) 
 **`julia --project=gen gen/generate.jl` fails with "path not in Artifacts.toml"**
   - The generated bindings expect the built `libpolars.so` to be in Artifacts; usually this is automatic, but if artifacts are missing or outdated, ensure `Artifacts.toml` matches a recent `cargo build` output.
 
-**"E0658 use of unstable library feature" in polars-ooc**
-  - Your stable toolchain is too old. Run `rustup update stable && cargo clean && cargo build -j 1`.
+**"E0554 `#![feature]` may not be used on the stable release channel", or "E0658 use of unstable library feature"**
+  - `cargo` isn't using the toolchain of `c-polars/rust-toolchain`. `rustup show` in `c-polars/` says which one is active, and why. A `cargo` from a package manager instead of rustup ignores that file.
 
 ## Deep dive
 

@@ -53,12 +53,14 @@ To publish a release:
 
 ## Cargo features & build configuration
 
+The library is built with a nightly Rust compiler, as Python Polars is. Polars has its SIMD code behind the
+`nightly` feature, which makes a large difference for CSV files. `c-polars/rust-toolchain` names the
+compiler, and rustup installs it at the first `cargo build`. It is the one that the used release of Polars
+names in its own `rust-toolchain.toml`: when upgrading Polars, take over the new one with it.
+
 Some polars capabilities are gated behind Cargo features that aren't enabled by default in
 `c-polars/Cargo.toml`:
 
-- `Strings.titlecase` requires an internal "nightly" Cargo feature this package deliberately
-  doesn't enable — the binding exists but errors at runtime. Enabling it needs a nightly rustc and
-  `cargo build --features nightly` in `c-polars/`, then regenerating the bindings.
 - `Strings.to_integer` requires the `string_to_integer` Cargo feature; `Strings.reverse` requires
   `string_reverse`. Neither is enabled by default — add the feature name to
   `c-polars/Cargo.toml`'s `polars` dependency and rebuild to enable.

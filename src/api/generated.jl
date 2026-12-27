@@ -1930,6 +1930,10 @@ function polars_expr_str_to_lowercase(a)
     return @ccall gc_safe = true libpolars.polars_expr_str_to_lowercase(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
+function polars_expr_str_to_titlecase(a)
+    return @ccall gc_safe = true libpolars.polars_expr_str_to_titlecase(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
 function polars_expr_str_len_bytes(a)
     return @ccall gc_safe = true libpolars.polars_expr_str_len_bytes(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end

@@ -101,9 +101,6 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
 - **`Lists.contains` and `is_in` raise an error for lists of lists or lists of structs if a whole list
   is missing.** Remove these rows first.
 
-- **`Strings.titlecase` is broken.** The binding exists but errors at runtime. See
-  [Developer](@ref) for why.
-
 - **No `slice` option on any join verb** (`innerjoin`, `leftjoin`, ..., `join_asof`). Verified live
   that `JoinArgs.slice` panics unconditionally in the current polars version regardless of collect
   engine (`"impl error: slice is not handled"`) — caught cleanly as a `PolarsError`, not a crash,

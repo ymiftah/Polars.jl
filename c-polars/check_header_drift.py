@@ -34,8 +34,7 @@ release is cut. A stale artifact produces exactly the failure that made the regi
 anything a clean build would catch.
 
 Header -> library is the right comparison rather than Rust -> library: `#[cfg]`-gated symbols
-(e.g. `polars_expr_str_to_titlecase`, behind the `nightly` feature) are legitimately absent from
-both a default build and the header, so they drop out on their own.
+are legitimately absent from both a default build and the header, so they drop out on their own.
 
 The `--arrow` mode covers a gap the other two structurally cannot: they match *function* symbols,
 so nothing here ever looked at struct layout. `ArrowSchema`/`ArrowArray` are polars-arrow's types,
@@ -92,8 +91,7 @@ NO_MANGLE_FN = re.compile(
 # but with the literal `$n` placeholder, which never collides with a real symbol name.
 MACRO_GENERATED_FN = re.compile(r"\b\w+!\(\s*(polars_\w+)")
 # A `#[cfg(...)]`-gated symbol is absent from a default build, so the header -- which describes
-# exactly that build -- legitimately omits it (e.g. `polars_expr_str_to_titlecase`, gated behind
-# the `nightly` feature). Such symbols are exempt from the missing-from-header check, but are
+# exactly that build -- legitimately omits it. Such symbols are exempt from the missing-from-header check, but are
 # still reported so an intentional gate can't quietly hide a symbol nobody meant to gate.
 CFG_GATED = re.compile(r'#\[cfg\((?!test\b)[^\]]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(\w+)|\w+!\(\s*(polars_\w+))')
 # any `#[no_mangle]` fn that is *not* extern "C" -- exported with the Rust ABI, which is unsound
@@ -157,7 +155,7 @@ def check_library(lib: Path) -> int:
         return 1
 
     if extra:
-        # Not fatal: a non-default build (e.g. --features nightly) legitimately exports more than
+        # Not fatal: a non-default build legitimately exports more than
         # the header, which describes the default build.
         print(f"note: {len(extra)} symbol(s) exported but not declared in the header: {', '.join(extra)}")
 

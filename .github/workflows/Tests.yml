@@ -89,6 +89,7 @@ jobs:
         working-directory: ./c-polars
       - name: Install llvm-tools component
         run: rustup component add llvm-tools-preview
+        working-directory: ./c-polars # for its toolchain
       - uses: taiki-e/install-action@cargo-llvm-cov
       - name: Rust smoke tests (C ABI safety) with coverage
         run: cargo llvm-cov --lcov --output-path lcov.info

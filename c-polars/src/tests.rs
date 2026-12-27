@@ -1133,7 +1133,7 @@ struct Waiting {
 impl Waiting {
     unsafe extern "C" fn notify(handle: *mut c_void) -> i32 {
         let this = &*handle.cast::<Self>();
-        let written = this.out.is_null() == !this.out_err.is_null();
+        let written = this.out.is_null() != this.out_err.is_null();
         let mut notified = this.notified.lock().unwrap();
         notified.push((written, std::thread::current().id()));
         this.changed.notify_all();

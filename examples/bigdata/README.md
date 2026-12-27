@@ -17,13 +17,14 @@ CI runs everything but `s3` at the small size.
 
 `./run.sh full` on 2026-12-27 with 4 cores, 15 GB of memory and Julia 1.13.5: the released library of Polars.jl 0.8.0 (Rust Polars 0.55.2)
 against Python Polars 1.43.2. **All results are the same**, also with the Polars.jl of this repository at the small size.
+`billion` ran with a release build of this repository, as the next release reads CSV files faster: 0.8.0 took 55.5 s. Its times are medians.
 
 | Case | What it does | Rows | Julia | Python |
 |---|---|--:|--:|--:|
 | `pdsh` | the 22 business queries of [PDS-H](https://github.com/pola-rs/polars-benchmark), with many joins | 60 million order lines | 20.2 s | 22.2 s |
 | `dbbench` | the 10 group-bys of [db-benchmark](https://github.com/duckdblabs/db-benchmark) | 100 million, the last 25 million | 23.5 s | 27.4 s |
 | | its 5 joins | 10 million on each side | 2.1 s | 2.0 s |
-| `billion` | the [one billion row challenge](https://github.com/gunnarmorling/1brc): 15 GB of text | 1 billion | 50.8 s | 19.0 s |
+| `billion` | the [one billion row challenge](https://github.com/gunnarmorling/1brc): 15 GB of text | 1 billion | 27.4 s | 22.2 s |
 | `timeseries` | last quote before a trade, hourly bars, rolling and running values | 60 million | 9.2 s | 8.6 s |
 | `events` | nested JSON logs: lists to rows, sessions, the latest of each | 2 million | 7.1 s | 9.6 s |
 | `s3` | Parquet files in a public bucket, without an account | 1 year of weather | 1.6 s | 1.4 s |
@@ -34,9 +35,9 @@ PDS-H is derived from TPC-H. These results aren't comparable with published TPC-
 
 ## What to know
 
-- **Large CSV files are read about 2.7 times slower than in Python.** One thread looks for the ends of the lines, at about 0.33 GB/s however
-  many cores there are. The fast version of that step in Polars needs a nightly Rust compiler, which this package doesn't use. Convert a
-  CSV file that you read often to Parquet, with `sink_parquet(scan_csv(…), …)`.
+- **The next release reads large CSV files about as fast as Python, the released 0.8.0 at less than half that speed.** 250 million rows of
+  `billion`, which fit into memory, took 5.1 s against 4.7 s in Python and 12.0 s with 0.8.0. The whole billion doesn't fit, so the disk counts too:
+  between 22 and 33 s, against 21 to 23 s in Python. Parquet is faster still: `sink_parquet(scan_csv(…), …)` converts a file.
 - **`sort` needs the whole table in memory**, in Python too. 60 million rows of 16 columns were too much for 15 GB, and the process was
   killed. `files.jl` writes a folder for each year and sorts one after the other, with 5 GB.
 - **Make a `Vector` of a column before a loop over it.** `sum(df["x"])` reads one value at a time: 9.4 s for 60 million, against 0.5 s for

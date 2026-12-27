@@ -15,4 +15,4 @@ parse_deps = false
 [parse.expand]
 crates = ["c-polars"]
 all_features = false
-default_features = true # keeps the `nightly`-gated symbol out, matching today's header
+default_features = true

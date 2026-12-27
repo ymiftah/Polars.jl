@@ -1861,6 +1861,8 @@ const struct polars_expr_t *polars_expr_str_to_uppercase(const struct polars_exp
 
 const struct polars_expr_t *polars_expr_str_to_lowercase(const struct polars_expr_t *a);
 
+const struct polars_expr_t *polars_expr_str_to_titlecase(const struct polars_expr_t *a);
+
 const struct polars_expr_t *polars_expr_str_len_bytes(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_str_len_chars(const struct polars_expr_t *a);
