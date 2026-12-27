@@ -59,6 +59,15 @@ is the fast pre-check, and `--lib PATH` verifies a built library exports what th
 (the `artifact` CI job does this, since the `Artifacts.toml` binary is versioned separately: **any
 `c-polars/` change is invisible to users until a new libpolars release is cut**).
 
+**Never change the arguments of a function that has been released, or a struct or enum value it uses --
+add a new function.** `main` is what `pkg> add <url>` installs, and it runs with the *released* library
+until the next release. The old name still resolves there, so with other arguments the call segfaults
+instead of failing (`read_csv` and `join_asof` did in a green pull request, as the other CI jobs build their own
+library). Call the new function only for the option that needs it, as `scan_csv` does with
+`polars_lazy_frame_scan_csv_with_schema`: without it, a user gets a clean "could not load symbol".
+`python3 c-polars/check_header_drift.py --released` checks this, and that `c-polars/Cargo.toml` has a new
+version; the `artifact` CI job runs `test/smoke.jl` with the released library.
+
 ## Build environment
 
 **Cargo features are a live crash hazard.** With a feature off, many polars functions compile to

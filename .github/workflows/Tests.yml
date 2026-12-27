@@ -44,6 +44,11 @@ jobs:
       - name: Check the Arrow C Data Interface structs match their Julia mirrors
         run: python3 c-polars/check_header_drift.py --arrow
 
+      - name: Check that the released library still works with these bindings
+        run: |
+          git fetch --depth 1 origin 'refs/tags/libpolars-v*:refs/tags/libpolars-v*'
+          python3 c-polars/check_header_drift.py --released
+
       - name: Check every fallible C ABI entry point is panic-guarded
         run: python3 c-polars/check_panic_guards.py
 
@@ -135,13 +140,15 @@ jobs:
     # gen/prologue.jl always wins and the shipped binary is never touched -- which is exactly how
     # the registered libpolars_jll stayed broken for so long without any job noticing.
     #
-    # Push-only, deliberately. Artifacts.toml pins a fixed release tag, so a commit that changes
-    # c-polars/ without a matching release will fail this job. That is correct signal, but it must
+    # A pull request runs test/smoke.jl only: what the released library can do has to go on working,
+    # as main is used with that library until the next release.
+    #
+    # The rest is push-only, deliberately. Artifacts.toml pins a fixed release tag, so a commit that
+    # changes c-polars/ without a matching release will fail it. That is correct signal, but it must
     # not block merging the PR that makes the change -- the release can only be cut after it lands.
     # Expect main to be briefly red between such a merge and the release; see
     # plans/jll_distribution.md.
     runs-on: "ubuntu-22.04"
-    if: github.event_name == 'push'
 
     steps:
       - uses: actions/checkout@v4
@@ -155,7 +162,7 @@ jobs:
       - name: Download the artifact
         run: julia --project=. -e 'import Pkg; Pkg.instantiate()'
 
-      - name: Resolve libpolars and check symbol coverage
+      - name: Resolve libpolars
         run: |
           set -euo pipefail
           lib=$(julia --project=. -e 'using Polars; print(Polars.API.libpolars)')
@@ -164,9 +171,47 @@ jobs:
             *"/artifacts/"*) ;;
             *) echo "::error::expected resolution to an installed artifact, got $lib"; exit 1 ;;
           esac
-          python3 c-polars/check_header_drift.py --lib "$lib"
+          echo "LIBPOLARS=$lib" >> "$GITHUB_ENV"
+
+      - name: Test the main operations with it
+        run: julia --project=. test/smoke.jl
+
+      - name: Check symbol coverage
+        if: github.event_name == 'push'
+        run: python3 c-polars/check_header_drift.py --lib "$LIBPOLARS"
 
       - uses: julia-actions/julia-runtest@v1
+        if: github.event_name == 'push'
+
+  examples:
+    # The queries of examples/bigdata at their small size, whose results have to be those of Python.
+    # Without its case s3, which reads a bucket of somebody else.
+    runs-on: "ubuntu-latest"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./c-polars"
+          shared-key: "c-polars"
+      - name: Build libpolars
+        run: cargo build --verbose
+        working-directory: ./c-polars
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v2
+      - name: Run examples/bigdata
+        working-directory: ./examples/bigdata
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/python"
+          source "$RUNNER_TEMP/python/bin/activate"
+          uv pip install -r requirements.txt
+          git clone --quiet https://github.com/pola-rs/polars-benchmark "$RUNNER_TEMP/polars-benchmark"
+          git -C "$RUNNER_TEMP/polars-benchmark" checkout --quiet a252141b
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
+          PDSH="$RUNNER_TEMP/polars-benchmark" ./run.sh small pdsh files functions dbbench billion timeseries events
 
   docs:
     runs-on: "ubuntu-latest"

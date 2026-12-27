@@ -35,7 +35,12 @@ Resolution order lives in `gen/prologue.jl` (pasted verbatim into `src/api/gener
 error on unsupported platforms.
 
 **Any change under `c-polars/` is invisible to outside users until a new release is cut**, since
-`Artifacts.toml` pins a fixed tag. To publish one:
+`Artifacts.toml` pins a fixed tag. Until then, `main` runs with the released library. So a function that
+has been released keeps its arguments, and what is new gets a new function: calling a released function
+with other arguments crashes Julia, while a missing one is an error that names it. CI checks this with
+`python3 c-polars/check_header_drift.py --released`, and runs `test/smoke.jl` with the released library.
+
+To publish a release:
 
 1. Bump `version` in `c-polars/Cargo.toml` — the single source of truth for the artifact version,
    read by the workflow for the tag, tarball names, and download URLs. Merge that.

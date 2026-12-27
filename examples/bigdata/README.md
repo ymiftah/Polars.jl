@@ -10,7 +10,8 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ./run.sh full timeseries   # one case at the size of the table below
 ```
 
-It needs the library of the release after 0.8.0. Until then, build it with `cargo build` in `c-polars`; for times that mean something, with `cargo build --release`.
+It works with the released library. With one of your own, build it with `cargo build --release` for times that mean something.
+CI runs everything but `s3` at the small size.
 
 ## Result
 
