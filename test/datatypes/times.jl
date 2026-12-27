@@ -55,11 +55,7 @@ end
     tdf = DataFrame((; t = [Time(1, 2, 3)]))
     @test collect(select(tdf, cast(col("t"), Int64) |> alias("n"))[:n]) == [3_723_000_000_000]
 
-    # out-of-range nanoseconds (negative, or >= 24h) -> missing, not an error. Upstream py-polars'
-    # test_invalid_casts expects this to raise (its plain `.cast()` defaults to strict=True) --
-    # our cast() always uses CastOptions::NonStrict (see plans/parity/batch-6-replace-whenthen-
-    # cast.md's already-flagged "no strict cast option exposed" gap; this is the same root cause,
-    # not a new one, so it's captured here as our own actual behavior rather than re-flagged).
+    # out-of-range nanoseconds (negative, or >= 24h) -> missing with the default non-strict cast
     df_bad = DataFrame((; a = Int64[-1, 24 * 60 * 60 * 1_000_000_000]))
     r_bad = select(df_bad, alias(cast(col("a"), Time), "t"))
     @test all(ismissing, collect(r_bad[:t]))
@@ -93,4 +89,24 @@ end
         write_ipc(ip, df)
         @test collect(Polars.collect(scan_ipc(ip))[:t]) == times
     end
+end
+
+# py-polars: datatypes/test_time.py::test_time_to_string_cast, ::test_time_microseconds_3843
+@testset "Time cast to String, and a Time with microseconds" begin
+    df = DataFrame((; a = [Time(12, 1, 1)]))
+    @test collect(select(df, cast(col("a"), String))[:a]) == ["12:01:01"]
+
+    micro = [Time(0, 9, 11, 558, 332)]
+    @test collect(DataFrame((; a = micro))[:a]) == micro
+end
+
+# py-polars: datatypes/test_time.py::test_invalid_casts
+@testset "strict cast to Time of an out-of-range value raises" begin
+    empty = DataFrame((; a = Int64[]))
+    @test_throws PolarsError with_columns(empty, alias(cast(lit(-1), Time; strict = true), "a"))
+    for v in (-1, 24 * 60 * 60 * 1_000_000_000)
+        @test_throws PolarsError select(DataFrame((; a = [v])), cast(col("a"), Time; strict = true))
+    end
+    largest = DataFrame((; a = [24 * 60 * 60 * 1_000_000_000 - 1]))
+    @test only(select(largest, cast(col("a"), Time; strict = true))[:a]) == Time(23, 59, 59, 999, 999, 999)
 end
