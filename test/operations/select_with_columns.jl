@@ -102,7 +102,7 @@ end
 
     @test collect(with_columns(df, [col("a") * 2 |> alias("a2")])[:a2]) == [2, 4]
 
-    # A horizontal reduction (the @wrap_multi_expr_function family) too.
+    # A horizontal reduction (a function of `exprs...`) too.
     @test collect(select(df, sum_horizontal([col("a"), col("b")]) |> alias("s"))[:s]) == [4, 6]
 end
 

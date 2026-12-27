@@ -170,9 +170,7 @@ include("./io/csv.jl")
 include("./io/ipc.jl")
 include("./io/json.jl")
 
-# `Expr` methods (both the `@wrap_simple_ops`-generated ones and the hand-written ones needing
-# extra args the macro's plain shape can't express, e.g. `mean`/`median`/`std`/`var`/`quantile`)
-# export themselves inline in src/expr/expr.jl, next to their definitions, rather than here --
+# `Expr` methods export themselves inline in src/expr/expr.jl, next to their definitions, rather than here --
 # see that file for the full list. The `Lists`/`Strings`/`Dt`/`Structs` namespace submodules
 # likewise export their own members from their own files, for qualified use (`Lists.get`, etc.).
 export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
