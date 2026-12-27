@@ -4,7 +4,7 @@ Established benchmarks and typical pipelines, written with Polars.jl and compare
 
 ```bash
 pip install -r requirements.txt
-git clone https://github.com/pola-rs/polars-benchmark && git -C polars-benchmark checkout a252141b && export PDSH=$PWD/polars-benchmark
+git clone https://github.com/pola-rs/polars-benchmark && git -C polars-benchmark checkout a252141a && export PDSH=$PWD/polars-benchmark
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ./run.sh small             # everything, on up to 10 million rows: a few minutes
 ./run.sh full timeseries   # one case at the size of the table below

@@ -209,7 +209,7 @@ jobs:
           source "$RUNNER_TEMP/python/bin/activate"
           uv pip install -r requirements.txt
           git clone --quiet https://github.com/pola-rs/polars-benchmark "$RUNNER_TEMP/polars-benchmark"
-          git -C "$RUNNER_TEMP/polars-benchmark" checkout --quiet a252141b
+          git -C "$RUNNER_TEMP/polars-benchmark" checkout --quiet a252141a
           julia --project=. -e 'using Pkg; Pkg.instantiate()'
           PDSH="$RUNNER_TEMP/polars-benchmark" ./run.sh small pdsh files functions dbbench billion timeseries events
 
