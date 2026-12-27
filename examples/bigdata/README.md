@@ -15,9 +15,9 @@ CI runs everything but `s3` at the small size.
 
 ## Result
 
-`./run.sh full` on 2026-12-27 with 4 cores, 15 GB of memory and Julia 1.13.5: the released library of Polars.jl 0.8.0 (Rust Polars 0.55.2)
+`./run.sh full` on 2026-12-27 with 4 cores, 15 GB of memory and Julia 1.13.5: the library of release 0.8.0 (Rust Polars 0.55.2)
 against Python Polars 1.43.2. **All results are the same**, also with the Polars.jl of this repository at the small size.
-`billion` ran with a release build of this repository, as the next release reads CSV files faster: 0.8.0 took 55.5 s. Its times are medians.
+`billion` ran with a release build of what became 0.9.0, which reads CSV files faster: 0.8.0 took 55.5 s. Its times are medians.
 
 | Case | What it does | Rows | Julia | Python |
 |---|---|--:|--:|--:|
@@ -35,7 +35,7 @@ PDS-H is derived from TPC-H. These results aren't comparable with published TPC-
 
 ## What to know
 
-- **The next release reads large CSV files about as fast as Python, the released 0.8.0 at less than half that speed.** 250 million rows of
+- **Since 0.9.0, large CSV files are read about as fast as in Python; 0.8.0 had less than half that speed.** 250 million rows of
   `billion`, which fit into memory, took 5.1 s against 4.7 s in Python and 12.0 s with 0.8.0. The whole billion doesn't fit, so the disk counts too:
   between 22 and 33 s, against 21 to 23 s in Python. Parquet is faster still: `sink_parquet(scan_csv(…), …)` converts a file.
 - **`sort` needs the whole table in memory**, in Python too. 60 million rows of 16 columns were too much for 15 GB, and the process was

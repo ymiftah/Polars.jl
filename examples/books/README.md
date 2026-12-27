@@ -11,7 +11,7 @@ The original cells run in Python Polars 1.43.2, and every table is compared with
 
 ## Result
 
-Run on 2026-12-27 with the Polars.jl of this repository (newer than 0.8.0, Rust Polars 0.55.2) and Julia 1.13.5.
+Run on 2026-12-27 with what became libpolars 0.9.0 (Rust Polars 0.55.2) and Julia 1.13.5.
 
 | Cells | |
 |--:|---|
@@ -82,7 +82,7 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ./run.sh                                    # all chapters, or ./run.sh g04 c02
 ```
 
-The ports need the library of the release after 0.8.0. Until then, build it with `cargo build` in `c-polars`.
+The ports need libpolars 0.9.0 or later.
 
 `setup.sh` also downloads the bike trips of chapter g01. The Rust plugin of that chapter is replaced by the same formulas in
 `support/polars_geo.py`. `run.sh` prints every cell that isn't plainly the same, and keeps the output of each chapter in `build/jl`.
