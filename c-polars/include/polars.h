@@ -698,11 +698,34 @@ const struct polars_error_t *polars_lazy_frame_join(
     const uintptr_t *slice_len,
     struct polars_lazy_frame_t **out);
 
-/**
- * At most one of `tolerance` (a duration string, for temporal keys), `tolerance_int` and
- * `tolerance_float` (in the unit of the keys) may be given; the others are null.
- */
 const struct polars_error_t *polars_lazy_frame_join_asof(
+    struct polars_lazy_frame_t *a,
+    struct polars_lazy_frame_t *b,
+    const struct polars_expr_t *on_a,
+    const struct polars_expr_t *on_b,
+    const uint8_t *const *by_a,
+    const uintptr_t *by_a_lens,
+    uintptr_t by_a_len,
+    const uint8_t *const *by_b,
+    const uintptr_t *by_b_lens,
+    uintptr_t by_b_len,
+    enum polars_asof_strategy_t strategy,
+    const uint8_t *tolerance,
+    uintptr_t tolerance_len,
+    bool allow_eq,
+    bool check_sortedness,
+    const uint8_t *suffix,
+    uintptr_t suffix_len,
+    bool nulls_equal,
+    enum polars_maintain_order_join_t maintain_order,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * [`polars_lazy_frame_join_asof`] that also takes a number as tolerance. At most one of `tolerance`
+ * (a duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
+ * keys) may be given; the others are null.
+ */
+const struct polars_error_t *polars_lazy_frame_join_asof_with_tolerance(
     struct polars_lazy_frame_t *a,
     struct polars_lazy_frame_t *b,
     const struct polars_expr_t *on_a,
@@ -2280,11 +2303,42 @@ const struct polars_error_t *polars_lazy_frame_scan_parquet(
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 
-/**
- * `schema_overrides`: a frame whose columns have the names and types to read the file's columns as,
- * or null. Its rows don't matter.
- */
 const struct polars_error_t *polars_lazy_frame_scan_csv(
+    const uint8_t *path,
+    uintptr_t pathlen,
+    const uintptr_t *n_rows,
+    const uint8_t *row_index_name,
+    uintptr_t row_index_name_len,
+    uint32_t row_index_offset,
+    bool has_header,
+    uint8_t separator,
+    const uint8_t *quote_char,
+    const uint8_t *comment_prefix,
+    uintptr_t comment_prefix_len,
+    uintptr_t skip_rows,
+    uintptr_t skip_rows_after_header,
+    const uint8_t *null_value,
+    uintptr_t null_value_len,
+    bool missing_is_null,
+    bool truncate_ragged_lines,
+    bool try_parse_dates,
+    const uintptr_t *infer_schema_length,
+    bool ignore_errors,
+    bool low_memory,
+    bool rechunk,
+    bool cache,
+    bool glob,
+    const uint8_t *include_file_paths,
+    uintptr_t include_file_paths_len,
+    bool allow_missing_columns,
+    const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * [`polars_lazy_frame_scan_csv`] that also takes `schema_overrides`: a frame whose columns have the
+ * names and types to read the file's columns as, or null. Its rows don't matter.
+ */
+const struct polars_error_t *polars_lazy_frame_scan_csv_with_schema(
     const uint8_t *path,
     uintptr_t pathlen,
     const uintptr_t *n_rows,

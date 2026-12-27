@@ -164,6 +164,11 @@ end
         end
         @test all(names(group) == names(df) for (_, group) in groups)
     end
+    # there is one index column, for both kinds of frames
+    for frame in (df, lazy(df)), index in (["time", "store"], ["time"], ("time", "store"))
+        @test_throws MethodError group_by_dynamic(frame, index; every = "6h")
+        @test_throws MethodError rolling(frame, index; period = "3h")
+    end
     # a window can be empty
     before = [collect(group["value"]) for (_, group) in rolling(head(df, 4), "time"; period = "2h", closed = :left)]
     @test before == [[], [1], [1, 2], [2, 3]]

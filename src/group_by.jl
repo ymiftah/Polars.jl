@@ -163,7 +163,7 @@ windows; unlike an ordinary group-by, a row can be a member of multiple groups. 
 - `start_by`: where to start the first window `:window_bound` (default), `:data_point`, or day-of-week `:monday`...`:sunday`
 """
 group_by_dynamic(df::DataFrame, index_column, group_by::Vector = []; options...) =
-    GroupBy(df, _expr_vector((index_column, group_by)), (lf, by) -> group_by_dynamic(lf, by[1], by[2:end]; options...))
+    GroupBy(df, [_as_expr(index_column); _expr_vector(group_by)], (lf, by) -> group_by_dynamic(lf, by[1], by[2:end]; options...))
 function group_by_dynamic(
         df::LazyFrame,
         index_column,
@@ -246,7 +246,7 @@ constant intervals; for constant intervals use `group_by_dynamic`. Returns a [`L
 - `closed`: window closure `:left`, `:right` (default), `:both`, or `:none`
 """
 rolling(df::DataFrame, index_column, group_by::Vector = []; options...) =
-    GroupBy(df, _expr_vector((index_column, group_by)), (lf, by) -> rolling(lf, by[1], by[2:end]; options...))
+    GroupBy(df, [_as_expr(index_column); _expr_vector(group_by)], (lf, by) -> rolling(lf, by[1], by[2:end]; options...))
 function rolling(
         df::LazyFrame,
         index_column,

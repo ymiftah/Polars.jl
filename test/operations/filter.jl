@@ -104,6 +104,24 @@ end
     end
 end
 
+@testset "filter with a mask" begin
+    df = DataFrame((; x = [1, 2, 3]))
+    mask = [true, false, true]
+    for frame in (df, lazy(df))
+        rows(args...) = collect(collect(lazy(filter(frame, args...)))["x"])
+        for bad in (true, missing, mask, [true, missing, true], df["x"] .> 1, DataFrame((; m = mask))["m"], mask .| false)
+            @test_throws "lit(mask)" filter(frame, bad)
+            @test_throws "lit(mask)" filter(frame, col("x") > 1, bad)
+            @test_throws "lit(mask)" filter(frame, bad, col("x") > 1)
+            @test_throws "lit(mask)" filter(frame, [col("x") > 1, bad])
+        end
+        # what the message says works
+        @test rows(lit(mask)) == [1, 3]
+        @test rows(col("x") > 1, lit(mask)) == [3]
+        @test rows(col("x") > 1, lit(true)) == [2, 3]
+    end
+end
+
 @testset "is_in doesn't keep a filter from the scan of a file" begin
     mktempdir() do dir
         path = joinpath(dir, "t.parquet")

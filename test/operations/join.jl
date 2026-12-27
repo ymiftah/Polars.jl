@@ -313,6 +313,25 @@ end
     @test isequal(collect(collect(join_asof(a, b, "t"; by = "g", strategy = :nearest, tolerance = 2))[:v]), [1, missing])
     # a duration is not for numbers
     @test_throws PolarsError values(Int64, "1d")
+    # nor is a Bool one
+    @test_throws ArgumentError values(Int64, true)
+    @test_throws ArgumentError values(Int64, false)
+end
+
+@testset "join_asof with a number as tolerance of temporal keys" begin
+    for (first, unit, one, two) in (
+            (DateTime(2024), Microsecond(1), 1_000_000, 2_000_000), (Date(2024), Day(1), 1, 2), (Time(9), Nanosecond(1), 10^9, 2 * 10^9),
+        )
+        # the second key is two seconds (or days) after the first
+        a, b = DataFrame((; t = [first + two * unit])), DataFrame((; t = [first], v = [1]))
+        value(tolerance) = only(collect(join_asof(a, b, "t"; tolerance)["v"]))
+        @test value(two) == 1
+        @test ismissing(value(two - 1))
+        @test ismissing(value(one))
+        # as a duration
+        @test value(first isa Date ? "2d" : "2s") == 1
+        @test ismissing(value(first isa Date ? "1d" : "1s"))
+    end
 end
 
 @testset "join_asof accepts a single `by`" begin

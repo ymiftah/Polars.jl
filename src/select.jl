@@ -99,6 +99,7 @@ function _tail!(df::LazyFrame, n)
     return df
 end
 function _filter!(df::LazyFrame, expr)
+    _check_not_mask(expr)
     expr = _as_expr(expr)
     polars_lazy_frame_filter(df, expr)
     return df
@@ -128,12 +129,21 @@ Base.filter(df::DataFrame, expr) = _filter!(lazy(df), expr) |> collect
 Base.filter(df::LazyFrame, expr::Union{SubString{String}, String}) = _filter!(clone(df), expr)
 Base.filter(df::DataFrame, expr::Union{SubString{String}, String}) = _filter!(lazy(df), expr) |> collect
 
-Base.filter(df::LazyFrame, exprs::Vector) = _filter!(clone(df), _all_of(exprs))
-Base.filter(df::DataFrame, exprs::Vector) = _filter!(lazy(df), _all_of(exprs)) |> collect
-Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) =
-    filter(df, _expr_vector((first, second, rest...)))
+# The same goes for each kind of array that Base has a method for.
+for T in (:AbstractVector, :Vector, :BitVector)
+    @eval Base.filter(df::LazyFrame, exprs::$T) = _filter!(clone(df), _all_of(exprs))
+    @eval Base.filter(df::DataFrame, exprs::$T) = _filter!(lazy(df), _all_of(exprs)) |> collect
+end
+Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) = filter(df, Any[first, second, rest...])
 
-function _all_of(exprs::Vector)
+function _all_of(exprs)
     isempty(exprs) && throw(ArgumentError("filter needs at least one expression"))
+    foreach(_check_not_mask, exprs)
     return reduce(&, _expr_vector(exprs))
 end
+
+"""A condition that is a value or a mask, not an expression, would end as a `MethodError` for a `Bool`."""
+_check_not_mask(expr) = nothing
+_check_not_mask(::Union{Bool, Missing, AbstractVector{<:Union{Bool, Missing}}}) = throw(
+    ArgumentError("filter takes expressions: use lit(mask) for a vector with a Bool for each row, and lit(true) for a single one")
+)

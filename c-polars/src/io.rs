@@ -235,10 +235,78 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_parquet(
     })
 }
 
-/// `schema_overrides`: a frame whose columns have the names and types to read the file's columns as,
-/// or null. Its rows don't matter.
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_scan_csv(
+    path: *const u8,
+    pathlen: usize,
+    n_rows: *const usize,
+    row_index_name: *const u8,
+    row_index_name_len: usize,
+    row_index_offset: u32,
+    has_header: bool,
+    separator: u8,
+    quote_char: *const u8,
+    comment_prefix: *const u8,
+    comment_prefix_len: usize,
+    skip_rows: usize,
+    skip_rows_after_header: usize,
+    null_value: *const u8,
+    null_value_len: usize,
+    missing_is_null: bool,
+    truncate_ragged_lines: bool,
+    try_parse_dates: bool,
+    infer_schema_length: *const usize,
+    ignore_errors: bool,
+    low_memory: bool,
+    rechunk: bool,
+    cache: bool,
+    glob: bool,
+    include_file_paths: *const u8,
+    include_file_paths_len: usize,
+    allow_missing_columns: bool,
+    cloud_options: *const polars_cloud_options_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        polars_lazy_frame_scan_csv_with_schema(
+            path,
+            pathlen,
+            n_rows,
+            row_index_name,
+            row_index_name_len,
+            row_index_offset,
+            has_header,
+            separator,
+            quote_char,
+            comment_prefix,
+            comment_prefix_len,
+            skip_rows,
+            skip_rows_after_header,
+            null_value,
+            null_value_len,
+            missing_is_null,
+            truncate_ragged_lines,
+            try_parse_dates,
+            infer_schema_length,
+            ignore_errors,
+            low_memory,
+            rechunk,
+            cache,
+            glob,
+            include_file_paths,
+            include_file_paths_len,
+            allow_missing_columns,
+            std::ptr::null(),
+            cloud_options,
+            out,
+        )
+    })
+}
+
+/// [`polars_lazy_frame_scan_csv`] that also takes `schema_overrides`: a frame whose columns have the
+/// names and types to read the file's columns as, or null. Its rows don't matter.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_schema(
     path: *const u8,
     pathlen: usize,
     n_rows: *const usize,

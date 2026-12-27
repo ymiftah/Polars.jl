@@ -147,15 +147,20 @@ function scan_csv(
     out = Ref{Ptr{polars_lazy_frame_t}}()
     err = _with_cloud_options(storage_options) do cloud_options
         GC.@preserve n_rows_ref quote_char_ref infer_schema_length_ref overrides begin
-            polars_lazy_frame_scan_csv(
+            options = (
                 path, ncodeunits(path), n_rows_ref, row_index_name_arg, row_index_name_len,
                 UInt32(row_index_offset), has_header, _csv_byte(separator, :separator), quote_char_ref,
                 comment_prefix_arg, comment_prefix_len, Csize_t(skip_rows),
                 Csize_t(skip_rows_after_header), null_value_arg, null_value_len, missing_is_null,
                 truncate_ragged_lines, try_parse_dates, infer_schema_length_ref, ignore_errors,
                 low_memory, rechunk, cache, glob, include_file_paths_arg, include_file_paths_len,
-                allow_missing_columns, overrides === nothing ? C_NULL : _handle_ptr(overrides), cloud_options, out
+                allow_missing_columns,
             )
+            if overrides === nothing
+                polars_lazy_frame_scan_csv(options..., cloud_options, out)
+            else
+                polars_lazy_frame_scan_csv_with_schema(options..., _handle_ptr(overrides), cloud_options, out)
+            end
         end
     end
     polars_error(err)

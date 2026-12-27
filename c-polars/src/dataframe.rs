@@ -1176,11 +1176,64 @@ pub unsafe extern "C" fn polars_lazy_frame_join(
     })
 }
 
-/// At most one of `tolerance` (a duration string, for temporal keys), `tolerance_int` and
-/// `tolerance_float` (in the unit of the keys) may be given; the others are null.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn polars_lazy_frame_join_asof(
+    a: *mut polars_lazy_frame_t,
+    b: *mut polars_lazy_frame_t,
+    on_a: *const polars_expr_t,
+    on_b: *const polars_expr_t,
+    by_a: *const *const u8,
+    by_a_lens: *const usize,
+    by_a_len: usize,
+    by_b: *const *const u8,
+    by_b_lens: *const usize,
+    by_b_len: usize,
+    strategy: polars_asof_strategy_t,
+    tolerance: *const u8,
+    tolerance_len: usize,
+    allow_eq: bool,
+    check_sortedness: bool,
+    suffix: *const u8,
+    suffix_len: usize,
+    nulls_equal: bool,
+    maintain_order: polars_maintain_order_join_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        polars_lazy_frame_join_asof_with_tolerance(
+            a,
+            b,
+            on_a,
+            on_b,
+            by_a,
+            by_a_lens,
+            by_a_len,
+            by_b,
+            by_b_lens,
+            by_b_len,
+            strategy,
+            tolerance,
+            tolerance_len,
+            std::ptr::null(),
+            std::ptr::null(),
+            allow_eq,
+            check_sortedness,
+            suffix,
+            suffix_len,
+            nulls_equal,
+            maintain_order,
+            out,
+        )
+    })
+}
+
+/// [`polars_lazy_frame_join_asof`] that also takes a number as tolerance. At most one of `tolerance` (a
+/// duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
+/// keys) may be given; the others are null.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_tolerance(
     a: *mut polars_lazy_frame_t,
     b: *mut polars_lazy_frame_t,
     on_a: *const polars_expr_t,
