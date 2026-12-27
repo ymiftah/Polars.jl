@@ -237,6 +237,8 @@ end
     df = DataFrame((; s = ["ab", "cd"]))
     @test_throws "string_to_integer" Strings.to_integer(col("s"))
     @test_throws "string_reverse" Strings.reverse(col("s"))
+    # `base` and `strict` can't be tried without the feature: they raise the same error
+    @test_throws "string_to_integer" Strings.to_integer(col("s"); base = 2, strict = false)
 end
 
 @testset "Strings.join: aggregating join-with-separator across all rows (see plans/parity/gap_closure_scope.md Group C, batch-7-strings.md)" begin

@@ -438,3 +438,20 @@ end
     @test names(select(r, Selectors.categorical())) == ["c"]
     @test sort(values_(cats, bottom_k(col("c"), 2))) == ["1", "3"]
 end
+
+# `stable` and `multithreaded` leave the values alone; only `stable` fixes the order of tied rows
+@testset "top_k / bottom_k: stable; sort: multithreaded" begin
+    df = DataFrame((; a = [1, 3, 2, 3, 1], b = 1:5))
+    for stable in (true, false), frame in (df, lazy(df))
+        for (f, rows) in ((top_k, [2, 4]), (bottom_k, [1, 5]))
+            r = f(frame, 2, "a"; stable)
+            b = collect((r isa DataFrame ? r : collect(r))["b"])
+            @test (stable ? b : sort(b)) == rows
+        end
+    end
+    values = DataFrame((; x = [3, missing, 1, 2]))
+    for multithreaded in (true, false)
+        r = select(values, sort(col("x"); rev = true, nulls_last = true, multithreaded))
+        @test isequal(collect(r["x"]), [3, 2, 1, missing])
+    end
+end

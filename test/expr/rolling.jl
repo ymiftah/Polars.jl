@@ -374,3 +374,18 @@ end
         @test isequal(collect(only(r["bools"])), expected)
     end
 end
+
+# py-polars docs: Expr.rolling_median, Expr.rolling_quantile, Expr.rolling_std, Expr.rolling_sum
+@testset "rolling median, quantile, std and sum: center" begin
+    df = DataFrame((; a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+    a = col("a")
+    for (e, expected) in (
+            (rolling_median(a, 3; center = true), [missing, 2.0, 3.0, 4.0, 5.0, missing]),
+            (rolling_std(a, 3; center = true), [missing, 1.0, 1.0, 1.0, 1.0, missing]),
+            (rolling_sum(a, 3; center = true), [missing, 6.0, 9.0, 12.0, 15.0, missing]),
+            # an even window has one more row before the label than after it
+            (rolling_quantile(a, 4, 0.2; center = true), [missing, missing, 2.0, 3.0, 4.0, missing]),
+        )
+        @test isequal(rolled(df, e), expected)
+    end
+end

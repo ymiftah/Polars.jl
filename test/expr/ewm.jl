@@ -207,3 +207,12 @@ end
         @test approx_or_missing(ewm_of(x, ewm_mean; options...), means; rtol = 1.0e-7)
     end
 end
+
+@testset "ewm_std / ewm_var: empty, all-null and string input" begin
+    for f in (ewm_std, ewm_var)
+        @test isempty(ewm_of(Float64[], f; alpha = 0.5))
+        @test all(ismissing, ewm_of(Union{Float64, Missing}[missing, missing], f; alpha = 0.5))
+        # a String column is cast, and what isn't a number is null
+        @test all(ismissing, ewm_of(["a", "b"], f; alpha = 0.5))
+    end
+end

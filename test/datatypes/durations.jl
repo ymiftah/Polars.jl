@@ -280,3 +280,13 @@ end
     # 2^64 and -2^63-1 need a 128-bit literal, which lit doesn't build
     @test_throws PolarsError select(DataFrame((; x = [1])), duration(; nanoseconds = UInt64(2)^63))
 end
+
+@testset "Dt.total_*(fractional = true): null, empty and wrong dtype" begin
+    df = select(DataFrame((; n = [missing, 90_000_000])), alias(cast(col("n"), Dates.Microsecond), "d"))
+    for (total, expected) in ((Dt.total_hours, 0.025), (Dt.total_minutes, 1.5))
+        e = total(col("d"); fractional = true)
+        @test approx_or_missing(collect(select(df, e)["d"]), [missing, expected])
+        @test isempty(collect(select(filter(df, lit(false)), e)["d"]))
+        @test_throws PolarsError select(DataFrame((; d = [1])), e)
+    end
+end

@@ -179,3 +179,30 @@ end
     r = select(df, over(qcut(col("value"), [0.5]; labels = ["low", "high"]), "group"))
     @test collect(r["value"]) == repeat(["low", "low", "high", "high"], 2)
 end
+
+# py-polars docs: Expr.qcut
+@testset "qcut: labels, and left_closed with probabilities" begin
+    df = DataFrame((; foo = [-2, -1, 0, 1, 2]))
+    vals(e) = collect(select(df, e)["foo"])
+    @test vals(qcut(col("foo"), [0.25, 0.75]; labels = ["a", "b", "c"])) == ["a", "a", "b", "b", "c"]
+    @test vals(qcut_uniform(col("foo"), 2; labels = ["low", "high"], left_closed = true)) ==
+        ["low", "low", "high", "high", "high"]
+    # the quantiles of -2:2 at 0.25 and 0.5 are -1 and 0
+    @test vals(qcut(col("foo"), [0.25, 0.5]; left_closed = true)) ==
+        ["[-inf, -1)", "[-1, 0)", "[0, inf)", "[0, inf)", "[0, inf)"]
+end
+
+@testset "qcut_uniform: allow_duplicates, empty, null and string input" begin
+    # three of the quartiles of these values are 1
+    df = DataFrame((; x = [1, 1, 1, 1, 2]))
+    @test_throws PolarsError select(df, qcut_uniform(col("x"), 4))
+    @test collect(select(df, qcut_uniform(col("x"), 4; allow_duplicates = true))["x"]) ==
+        [fill("(-inf, 1]", 4); "(1, inf]"]
+    for e in (qcut_uniform(col("x"), 2), qcut(col("x"), [0.5]; left_closed = true))
+        @test isempty(collect(select(DataFrame((; x = Int[])), e)["x"]))
+        # as with `cut`, a String column gives nulls rather than an error
+        for x in (Union{Int, Missing}[missing, missing], ["a", "b"])
+            @test all(ismissing, collect(select(DataFrame((; x)), e)["x"]))
+        end
+    end
+end

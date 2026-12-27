@@ -536,3 +536,47 @@ end
     r = sort(join_asof(sort(df, "x"), sort(rhs, "x"), "x"; tolerance = 0), "index")
     @test isequal(values(r, "rhs"), [true, true, missing, missing, missing, missing])
 end
+
+@testset "degrees, radians and arctan2" begin
+    vals(x, e) = collect(select(DataFrame((; x)), alias(e, "r"))["r"])
+    # py-polars docs: Expr.degrees, Expr.radians
+    @test vals([k * Float64(π) for k in -4:4], degrees(col("x"))) ≈ collect(-720.0:180.0:720.0)
+    @test vals(collect(-720:180:720), radians(col("x"))) ≈ [k * π for k in -4:4]
+    for f in (degrees, radians)
+        @test isempty(vals(Float64[], f(col("x"))))
+        @test_throws PolarsError select(DataFrame((; x = ["1"])), f(col("x")))
+    end
+    @test isempty(vals(Float64[], arctan2(col("x"), col("x"))))
+end
+
+@testset "not, and, or, lt" begin
+    # py-polars docs: Expr.not_
+    df = DataFrame((; valid = [true, false, missing, false, true], int_code = [1, 0, 2, missing, -1]))
+    r = select(df, Polars.not(col("valid")), Polars.not(col("int_code")))
+    @test isequal(collect(r["valid"]), [false, true, missing, true, false])
+    @test isequal(collect(r["int_code"]), [-2, -1, -3, missing, 0])
+
+    # py-polars docs: Expr.and_, Expr.or_
+    df = DataFrame((; x = [5, 6, 7, 4, 8], y = [1.5, 2.5, 1.0, 4.0, -5.75], z = [-9, 2, -1, 4, 8]))
+    x, y, z = col("x"), col("y"), col("z")
+    vals(e) = collect(select(df, alias(e, "r"))["r"])
+    all_of = reduce(and, [x >= z, y >= z, y == y, z <= x, y != x])
+    @test vals(all_of) == [true, true, true, false, false]
+    any_of = reduce(or, [x == y, x == y, y == z, cast(y, Int64) == z])
+    @test vals(any_of) == [false, true, false, true, false]
+    @test vals(and(x, z)) == [5, 2, 7, 4, 8]
+    @test vals(or(x, z)) == [-9, 6, -1, 4, 8]
+
+    # py-polars docs: Expr.lt
+    df = DataFrame((; x = [1.0, 2.0, NaN, 3.0, missing], y = [2.0, 2.0, NaN, 4.0, 1.0]))
+    @test isequal(collect(select(df, Base.lt(col("x"), col("y")))[1]), [true, false, false, true, missing])
+
+    empty = DataFrame((; x = Bool[]))
+    for e in (Polars.not(col("x")), and(col("x"), col("x")), or(col("x"), col("x")), Base.lt(col("x"), col("x")))
+        @test isempty(collect(select(empty, e)[1]))
+    end
+    strings = DataFrame((; x = ["a"]))
+    for e in (Polars.not(col("x")), and(col("x"), col("x")), or(col("x"), col("x")))
+        @test_throws PolarsError select(strings, e)
+    end
+end

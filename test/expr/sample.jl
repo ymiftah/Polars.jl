@@ -119,3 +119,14 @@ end
     lists = DataFrame((; a = [0, 0, 1], b = [[1], [1], [1]]))
     @test collect(select(lists, Lists.sample_n(col("b"), col("a"); seed = 0))[:b]) == [Int[], Int[], [1]]
 end
+
+# py-polars: operations/test_random.py::test_sample_no_shuffle_preserves_order_23557
+@testset "sample_frac: shuffle" begin
+    df = DataFrame((; a = collect(1:10)))
+    for seed in 0:3
+        kept = collect(select(df, sample_frac(col("a"), 1.0; shuffle = false, seed))["a"])
+        shuffled = collect(select(df, sample_frac(col("a"), 1.0; shuffle = true, seed))["a"])
+        @test kept == 1:10
+        @test shuffled != 1:10 && sort(shuffled) == 1:10
+    end
+end

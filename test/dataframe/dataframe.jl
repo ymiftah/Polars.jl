@@ -1222,7 +1222,7 @@ end
     @test summary(select(make(), Selectors.empty())) == "0×0 DataFrame"
 
     # equal frames, missing and NaN included, are one key
-    @test hash(make()) == hash(make())
+    @test hash(make()) == hash(make()) != hash(rename(make(), "a" => "z"))
     @test Dict(make() => 1, make() => 2) == Dict(make() => 2)
     @test !haskey(Dict(make() => 1), head(make(), 2))
 

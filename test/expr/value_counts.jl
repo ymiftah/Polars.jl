@@ -49,3 +49,13 @@ end
     r = collect(agg(group_by(lazy(df), lit(Int32(1))), Polars.count(col("a"))))
     @test (only(r[:literal]), only(r[:a])) == (1, 3)
 end
+
+@testset "value_counts: parallel, empty and null input" begin
+    for parallel in (false, true)
+        e = value_counts(col("a"); sort = true, parallel)
+        @test _counts(select(DataFrame((; a = [1, 2, 2, 2, 3, 3])), e), "a") == [(2, 3), (3, 2), (1, 1)]
+        @test isempty(collect(select(DataFrame((; a = Int[])), e)["a"]))
+        r = select(DataFrame((; a = [missing, missing])), e)
+        @test isequal(_counts(r, "a"), [(missing, 2)])
+    end
+end

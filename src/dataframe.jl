@@ -318,7 +318,7 @@ end
 function Base.hash(df::DataFrame, h::UInt)
     h = hash(:Polars_DataFrame, h)
     for n in names(df)
-        h = hash(collect(df[n]), h)
+        h = hash(collect(df[n]), hash(n, h))
     end
     return h
 end

@@ -1191,3 +1191,12 @@ end
     sl = DataFrame((; a = [[1, 2], [3, 4]]))
     @test isequal(lvals(sl, Lists.set_difference(col("a"), slice(lit([[1], [2, 3, 4]]), 0, 1))), [[2], [3, 4]])
 end
+
+# py-polars docs: Expr.list.var
+@testset "Lists.var: values, null and empty lists, not a list" begin
+    var_of(a) = collect(select(DataFrame((; a)), Lists.var(col("a")))["a"])
+    @test var_of([[-1, 0, 1], [1, 10]]) ≈ [1.0, 40.5]
+    @test all(ismissing, var_of([missing, Int[], [3]]))
+    @test isempty(var_of(Vector{Int}[]))
+    @test_throws PolarsError select(DataFrame((; a = [1, 2])), Lists.var(col("a")))
+end

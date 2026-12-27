@@ -11,7 +11,7 @@ function _st_reprs(df)
 end
 
 # Same column names, dtypes and rows, as `assert_frame_equal` does.
-function _st_same(a, b; ordered = true)
+function _streaming_same(a, b; ordered = true)
     _st_names(a) == _st_names(b) || return false
     all(eltype(collect(a[n])) == eltype(collect(b[n])) for n in _st_names(a)) || return false
     # Rows as text: sorting tuples would be compiled anew for every combination of column types.
@@ -19,7 +19,7 @@ function _st_same(a, b; ordered = true)
     return ordered ? x == y : sort(x) == sort(y)
 end
 
-_st_engines(q; kw...) = _st_same(_st_stream(q), collect(q; engine = :in_memory); kw...)
+_st_engines(q; kw...) = _streaming_same(_st_stream(q), collect(q; engine = :in_memory); kw...)
 
 _st_dict(df) = Dict(n => collect(df[n]) for n in _st_names(df))
 _st_is(df, expected::Pair...) =
@@ -129,7 +129,7 @@ end
     for join in (leftjoin, innerjoin)
         q = join(lf0, lf1, col("id"), col("id_r"))
         out, expected = sort(_st_stream(q), "id"), sort(collect(q), "id")
-        @test _st_same(out, expected)
+        @test _streaming_same(out, expected)
         @test collect(out["x3_r"]) == collect(out["x3"])
     end
 end
@@ -277,7 +277,7 @@ end
         for repeated in (values, repeat(values; inner = n))
             q = select(lazy(DataFrame((; s = repeated))), parse(col("s")))
             out = _st_stream(q)
-            @test _st_same(out, collect(q))
+            @test _streaming_same(out, collect(q))
             @test isequal(first(collect(out[:s])), first_value)
         end
     end
@@ -432,7 +432,7 @@ end
             )
             collect(sort(q, col("a")); engine)
         end
-        @test _st_same(results[1], results[2])
+        @test _streaming_same(results[1], results[2])
         keys = sort(unique(a))
         @test collect(results[1][:sum]) == [sum(Int64, a[a .== k]) for k in keys]
     end
@@ -573,7 +573,7 @@ end
 @testset "streaming: group_by all columns, some of them all missing" begin
     df = DataFrame((; col_1 = ["A", "B", "C", "D"], col_2 = ["test", missing, missing, missing]))
     out = _st_stream(agg(group_by(lazy(df), col("*"))))
-    @test _st_same(out, df; ordered = false)
+    @test _streaming_same(out, df; ordered = false)
 end
 
 # py-polars: streaming/test_streaming_group_by.py::test_streaming_group_by_nested_agg_fallback
@@ -591,7 +591,7 @@ end
     pattern = joinpath(dirname(path), "small*.parquet")
     out = _st_stream(select(scan_parquet(pattern), first(col("*"))))
     @test size(out) == (1, size(df, 2))
-    @test _st_same(out, head(df, 1))
+    @test _streaming_same(out, head(df, 1))
 end
 
 # py-polars: streaming/test_streaming_io.py::test_scan_slice_streaming
@@ -599,7 +599,7 @@ end
     dir, frames = _st_foods_dir(write_csv, "csv")
     for path in (joinpath(dir, "foods0.csv"), joinpath(dir, "foods*.csv"))
         out = _st_stream(head(scan_csv(path), 5))
-        @test _st_same(out, head(frames[1], 5))
+        @test _streaming_same(out, head(frames[1], 5))
     end
 end
 
@@ -626,7 +626,7 @@ end
         )
         target = joinpath(dir, "sink.$ext")
         sink(scan_parquet(source), target)
-        @test _st_same(read(target), df)
+        @test _streaming_same(read(target), df)
     end
 end
 
@@ -689,8 +689,8 @@ end
     source = write_temp_csv(_st_foods())
     target = joinpath(mktempdir(), "foods_test.ndjson")
     sink_ndjson(scan_csv(source), target)
-    @test _st_same(read_ndjson(target), read_csv(source))
-    @test _st_same(read_ndjson(target), _st_foods())
+    @test _streaming_same(read_ndjson(target), read_csv(source))
+    @test _streaming_same(read_ndjson(target), _st_foods())
 end
 
 # py-polars: streaming/test_streaming_io.py::test_parquet_eq_statistics
@@ -700,7 +700,7 @@ end
     write_parquet(path, df; statistics = true, row_group_size = 25)
     for engine in (:streaming, :in_memory), value in (50, 150, 210)
         out = collect(filter(scan_parquet(path), col("idx") == value); engine)
-        @test _st_same(out, filter(df, col("idx") == value))
+        @test _streaming_same(out, filter(df, col("idx") == value))
         @test collect(out[:idx]) == (value == 150 ? [150] : Int[])
     end
 end
@@ -724,9 +724,9 @@ end
         )
         path = joinpath(dir, "t.$ext")
         sink(lf, path)
-        @test _st_same(collect(scan(path)), ref)
+        @test _streaming_same(collect(scan(path)), ref)
         sink(lf, path; maintain_order = false)
-        @test _st_same(collect(scan(path)), ref; ordered = false)
+        @test _streaming_same(collect(scan(path)), ref; ordered = false)
     end
 end
 
@@ -738,7 +738,7 @@ end
     out = collect(innerjoin(lazy(DataFrame((; a = ["uno"]))), scan_parquet(path), col("a")))
     @test _st_names(out) == ["a", "b", "c"]
     @test size(out) == (0, 3)
-    @test _st_same(out, collect(lf))
+    @test _streaming_same(out, collect(lf))
 end
 
 # py-polars: streaming/test_streaming_io.py::test_scan_non_existent_file_21527
@@ -813,7 +813,7 @@ end
             @test (ordered ? out : sort(out)) == ids
         end
         out = run(innerjoin(a, b, col("a"); maintain_order = ordered ? :right : :none))
-        @test _st_same(out, DataFrame((; idx_a = [2, 1], a = [2, 1], idx_b = [1, 2])); ordered)
+        @test _streaming_same(out, DataFrame((; idx_a = [2, 1], a = [2, 1], idx_b = [1, 2])); ordered)
         out = run(leftjoin(a, b, col("a"); maintain_order = ordered ? :left : :none))
         rows = [(0, missing, missing), (1, 1, 2), (2, 2, 1)]
         @test _st_names(out) == ["idx_a", "a", "idx_b"]
@@ -870,7 +870,7 @@ end
     b = lazy(DataFrame((; a = [1, 2], c = ["j", "i"])))
     out = _st_stream(leftjoin(a, b, col("a"); coalesce = :keep_columns))
     expected = DataFrame((; a = [1, 2, 3], b = ["a", "b", "c"], a_right = [1, 2, missing], c = ["j", "i", missing]))
-    @test _st_same(out, expected; ordered = false)
+    @test _streaming_same(out, expected; ordered = false)
 end
 
 # py-polars: streaming/test_streaming_join.py::test_streaming_outer_join_partial_flush
@@ -878,7 +878,7 @@ end
     df = DataFrame((; value_at = [DateTime(2024, i, 1) for i in 1:6], value = collect(0:5)))
     p1, p2 = write_temp_parquet(df), write_temp_parquet(df)
     q = outerjoin(scan_parquet(p2), scan_parquet(p1), [col("value_at"), col("value")]; coalesce = :coalesce_columns)
-    @test _st_same(_st_stream(q), df; ordered = false)
+    @test _streaming_same(_st_stream(q), df; ordered = false)
 end
 
 # py-polars: streaming/test_streaming_join.py::test_flush_join_and_operation_19040
@@ -904,7 +904,7 @@ end
 @testset "streaming: full self join with the keys in another order" begin
     df = DataFrame((; value_at = [DateTime(2024, i, 1) for i in 1:6], value = collect(0:5)))
     q = outerjoin(lazy(df), lazy(df), [col("value"), col("value_at")]; coalesce = :coalesce_columns)
-    @test _st_same(_st_stream(q), df; ordered = false)
+    @test _streaming_same(_st_stream(q), df; ordered = false)
 end
 
 # py-polars: streaming/test_streaming_join.py::test_cross_join_with_literal_column_25544
@@ -1118,7 +1118,7 @@ end
     streamed = _st_stream(unique(q2))
     in_memory = unique(_st_stream(q2))
     @test size(streamed) == size(in_memory)
-    @test _st_same(streamed, in_memory; ordered = false)
+    @test _streaming_same(streamed, in_memory; ordered = false)
 end
 
 # py-polars: streaming/test_streaming_unique.py::test_streaming_unique

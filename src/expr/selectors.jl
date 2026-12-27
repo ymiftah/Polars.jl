@@ -150,10 +150,7 @@ module Selectors
         empty()::Selector
 
     Selects no columns at all -- the identity element for [`Base.:|`](@ref) (`empty() | s == s`)
-    and the annihilator for [`Base.:&`](@ref) (`empty() & s == empty()`). Has no dedicated name in
-    py-polars' own `selectors` module (there, `cs.by_name()` with no names is the equivalent), but
-    is included here for completeness of the selector algebra -- the underlying Rust primitive
-    already backs every other combinator in this module.
+    and the annihilator for [`Base.:&`](@ref) (`empty() & s == empty()`).
     """
     empty() = _wrap(API.polars_expr_selector_empty())
 

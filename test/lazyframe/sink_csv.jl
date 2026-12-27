@@ -142,3 +142,13 @@ end
     write_csv(local_path, df)
     @test read_csv(local_path)[:x] == df[:x]
 end
+
+# py-polars: io/test_csv.py::test_datetime_format, ::test_time_format
+@testset "sink_csv: datetime_format and time_format" begin
+    df = DataFrame((; dt = [DateTime(2022, 1, 2), missing], t = [Time(16, 15, 30), missing]))
+    path = joinpath(mktempdir(), "formats.csv")
+    sink_csv(df, path; datetime_format = "%F %T%.3f", time_format = "%R")
+    @test read(path, String) == "dt,t\n2022-01-02 00:00:00.000,16:15\n,\n"
+    sink_csv(filter(df, lit(false)), path; datetime_format = "%Y", time_format = "%R")
+    @test read(path, String) == "dt,t\n"
+end

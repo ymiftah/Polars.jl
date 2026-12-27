@@ -433,3 +433,25 @@ using TimeZones
         @test isequal(collect(r[:a]), expected)
     end
 end
+
+# py-polars docs: Expr.cum_prod, Expr.cum_min, Expr.cum_max
+@testset "cum_prod / cum_min / cum_max: reverse, empty, null and string input" begin
+    for (f, a, forward, backward) in (
+            (cum_prod, [1, 2, 3, 4], [1, 2, 6, 24], [24, 24, 12, 4]),
+            (cum_min, [3, 1, 2], [3, 1, 1], [1, 1, 2]),
+            (cum_max, [1, 3, 2], [1, 3, 3], [3, 3, 2]),
+        )
+        df = DataFrame((; a))
+        @test collect(select(df, f(col("a")))["a"]) == forward
+        @test collect(select(df, f(col("a"); reverse = true))["a"]) == backward
+        @test isempty(collect(select(filter(df, lit(false)), f(col("a"); reverse = true))["a"]))
+        nulls = DataFrame((; a = Union{Int, Missing}[missing, missing]))
+        @test all(ismissing, collect(select(nulls, f(col("a"); reverse = true))["a"]))
+        @test_throws PolarsError select(DataFrame((; a = ["x"])), f(col("a"); reverse = true))
+    end
+    df = DataFrame((; a = [missing, 10, missing, 8, 9, missing, 16, missing]))
+    @test isequal(collect(select(df, cum_max(col("a")))["a"]), [missing, 10, missing, 10, 10, missing, 16, missing])
+    @test isequal(
+        collect(select(df, cum_max(col("a"); reverse = true))["a"]), [missing, 16, missing, 16, 16, missing, 16, missing]
+    )
+end
