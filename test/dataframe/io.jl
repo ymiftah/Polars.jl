@@ -170,6 +170,18 @@ end
             @test found(is_not_null(col(column))) == found(is_null(col(column))) == total ÷ 2
         end
     end
+    # The statistics are left out only if they would be wrong. `both` is enough for row groups of up to
+    # 200_000 rows, but not for one of 300_000.
+    function has_statistics(df)
+        sizes = map((true, false)) do statistics
+            write_parquet(path, df; both..., statistics)
+            filesize(path)
+        end
+        return sizes[1] > sizes[2]
+    end
+    @test has_statistics(df)
+    @test !has_statistics(parts(300_000))
+
     dir = joinpath(mktempdir(), "parts")
     keyed = with_columns(df, alias(lit("k"), "key"))
     sink_parquet(keyed, PartitionByKey(dir; by = "key"); row_group_size = n)

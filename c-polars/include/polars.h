@@ -373,6 +373,17 @@ const struct polars_error_t *polars_dataframe_new_from_series(struct polars_seri
 
 void polars_dataframe_destroy(struct polars_dataframe_t *df);
 
+/**
+ * The most rows that a row group can have if [`polars_dataframe_write_parquet`] writes `df` with
+ * this `row_group_size`.
+ *
+ * Normally that is less than twice the `row_group_size`. But polars 0.55 merges the chunks of a
+ * frame if its first five are shorter than a row group, and then never splits one. This has to
+ * follow `chunk_df_for_writing` of polars-core.
+ */
+uintptr_t polars_dataframe_longest_row_group(struct polars_dataframe_t *df,
+                                             uintptr_t row_group_size);
+
 const struct polars_error_t *polars_dataframe_write_parquet(
     struct polars_dataframe_t *df,
     const void *user,
