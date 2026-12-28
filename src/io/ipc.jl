@@ -109,8 +109,11 @@ function write_ipc(
     return _overwriting(p) do p
         # A pipe or a device. The sink would hang on a pipe.
         ispath(p) && return open(io -> write_ipc(io, df; compression, compression_level, record_batch_size), p, "w")
-        # For the same SystemError as from the other writers, if there can't be a file.
+        # For the same SystemError as from the other writers, if there can't be a file. It is removed again
+        # because the sink would write to another one first, to replace it.
         close(open(p, "w"))
+        rm(p)
+        # Unlike the writer, the sink makes record batches of a good size out of the chunks of `df`.
         sink_ipc(df, p; compression, compression_level, record_batch_size)
     end
 end

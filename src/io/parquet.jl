@@ -153,8 +153,10 @@ Writes a dataframe to a parquet file provided as an `IO`.
   [`sink_parquet`](@ref)).
 - `data_page_size`: maximum bytes per data page (default: 1 MiB, or more for large row groups).
 
-Note: no statistics are written if `data_page_size` is less than 5 bytes per row of a row group, because
-polars would write wrong ones.
+Note: no statistics are written if `data_page_size` is too small, because polars would write wrong ones. It
+takes 5 bytes per row of the frame for `write_parquet`, or 50 MB for a frame of more than 10 million rows,
+and a smaller `row_group_size` doesn't change that. [`sink_parquet`](@ref) only needs 5 bytes per row of a row
+group, so use it to have both small pages and statistics.
 
 For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.parquet"`) is
 routed to [`sink_parquet`](@ref) instead of local file IO, accepting `sink_parquet`'s full keyword
@@ -168,7 +170,9 @@ function write_parquet(
         row_group_size::Union{Nothing, Integer} = nothing,
         data_page_size::Union{Nothing, Integer} = nothing
     )
-    # A row group has less than twice the rows asked for, unless the frame has a longer chunk.
+    # A row group has less than twice the rows asked for, unless the frame starts with several short chunks:
+    # polars merges those, and then writes any longer one as it is, whatever the `row_group_size`. The
+    # chunks can't be seen from here, so expect one of up to 10 million rows.
     rows = min(size(df, 1), max(2 * something(row_group_size, 512^2), 10_000_000))
     data_page_size, statistics = _page_options(rows, data_page_size, statistics)
     return _write_through(io) do user, callback

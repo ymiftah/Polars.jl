@@ -135,7 +135,7 @@ Concatenate multiple frames. `how` selects the mode:
 """
 function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
     # As in `vstack`, any frame can follow one without columns.
-    if how == :vertical
+    if how in (:vertical, :vertical_relaxed)
         start = findfirst(frame -> size(frame, 2) > 0, frames)
         start === nothing || (frames = frames[start:end])
     end

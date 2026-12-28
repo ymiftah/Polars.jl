@@ -62,6 +62,8 @@ end
     # has a real column schema, above) can be followed by any other
     schemaless = DataFrame(NamedTuple())
     @test collect(concat([schemaless, DataFrame((; a = [1]))])[:a]) == [1]
+    relaxed = concat([schemaless, DataFrame((; a = [1])), DataFrame((; a = [2.5]))]; how = :vertical_relaxed)
+    @test collect(relaxed[:a]) == [1.0, 2.5]
     @test size(concat([schemaless, schemaless])) == (0, 0)
     @test_throws PolarsError concat([DataFrame((; a = [1])), schemaless])
 end

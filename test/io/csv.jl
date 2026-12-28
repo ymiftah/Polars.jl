@@ -266,4 +266,6 @@ end
     df = collect(scan_csv(path; schema_overrides = Dict("x" => Cat)))
     @test categorical_columns(df) == ["x"]
     @test collect(df["x"]) == fill("A", 5000)
+    # `Missing` alone isn't a categorical. polars has no column of nulls for a CSV file.
+    @test_throws PolarsError read_csv_text("x,y\n,1\n"; schema_overrides = Dict("x" => Missing))
 end

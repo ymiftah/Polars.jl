@@ -147,8 +147,9 @@ end
     )
     n = 400_000
     df = frame(n)
-    # polars merges the short parts at the start only
-    parts = concat([[frame(10) for _ in 1:5]; frame(600_000)])
+    # polars merges the short parts at the start only, and doesn't split a long one after them
+    parts(n) = concat([[frame(10) for _ in 1:5]; frame(n)])
+    both = (; row_group_size = 100_000, data_page_size = 1024^2)
     path = joinpath(mktempdir(), "f")
     all_options = (
         (;), (; row_group_size = n), (; row_group_size = 10^9), (; data_page_size = 1000),
@@ -157,7 +158,8 @@ end
     writes = [
         [() -> write_parquet(path, df; options...) for options in all_options]
         [() -> sink_parquet(df, path; options...) for options in all_options]
-        [() -> write_parquet(path, parts), () -> sink_parquet(parts, path)]
+        [() -> write_parquet(path, parts(600_000)), () -> sink_parquet(parts(600_000), path)]
+        [() -> write_parquet(path, parts(300_000); both...), () -> sink_parquet(parts(300_000), path; both...)]
     ]
     for write_ in writes
         write_()

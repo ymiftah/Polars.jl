@@ -37,7 +37,7 @@ export datetime
 
 """
     duration(; weeks=0, days=0, hours=0, minutes=0, seconds=0, milliseconds=0, microseconds=0,
-              nanoseconds=0, time_unit::Union{Nothing,Symbol}=nothing)::Polars.Expr
+              nanoseconds=nothing, time_unit::Union{Nothing,Symbol}=nothing)::Polars.Expr
 
 Constructs a `Duration` column from component expressions (or plain scalars), each may be
 negative. Distinct from [`cast_duration`](@ref), which reinterprets/casts an existing value.
