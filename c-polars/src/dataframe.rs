@@ -132,6 +132,44 @@ pub unsafe extern "C" fn polars_dataframe_destroy(df: *mut polars_dataframe_t) {
     Opaque::destroy(df);
 }
 
+/// The most rows that a row group can have if [`polars_dataframe_write_parquet`] writes `df` with
+/// this `row_group_size`.
+///
+/// Normally that is less than twice the `row_group_size`. But polars 0.55 merges the chunks of a frame
+/// if its first five are shorter than a row group, and then never splits one. This has to follow
+/// `chunk_df_for_writing` of polars-core.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_longest_row_group(
+    df: *mut polars_dataframe_t,
+    row_group_size: usize,
+) -> usize {
+    let df = &(*df).inner;
+    let split = df.height().min(row_group_size.saturating_mul(2));
+    let Some(column) = df.columns().first() else {
+        return split;
+    };
+    if df.should_rechunk() {
+        return split; // it is written as a single chunk
+    }
+    let column = column.as_materialized_series();
+    if column
+        .chunk_lengths()
+        .take(5)
+        .any(|len| len >= row_group_size)
+    {
+        return split;
+    }
+    let (mut longest, mut rows) = (0, 0);
+    for len in column.chunk_lengths() {
+        rows += len;
+        longest = longest.max(rows);
+        if rows >= row_group_size {
+            rows = 0;
+        }
+    }
+    longest
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn polars_dataframe_write_parquet(
     df: *mut polars_dataframe_t,

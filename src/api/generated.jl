@@ -428,6 +428,17 @@ function polars_dataframe_destroy(df)
     return @ccall gc_safe = true libpolars.polars_dataframe_destroy(df::Ptr{polars_dataframe_t})::Cvoid
 end
 
+"""
+    polars_dataframe_longest_row_group(df, row_group_size)
+
+The most rows that a row group can have if [[`polars_dataframe_write_parquet`](@ref)] writes `df` with this `row_group_size`.
+
+Normally that is less than twice the `row_group_size`. But polars 0.55 merges the chunks of a frame if its first five are shorter than a row group, and then never splits one. This has to follow `chunk_df_for_writing` of polars-core.
+"""
+function polars_dataframe_longest_row_group(df, row_group_size)
+    return @ccall gc_safe = true libpolars.polars_dataframe_longest_row_group(df::Ptr{polars_dataframe_t}, row_group_size::Csize_t)::Csize_t
+end
+
 function polars_dataframe_write_parquet(df, user, callback, compression, compression_level, statistics, row_group_size, data_page_size)
     return @ccall gc_safe = true libpolars.polars_dataframe_write_parquet(df::Ptr{polars_dataframe_t}, user::Ptr{Cvoid}, callback::IOCallback, compression::polars_parquet_compression_t, compression_level::Ptr{Int32}, statistics::Bool, row_group_size::Ptr{Csize_t}, data_page_size::Ptr{Csize_t})::Ptr{polars_error_t}
 end

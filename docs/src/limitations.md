@@ -37,10 +37,10 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   `scan_parquet(path; use_statistics = false)`. `write_parquet` and `sink_parquet` of this package avoid
   the problem, but files written by version 0.9.0 or older can have it.
 
-- **`sink_parquet` with [`PartitionByKey`](@ref) loses rows on macOS and Windows if two values of a key
-  differ only in case**, such as `"a"` and `"A"`, and there is no error. The file systems there usually
-  ignore case, so both are written to the same file. Partition by
-  `Strings.lowercase(col("k")) |> alias("k_lower")` instead.
+- **`sink_parquet` with [`PartitionByKey`](@ref) raises an error on macOS and Windows if two values of a key
+  differ only in case**, such as `"a"` and `"A"`. The file systems there usually ignore case, so both have the
+  same directory. Partition by `Strings.lowercase(col("k")) |> alias("k_lower")` instead. Version 0.9.0 and
+  older lose the rows of one of the two, without an error.
 
 - **The rows of `slice(scan_ndjson(path), offset, length)` are off if the file has blank lines**, which
   polars counts as rows there.

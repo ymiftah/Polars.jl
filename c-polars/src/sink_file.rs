@@ -10,6 +10,7 @@
 //! So the files are opened here. A [`SinkFile`] hands on every error, and can't be written to
 //! anymore once the query is over.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
@@ -152,7 +153,8 @@ pub(crate) fn sink_target(path: &str, mkdir: bool, state: &SinkState) -> PolarsR
 }
 
 /// What to pass to polars for a partitioned sink to `base_path`. This does what polars does with
-/// `None`, its default.
+/// `None`, its default, except for two partitions that have the same file. polars writes one over the
+/// other, and here it is an error.
 pub(crate) fn file_provider(
     base_path: &str,
     extension: &'static str,
@@ -166,6 +168,10 @@ pub(crate) fn file_provider(
         extension: PlSmallStr::from_static(extension),
     };
     let state = state.clone();
+    // The name that each file was opened by. A file system that ignores case, as macOS and Windows
+    // have, takes "k=a" and "k=A" for the same directory. And everywhere, a null and the string
+    // "__HIVE_DEFAULT_PARTITION__" have the same name.
+    let names_of_files = Mutex::new(HashMap::new());
     Some(FileProviderType::Function(PlanCallback::new(move |args| {
         // This has the names of the key columns in it as they are.
         let name = names.get_path(args)?;
@@ -180,6 +186,19 @@ pub(crate) fn file_provider(
             // If this fails, then so does `open`, with an error that names the file.
             let _ = std::fs::create_dir_all(dir);
         }
-        open(path, &state, &running).map(FileProviderReturn::Writable)
+        let file = open(path.clone(), &state, &running)?;
+        // This is the name that the file system has, however it was spelled.
+        let real_path =
+            std::fs::canonicalize(path.as_str()).unwrap_or_else(|_| path.as_str().into());
+        let other = names_of_files
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .insert(real_path, name.clone());
+        if let Some(other) = other {
+            polars_bail!(
+                ComputeError: "two partitions have the same file: '{other}' and '{name}'"
+            );
+        }
+        Ok(FileProviderReturn::Writable(file))
     })))
 }

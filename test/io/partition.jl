@@ -59,6 +59,30 @@ end
 end
 
 # py-polars: io/test_partition.py::test_partition_empty_string_24545
+@testset "PartitionByKey raises if two partitions have the same file" begin
+    function write_(keys)
+        dir = mktempdir()
+        sink_parquet(DataFrame((; k = keys, x = eachindex(keys))), PartitionByKey(dir; by = "k"))
+        return dir
+    end
+    # `missing` has this name. The one that is written last would replace the other.
+    @test_throws "the same file" write_(["__HIVE_DEFAULT_PARTITION__", missing])
+    @test size(collect(scan_parquet(write_(["a", missing]))), 1) == 2
+
+    ignores_case = mktempdir(dir -> (touch(joinpath(dir, "a")); ispath(joinpath(dir, "A"))))
+    if ignores_case # macOS and Windows, usually
+        @test_throws "the same file" write_(["a", "A"])
+    else
+        @test size(collect(scan_parquet(write_(["a", "A"]))), 1) == 2
+    end
+    # what the documentation says to do instead
+    dir = mktempdir()
+    df = DataFrame((; k = ["a", "A", "b"], x = 1:3))
+    sink_parquet(df, PartitionByKey(dir; by = alias(Strings.lowercase(col("k")), "k_lower")))
+    @test sort(readdir(dir)) == ["k_lower=a", "k_lower=b"]
+    @test isequal(collect(collect(sort(scan_parquet(dir), "x"))[:k]), ["a", "A", "b"])
+end
+
 @testset "PartitionByKey with empty and missing string keys" begin
     df = DataFrame((; a = ["", missing, "abc", "xyz"], b = [1, 2, 3, 4]))
     for include_key in (true, false)
