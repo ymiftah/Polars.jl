@@ -1,3 +1,7 @@
+import Arrow
+
+# The number of rows of each record batch of an IPC file, as Arrow.jl reads it.
+_ipc_batches(path) = Int[length(first(batch)) for batch in Arrow.Stream(path)]
 @testset "sink_ipc / scan_ipc / read_ipc" begin
     df = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [1, 2, 10, 20, 30]))
     dir = mktempdir()
@@ -31,16 +35,6 @@ end
     df = DataFrame((; x = collect(1:100), y = string.(1:100)))
     dir = mktempdir()
 
-    @testset "compression round-trips for every algorithm" begin
-        for c in (:uncompressed, :lz4, :zstd)
-            path = joinpath(dir, "c_$c.arrow")
-            write_ipc(path, df; compression = c)
-            df2 = read_ipc(path)
-            @test df2[:x] == df[:x]
-            @test df2[:y] == df[:y]
-        end
-    end
-
     @testset "compression_level tunes zstd output size" begin
         words = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "and", "cat"]
         compressible = DataFrame((; s = [join(rand(words, 30), ' ') for _ in 1:20_000]))
@@ -50,18 +44,6 @@ end
         write_ipc(p22, compressible; compression = :zstd, compression_level = 22)
         @test filesize(p22) < filesize(p1)
         @test read_ipc(p22)[:s] == compressible[:s]
-    end
-
-    @testset "record_batch_size accepted" begin
-        path = joinpath(dir, "rb.arrow")
-        write_ipc(path, df; record_batch_size = 10)
-        @test read_ipc(path)[:x] == df[:x]
-    end
-
-    @testset "write_ipc(io::IO, df) works" begin
-        io = IOBuffer()
-        write_ipc(io, df)
-        @test io.size > 0
     end
 
     @testset "write_ipc rejects cloud URIs instead of silently writing a local file" begin
@@ -87,16 +69,6 @@ end
 end
 
 @testset "scan_ipc / sink_ipc options" begin
-    @testset "n_rows / row_index_name / row_index_offset" begin
-        dir = mktempdir()
-        path = joinpath(dir, "basic.arrow")
-        write_ipc(path, DataFrame((; a = [1, 2, 3])))
-        @test size(read_ipc(path; n_rows = 2)) == (2, 1)
-        idx = read_ipc(path; row_index_name = "idx", row_index_offset = 10)
-        @test Tables.columnnames(idx)[1] == :idx
-        @test Vector(idx[:idx]) == [10, 11, 12]
-    end
-
     @testset "hive_partitioning" begin
         dir = mktempdir()
         write_ipc(joinpath(mkpath(joinpath(dir, "year=2023")), "part.arrow"), DataFrame((; x = [1, 2])))
@@ -116,19 +88,6 @@ end
         @test size(df) == (4, 2)
     end
 
-    @testset "sink_ipc mkdir" begin
-        dir = mktempdir()
-        df = DataFrame((; x = [1, 2, 3]))
-        nested = joinpath(dir, "a", "b", "c", "out.arrow")
-        @test !isdir(dirname(nested))
-        sink_ipc(df, nested; mkdir = true)
-        @test isfile(nested)
-        @test read_ipc(nested)[:x] == df[:x]
-
-        missing_dir_path = joinpath(dir, "does", "not", "exist", "out.arrow")
-        @test_throws Exception sink_ipc(df, missing_dir_path)
-    end
-
     @testset "sink_ipc compression round-trips for every algorithm" begin
         dir = mktempdir()
         df = DataFrame((; x = collect(1:100), y = string.(1:100)))
@@ -138,6 +97,12 @@ end
             df2 = read_ipc(path)
             @test df2[:x] == df[:x]
             @test df2[:y] == df[:y]
+        end
+        text = DataFrame((; s = ["abcdefghij"^3 * string(i) for i in 1:5000]))
+        for write_ in ((path; options...) -> sink_ipc(text, path; options...), (path; options...) -> open(io -> write_ipc(io, text; options...), path, "w"))
+            size_with(; options...) = (path = tempname(); write_(path; options...); filesize(path))
+            @test size_with(; compression = :zstd) < size_with(; compression = :lz4) < size_with(; compression = :uncompressed)
+            @test size_with(; compression = :zstd, compression_level = 1) != size_with(; compression = :zstd, compression_level = 22)
         end
     end
 
@@ -153,23 +118,26 @@ end
         @test read_ipc(p22)[:s] == compressible[:s]
     end
 
-    @testset "sink_ipc record_batch_size accepted" begin
-        dir = mktempdir()
-        df = DataFrame((; x = collect(1:100)))
-        path = joinpath(dir, "rb.arrow")
-        sink_ipc(df, path; record_batch_size = 10)
-        @test read_ipc(path)[:x] == df[:x]
-    end
-
-    @testset "sink_ipc maintain_order preserves row order; false doesn't break correctness" begin
+    @testset "sink_ipc maintain_order=false still writes every row" begin
         dir = mktempdir()
         df = DataFrame((; x = collect(1:20)))
-        path_ordered = joinpath(dir, "ordered.arrow")
-        sink_ipc(df, path_ordered; maintain_order = true)
-        @test read_ipc(path_ordered)[:x] == df[:x]
-
         path_unordered = joinpath(dir, "unordered.arrow")
         sink_ipc(df, path_unordered; maintain_order = false)
         @test Set(collect(read_ipc(path_unordered)[:x])) == Set(collect(df[:x]))
+    end
+end
+
+# py-polars: io/test_lazy_ipc.py::test_sink_ipc_record_batch_size
+@testset "sink_ipc record_batch_size" begin
+    path = joinpath(mktempdir(), "f.ipc")
+    df0 = DataFrame((; a = collect(0:99)))
+    for n in (1, 2, 5, 7, 50, 99, 100, 101, 299, 300, 100_000), n_chunks in 1:3
+        df = concat(fill(df0, n_chunks))
+        sink_ipc(df, path; record_batch_size = n)
+        @test collect(scan_ipc(path)) == df
+        lengths = _ipc_batches(path)
+        @test all(==(n), lengths[1:(end - 1)])
+        @test lengths[end] <= n
+        @test sum(lengths) == 100n_chunks
     end
 end

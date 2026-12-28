@@ -1,33 +1,11 @@
-@testset "rolling_min / rolling_max / rolling_sum / rolling_mean (py-polars test_rolling_ints)" begin
-    df = DataFrame((; a = [1, 2, 3, 2, 1]))
-
-    r = select(df, alias(rolling_min(col("a"), 2), "r"))
-    @test isequal(r[:r], [missing, 1, 2, 2, 1])
-
-    r = select(df, alias(rolling_max(col("a"), 2), "r"))
-    @test isequal(r[:r], [missing, 2, 3, 3, 2])
-
-    r = select(df, alias(rolling_sum(col("a"), 2), "r"))
-    @test isequal(r[:r], [missing, 3, 5, 5, 3])
-
-    r = select(df, alias(rolling_mean(col("a"), 2), "r"))
-    @test approx_or_missing(r[:r], [missing, 1.5, 2.5, 2.5, 1.5])
-end
-
 @testset "rolling_std / rolling_var, incl. ddof (py-polars test_rolling_ints)" begin
     df = DataFrame((; a = [1, 2, 3, 2, 1]))
-
-    r = select(df, alias(rolling_std(col("a"), 2), "r"))
-    @test r[:r][2] ≈ 0.7071067811865476
 
     r = select(df, alias(rolling_var(col("a"), 2), "r"))
     @test r[:r][2] ≈ 0.5
 
     r = select(df, alias(rolling_std(col("a"), 2; ddof = 0), "r"))
     @test r[:r][2] ≈ 0.5
-
-    r = select(df, alias(rolling_var(col("a"), 2; ddof = 0), "r"))
-    @test r[:r][2] ≈ 0.25
 end
 
 @testset "rolling_std null handling (py-polars test_rolling_std_nulls_min_samples_1_20076)" begin
@@ -35,16 +13,6 @@ end
 
     r = select(df, alias(rolling_std(col("a"), 3; min_samples = 1), "r"))
     @test approx_or_missing(r[:r], [missing, 0.7071067811865476, 0.7071067811865476, 1.4142135623730951])
-end
-
-@testset "rolling_var / rolling_std stability on constant input (py-polars test_rolling_var_stability_12905)" begin
-    df = DataFrame((; a = fill(36743.6, 10)))
-
-    r = select(df, alias(rolling_var(col("a"), 12; min_samples = 2), "r"))
-    @test sum(skipmissing(r[:r])) == 0.0
-
-    r = select(df, alias(rolling_std(col("a"), 12; min_samples = 2), "r"))
-    @test sum(skipmissing(r[:r])) == 0.0
 end
 
 @testset "min_samples defaults to window_size" begin
@@ -61,18 +29,6 @@ end
 
 @testset "rolling_median / rolling_quantile (py-polars test_rolling_ints)" begin
     df = DataFrame((; a = Float64[1, 2, 3, 2, 1]))
-
-    r = select(df, alias(rolling_median(col("a"), 4), "r"))
-    @test isequal(collect(r[:r]), [missing, missing, missing, 2.0, 2.0])
-
-    r = select(df, alias(rolling_quantile(col("a"), 3, 0.0; method = :nearest), "r"))
-    @test isequal(collect(r[:r]), [missing, missing, 1.0, 2.0, 1.0])
-
-    r = select(df, alias(rolling_quantile(col("a"), 3, 0.0; method = :lower), "r"))
-    @test isequal(collect(r[:r]), [missing, missing, 1.0, 2.0, 1.0])
-
-    r = select(df, alias(rolling_quantile(col("a"), 3, 0.0; method = :higher), "r"))
-    @test isequal(collect(r[:r]), [missing, missing, 1.0, 2.0, 1.0])
 
     # rolling_median is exactly rolling_quantile(0.5, :linear) -- upstream documents this directly
     r_median = select(df, alias(rolling_median(col("a"), 3; min_samples = 1), "r"))
@@ -105,5 +61,165 @@ end
     # upstream only checks it for some dtypes, and clamps it for others
     for q in (-0.1, 1.1, 50, NaN)
         @test_throws ArgumentError rolling_quantile(col("x"), 3, q)
+    end
+end
+
+# values of `e` as a vector, for the single-column cases below
+rolled(df, e) = collect(select(df, alias(e, "r"))["r"])
+
+@testset "rolling aggregations: integer dtypes" begin
+    # py-polars: operations/rolling/test_rolling.py::test_rolling_ints
+    for T in (Int8, UInt16, Int64)
+        df = select(DataFrame((; a = [1, 2, 3, 2, 1])), cast(col("a"), T))
+        sum_type = T in (Int8, UInt8, Int16, UInt16) ? Int64 : T
+        r = select(
+            df,
+            alias(rolling_min(col("a"), 2), "min"),
+            alias(rolling_max(col("a"), 2), "max"),
+            alias(rolling_sum(col("a"), 2), "sum"),
+            alias(rolling_mean(col("a"), 2), "mean"),
+            alias(rolling_median(col("a"), 4), "median"),
+            alias(rolling_std(col("a"), 2), "std"),
+            alias(rolling_var(col("a"), 2; ddof = 0), "var0"),
+        )
+        @test isequal(collect(r["min"]), [missing, 1, 2, 2, 1])
+        @test isequal(collect(r["max"]), [missing, 2, 3, 3, 2])
+        @test isequal(collect(r["sum"]), [missing, 3, 5, 5, 3])
+        @test nonmissingtype.(eltype.((r["min"], r["max"], r["sum"]))) == (T, T, sum_type)
+        @test isequal(collect(r["mean"]), [missing, 1.5, 2.5, 2.5, 1.5])
+        @test isequal(collect(r["median"]), [missing, missing, missing, 2.0, 2.0])
+        @test r["std"][2] ≈ 0.7071067811865476
+        @test r["var0"][2] ≈ 0.25
+        for method in (:nearest, :lower, :higher)
+            q = rolled(df, rolling_quantile(col("a"), 3, 0; method))
+            @test isequal(q, [missing, missing, 1.0, 2.0, 1.0])
+        end
+    end
+end
+
+@testset "rolling_min / rolling_max: orderable dtypes, sorted and shuffled" begin
+    # py-polars: operations/rolling/test_rolling.py::test_rolling_extrema
+    nn = missing
+    base = DataFrame(
+        (;
+            col1 = collect(0:6), col2 = collect(6:-1:0),
+            col1_nulls = [nn; nn; 2:6], col2_nulls = [nn; nn; 4:-1:0],
+        )
+    )
+    columns = ["col1", "col2", "col1_nulls", "col2_nulls"]
+    dtypes = Any[
+        [x -> cast(x, T) for T in (UInt8, Float32, Dates.Time, Date)];
+        x -> cast_duration(x; time_unit = :ms);
+        x -> cast_datetime(x; time_unit = :ns, time_zone = "Asia/Kathmandu")
+    ]
+    # the columns as integers, so that every dtype can be read
+    ints(df) = [collect(select(df, cast(col(n), Int64))[n]) for n in columns]
+    for to_dtype in dtypes
+        df = select(base, [to_dtype(col(n)) for n in columns]...)
+        expect(data, f) = begin
+            r = select(data, [f(col(n), 3) for n in columns]...)
+            @test collect_schema(lazy(r)) == collect_schema(lazy(data))
+            ints(r)
+        end
+        @test isequal(
+            expect(df, rolling_min),
+            [[nn, nn, 0, 1, 2, 3, 4], [nn, nn, 4, 3, 2, 1, 0], [nn, nn, nn, nn, 2, 3, 4], [nn, nn, nn, nn, 2, 1, 0]],
+        )
+        @test isequal(
+            expect(df, rolling_max),
+            [[nn, nn, 2, 3, 4, 5, 6], [nn, nn, 6, 5, 4, 3, 2], [nn, nn, nn, nn, 4, 5, 6], [nn, nn, nn, nn, 4, 3, 2]],
+        )
+
+        shuffled = select(df, [shuffle(col(n); seed = 0) for n in columns]...)
+        @test isequal(
+            expect(shuffled, rolling_min),
+            [[nn, nn, 0, 0, 4, 1, 1], [nn, nn, 1, 1, 0, 0, 0], [nn, nn, nn, nn, 4, nn, nn], [nn, nn, nn, nn, 0, nn, nn]],
+        )
+        @test isequal(
+            expect(shuffled, rolling_max),
+            [[nn, nn, 5, 5, 6, 6, 6], [nn, nn, 6, 6, 2, 5, 5], [nn, nn, nn, nn, 6, nn, nn], [nn, nn, nn, nn, 2, nn, nn]],
+        )
+    end
+end
+
+@testset "rolling aggregations of temporal columns" begin
+    # py-polars: operations/rolling/test_rolling.py::test_rolling_quantile_temporals
+    # py-polars: operations/rolling/test_rolling.py::test_rolling_mean_median_temporals
+    df = with_columns(
+        DataFrame(
+            (;
+                date = [Date(2025, 1, x) for x in 1:5],
+                datetime = [DateTime(2025, 1, x) for x in 1:5],
+                duration = [Hour(x) for x in 1:5],
+                time = [Dates.Time(x) for x in 1:5],
+                zoned = [DateTime(2025, 1, x) for x in 1:5],
+            )
+        ),
+        cast_duration(col("duration"); time_unit = :ms),
+        alias(Dt.replace_time_zone(cast_datetime(col("zoned"); time_unit = :ms), "Asia/Tokyo"), "zoned"),
+    )
+    midpoints = [DateTime(2025, 1, 2, 12), DateTime(2025, 1, 3, 12)]
+    # Tokyo is UTC+9
+    zoned = [Dates.value(x - Hour(9) - DateTime(1970)) for x in midpoints]
+    for f in (
+            x -> rolling_quantile(x, 4, 0.5; method = :linear),
+            x -> rolling_mean(x, 4),
+            x -> rolling_median(x, 4),
+        )
+        q = select(lazy(df), [f(col(n)) for n in ["date", "datetime", "duration", "time", "zoned"]]...)
+        schema = collect_schema(q)
+        @test nonmissingtype.(schema.types[1:4]) == (DateTime, DateTime, Millisecond, Dates.Time)
+        r = collect(select(q, col("date"), col("datetime"), col("duration"), col("time"), cast(col("zoned"), Int64)))
+        after_nulls(x) = [missing; missing; missing; x]
+        @test isequal(collect(r["date"]), after_nulls(midpoints))
+        @test isequal(collect(r["datetime"]), after_nulls(midpoints))
+        @test isequal(collect(r["duration"]), after_nulls([Minute(150), Minute(210)]))
+        @test isequal(collect(r["time"]), after_nulls([Dates.Time(2, 30), Dates.Time(3, 30)]))
+        @test isequal(collect(r["zoned"]), after_nulls(zoned))
+    end
+end
+
+@testset "rolling aggregations: window_size 0 and negative" begin
+    # py-polars: operations/test_rolling.py::test_rolling_window_size_zero_23434
+    df = DataFrame((; a = [1.0, 2.0, 3.0]))
+    @test rolled(df, rolling_sum(col("a"), 0)) == [0.0, 0.0, 0.0]
+    for f in (rolling_mean, rolling_min, rolling_max, rolling_std, rolling_var, rolling_median)
+        r = rolled(df, f(col("a"), 0))
+        @test isequal(r, fill(missing, 3))
+        @test nonmissingtype(eltype(r)) == Float64
+    end
+
+    # py-polars: operations/rolling/test_rolling.py::test_window_size_validation
+    @test_throws InexactError rolling_min(col("a"), -3)
+end
+
+@testset "rolling aggregations of unsupported dtypes" begin
+    # py-polars: operations/test_rolling.py::test_rolling_unsupported_22065
+    decimal = select(DataFrame((; a = ["1.0"])), cast_decimal(col("a"), 10, 2))
+    for df in (
+            DataFrame((; a = [Int[]])), decimal, DataFrame((; a = [missing])),
+            DataFrame((; a = Missing[])), DataFrame((; a = [[missing]])),
+        )
+        @test_throws PolarsError select(df, rolling_sum(col("a"), 10))
+        @test_throws PolarsError select(df, rolling_min(col("a"), 1))
+    end
+end
+
+# py-polars docs: Expr.rolling_median, Expr.rolling_quantile, Expr.rolling_std, Expr.rolling_sum
+@testset "rolling: center" begin
+    df = DataFrame((; a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+    a = col("a")
+    for (e, expected) in (
+            (rolling_median(a, 3; center = true), [missing, 2.0, 3.0, 4.0, 5.0, missing]),
+            (rolling_std(a, 3; center = true), [missing, 1.0, 1.0, 1.0, 1.0, missing]),
+            (rolling_sum(a, 3; center = true), [missing, 6.0, 9.0, 12.0, 15.0, missing]),
+            (rolling_mean(a, 3; center = true), [missing, 2.0, 3.0, 4.0, 5.0, missing]),
+            (rolling_max(a, 3; center = true), [missing, 3.0, 4.0, 5.0, 6.0, missing]),
+            (rolling_var(a, 3; center = true), [missing, 1.0, 1.0, 1.0, 1.0, missing]),
+            (rolling_var(a, 3), [missing, missing, 1.0, 1.0, 1.0, 1.0]),
+            # an even window has one more row before the label than after it
+            (rolling_quantile(a, 4, 0.2; center = true), [missing, missing, 2.0, 3.0, 4.0, missing]),
+        )
+        @test isequal(rolled(df, e), expected)
     end
 end

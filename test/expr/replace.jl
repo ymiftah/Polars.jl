@@ -1,82 +1,61 @@
-@testset "replace" begin
-    df = DataFrame((; x = ["a", "b", "c", "d"]))
-
-    r = select(df, alias(Base.replace(col("x"), lit("a"), lit("A")), "r"))
-    @test r[:r] == ["A", "b", "c", "d"]
-
-    # values not found in `old` are left unchanged
-    r2 = select(df, alias(Base.replace(col("x"), lit("z"), lit("Z")), "r"))
-    @test r2[:r] == df[:x]
-
-    # multi-value mapping via lit(::Vector) (see test/expr/lit_vector.jl)
-    r3 = select(df, alias(Base.replace(col("x"), lit(["a", "c"]), lit(["A", "C"])), "r"))
-    @test r3[:r] == ["A", "b", "C", "d"]
+# py-polars takes a `dict` or a list for `old`/`new`; here they are vectors.
+# py-polars: operations/test_replace.py::test_replace_str_to_str
+@testset "replace: strings" begin
+    old = ["CA", "DE", "FR", missing]
+    new = ["Canada", "Germany", "France", "Not specified"]
+    df = DataFrame((; c = ["FR", missing, "ES", "DE"]))
+    expected = ["France", "Not specified", "ES", "Germany"]
+    @test collect(select(df, replace(col("c"), lit(old), lit(new)))[:c]) == expected
 end
 
-@testset "replace: many-to-one mapping, and mismatched-length raises (py-polars test_replace_old_new_many_to_one / test_replace_old_new_mismatched_lengths)" begin
-    df = DataFrame((; x = [1, 2, 2, 3]))
-    r = select(df, alias(Base.replace(col("x"), implode(lit([2, 3])), lit(9)), "r"))
-    @test r[:r] == [1, 9, 9, 9]
-
-    df2 = DataFrame((; x = [1, 2, 2, 3, 4]))
-    @test_throws PolarsError select(df2, alias(Base.replace(col("x"), implode(lit([2, 3, 4])), implode(lit([8, 9]))), "r"))
+# py-polars: operations/test_replace.py::test_replace_old_new, ::test_replace_old_new_many_to_one
+# py-polars: operations/test_replace.py::test_replace_old_new_mismatched_lengths
+# py-polars: operations/test_replace.py::test_replace_fast_path_one_to_one
+# py-polars: operations/test_replace.py::test_replace_fast_path_one_null_to_one
+# py-polars: operations/test_replace.py::test_replace_fast_path_many_with_null_to_one
+# py-polars: operations/test_replace.py::test_replace_fast_path_many_to_one
+@testset "replace: one value, many to one" begin
+    run(values, old, new) = collect(collect(select(lazy(DataFrame((; a = values))), replace(col("a"), old, new)))[:a])
+    @test run([1, 2, 2, 3], 2, 9) == [1, 9, 9, 3]
+    @test run([1, 2, 2, 3], [2, 3], 9) == [1, 9, 9, 9]
+    @test run([1, missing], missing, 100) == [1, 100]
+    @test_throws PolarsError run([1, 2, 2, 3, 4], [2, 3, 4], [8, 9])
+    @test run([1, 2, 3, 2, 3], [1, 2], [100, 100]) == [100, 100, 3, 100, 3]
 end
 
-@testset "replace_strict" begin
-    df = DataFrame((; x = ["a", "b", "c", "d"]))
-
-    # without a default, an incomplete mapping errors (matches upstream polars semantics)
-    @test_throws PolarsError select(df, replace_strict(col("x"), lit("a"), lit("A")))
-
-    # unmapped values fall back to `default`
-    r = select(df, alias(replace_strict(col("x"), lit("a"), lit("A"); default = lit("?")), "r"))
-    @test r[:r] == ["A", "?", "?", "?"]
-end
-
-@testset "replace_strict: null as a mapping key (py-polars test_replace_strict_mapping_null_*)" begin
-    df = DataFrame((; a = Union{Missing, Int}[1, 2, 2, missing, missing]))
-
-    # null not specified in the mapping -> passes through as null, not an error
-    r_unspecified = select(df, alias(replace_strict(col("a"), implode(lit([1, 2])), implode(lit([10, 20]))), "r"))
-    @test isequal(collect(r_unspecified[:r]), [10, 20, 20, missing, missing])
-
-    # null specified as a mapping key -> mapped like any other value
-    r_specified = select(
-        df, alias(replace_strict(col("a"), implode(lit([1, 2, missing])), implode(lit([10, 20, 0]))), "r"),
+# py-polars: operations/test_replace_strict.py::test_replace_strict_incomplete_mapping
+# py-polars: operations/test_replace_strict.py::test_replace_strict_incomplete_mapping_null_raises
+# py-polars: operations/test_replace_strict.py::test_replace_strict_mapping_null_not_specified
+# py-polars: operations/test_replace_strict.py::test_replace_strict_mapping_null_specified
+# py-polars: operations/test_replace_strict.py::test_replace_strict_mapping_null_with_default
+@testset "replace_strict: nulls" begin
+    run(values, args...; kw...) = collect(
+        collect(select(lazy(DataFrame((; a = values))), replace_strict(col("a"), args...; kw...)))[:a]
     )
-    @test collect(r_specified[:r]) == [10, 20, 20, 0, 0]
-
-    # incomplete mapping + a null present in the input -> raises cleanly (Step 5)
-    @test_throws PolarsError select(df, alias(replace_strict(col("a"), implode(lit([1])), implode(lit([10]))), "r"))
+    @test_throws PolarsError run([1, 2, 2, 3], [2, 3], [200, 300])
+    a = [1, 2, 2, missing, missing]
+    @test isequal(run(a, [1, 2], [10, 20]), [10, 20, 20, missing, missing])
+    @test run(a, [1, 2, missing], [10, 20, 0]) == [10, 20, 20, 0, 0]
+    @test run(a, 1, 10; default = 0) == [10, 0, 0, 0, 0]
 end
 
-@testset "coalesce edge cases" begin
-    # All-null row: coalesce should return null
-    df_null = DataFrame(
-        (;
-            a = Union{Int64, Missing}[missing, 2, 3],
-            b = Union{Int64, Missing}[missing, missing, 30],
-            c = Union{Int64, Missing}[missing, missing, missing],
-        )
-    )
-    r_null = select(df_null, alias(Base.coalesce(col("a"), col("b"), col("c")), "result"))
-    @test ismissing(r_null[:result][1])  # all three missing
-    @test r_null[:result][2] == 2        # a[2] non-missing, picked first
-    @test r_null[:result][3] == 3        # a[3] non-missing, picked before b[3]=30
+# `lit(100)` is an Int64 where py-polars' is an Int32 here (src/expr/expr.jl, comment above
+# `convert(Expr, ::Int64)`).
+# py-polars: operations/test_replace_strict.py::test_replace_strict_fast_path_many_to_one_default
+@testset "replace_strict: many to one with a default" begin
+    lf = lazy(DataFrame((; a = [1, 2, 2, 3])))
+    r = collect(select(lf, replace_strict(col("a"), [2, 3], 100; default = -1)))
+    @test collect(r[:a]) == [-1, 100, 100, 100]
+    @test eltype(r[:a]) == Int64
+end
 
-    # More than 3 arguments
-    df_many = DataFrame(
-        (;
-            a = Union{Int64, Missing}[missing, missing, 3],
-            b = Union{Int64, Missing}[missing, 2, missing],
-            c = Union{Int64, Missing}[1, missing, missing],
-        )
-    )
-    r_many = select(df_many, alias(Base.coalesce(col("a"), col("b"), col("c")), "result"))
-    @test r_many[:result] == [1, 2, 3]
-
-    # Single argument (coalesce of single col is identity for non-null, null for null)
-    df_single = DataFrame((; x = Union{Int64, Missing}[1, missing, 3]))
-    r_single = select(df_single, alias(Base.coalesce(col("x")), "result"))
-    @test isequal(r_single[:result], df_single[:x])
+# py-polars: operations/test_replace_strict.py::test_replace_strict_str_to_str_default_self
+# py-polars: operations/test_replace_strict.py::test_replace_strict_str_to_str_default_null
+@testset "replace_strict: strings with a default" begin
+    old = ["CA", "DE", "FR", missing]
+    new = ["Canada", "Germany", "France", "Not specified"]
+    df = DataFrame((; c = ["FR", missing, "ES", "DE"]))
+    run(df, default) = collect(select(df, replace_strict(col("c"), old, new; default))[:c])
+    @test run(df, col("c")) == ["France", "Not specified", "ES", "Germany"]
+    @test isequal(run(df, missing), ["France", "Not specified", missing, "Germany"])
 end

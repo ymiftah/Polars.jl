@@ -1,30 +1,13 @@
-@testset "Structs namespace" begin
-    # Struct column construction from Vector{<:NamedTuple} (Milestone E3b) and value_counts
-    # (Tier 1) both provide genuine struct-typed columns from pure Julia -- field_by_name
-    # is already covered via the write path in datatypes/list_struct_write.jl; this covers the
-    # remaining field_by_index/rename_fields.
+@testset "Structs.field_by_index, curried" begin
     df = DataFrame((; s = [(a = 1, b = "x"), (a = 2, b = "y"), (a = 3, b = "z")]))
     r = read_parquet(write_temp_parquet(df))
-
-    fa = select(r, Structs.field_by_index(col("s"), 0))
-    fb = select(r, Structs.field_by_index(col("s"), 1))
-    @test fa[:a] == [1, 2, 3]
-    @test fb[:b] == ["x", "y", "z"]
-
-    renamed = select(r, Structs.rename_fields(col("s"), ["first", "second"]))
-    for names in ([:first, :second], Any["first", :second], split("first second")) # any vector of names
-        @test isequal(select(r, Structs.rename_fields(col("s"), names))[:s], renamed[:s])
-    end
-    @test Set(propertynames(renamed[:s][1])) == Set([:first, :second])
-    @test renamed[:s][1].first == 1
-    @test renamed[:s][1].second == "x"
 
     # Fix2 curried forms compose via |>
     fa2 = select(r, col("s") |> Structs.field_by_index(0))
     @test fa2[:a] == [1, 2, 3]
 end
 
-@testset "Structs namespace edge cases" begin
+@testset "Structs: fields by index and rename_fields" begin
     # Struct with multiple fields
     df = DataFrame((; s = [(x = 10, y = 20, z = 30), (x = 11, y = 21, z = 31)]))
     r = read_parquet(write_temp_parquet(df))
@@ -43,6 +26,9 @@ end
     @test renamed_multi[:s][1].a == 10
     @test renamed_multi[:s][1].b == 20
     @test renamed_multi[:s][1].c == 30
+    for names in ([:a, :b, :c], Any["a", :b, "c"], split("a b c")) # any vector of names
+        @test isequal(select(r, Structs.rename_fields(col("s"), names))[:s], renamed_multi[:s])
+    end
 
     # Renaming two fields to the same name errors at collect/select time
     @test_throws PolarsError select(r, Structs.rename_fields(col("s"), ["same", "same", "c"]))
@@ -76,18 +62,6 @@ end
     @test_throws PolarsError collect(select(df_int, suffix_fields(col("y"), "_f")))
 end
 
-@testset "Structs.field_by_index: negative index and out-of-range (py-polars test_field_by_index_18732)" begin
-    df = DataFrame((; s = [(a = 1, b = 2), (a = 2, b = 1)]))
-    r = read_parquet(write_temp_parquet(df))
-
-    # negative index counts from the end, matching Python's struct[-1]
-    r_neg = select(r, Structs.field_by_index(col("s"), -1))
-    @test r_neg[:b] == [2, 1]
-
-    # out-of-range index -- a clean PolarsError (not found), not a process abort
-    @test_throws PolarsError select(r, Structs.field_by_index(col("s"), 5))
-end
-
 @testset "Structs.with_fields: overwrite in place, or append a genuinely new field (see plans/parity/gap_closure_scope.md)" begin
     df = DataFrame((; s = [(a = 1, b = 2), (a = 2, b = 1)]))
     r = read_parquet(write_temp_parquet(df))
@@ -105,13 +79,6 @@ end
     @test propertynames(out_add[1]) == (:a, :b, :sum)
     @test out_add[1] == (a = 1, b = 2, sum = 3)
     @test out_add[2] == (a = 2, b = 1, sum = 3)
-end
-
-@testset "Structs.json_encode (see plans/parity/gap_closure_scope.md)" begin
-    df = DataFrame((; s = [(a = 1, b = 2), (a = 2, b = 1)]))
-    r = read_parquet(write_temp_parquet(df))
-    out = collect(select(r, alias(Structs.json_encode(col("s")), "j"))[:j])
-    @test out == ["{\"a\":1,\"b\":2}", "{\"a\":2,\"b\":1}"]
 end
 
 @testset "Struct field holding a null temporal value (Julia-side P0.9)" begin
@@ -134,6 +101,10 @@ end
     @test r2[1].a == Date(2024, 1, 1)
     @test ismissing(r2[2].a)
 
+    # the same guard for bytes
+    df = DataFrame((; b = [UInt8[1, 2], missing], i = [1, 2]))
+    @test isequal(collect(select(df, as_struct("b", "i"))[1]), [(b = UInt8[1, 2], i = 1), (b = missing, i = 2)])
+
     time_nt = NamedTuple{(:a, :b), Tuple{Union{Dates.Time, Missing}, Int}}
     df3 = DataFrame((; s = time_nt[(a = Dates.Time(1, 2, 3), b = 1), (a = missing, b = 2)]))
     r3 = collect(df3[:s])
@@ -147,3 +118,109 @@ end
     df = DataFrame((; s = [(a = DateTime(2024, 1, 1), b = 1), (a = missing, b = 2)]))
     @test isequal(collect(df[:s]), [(a = DateTime(2024, 1, 1), b = 1), (a = missing, b = 2)])
 end
+
+_sn_values(df, expr) = collect(select(df, alias(expr, "r"))["r"])
+_sn_fields(df, name) = fieldnames(nonmissingtype(Tables.schema(df).types[findfirst(==(name), names(df))]))
+_sn_various() =
+    DataFrame((; int = [1, 2], str = ["a", "b"], bool = [true, missing], list = [[1, 2], [3]]))
+
+@testset "Structs: fields, unnest and json_encode" begin
+    df = _sn_various()
+    # py-polars: operations/namespaces/test_struct.py::test_struct_various
+    s = select(df, alias(as_struct(col("*")), "my_struct"))
+    @test _sn_fields(s, "my_struct") == (:int, :str, :bool, :list)
+    @test isequal(
+        collect(s["my_struct"]),
+        [
+            (int = 1, str = "a", bool = true, list = [1, 2]),
+            (int = 2, str = "b", bool = missing, list = [3]),
+        ]
+    )
+    @test _sn_values(s, Structs.field_by_name(col("my_struct"), "list")) == [[1, 2], [3]]
+    @test _sn_values(s, Structs.field_by_name(col("my_struct"), "int")) == [1, 2]
+    for name in ("my_struct", "")
+        out = unnest(select(df, alias(as_struct(col("*")), name)), name)
+        @test names(out) == names(df)
+        @test all(isequal(collect(out[n]), collect(df[n])) for n in names(df))
+    end
+
+    # py-polars: operations/namespaces/test_struct.py::test_rename_fields
+    three = select(df, alias(as_struct(col("int"), col("str"), col("bool")), "s"))
+    out = select(three, Structs.rename_fields(col("s"), ["a", "b"]))
+    @test _sn_fields(out, "s") == (:a, :b)
+
+    # py-polars: operations/namespaces/test_struct.py::test_struct_json_encode
+    data = [(a = [1, 2], b = [45]), (a = [9, 1, 3], b = missing)]
+    out = with_columns(DataFrame((; a = data)), alias(Structs.json_encode(col("a")), "encoded"))
+    @test isequal(collect(out["a"]), data)
+    @test collect(out["encoded"]) == ["{\"a\":[1,2],\"b\":[45]}", "{\"a\":[9,1,3],\"b\":null}"]
+
+    # py-polars: operations/namespaces/test_struct.py::test_struct_json_encode_logical_type
+    row = (a = [Date(1997, 1, 1)], b = [DateTime(2000, 1, 29, 10, 30)], c = [Millisecond(86425000)])
+    @test _sn_values(DataFrame((; a = [row])), Structs.json_encode(col("a"))) ==
+        ["{\"a\":[\"1997-01-01\"],\"b\":[\"2000-01-29 10:30:00\"],\"c\":[\"PT86425S\"]}"]
+
+    # py-polars: operations/namespaces/test_struct.py::test_json_encode_decimal_25881
+    decimals = select(
+        DataFrame((; a = [1.23, 4.56, missing, 30.13])),
+        alias(as_struct(alias(cast_decimal(col("a"), 4, 2), "a")), "s"),
+    )
+    @test _sn_values(decimals, Structs.json_encode(col("s"))) ==
+        ["{\"a\":\"1.23\"}", "{\"a\":\"4.56\"}", "{\"a\":null}", "{\"a\":\"30.13\"}"]
+
+    # py-polars: operations/namespaces/test_struct.py::test_field_by_index_18732
+    foo = DataFrame((; foo = [(a = 1, b = 2), (a = 2, b = 1)]))
+    pick(i) = filter(foo, Structs.field_by_index(col("foo"), i) == 1)
+    @test_throws PolarsError pick(2)
+    @test collect(pick(0)["foo"]) == [(a = 1, b = 2)]
+    @test collect(pick(-1)["foo"]) == [(a = 2, b = 1)]
+
+    # py-polars: operations/namespaces/test_struct.py::test_unnest_raises_on_non_struct_23654
+    @test_throws PolarsError unnest(DataFrame((; a = [1])), "a")
+end
+
+@testset "as_struct" begin
+    df = DataFrame((; a = [1, 2], b = [3, 4], c = ["a", "b"]))
+    # py-polars: functions/as_datatype/test_struct.py::test_struct_args_kwargs
+    @test _sn_values(df, as_struct(alias(col("a") + col("b"), "p"))) == [(p = 4,), (p = 6,)]
+    p, q = alias(col("a"), "p"), alias(col("b"), "q")
+    for expr in (as_struct([p, q]), as_struct(p, q))
+        @test _sn_values(df, expr) == [(p = 1, q = 3), (p = 2, q = 4)]
+    end
+
+    # py-polars: functions/as_datatype/test_struct.py::test_struct_from_schema_only
+    # There is no `schema=`, so the fields are cast one by one.
+    days = [Date(2023, 1, i) for i in 1:5]
+    raw = DataFrame(
+        (;
+            str = ["a", "b", "c", "d", "e"], u8 = collect(1:5), i32 = collect(1:5),
+            f64 = collect(1:5), cat = ["a", "b", "c", "d", "e"], datetime = days,
+            bool = [1, 0, 1, 1, 0], list = [[1], [2], [3], [4], [5]],
+        )
+    )
+    s = select(
+        raw,
+        alias(
+            as_struct(
+                col("str"), cast(col("u8"), UInt8), cast(col("i32"), Int32),
+                cast(col("f64"), Float64), cast_categorical(col("cat")),
+                cast(col("datetime"), DateTime; time_unit = :ms), cast(col("bool"), Bool),
+                Lists.apply(col("list"), cast(element(), UInt8)),
+            ), "s"
+        ),
+    )
+    fields = unnest(s, "s")
+    @test names(fields) == names(raw)
+    @test nonmissingtype.(Tables.schema(fields).types) ==
+        (String, UInt8, Int32, Float64, String, DateTime, Bool, Vector{Union{Missing, UInt8}})
+    @test names(select(fields, Selectors.categorical())) == ["cat"]
+    @test collect(s["s"]) == [
+        (
+            str = raw["str"][i], u8 = i, i32 = i, f64 = Float64(i), cat = raw["cat"][i],
+            datetime = DateTime(days[i]), bool = i in (1, 3, 4), list = [i],
+        ) for i in 1:5
+    ]
+end
+
+# py-polars: operations/namespaces/test_struct.py::test_prefix_suffix_fields
+# is covered by the "prefix_fields / suffix_fields" testset above.

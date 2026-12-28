@@ -13,13 +13,7 @@ Constructs a `DateTime` column from component expressions (or plain scalars). Di
 parts. `ambiguous` controls how a local time that occurs twice (a DST fall-back) resolves -- same
 values as `Dt.replace_time_zone`'s `ambiguous`.
 
-The output column is always named `"datetime"` for any non-all-literal input (an upstream Rust
-`Expr::Alias(..., "datetime")` this package's binding calls unmodified, see `CLAUDE.md`) -- not the
-first argument's own name (e.g. `"year"`), which a newer upstream py-polars test
-(`test_datetime_name`) expects. That naming ("follow left-hand rule") is marked `// TODO: ... in
-Polars 2.0` in the exact `polars-plan` version this package is pinned to (`0.54.4`) and is not yet
-implemented there; confirmed live, not fixable from this package without bumping the vendored
-crate version (out of scope here, see `plans/parity/tier12-sweep-temporal.md`).
+Note: the output column is named `"datetime"`, not after the first argument.
 """
 function datetime(
         year, month, day; hour = 0, minute = 0, second = 0, microsecond = 0,
@@ -43,15 +37,19 @@ export datetime
 
 """
     duration(; weeks=0, days=0, hours=0, minutes=0, seconds=0, milliseconds=0, microseconds=0,
-              nanoseconds=0, time_unit::Symbol=:us)::Polars.Expr
+              nanoseconds=nothing, time_unit::Union{Nothing,Symbol}=nothing)::Polars.Expr
 
 Constructs a `Duration` column from component expressions (or plain scalars), each may be
 negative. Distinct from [`cast_duration`](@ref), which reinterprets/casts an existing value.
+
+By default, `time_unit` is `:ns` if `nanoseconds` is given, and `:us` otherwise.
 """
 function duration(;
         weeks = 0, days = 0, hours = 0, minutes = 0, seconds = 0,
-        milliseconds = 0, microseconds = 0, nanoseconds = 0, time_unit::Symbol = :us
+        milliseconds = 0, microseconds = 0, nanoseconds = nothing, time_unit::Union{Nothing, Symbol} = nothing
     )
+    time_unit = something(time_unit, nanoseconds === nothing ? :us : :ns)
+    nanoseconds = something(nanoseconds, 0)
     weeks = convert(Expr, weeks)
     days = convert(Expr, days)
     hours = convert(Expr, hours)
@@ -107,9 +105,9 @@ Base.time(
 export time
 
 """
-    from_epoch(expr::Polars.Expr, time_unit::Symbol=:s)::Polars.Expr
+    from_epoch(column, time_unit::Symbol=:s)::Polars.Expr
 
-Interprets `expr` (a numeric column) as a count of `time_unit`s since the Unix epoch and
+Interprets `column` (the name or an expression of a numeric column) as a count of `time_unit`s since the Unix epoch and
 constructs the corresponding `Date`/`DateTime` column -- the inverse of `Dt.epoch`. Mirrors
 upstream `pl.from_epoch`'s own scaling exactly (`py-polars/src/polars/functions/lazy.py`): `:ns`/
 `:us` are a direct physical cast to `Datetime` at that same resolution; `:s`/`:ms` are scaled up
@@ -131,6 +129,7 @@ function from_epoch(expr::Expr, time_unit::Symbol = :s)
         error("unknown time_unit $time_unit, expected one of (:ns, :us, :ms, :s, :d)")
     end
 end
+from_epoch(column::Union{AbstractString, Symbol}, time_unit::Symbol = :s) = from_epoch(_as_expr(column), time_unit)
 
 export from_epoch
 
@@ -175,12 +174,14 @@ export date_range
 
 """
     datetime_range(start, stop; interval::AbstractString="1d", closed::Symbol=:both,
-                   time_unit::Symbol=:us, time_zone::Union{Nothing,AbstractString}=nothing)::Polars.Expr
+                   time_unit::Union{Nothing,Symbol}=nothing,
+                   time_zone::Union{Nothing,AbstractString}=nothing)::Polars.Expr
 
 Create a column of type `Datetime` with a sequential range of datetimes from `start` to `stop`
 (inclusive or exclusive per `closed`), separated by `interval`, at resolution `time_unit`.
 `start`/`stop` may be expressions or plain scalars (e.g. `DateTime`s); `stop` is named `end`
-upstream -- `end` is a reserved word in Julia.
+upstream -- `end` is a reserved word in Julia. By default, `time_unit` is `:ns` if `interval` has
+nanoseconds, and `:us` otherwise.
 
 Note: only the `start`/`stop`/`interval` argument combination is wrapped -- the `num_samples`-driven
 combination and the per-row `datetime_ranges` (list-valued) variant are not exposed by this
@@ -188,8 +189,9 @@ package.
 """
 function datetime_range(
         start, stop; interval::AbstractString = "1d", closed::Symbol = :both,
-        time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing,
+        time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing,
     )
+    time_unit = something(time_unit, occursin("ns", interval) ? :ns : :us)
     start = convert(Expr, start)
     stop = convert(Expr, stop)
     out = API.polars_expr_datetime_range(start, stop, _str(interval)..., closed, time_unit, _str(time_zone)...)

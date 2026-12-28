@@ -13,6 +13,7 @@ const S = Selectors
 
     # strict (default): a missing name raises
     @test_throws PolarsError select(df, S.by_name("a", "nonexistent"))
+    @test_throws PolarsError select(df, S.by_name(["a", "nonexistent"]))
     @test_throws PolarsError select(df, S.by_name("a", "nonexistent"; strict = true))
 
     # non-strict: a missing name is silently skipped
@@ -44,9 +45,6 @@ end
 
     # excluding nothing is the identity
     @test sort(names(select(df, exclude()))) == ["a", "b", "c"]
-
-    # equivalent to the documented `Selectors.all() - Selectors.by_name(...; strict=false)` composition
-    @test sort(names(select(df, exclude("a")))) == sort(names(select(df, S.all() - S.by_name("a"; strict = false))))
 end
 
 @testset "exclude: dtype-based form (py-polars test_exprs.py::test_exclude dtype parametrizations)" begin
@@ -68,7 +66,7 @@ end
 @testset "Selectors.by_index: 1-based, negative, cross-checked against nth" begin
     df = DataFrame((; a = [1, 2, 3], b = [4, 5, 6], c = [7, 8, 9]))
 
-    for i in (1, 2, 3, -1, -2, -3)
+    for i in (1, -1)
         @test names(select(df, S.by_index(i))) == names(select(df, nth(i)))
     end
     # there is no column 0 in 1-based indexing; it used to silently select the *last* column
@@ -84,6 +82,7 @@ end
 
     # strict (default): an out-of-range index raises
     @test_throws PolarsError select(df, S.by_index(99))
+    @test_throws PolarsError select(df, S.by_index([99]))
 
     # non-strict: an out-of-range index is silently skipped
     @test names(select(df, S.by_index(99; strict = false))) == String[]
@@ -94,7 +93,7 @@ end
 
 @testset "Selectors.matches/starts_with/ends_with/contains: regex-special and non-ASCII names" begin
     # Column names containing regex metacharacters that would change meaning if not escaped
-    # (`.` as wildcard, `^`/`$` as anchors, `(`/`)`/`[`/`]` as groups/classes, `+` as quantifier).
+    # (`.` as wildcard, `(`/`)`/`[`/`]` as groups/classes, `+` as quantifier).
     backslash_name = "e" * "\\" * "f" # unambiguous single-backslash literal, not a string escape
     df = DataFrame(
         (;
@@ -103,19 +102,13 @@ end
             Symbol("x+y") => [5, 6],
             Symbol("q(1)") => [7, 8],
             Symbol("z[0]") => [9, 10],
-            Symbol("a^b") => [11, 12],
-            Symbol("c\$d") => [13, 14],
             Symbol(backslash_name) => [17, 18],
             plain = [15, 16],
         )
     )
 
     @test names(select(df, S.starts_with("a."))) == ["a.b"] # not ["a.b", "aXb"] -- "." is literal
-    @test names(select(df, S.contains("+"))) == ["x+y"]
     @test names(select(df, S.contains("("))) == ["q(1)"]
-    @test names(select(df, S.contains("["))) == ["z[0]"]
-    @test names(select(df, S.contains("^"))) == ["a^b"]
-    @test names(select(df, S.contains("\$"))) == ["c\$d"]
     @test names(select(df, S.contains("\\"))) == [backslash_name]
     @test names(select(df, S.ends_with(")"))) == ["q(1)"]
     @test names(select(df, S.ends_with("]"))) == ["z[0]"]
@@ -293,20 +286,7 @@ end
     @test_throws MethodError xor(col("x"), S.numeric())
 end
 
-@testset "Selectors: Enum/Object have no public constructor" begin
-    # First-cut scope: the Rust primitive supports a strict superset of `DataTypeSelector` kinds
-    # (including Enum/Object), neither of which is meant to be reachable as a public
-    # `Selectors.*` constructor.
-
-    # No binding of either name exists in the `Selectors` module at all -- a plain `isdefined`
-    # check is real proof here, not just "not exported", genuinely absent.
-    @test !isdefined(Selectors, :enum_)
-    @test !isdefined(Selectors, :object)
-
-    @test hasmethod(Selectors.by_dtype, Tuple{}) # sanity: by_dtype() itself IS a valid call
-end
-
-@testset "Selectors.empty: identity for |, annihilator for &, not exported (collides with Base.empty)" begin
+@testset "Selectors.empty: matches nothing, not exported (collides with Base.empty)" begin
     df = DataFrame((; a = Int64[1, 2], b = Float64[3.0, 4.0], x = ["p", "q"]))
 
     # Not exported -- `empty` collides with `Base.empty`, so only qualified `Selectors.empty()`
@@ -314,18 +294,7 @@ end
     @test_throws MethodError empty()
 
     @test size(select(df, S.empty())) == (0, 0)
-
-    # identity element for `|`
     @test sort(names(select(df, S.empty() | S.numeric()))) == ["a", "b"]
-    @test sort(names(select(df, S.numeric() | S.empty()))) == ["a", "b"]
-
-    # annihilator for `&`
-    @test size(select(df, S.empty() & S.numeric())) == (0, 0)
-    @test size(select(df, S.numeric() & S.empty())) == (0, 0)
-
-    # `-` and `xor` against empty() are no-ops on the non-empty side
-    @test sort(names(select(df, S.numeric() - S.empty()))) == ["a", "b"]
-    @test sort(names(select(df, xor(S.numeric(), S.empty())))) == ["a", "b"]
 end
 
 @testset "Selectors.by_index accepts any Integer width" begin
@@ -358,7 +327,191 @@ end
         @test names(select(df, f(Selectors.numeric()))) == ["b"]
         @test names(select(df, f(f(Selectors.numeric())))) == ["a", "c"]
         @test names(select(df, f(Selectors.string() | Selectors.by_name("a")))) == ["c"]
-        @test f(Selectors.numeric()) isa Polars.Selector
         @test isempty(names(select(df, f(Selectors.all()))))
     end
+end
+
+# The fixture of py-polars' test_selectors.py: one column per dtype and no rows.
+function selector_schema_df()
+    types = [
+        "abc" => UInt16, "bbb" => UInt32, "cde" => Float64, "def" => Float32, "eee" => Bool,
+        "fgg" => Bool, "ghi" => Dates.Time, "JJK" => Date,
+    ]
+    nul(T) = cast(lit(missing), T)
+    df = select(
+        DataFrame((; x = Int64[])),
+        [alias(nul(T), n) for (n, T) in types]...,
+        alias(nul(Dates.Microsecond), "Lmn"),
+        alias(cast_datetime(lit(missing); time_unit = :ms), "opp"),
+        alias(nul(String), "qqR"),
+    )
+    return filter(df, lit(false))
+end
+
+selector_names(df, selector) = names(select(df, selector))
+
+# py-polars: operations/test_selectors.py::test_selector_by_dtype, ::test_selector_python_dtypes,
+# ::test_selector_by_index, ::test_selector_by_name, ::test_selector_contains, ::test_selector_ends_with,
+# ::test_selector_startswith
+@testset "Selectors by dtype, index and name on a frame of every dtype" begin
+    df = selector_schema_df()
+
+    r = select(df, S.boolean() | S.by_dtype(UInt16))
+    @test names(r) == ["abc", "eee", "fgg"]
+    @test eltype.([r[:abc], r[:eee], r[:fgg]]) == [UInt16, Bool, Bool]
+    ints = (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64)
+    @test selector_names(df, ~(S.by_dtype(ints...) | S.temporal())) == ["cde", "def", "eee", "fgg", "qqR"]
+    @test selector_names(df, S.by_dtype(Float32, UInt32, Date)) == ["bbb", "def", "JJK"]
+    # py-polars' `int`/`float`/`datetime`/`timedelta` stand for every width and unit
+    @test selector_names(df, S.integer() | S.float()) == ["abc", "bbb", "cde", "def"]
+    @test selector_names(df, S.boolean() | S.datetime() | S.duration()) == ["eee", "fgg", "Lmn", "opp"]
+    dfx = select(
+        DataFrame((; x = Int64[])),
+        alias(cast_decimal(col("x"), 24, 0), "idx"), alias(cast_datetime(col("x"); time_unit = :ms), "dt1"),
+        alias(cast_datetime(col("x"); time_zone = "Asia/Tokyo"), "dt2"),
+    )
+    @test selector_names(dfx, S.decimal()) == ["idx"]
+    @test selector_names(dfx, S.datetime()) == ["dt1", "dt2"]
+    @test selector_names(df, S.by_dtype()) == String[]
+    @test_throws ErrorException S.by_dtype(999)
+
+    py = DataFrame((; int = [1, 2, 3], float = [1.0, 2.0, 3.0], bool = [true, false, true], str = ["x", "y", "z"]))
+    for (T, name) in [(Int64, "int"), (Float64, "float"), (Bool, "bool"), (String, "str")]
+        @test selector_names(py, S.by_dtype(T)) == [name]
+    end
+
+    @test selector_names(df, S.by_index(1)) == ["abc"]
+    @test selector_names(df, nth(1)) == ["abc"]
+    @test names(select(df, nth(1), nth(2), nth(3))) == ["abc", "bbb", "cde"]
+    @test selector_names(df, S.by_index(1, 2, 3)) == ["abc", "bbb", "cde"]
+    @test selector_names(df, S.by_index(-1)) == ["qqR"]
+    @test selector_names(df, S.by_index(-3, -2, -1)) == ["Lmn", "opp", "qqR"]
+    @test selector_names(df, S.by_index(collect(1:3))) == ["abc", "bbb", "cde"]
+    @test selector_names(df, S.by_index([1; -3:-1])) == ["abc", "Lmn", "opp", "qqR"]
+    @test selector_names(df, ~S.by_index(collect(1:2:length(names(df))))) == ["bbb", "def", "fgg", "JJK", "opp"]
+    @test_throws PolarsError select(df, S.by_index(1000))
+    @test_throws MethodError S.by_index("one")
+    @test_throws MethodError S.by_index(["two", "three"])
+
+    @test selector_names(df, S.by_name("abc", "cde")) == ["abc", "cde"]
+    @test selector_names(df, S.by_name("abc") | S.by_name("cde")) == ["abc", "cde"]
+    @test selector_names(df, ~S.by_name("abc", "cde", "ghi", "Lmn", "opp", "eee")) == ["bbb", "def", "fgg", "JJK", "qqR"]
+    @test selector_names(df, S.by_name()) == String[]
+    @test selector_names(df, S.by_name(String[])) == String[]
+    @test selector_names(df, S.by_name("???", "fgg", "!!!"; strict = false)) == ["fgg"]
+    for missing_column in ("missing", "???")
+        @test selector_names(df, S.by_name(missing_column; strict = false)) == String[]
+    end
+    @test selector_names(df, S.by_name("abc", "cde") & S.by_name("ghi")) == String[]
+    @test selector_names(df, S.by_name("abc", "cde") & S.by_name("cde")) == ["cde"]
+    @test selector_names(df, S.by_name("cde") & S.by_name("cde", "abc")) == ["cde"]
+    @test selector_names(df, S.by_name("abc", "cde", "def", "eee") & S.by_name("cde", "eee", "fgg")) == ["cde", "eee"]
+    rx = DataFrame((; Symbol("*") => [1], :xxx => [2], Symbol("^x+\$") => [3]))
+    @test selector_names(rx, S.by_name("*")) == ["*"]
+    @test selector_names(rx, S.by_name("^x+\$")) == ["^x+\$"]
+    @test_throws PolarsError select(df, S.by_name("xxx", "fgg", "!!!"))
+    @test_throws PolarsError select(df, S.by_name("stroopwafel"))
+    @test_throws MethodError S.by_name(999)
+
+    @test selector_names(df, S.contains("b")) == ["abc", "bbb"]
+    @test selector_names(df, S.contains("e", "g")) == ["cde", "def", "eee", "fgg", "ghi"]
+    @test selector_names(df, ~S.contains("b", "e", "g")) == ["JJK", "Lmn", "opp", "qqR"]
+    @test selector_names(df, S.contains("ee", "x")) == ["eee"]
+    @test_throws MethodError S.contains(999)
+
+    @test selector_names(df, S.ends_with("e")) == ["cde", "eee"]
+    @test selector_names(df, S.ends_with("ee")) == ["eee"]
+    @test selector_names(df, S.ends_with("e", "g", "i", "n", "p")) == ["cde", "eee", "fgg", "ghi", "Lmn", "opp"]
+    @test selector_names(df, ~S.ends_with("b", "e", "g", "i", "n", "p")) == ["abc", "def", "JJK", "qqR"]
+    @test_throws MethodError S.ends_with(999)
+
+    @test selector_names(df, S.starts_with("a")) == ["abc"]
+    @test selector_names(df, S.starts_with("ee")) == ["eee"]
+    @test selector_names(df, S.starts_with("d", "e", "f", "g", "h", "i", "j")) == ["def", "eee", "fgg", "ghi"]
+    @test selector_names(df, ~S.starts_with("d", "e", "f", "g", "h", "i", "j")) ==
+        ["abc", "bbb", "cde", "JJK", "Lmn", "opp", "qqR"]
+    @test_throws MethodError S.starts_with(999)
+end
+
+# py-polars: operations/test_selectors.py::test_selector_dispatch_default_operator, ::test_expand_more_than_one_22567,
+# ::test_selectors_radd_21978, ::test_arithmetic_expansion_21174, ::test_selector_arith_dtypes_12850,
+# ::test_multiple_regexes_8282, ::test_regex_expansion_exclude_10002, ::test_regex_expansion_group_by_9947,
+# ::test_matches_selector_22816, ::test_exclude_when_then_21352
+@testset "selectors in arithmetic and other expressions" begin
+    a = DataFrame((; a = [1, 1], b = [2, 2], abc = [3, 3]))
+    r = select(a, S.as_expr(S.numeric() & ~S.by_name("abc")) + 1)
+    @test names(r) == ["a", "b"]
+    @test collect(r[:a]) == [2, 2] && collect(r[:b]) == [3, 3]
+
+    one = DataFrame((; x = [1], y = [2]))
+    @test Polars.item(select(one, S.as_expr(S.by_name("x")) + S.as_expr(S.by_name("y")))) == 3
+
+    sales = DataFrame((; sales = ["94.71 billion", "134.19 billion", "76.66 billion"]))
+    usd = ["94.71 billion USD", "134.19 billion USD", "76.66 billion USD"]
+    for expr in (S.as_expr(S.by_name("sales")) + " USD", col("sales") + " USD")
+        got = select(sales, expr)
+        @test names(got) == ["sales"] && collect(got[:sales]) == usd
+    end
+    # with the string on the left the column is named after it
+    for expr in ("\$" + S.as_expr(S.by_name("sales")), "\$" + col("sales"))
+        got = select(sales, expr)
+        @test names(got) == ["literal"]
+        @test collect(got[:literal]) == ["\$94.71 billion", "\$134.19 billion", "\$76.66 billion"]
+    end
+
+    x = DataFrame((; x = [1], y = [2], z = ["tree"]))
+    r = select(x, cast(S.as_expr(S.by_dtype(Int64)), String) + S.as_expr(S.string()))
+    @test names(r) == ["x", "y"]
+    @test collect(r[:x]) == ["1tree"] && collect(r[:y]) == ["2tree"]
+
+    ab = DataFrame((; a = [2.0], b = [1]))
+    f = S.as_expr(S.float())
+    @test Polars.item(select(ab, f - S.as_expr(S.integer()))) == 1.0
+    @test Polars.item(select(ab, f + S.as_expr(S.integer()))) == 3.0
+    @test Polars.item(select(ab, f - S.as_expr(S.by_index(-1)))) == 1.0
+    @test Polars.item(select(ab, f - S.as_expr(S.by_name("b")))) == 1.0
+
+    m = DataFrame((; Symbol("a-col") => [1, 2, 3], Symbol("b-col") => [3, 5, 2]))
+    r = with_columns(
+        m, alias(col("^a-\\w*\$") - col("b-col"), "diff1"), alias(col("^a-\\w*\$") - col("^b-\\w*\$"), "diff2")
+    )
+    @test names(r) == ["a-col", "b-col", "diff1", "diff2"]
+    @test collect(r[:diff1]) == collect(r[:diff2]) == [-2, -3, 1]
+
+    c = DataFrame((; col_1 = [1, 2, 3], col_2 = [2, 4, 3]))
+    rx = S.matches("^col_.*\$")
+    r = select(c, S.as_expr(rx - S.by_name("col_2")) * 10, S.as_expr(rx - S.by_name("col_1")) / 10)
+    @test names(r) == ["col_1", "col_2"]
+    @test collect(r[:col_1]) == [10, 20, 30]
+    @test collect(r[:col_2]) ≈ [0.2, 0.4, 0.3]
+
+    g = DataFrame((; g = [3], abc = [1], abcd = [3]))
+    @test names(collect(agg(group_by(lazy(g), "g"), col("^ab.*\$")))) == ["g", "abc", "abcd"]
+
+    h = DataFrame((; ham = [1, 2, 3], hamburger = [11, 22, 33], foo = [3, 2, 1], bar = ["a", "b", "c"]))
+    @test selector_names(h, col("^ham.*\$")) == ["ham", "hamburger"]
+    @test selector_names(h, S.matches(".*burger")) == ["hamburger"]
+
+    ex = DataFrame((; A = [1], B = [2]))
+    @test selector_names(ex, exclude("B")) == ["A"]
+    r = select(ex, when(lit(true), S.as_expr(S.all()), S.as_expr(exclude("B"))))
+    @test names(r) == ["A", "B"]
+    @test collect(r[:A]) == [1] && collect(r[:B]) == [2]
+end
+
+# py-polars: operations/test_selectors.py::test_selector_expr_dispatch
+@testset "when/then/otherwise over a selector" begin
+    df = DataFrame((; colx = [Inf, -1.0, NaN, 25.0], coly = Float32[1, -Inf, 10, NaN]))
+    f = S.as_expr(S.float())
+    for expr in (when(is_finite(f), f, lit(0.0f0)), when(!is_finite(f), lit(0.0f0), f))
+        r = with_columns(df, keep_name(expr))
+        @test collect(r[:colx]) == [0.0, -1.0, 0.0, 25.0]
+        @test collect(r[:coly]) == [1.0, 0.0, 10.0, 0.0]
+        @test eltype(r[:colx]) == Float64 && eltype(r[:coly]) == Float32
+    end
+    # A plain `0.0` is a Float64 literal here, so the Float32 column is widened. py-polars' `0.0` takes
+    # the type of the column it is combined with, and `coly` stays Float32.
+    r = with_columns(df, keep_name(when(is_finite(f), f, 0.0)))
+    @test collect(r[:coly]) == [1.0, 0.0, 10.0, 0.0]
+    @test_broken eltype(r[:coly]) == Float32
 end

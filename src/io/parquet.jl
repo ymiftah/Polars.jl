@@ -115,6 +115,25 @@ keyword options as [`scan_parquet`](@ref) (`n_rows`, `row_index_name`, `hive_par
 read_parquet(path; kwargs...) = collect(scan_parquet(path; kwargs...))
 
 """
+    _page_options(rows, data_page_size, statistics)
+
+The page size and the `statistics` to write row groups of up to `rows` rows with.
+
+polars 0.55 gives each page of a dictionary encoded column the null count of the whole column, and then
+adds them up. If a column with half of its values missing has two pages, all of them seem to be, and a
+`filter` of a scan of the file skips the rows. So such a column, which takes up to 5 bytes a row, has to
+fit into one page, or to go without statistics.
+"""
+function _page_options(rows, data_page_size, statistics)
+    needed = 5 * Int(min(rows, typemax(UInt32)))
+    data_page_size === nothing || return data_page_size, statistics && data_page_size >= needed
+    return needed > 1024^2 ? needed : nothing, statistics # 1024^2 is the default of polars
+end
+# Without a `row_group_size`, a sink writes 122_880 rows at a time, or up to a third more.
+_sink_page_options(row_group_size, data_page_size, statistics) =
+    _page_options(something(row_group_size, 163_840), data_page_size, statistics)
+
+"""
     write_parquet(io::IO, df::DataFrame;
                   compression::Symbol=:zstd,
                   compression_level::Union{Nothing,Integer}=nothing,
@@ -130,8 +149,14 @@ Writes a dataframe to a parquet file provided as an `IO`.
 - `compression_level`: tunes the chosen algorithm's compression level. Only valid for
   `:gzip`/`:brotli`/`:zstd` — an error for the others.
 - `statistics`: whether to compute and write column statistics (default `true`).
-- `row_group_size`: maximum rows per row group (default: a single row group).
-- `data_page_size`: maximum bytes per data page (default: polars' own default, ~1 MiB).
+- `row_group_size`: the number of rows per row group (default: about 262,144, and about 122,880 for
+  [`sink_parquet`](@ref)).
+- `data_page_size`: maximum bytes per data page (default: 1 MiB, or more for large row groups).
+
+Note: no statistics are written if `data_page_size` is too small, because polars would write wrong ones. It
+takes 5 bytes per row of the frame for `write_parquet`, or 50 MB for a frame of more than 10 million rows,
+and a smaller `row_group_size` doesn't change that. [`sink_parquet`](@ref) only needs 5 bytes per row of a row
+group, so use it to have both small pages and statistics.
 
 For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.parquet"`) is
 routed to [`sink_parquet`](@ref) instead of local file IO, accepting `sink_parquet`'s full keyword
@@ -145,6 +170,11 @@ function write_parquet(
         row_group_size::Union{Nothing, Integer} = nothing,
         data_page_size::Union{Nothing, Integer} = nothing
     )
+    # A row group has less than twice the rows asked for, unless the frame starts with several short chunks:
+    # polars merges those, and then writes any longer one as it is, whatever the `row_group_size`. The
+    # chunks can't be seen from here, so expect one of up to 10 million rows.
+    rows = min(size(df, 1), max(2 * something(row_group_size, 512^2), 10_000_000))
+    data_page_size, statistics = _page_options(rows, data_page_size, statistics)
     return _write_through(io) do user, callback
         polars_dataframe_write_parquet(
             df, user, callback, compression, Nullable(compression_level), statistics, Nullable(row_group_size),
@@ -195,6 +225,7 @@ function sink_parquet(
         maintain_order::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
+    data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
     return _overwriting(path) do path
         out = _with_cloud_options(storage_options) do cloud_options
             polars_lazy_frame_sink_parquet(
@@ -238,6 +269,7 @@ function sink_parquet(
         maintain_order::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
+    data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
     return _overwriting_directory(target.base_path) do base_path
         out = _with_cloud_options(storage_options) do cloud_options
             polars_lazy_frame_sink_parquet_partitioned(

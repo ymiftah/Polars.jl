@@ -190,15 +190,16 @@ module Dt
 
     """
         replace_time_zone(expr::Polars.Expr, tz::Union{Nothing,String} = nothing;
-                           ambiguous::String = "raise", non_existent::Symbol = :raise)::Polars.Expr
+                           ambiguous::Union{String,Polars.Expr} = "raise",
+                           non_existent::Symbol = :raise)::Polars.Expr
 
     Attaches, strips (`tz = nothing`), or re-attaches a time zone label to the expression's
     *local wall-clock* values -- unlike [`convert_time_zone`](@ref), which preserves the instant
     and only changes the label.
 
     `ambiguous` controls how a local time that occurs twice (e.g. a DST fall-back) is resolved:
-    one of `"raise"`, `"earliest"`, `"latest"`, `"null"`. `non_existent` controls how a local time
-    that never occurs (e.g. a DST spring-forward gap) is resolved: `:raise` or `:null`.
+    one of `"raise"`, `"earliest"`, `"latest"`, `"null"`, or a column of these. `non_existent` controls
+    how a local time that never occurs (e.g. a DST spring-forward gap) is resolved: `:raise` or `:null`.
     """
     @wrap_expr_method replace_time_zone(
         expr::Expr, tz::Union{Nothing, AbstractString} = nothing;

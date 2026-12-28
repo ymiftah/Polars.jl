@@ -2,39 +2,13 @@ import Polars as Pl
 using Test
 
 @testset "scan_parquet cast_policy" begin
-    @testset "default cast_policy=nothing behaves as before" begin
-        path = mktempdir()
-        Pl.write_parquet("$path/a.parquet", Pl.DataFrame((; x = Int32[1, 2, 3])))
-
-        result = Pl.collect(Pl.scan_parquet("$path/a.parquet"))
-        @test size(result) == (3, 1)
-    end
-
-    @testset "cast_policy accepts a CastPolicy struct" begin
-        path = mktempdir()
-        Pl.write_parquet("$path/a.parquet", Pl.DataFrame((; x = Int32[1, 2, 3])))
-
-        policy = Pl.CastPolicy(integer_upcast = true)
-        result = Pl.collect(Pl.scan_parquet("$path/a.parquet"; cast_policy = policy))
-        @test size(result) == (3, 1)
-    end
-
     @testset "cast_policy accepts a Dict" begin
-        path = mktempdir()
-        Pl.write_parquet("$path/a.parquet", Pl.DataFrame((; x = Int32[1, 2, 3])))
-
-        result = Pl.collect(
-            Pl.scan_parquet("$path/a.parquet"; cast_policy = Dict(:float_upcast => true))
-        )
-        @test size(result) == (3, 1)
-    end
-
-    @testset "read_parquet forwards cast_policy" begin
-        path = mktempdir()
-        Pl.write_parquet("$path/a.parquet", Pl.DataFrame((; x = Int32[1, 2, 3])))
-
-        result = Pl.read_parquet("$path/a.parquet"; cast_policy = Pl.CastPolicy(integer_upcast = true))
-        @test size(result) == (3, 1)
+        dir = mktempdir()
+        Pl.write_parquet("$dir/a.parquet", Pl.DataFrame((; x = Float32[1])))
+        Pl.write_parquet("$dir/b.parquet", Pl.DataFrame((; x = [2.0])))
+        # fails to read unless the flag of the Dict is applied
+        result = Pl.collect(Pl.scan_parquet(dir; cast_policy = Dict(:float_downcast => true)))
+        @test collect(result[:x]) == Float32[1, 2]
     end
 
     @testset "CastPolicy defaults match upstream ERROR_ON_MISMATCH" begin

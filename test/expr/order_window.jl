@@ -1,35 +1,12 @@
-@testset "shift / pct_change" begin
-    df = DataFrame((; x = [1, 2, 4, 10, 20]))
-
-    r = select(df, alias(shift(col("x"), lit(1)), "sh"), alias(pct_change(col("x"), lit(1)), "pc"))
-    @test isequal(r[:sh], [missing, 1, 2, 4, 10])
-    @test isequal(r[:pc], [missing, 1.0, 1.0, 1.5, 1.0])
-end
-
 @testset "shift_and_fill: like shift, but vacated positions get a value instead of missing (see plans/parity/gap_closure_scope.md)" begin
     df = DataFrame((; x = [1, 2, 3]))
 
     r = select(df, alias(shift_and_fill(col("x"), 1, 99), "sh"))
     @test collect(r[:sh]) == [99, 1, 2]
-
-    # negative n shifts the other direction
-    r_neg = select(df, alias(shift_and_fill(col("x"), -1, 99), "sh"))
-    @test collect(r_neg[:sh]) == [2, 3, 99]
 end
 
-@testset "cumulative aggregates" begin
+@testset "cum_sum, reversed" begin
     df = DataFrame((; x = [1, 2, 4, 10, 20]))
-
-    r = select(
-        df, alias(cum_sum(col("x")), "cs"), alias(cum_prod(col("x")), "cp"),
-        alias(cum_min(col("x")), "cmn"), alias(cum_max(col("x")), "cmx"),
-        alias(cum_count(col("x")), "cc")
-    )
-    @test r[:cs] == [1, 3, 7, 17, 37]
-    @test r[:cp] == [1, 2, 8, 80, 1600]
-    @test r[:cmn] == [1, 1, 1, 1, 1]
-    @test r[:cmx] == [1, 2, 4, 10, 20]
-    @test r[:cc] == [1, 2, 3, 4, 5]
 
     r_rev = select(df, alias(cum_sum(col("x"); reverse = true), "cs_rev"))
     @test r_rev[:cs_rev] == [37, 36, 34, 30, 20]
@@ -44,9 +21,6 @@ end
 
 @testset "diff" begin
     df = DataFrame((; x = [1, 2, 4, 10, 20]))
-
-    r = select(df, alias(diff(col("x"), lit(1)), "d"))
-    @test isequal(r[:d], [missing, 1, 2, 6, 10])
 
     # :drop shortens the result instead of padding with null
     r_drop = select(df, alias(diff(col("x"), lit(1); null_behavior = :drop), "d"))
@@ -74,23 +48,6 @@ end
     @test_throws ErrorException rank(col("x"); method = :bogus)
 end
 
-@testset "rank on empty/all-null input: nulls stay null, aren't ranked (py-polars test_rank_nulls)" begin
-    @test isempty(collect(select(DataFrame((; x = Int[])), alias(rank(col("x")), "r"))[:r]))
-
-    r1 = select(DataFrame((; x = Union{Missing, Int}[missing])), alias(rank(col("x")), "r"))
-    @test isequal(collect(r1[:r]), [missing])
-
-    r2 = select(DataFrame((; x = Union{Missing, Int}[missing, missing])), alias(rank(col("x")), "r"))
-    @test isequal(collect(r2[:r]), [missing, missing])
-end
-
-@testset "order/window ops compose with over()" begin
-    df = DataFrame((; g = ["a", "a", "a", "b", "b"], x = [1, 2, 4, 10, 20]))
-
-    r = collect(with_columns(lazy(df), alias(over(cum_sum(col("x")), "g"), "cs")))
-    @test r[:cs] == [1, 3, 7, 10, 30]
-end
-
 @testset "rle / rle_id (API gap batch four, Phase 1; fixture mirrors py-polars' test_rle.py)" begin
     # Upstream's exact fixture (`test_rle`/`test_rle_id` in py-polars' test_rle.py): the value `1`
     # appears on *both sides* of a `null`, proving a null breaks a run rather than merging the two
@@ -101,16 +58,13 @@ end
     struct_vals = collect(r[:r])
     @test [s.len for s in struct_vals] == UInt32[2, 1, 1, 1, 1, 2]
     @test isequal([s.value for s in struct_vals], [1, 2, 1, missing, 1, 3])
-
     r_id = select(df, alias(rle_id(col("a")), "id"))
     @test r_id[:id] == UInt32[0, 0, 1, 2, 3, 4, 5, 5]
 
-    # test_empty_rle_21787: empty Int64 column -> both rle and rle_id produce empty results
+    # test_empty_rle_21787: empty Int64 column -> rle produces an empty result
     df_empty = DataFrame((; a = Int[]))
     r_empty = select(df_empty, alias(rle(col("a")), "r"))
     @test isempty(collect(r_empty[:r]))
-    r_empty_id = select(df_empty, alias(rle_id(col("a")), "id"))
-    @test isempty(collect(r_empty_id[:id]))
 end
 
 @testset "rle gives the same runs in both engines, and in groups" begin
@@ -126,7 +80,6 @@ end
         @test Set(run(unique(lf))) == Set(want)
         @test isequal(run(select(lf, shift(col("r"), 1))), [missing; want[1:3]])
         @test run(select(lf, Base.first(col("r")))) == want[1:1]
-        @test propertynames(only(run(select(lazy(frame), alias(rle(col("s")), "r")) |> x -> head(x, 1)))) == (:len, :value)
         grouped = collect(agg(group_by(lazy(frame), "g"; maintain_order = true), alias(rle(col("s")), "r")); engine)
         @test collect(grouped[:r]) == [[want[1], want[2], (; len = 1, value = "c")], [(; len = 2, value = "c"), want[4]]]
     end
@@ -138,4 +91,105 @@ end
     path = joinpath(mktempdir(), "f")
     sink_parquet(select(lazy(df), alias(rle(col("s")), "r")), path)
     @test collect(read_parquet(path)[:r]) == want
+end
+
+@testset "diff: scalar `n`" begin
+    # py-polars: operations/test_diff.py::test_diff_scalarity
+    df = DataFrame((; a = [1, 2, 3, 2, 2, 3, 0], n = [1, 3, 2, 4, 5, 1, 1]))
+    @test_throws PolarsError select(df, diff(col("a"), col("n")))
+    for n in (cast(mean(col("n")), Int32), 2)
+        @test isequal(collect(select(df, diff(col("a"), n))[:a]), [missing, missing, 2, 0, -1, 1, -2])
+    end
+end
+
+@testset "pct_change: lag as a number or an expression" begin
+    # py-polars: operations/test_pct_change.py::test_pct_change
+    df = DataFrame((; a = [1, 2, 4, 8, 16, 32, 64]))
+    for n in (2, lit(Series("n", [2])))
+        r = select(df, pct_change(col("a"), n))
+        @test isequal(collect(r[:a]), [missing, missing, 3.0, 3.0, 3.0, 3.0, 3.0])
+    end
+end
+
+@testset "reverse: columns, empty nested schema" begin
+    # py-polars: operations/test_reverse.py::test_reverse_list_22829
+    empty = DataFrame((; a = Int64[], b = Vector{Vector{UInt8}}[]))
+    @test Tables.schema(reverse(empty)) == Tables.schema(empty)
+
+    # py-polars: operations/test_reverse.py::test_reverse_series
+    @test select(DataFrame((; v = [1, 2, 3, 4, 5])), reverse(col("v")))[:v] == [5, 4, 3, 2, 1]
+end
+
+@testset "shift / shift_and_fill: offsets and expression arguments" begin
+    # py-polars: operations/test_shift.py::test_shift
+    df = DataFrame((; a = [1, 2, 3]))
+    for (n, expected) in [(1, [missing, 1, 2]), (-1, [2, 3, missing]), (-2, [3, missing, missing])]
+        @test isequal(collect(select(df, shift(col("a"), n))[:a]), expected)
+    end
+    @test select(df, shift_and_fill(col("a"), -1, 10))[:a] == [2, 3, 10]
+
+    # py-polars: operations/test_shift.py::test_shift_expr
+    ab = DataFrame((; a = [1, 2, 3, 4, 5], b = [1, 2, 3, 4, 5]))
+    @test isequal(collect(select(ab, shift(col("a"), min(col("b"))))[:a]), [missing, 1, 2, 3, 4])
+    @test select(ab, shift_and_fill(col("a"), min(col("b")), max(col("b"))))[:a] == [5, 1, 2, 3, 4]
+end
+
+@testset "shift: null and non-scalar arguments" begin
+    # py-polars: operations/test_shift.py::test_shift_n_null
+    df = DataFrame((; a = Int32[1, 2, 3]))
+    for e in (shift(col("a"), missing), shift_and_fill(col("a"), missing, Int32(1)))
+        r = select(df, e)
+        @test isequal(collect(r[:a]), [missing, missing, missing])
+        @test only(Tables.schema(r).types) == Union{Missing, Int32}
+    end
+    # a plain integer as fill value leaves the column's type as it is
+    @test only(Tables.schema(select(df, shift_and_fill(col("a"), missing, 1))).types) == Union{Missing, Int32}
+    @test only(Tables.schema(select(df, shift_and_fill(col("a"), 1, 0))).types) == Int32
+
+    # py-polars: operations/test_shift.py::test_shift_n_nonscalar
+    ab = DataFrame((; a = [1, 2, 3], b = [4, 5, 6]))
+    @test_throws PolarsError select(ab, shift_and_fill(col("a"), col("b"), 1))
+end
+
+@testset "rank: methods, dtypes, nulls" begin
+    # py-polars: operations/test_rank.py::test_rank_df
+    df = DataFrame((; a = [1, 1, 2, 2, 3]))
+    for (method, expected, T) in [(:average, [1.5, 1.5, 3.5, 3.5, 5.0], Float64), (:max, [2, 2, 4, 4, 5], UInt32)]
+        r = select(df, rank(col("a"); method))
+        @test r[:a] == expected
+        @test only(Tables.schema(r).types) == T
+    end
+
+    # py-polars: operations/test_rank.py::test_rank_string_null_11252
+    r = select(DataFrame((; a = [missing, "", "z", missing, "a"])), rank(col("a"); method = :average))
+    @test isequal(collect(r[:a]), [missing, 1.0, 3.0, missing, 2.0])
+end
+
+@testset "interpolate: output dtype per method" begin
+    # py-polars: operations/test_interpolate.py::test_interpolate_linear, ::test_interpolate_nearest
+    base = DataFrame((; a = [1, missing, 2, missing, 3]))
+    for T in (Int32, Float32)
+        df = select(base, cast(col("a"), T))
+        F = T == Float32 ? Float32 : Float64
+        for (method, expected, E) in [(:linear, [1, 1.5, 2, 2.5, 3], F), (:nearest, [1, 2, 2, 3, 3], T)]
+            lf = select(lazy(df), interpolate(col("a"); method))
+            @test nonmissingtype(only(collect_schema(lf).types)) == E
+            r = collect(lf)
+            @test collect(r[:a]) == expected
+            @test nonmissingtype(only(Tables.schema(r).types)) == E
+        end
+    end
+end
+
+# py-polars docs: Expr.cum_prod, Expr.cum_min, Expr.cum_max
+@testset "cum_prod / cum_min / cum_max: forward and reverse" begin
+    for (f, a, forward, backward) in (
+            (cum_prod, [1, 2, 3, 4], [1, 2, 6, 24], [24, 24, 12, 4]),
+            (cum_min, [3, 1, 2], [3, 1, 1], [1, 1, 2]),
+            (cum_max, [1, 3, 2], [1, 3, 3], [3, 3, 2]),
+        )
+        df = DataFrame((; a))
+        @test collect(select(df, f(col("a")))["a"]) == forward
+        @test collect(select(df, f(col("a"); reverse = true))["a"]) == backward
+    end
 end

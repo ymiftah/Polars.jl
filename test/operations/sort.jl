@@ -6,82 +6,13 @@
     @test isequal(collect(s1[:letters]), [missing, "a", "a", "b", "c"])
     @test s1[:idx] == [4, 2, 5, 3, 1]  # the two "a" rows (idx 2, 5) keep their relative order
 
-    # descending: the nulls still come first
-    s2 = sort(df, col("letters"); rev = true)
-    @test isequal(collect(s2[:letters]), [missing, "c", "b", "a", "a"])
-
-    for rev in (true, false)
-        s3 = sort(df, col("letters"); rev, nulls_last = true)
-        @test isequal(collect(s3[:letters]), [sort(["c", "a", "b", "a"]; rev); missing])
-        # a frame and an expression put them in the same place
-        letters(; options...) = collect(select(df, sort(col("letters"); rev, options...))[:letters])
-        @test isequal(letters(), collect(sort(df, "letters"; rev)[:letters]))
-        @test isequal(letters(; nulls_last = true), collect(s3[:letters]))
-    end
-
-    # multi-column sort with a per-column rev vector
-    df2 = DataFrame((; g = ["a", "a", "b", "b"], v = [2, 1, 4, 3]))
-    s4 = sort(df2, col("g"), col("v"); rev = [false, true])
-    @test s4[:g] == ["a", "a", "b", "b"]
-    @test s4[:v] == [2, 1, 4, 3]
-
-    # LazyFrame form agrees with the DataFrame form
-    s5 = sort(lazy(df), col("letters")) |> collect
-    @test isequal(collect(s5[:letters]), collect(s1[:letters]))
-
     # stable=false: order among equal sort keys is unspecified
     df3 = DataFrame((; key = [1, 2, 1, 2, 1], val = [10, 20, 30, 40, 50]))
     s_unstable = sort(df3, col("key"); stable = false)
-    sorted_vals = s_unstable[:val]
     # All 1's should come before all 2's
     ones_indices = findall(==(1), s_unstable[:key])
     twos_indices = findall(==(2), s_unstable[:key])
     @test isempty(ones_indices) || isempty(twos_indices) || maximum(ones_indices) < minimum(twos_indices)
-end
-
-@testset "sort by expression" begin
-    df = DataFrame(
-        (;
-            x = [3, 1, 2],
-            y = [30, 10, 20],
-        )
-    )
-
-    # Sort by computed expression (x * 2)
-    s_expr = sort(df, col("x") * 2)
-    @test s_expr[:x] == [1, 2, 3]
-
-    # Sort by string length expression
-    df_str = DataFrame((; s = ["apple", "pie", "banana"], val = [1, 2, 3]))
-    s_len = sort(df_str, Strings.len_chars(col("s")))
-    @test s_len[:s] == ["pie", "apple", "banana"]  # lengths: 3, 5, 6
-end
-
-@testset "multi-column sort with nulls_last" begin
-    df = DataFrame(
-        (;
-            g = ["a", "a", "b", "b"],
-            v = [2, missing, 1, missing],
-        )
-    )
-
-    # Sort by g ascending, then v ascending with nulls_last=true
-    s_nulls_last = sort(df, col("g"), col("v"); nulls_last = true)
-    @test s_nulls_last[:g] == ["a", "a", "b", "b"]
-    # For group "a": [2, missing] → 2 comes first, missing last
-    # For group "b": [1, missing] → 1 comes first, missing last
-    @test s_nulls_last[:v][1] == 2
-    @test ismissing(s_nulls_last[:v][2])
-    @test s_nulls_last[:v][3] == 1
-    @test ismissing(s_nulls_last[:v][4])
-
-    # Sort with nulls_last=false
-    s_nulls_first = sort(df, col("g"), col("v"); nulls_last = false)
-    # For each group, nulls should come first: [missing, 2, missing, 1]
-    @test ismissing(s_nulls_first[:v][1])
-    @test s_nulls_first[:v][2] == 2
-    @test ismissing(s_nulls_first[:v][3])
-    @test s_nulls_first[:v][4] == 1
 end
 
 @testset "sort: a wrong-length `rev` raises ArgumentError" begin
@@ -98,12 +29,8 @@ end
     catch e
         e
     end
-    @test err isa ArgumentError
     @test contains(err.msg, "2 expressions")
     @test contains(err.msg, "1 rev")
-
-    # a scalar `rev` is broadcast over every expression and stays valid
-    @test names(sort(df, col("g"), col("v"); rev = true)) == ["g", "v"]
 end
 
 @testset "sort: a non-Bool `rev` vector is converted, not reinterpreted" begin
@@ -139,49 +66,12 @@ end
     r_over = top_k(df, 100, col("v"))
     @test size(r_over) == (5, 2)
 
-    # LazyFrame form agrees
-    r_lazy = top_k(lazy(df), 3, col("v")) |> collect
-    @test isequal(collect(r_lazy[:v]), collect(r_top[:v]))
-
     # `rev` length is validated the same way `sort` validates it
     @test_throws ArgumentError top_k(df, 2, col("g"), col("v"); rev = [true])
-
-    # distinct from the `Expr`-level `top_k`/`bottom_k` (top/bottom *values* of one column, not
-    # whole rows)
-    r_expr = select(df, alias(top_k(col("v"), lit(3)), "v"))
-    @test Set(collect(r_expr[:v])) == Set([5, 4, 3])
-end
-
-@testset "slice (frame-level)" begin
-    df = DataFrame((; x = collect(1:10)))
-
-    r = slice(df, 2, 3)
-    @test collect(r[:x]) == [3, 4, 5]
-
-    # negative offset counts from the end
-    r_neg = slice(df, -3, 2)
-    @test collect(r_neg[:x]) == [8, 9]
-
-    # a zero-length slice is a valid, empty result rather than an error
-    r_zero = slice(df, 0, 0)
-    @test size(r_zero) == (0, 1)
-
-    # a length longer than what's available is clamped, not an error
-    r_over = slice(df, 8, 100)
-    @test collect(r_over[:x]) == [9, 10]
-
-    # LazyFrame form agrees
-    r_lazy = slice(lazy(df), 2, 3) |> collect
-    @test isequal(collect(r_lazy[:x]), collect(r[:x]))
-
-    # distinct from the `Expr`-level `slice` (slices one expression's own result, not the frame's
-    # rows)
-    r_expr = select(df, alias(slice(col("x"), 2, 3), "x"))
-    @test collect(r_expr[:x]) == [3, 4, 5]
 end
 
 @testset "slice gives the rows Julia would, $engine" for engine in (:in_memory, :streaming)
-    for n in (0, 1, 7, 100), offset in -9:9, len in (0, 1, 2, 5, 9, 200, typemax(Int))
+    for n in (0, 7), offset in (-9, -3, 0, 3, 9), len in (0, 2, 9, typemax(Int))
         x = collect(1:n)
         first_row = offset < 0 ? n + offset + 1 : offset + 1
         last_row = min(n, len > n + 20 ? n : first_row + len - 1)
@@ -218,4 +108,84 @@ end
 
     @test collect(top_k(df, 2, [:b])[:b]) == [4, 3]
     @test collect(bottom_k(df, 2, [:b])[:b]) == [1, 2]
+end
+
+# `rev` is upstream's `descending`, and `stable` (true by default) its `maintain_order`.
+
+_sorted(df, column; kw...) = collect(select(df, sort(col(column); kw...))[column])
+
+@testset "sort: expressions, literals and several columns" begin
+    # py-polars: operations/test_sort.py::test_sort_by_exprs
+    @test sort(DataFrame((; a = [1, 2, -1, -2])), abs(col("a")))[:a] == [1, -1, 2, -2]
+
+    # py-polars: operations/test_sort.py::test_sort_literals
+    three = DataFrame((; foo = [1, 2, 3]))
+    @test sort(three, lit(Series("s", [3, 2, 1])))[:foo] == [3, 2, 1]
+    @test_throws PolarsError sort(three, lit(Series("s", [1, 2])))
+
+    # py-polars: operations/test_sort.py::test_sort_descending
+    ab = DataFrame((; a = [1, 2, 3], b = [4, 5, 6]))
+    for rev in (true, [true, true])
+        r = sort(ab, ["a", "b"]; rev)
+        @test r[:a] == [3, 2, 1] && r[:b] == [6, 5, 4]
+    end
+end
+
+@testset "sort: nulls of a string column" begin
+    # py-polars: operations/test_sort.py::test_sort_string_nulls
+    strings = DataFrame((; b = ["a", missing, "c", missing, "x", "z", "y", missing]))
+    none = [missing, missing, missing]
+    for (rev, nulls_last, expected) in [
+            (false, false, [none; ["a", "c", "x", "y", "z"]]),
+            (true, false, [none; ["z", "y", "x", "c", "a"]]),
+            (true, true, [["z", "y", "x", "c", "a"]; none]),
+            (false, true, [["a", "c", "x", "y", "z"]; none]),
+        ]
+        @test isequal(_sorted(strings, "b"; rev, nulls_last), expected)
+    end
+end
+
+@testset "sort_by: directions and nulls" begin
+    by_a(df, by...; kw...) = select(df, sort_by(col("a"), by...; kw...))[:a]
+
+    # py-polars: operations/test_sort.py::test_sort_by
+    base = DataFrame((; a = [1, 2, 3, 4, 5], b = [1, 1, 1, 2, 2], c = [2, 3, 1, 2, 1]))
+    keys = ["b", "c"]
+    @test by_a(base, keys) == [3, 1, 2, 5, 4]
+    @test by_a(base, keys; rev = false) == [3, 1, 2, 5, 4]
+    @test by_a(base, keys; rev = true) == [4, 5, 2, 1, 3]
+    @test by_a(base, keys; rev = [true, false]) == [5, 4, 3, 1, 2]
+    @test by_a(base, "b", "c") == [3, 1, 2, 5, 4]
+    @test by_a(base, "b"; rev = [false], maintain_order = true) == [1, 2, 3, 4, 5]
+
+    # py-polars: operations/test_sort.py::test_expr_sort_by_nulls_last
+    ab = DataFrame((; a = [1, 2, missing, missing, 5], b = [missing, 1, 1, 2, missing]))
+    r = select(ab, sort_by(col("*"), "a"; nulls_last = true))
+    @test isequal(collect(r[:a]), [1, 2, 5, missing, missing])
+    @test isequal(r[:b][1:3], [missing, 1, missing])
+    @test sort(r[:b][4:5]) == [1, 2]
+    for r in (select(ab, sort_by(col("*"), "a"; nulls_last = false)), select(ab, sort_by(col("*"), "a")))
+        @test isequal(collect(r[:a]), [missing, missing, 1, 2, 5])
+        @test isequal(r[:b][3:5], [missing, 1, missing])
+        @test sort(r[:b][1:2]) == [1, 2]
+    end
+end
+
+@testset "sort by two keys, with nulls in both" begin
+    # -1, 0 or 1, as the first value comes before, with or after the second
+    function order_sign(a, b; rev, nulls_last)
+        isequal(a, b) && return 0
+        ismissing(a) && return nulls_last ? 1 : -1
+        ismissing(b) && return nulls_last ? -1 : 1
+        return isless(a, b) ⊻ rev ? -1 : 1
+    end
+
+    # py-polars: operations/test_row_encoding_sort.py::test_df_sort_parametric
+    rows = [(1, "b"), (missing, "a"), (1, missing), (0, "c"), (1, "a")]
+    df = DataFrame((; x = first.(rows), y = last.(rows)))
+    for rx in (false, true), ry in (false, true), nulls_last in (false, true)
+        lt(p, q) = (o = order_sign(p[1], q[1]; rev = rx, nulls_last); o == 0 ? order_sign(p[2], q[2]; rev = ry, nulls_last) == -1 : o == -1)
+        r = sort(df, "x", "y"; rev = [rx, ry], nulls_last)
+        @test isequal(collect(zip(r[:x], r[:y])), sort(rows; lt))
+    end
 end

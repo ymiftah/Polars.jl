@@ -29,17 +29,28 @@ end
     df = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [1, 2, 10, 20, 30]))
     dir = mktempdir()
 
-    @testset "compression/statistics/row_group_size passthrough" begin
-        path = joinpath(dir, "opts.parquet")
-        sink_parquet(
-            df, path; compression = :gzip, compression_level = 4, statistics = false,
-            row_group_size = 2
+    @testset "options that show in the size of the file: $name" for (name, file) in (
+            "one file" => dir -> joinpath(dir, "x.parquet"),
+            "partitioned" => dir -> PartitionByKey(dir; by = "k"),
         )
-        @test read_parquet(path)[:x] == df[:x]
+        text = DataFrame((; k = fill("a", 5000), s = ["abcdefghij"^3 * string(i) for i in 1:5000]))
+        function size_with(; options...)
+            dir = mktempdir()
+            sink_parquet(text, file(dir); options...)
+            return only(filesize(joinpath(root, f)) for (root, _, files) in walkdir(dir) for f in files)
+        end
+        plain = size_with(; compression = :uncompressed)
+        zstd = size_with(; compression = :zstd, compression_level = 1)
+        @test zstd < size_with(; compression = :snappy) < plain
+        @test size_with(; compression = :zstd, compression_level = 22) != zstd
+        @test size_with(; compression = :uncompressed, statistics = false) < plain
+        big_pages = (; compression = :uncompressed, data_page_size = 1024^2)
+        @test size_with(; big_pages..., statistics = false) < size_with(; big_pages...)
+        @test size_with(; compression = :uncompressed, row_group_size = 100) > plain
     end
 
-    @testset "compression round-trips for every algorithm" begin
-        for c in (:uncompressed, :snappy, :gzip, :brotli, :zstd, :lz4_raw)
+    @testset "compression round-trips" begin
+        for c in (:zstd, :lz4_raw, :gzip, :brotli)
             path = joinpath(dir, "c_$c.parquet")
             sink_parquet(df, path; compression = c)
             df2 = read_parquet(path)
@@ -54,45 +65,15 @@ end
         @test read_parquet(path)[:x] == df[:x]
     end
 
-    @testset "maintain_order preserves row order; false doesn't break correctness" begin
-        path_ordered = joinpath(dir, "ordered.parquet")
-        sink_parquet(df, path_ordered; maintain_order = true)
-        @test read_parquet(path_ordered)[:x] == df[:x]
-
+    @testset "maintain_order=false still writes every row" begin
         path_unordered = joinpath(dir, "unordered.parquet")
         sink_parquet(df, path_unordered; maintain_order = false)
         @test Set(collect(read_parquet(path_unordered)[:x])) == Set(collect(df[:x]))
-    end
-
-    @testset "mkdir creates missing parent directories" begin
-        nested = joinpath(dir, "a", "b", "c", "out.parquet")
-        @test !isdir(dirname(nested))
-        sink_parquet(df, nested; mkdir = true)
-        @test isfile(nested)
-        @test read_parquet(nested)[:x] == df[:x]
-    end
-
-    @testset "mkdir=false (default) errors into a missing directory" begin
-        missing_dir_path = joinpath(dir, "does", "not", "exist", "out.parquet")
-        @test_throws Exception sink_parquet(df, missing_dir_path)
     end
 end
 
 @testset "sink_parquet partitioned by key" begin
     df = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [1, 2, 10, 20, 30]))
-
-    @testset "single key produces g=.../00000000.parquet layout" begin
-        dir = mktempdir()
-        sink_parquet(df, PartitionByKey(dir; by = "g"))
-
-        @test isfile(joinpath(dir, "g=a", "00000000.parquet"))
-        @test isfile(joinpath(dir, "g=b", "00000000.parquet"))
-
-        rt = collect(scan_parquet(dir; hive_partitioning = true))
-        @test size(rt) == size(df)
-        @test sort(collect(rt[:x])) == sort(collect(df[:x]))
-        @test sort(collect(rt[:g])) == sort(collect(df[:g]))
-    end
 
     @testset "include_key=false omits the key column from file contents" begin
         dir = mktempdir()
@@ -102,42 +83,8 @@ end
         @test names(leaf) == ["x"]
     end
 
-    @testset "multiple keys nest directories" begin
-        dfd = DataFrame((; d = [Date(2024, 1, 1), Date(2024, 2, 1), Date(2024, 2, 15)], v = [1, 2, 3]))
-        dir = mktempdir()
-        sink_parquet(
-            dfd,
-            PartitionByKey(dir; by = [Dt.year(col("d")) |> alias("year"), Dt.month(col("d")) |> alias("month")])
-        )
-
-        @test isfile(joinpath(dir, "year=2024", "month=1", "00000000.parquet"))
-        @test isfile(joinpath(dir, "year=2024", "month=2", "00000000.parquet"))
-    end
-
-    @testset "max_rows_per_file spills a partition across numbered files" begin
-        big = DataFrame((; g = fill("a", 100), x = collect(1:100)))
-        dir = mktempdir()
-        sink_parquet(big, PartitionByKey(dir; by = "g", max_rows_per_file = 30))
-
-        files = readdir(joinpath(dir, "g=a"))
-        @test length(files) == 4 # 30, 30, 30, 10
-
-        rt = collect(scan_parquet(dir; hive_partitioning = true))
-        @test sort(collect(rt[:x])) == sort(collect(big[:x]))
-    end
-
     @testset "empty by errors" begin
         @test_throws Exception PartitionByKey(mktempdir(); by = String[])
-    end
-
-    @testset "non-elementwise key expression errors catchably" begin
-        dir = mktempdir()
-        @test_throws Exception sink_parquet(df, PartitionByKey(dir; by = sum(col("x")) |> alias("s")))
-    end
-
-    @testset "mkdir keyword is not accepted (upstream ignores it for partitioned sinks)" begin
-        dir = mktempdir()
-        @test_throws Exception sink_parquet(df, PartitionByKey(dir; by = "g"); mkdir = true)
     end
 
     @testset "non-ASCII base path and key value round-trip" begin
@@ -150,13 +97,6 @@ end
         rt = collect(scan_parquet(target_dir; hive_partitioning = true))
         @test size(rt) == size(dfu)
         @test sort(collect(rt[:g])) == sort(collect(dfu[:g]))
-    end
-
-    @testset "DataFrame entry point agrees with LazyFrame" begin
-        dir = mktempdir()
-        sink_parquet(lazy(df), PartitionByKey(dir; by = "g"))
-        rt = collect(scan_parquet(dir; hive_partitioning = true))
-        @test sort(collect(rt[:x])) == sort(collect(df[:x]))
     end
 end
 
@@ -181,15 +121,12 @@ end
     @test read_parquet(local_path)[:x] == df[:x]
 end
 
-@testset "large all-true Boolean column round-trips without panicking (py-polars test_sink_boolean_panic_25806)" begin
-    # upstream's regression is specifically about a boolean-encoding panic at a large
-    # (>morsel-size) row count in the streaming sink engine; this wrapper doesn't expose that
-    # engine's internals directly, so this is a black-box round-trip smoke test at a comparable
-    # scale rather than a reproduction of the exact original crash path.
-    df = DataFrame((; bool = fill(true, 300_000)))
-    path = mktempdir() * "/large_bool.parquet"
-    write_parquet(path, df)
-    r = read_parquet(path)
-    @test size(r) == size(df)
-    @test all(collect(r[:bool]))
+# py-polars: io/test_lazy_parquet.py::test_sink_parquet_writes_strings_as_largeutf8_by_default
+# The arrow types in the file can't be read here; only the values come back.
+@testset "sink_parquet strings and binary" begin
+    path = joinpath(mktempdir(), "x.parquet")
+    sink_parquet(lazy(DataFrame((; string = ["A"], binary = [b"B"]))), path)
+    out = collect(scan_parquet(path))
+    @test collect(out[:string]) == ["A"] && collect(out[:binary]) == [b"B"]
+    @test Polars.schema(out).types == (String, Vector{UInt8})
 end

@@ -28,6 +28,8 @@ Unpivot `df` from wide to long format: `on` columns (all non-`index` columns if 
 melted, `index` columns are repeated, and the melted columns become two new columns —
 `variable_name` (default `"variable"`) holding the original column name, and `value_name`
 (default `"value"`) holding its value. `index` and `on` may each also be a single column name.
+
+Note: an empty `on` is the same as none, so it melts all non-`index` columns.
 """
 function unpivot(
         df::DataFrame, index::Union{ColId, Vector{<:ColId}};

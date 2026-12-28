@@ -1,5 +1,5 @@
 module Lists
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, API, Expr, _names
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, implode, API, Expr, _names
 
     @wrap_simple_ops begin
         gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::lengths, "Length of each list in `expr` (`null` list entries count, and a `null` list itself gives a `null` length -- an empty list gives `0`).")
@@ -51,17 +51,21 @@ module Lists
     @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)." curried = true
 
     """
-        gather(expr::Polars.Expr, index::Polars.Expr; null_on_oob::Bool=false)::Polars.Expr
+        gather(expr::Polars.Expr, index; null_on_oob::Bool=false)::Polars.Expr
 
     Gathers each list's elements at the (per-list) positions in `index`. Distinct from the top-level
     [`gather`](@ref) (row-level gather across the whole column) -- this indexes *within* each row's
     own list.
 
-    `index` should be a genuinely List-typed expression (e.g. `implode(lit([...]))`, or another
-    `Lists`-namespace result) -- passing a bare, non-list literal like `lit([0, -1])` still works but
-    prints an upstream deprecation warning (`list.gather with a flat datatype is deprecated`).
+    `index` is an integer or a vector of integers, which apply to every list, or a List-typed expression
+    with the positions of each row (another `Lists`-namespace result, say). Passing a non-list expression
+    like `lit([0, -1])` still works but prints an upstream deprecation warning (`list.gather with a flat
+    datatype is deprecated`).
     """
     @wrap_expr_method gather(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_gather
+    gather(expr::Expr, index::AbstractVector{<:Union{Missing, Integer}}; kw...) =
+        gather(expr, implode(convert(Expr, index)); kw...)
+    gather(expr::Expr, index::Integer; kw...) = gather(expr, [index]; kw...)
 
     @wrap_expr_method gather_every(expr::Expr, n::Expr; offset::Expr = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)."
 

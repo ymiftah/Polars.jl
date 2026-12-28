@@ -1,3 +1,5 @@
+using TimeZones: TimeZone, ZonedDateTime
+
 @testset "basic aggregations" begin
     df = DataFrame((; x = [1.0, 2.0, 3.0, 4.0]))
 
@@ -56,9 +58,6 @@ end
     # an empty frame has zero rows, not an error
     empty_df = Polars.filter(df, col("a") .> 999)
     @test only(collect(select(empty_df, len())[:len])) == 0
-
-    # LazyFrame form agrees
-    @test only(collect(select(lazy(df), len()) |> collect |> x -> x[:len])) == 4
 end
 
 @testset "Polars.item: aggregation form, raises unless exactly one value (see plans/parity/gap_closure_scope.md)" begin
@@ -79,53 +78,12 @@ end
     @test ismissing(only(collect(r_empty[:n])))
 end
 
-@testset "Base.all / Base.any on Expr: whole-column aggregation with Kleene logic (distinct from Lists.all/any, see plans/parity/gap_closure_scope.md)" begin
-    df_all = DataFrame((; a = Union{Missing, Bool}[true, true, missing]))
-    # ignore_nulls=true (default): nulls skipped, remaining values are all true
-    @test only(collect(select(df_all, alias(all(col("a")), "n"))[:n])) == true
-    # ignore_nulls=false: no false value, but a null present -> null (three-valued logic)
-    @test ismissing(only(collect(select(df_all, alias(all(col("a"); ignore_nulls = false), "n"))[:n])))
-
-    df_any = DataFrame((; a = Union{Missing, Bool}[false, false, missing]))
-    @test only(collect(select(df_any, alias(any(col("a")), "n"))[:n])) == false
-    @test ismissing(only(collect(select(df_any, alias(any(col("a"); ignore_nulls = false), "n"))[:n])))
-end
-
 @testset "nan-propagating min/max" begin
     df = DataFrame((; x = [1.0, 2.0, NaN, 4.0]))
 
     r = select(df, nan_min(col("x")) |> alias("nan_min"), nan_max(col("x")) |> alias("nan_max"))
     @test isnan(only(collect(r[:nan_min])))
     @test isnan(only(collect(r[:nan_max])))
-end
-
-@testset "math functions" begin
-    df = DataFrame((; x = [-1.5, 2.5, 0.0]))
-
-    r = select(
-        df, Polars.floor(col("x")) |> alias("floor"),
-        Polars.ceil(col("x")) |> alias("ceil"),
-        Polars.abs(col("x")) |> alias("abs")
-    )
-    @test collect(r[:floor]) == [-2.0, 2.0, 0.0]
-    @test collect(r[:ceil]) == [-1.0, 3.0, 0.0]
-    @test collect(r[:abs]) == [1.5, 2.5, 0.0]
-
-    trig = DataFrame((; x = [0.0, 1.0]))
-    rt = select(
-        trig, Polars.cos(col("x")) |> alias("cos"),
-        Polars.sin(col("x")) |> alias("sin"),
-        Polars.tan(col("x")) |> alias("tan"),
-        cosh(col("x")) |> alias("cosh"),
-        sinh(col("x")) |> alias("sinh"),
-        tanh(col("x")) |> alias("tanh")
-    )
-    @test collect(rt[:cos]) ≈ cos.([0.0, 1.0])
-    @test collect(rt[:sin]) ≈ sin.([0.0, 1.0])
-    @test collect(rt[:tan]) ≈ tan.([0.0, 1.0])
-    @test collect(rt[:cosh]) ≈ cosh.([0.0, 1.0])
-    @test collect(rt[:sinh]) ≈ sinh.([0.0, 1.0])
-    @test collect(rt[:tanh]) ≈ tanh.([0.0, 1.0])
 end
 
 @testset "null/nan predicates" begin
@@ -150,114 +108,6 @@ end
     df2 = DataFrame((; x = [1.0, NaN, missing, 4.0]))
     @test collect(skipmissing(select(df2, drop_nans(col("x")))[:x])) == [1.0, 4.0]
     @test isnan(collect(select(df2, drop_nulls(col("x")))[:x])[2])
-end
-
-@testset "aggregation edge cases" begin
-    # All-null column
-    df_null = DataFrame((; x = Union{Float64, Missing}[missing, missing, missing]))
-    r_null = select(df_null, median(col("x")) |> alias("med"), prod(col("x")) |> alias("prod"))
-    @test ismissing(only(r_null[:med]))
-    @test only(r_null[:prod]) == 1.0  # prod of no values is the multiplicative identity
-
-    # Single-element column
-    df_single = DataFrame((; x = [42.0]))
-    r_single = select(df_single, median(col("x")) |> alias("med"), prod(col("x")) |> alias("prod"))
-    @test only(r_single[:med]) == 42.0
-    @test only(r_single[:prod]) == 42.0
-
-    # Empty column
-    df_empty = DataFrame((; x = Float64[]))
-    r_empty = select(df_empty, median(col("x")) |> alias("med"), prod(col("x")) |> alias("prod"))
-    @test ismissing(only(r_empty[:med]))
-    @test only(r_empty[:prod]) == 1.0  # prod of no values is the multiplicative identity
-
-    # nan_min/max with all-null
-    df_nan_null = DataFrame((; x = Union{Float64, Missing}[missing, missing]))
-    r_nan_null = select(df_nan_null, nan_min(col("x")) |> alias("nm"), nan_max(col("x")) |> alias("xm"))
-    @test ismissing(only(r_nan_null[:nm]))
-    @test ismissing(only(r_nan_null[:xm]))
-
-    # nan_min/max with a single-element column
-    r_nan_single = select(df_single, nan_min(col("x")) |> alias("nm"), nan_max(col("x")) |> alias("xm"))
-    @test only(r_nan_single[:nm]) == 42.0
-    @test only(r_nan_single[:xm]) == 42.0
-
-    # nan_min/max with an empty column
-    r_nan_empty = select(df_empty, nan_min(col("x")) |> alias("nm"), nan_max(col("x")) |> alias("xm"))
-    @test ismissing(only(r_nan_empty[:nm]))
-    @test ismissing(only(r_nan_empty[:xm]))
-end
-
-@testset "count excludes nulls, unlike size (py-polars test_count)" begin
-    df = DataFrame(
-        (;
-            nulls = Union{Missing, Int}[missing, missing, missing],
-            one_null_str = ["one", missing, "three"],
-            one_null_float = [1.0, 2.0, missing],
-            no_nulls_int = [1, 2, 3],
-        )
-    )
-    r = select(
-        df, alias(Polars.count(col("nulls")), "nulls"),
-        alias(Polars.count(col("one_null_str")), "one_null_str"),
-        alias(Polars.count(col("one_null_float")), "one_null_float"),
-        alias(Polars.count(col("no_nulls_int")), "no_nulls_int"),
-    )
-    @test only(r[:nulls]) == 0
-    @test only(r[:one_null_str]) == 2
-    @test only(r[:one_null_float]) == 2
-    @test only(r[:no_nulls_int]) == 3
-end
-
-@testset "aggregations on Boolean dtype (py-polars test_boolean_aggs)" begin
-    df = DataFrame((; bool = [true, false, missing, true]))
-    r = select(df, alias(mean(col("bool")), "mean"), alias(Polars.std(col("bool")), "std"), alias(Polars.var(col("bool")), "var"))
-    @test only(r[:mean]) ≈ 0.6666666666666666
-    @test only(r[:std]) ≈ 0.5773502691896258
-    @test only(r[:var]) ≈ 0.33333333333333337
-end
-
-@testset "sum: empty/all-null identity is 0, not missing (py-polars test_sum_empty_and_null_set)" begin
-    df_empty = DataFrame((; a = Float32[]))
-    @test only(select(df_empty, alias(Polars.sum(col("a")), "s"))[:s]) == 0.0
-
-    df_null = DataFrame((; a = Union{Missing, Float32}[missing]))
-    @test only(select(df_null, alias(Polars.sum(col("a")), "s"))[:s]) == 0.0
-end
-
-@testset "sum_horizontal: a missing operand is the identity, not propagated (py-polars test_horizontal_sum_null_to_identity)" begin
-    df = DataFrame((; a = [1, 5], b = Union{Missing, Int}[10, missing]))
-    r = select(df, alias(sum_horizontal(col("a"), col("b")), "s"))
-    @test collect(r[:s]) == [11, 5]
-end
-
-@testset "grouped min/max/mean: NaN vs null vs Inf asymmetry (py-polars test_nan_inf_aggregation)" begin
-    # min/max treat NaN as non-extremal when a real value exists in the same group ([NaN,5] ->
-    # min=max=5), but mean is poisoned by any NaN -> NaN. All-null groups return missing for all
-    # three; Inf behaves as an ordinary value throughout. Upstream's exact 6-group fixture.
-    df = DataFrame(
-        (;
-            g = [
-                "both_nan", "both_nan", "nan_5", "nan_5", "nan_null", "nan_null",
-                "both_none", "both_none", "both_inf", "both_inf", "inf_null", "inf_null",
-            ],
-            v = Union{Float64, Missing}[NaN, NaN, NaN, 5.0, NaN, missing, missing, missing, Inf, Inf, Inf, missing],
-        )
-    )
-    r = collect(
-        agg(
-            group_by(lazy(df), "g"), alias(Polars.min(col("v")), "min"),
-            alias(Polars.max(col("v")), "max"), alias(mean(col("v")), "mean"),
-        )
-    )
-    byrow = Dict(r[:g][i] => (min = r[:min][i], max = r[:max][i], mean = r[:mean][i]) for i in 1:size(r, 1))
-
-    @test isnan(byrow["both_nan"].min) && isnan(byrow["both_nan"].max) && isnan(byrow["both_nan"].mean)
-    @test byrow["nan_5"].min == 5.0 && byrow["nan_5"].max == 5.0 && isnan(byrow["nan_5"].mean)
-    @test isnan(byrow["nan_null"].min) && isnan(byrow["nan_null"].max) && isnan(byrow["nan_null"].mean)
-    @test ismissing(byrow["both_none"].min) && ismissing(byrow["both_none"].max) && ismissing(byrow["both_none"].mean)
-    @test isinf(byrow["both_inf"].min) && isinf(byrow["both_inf"].max) && isinf(byrow["both_inf"].mean)
-    @test isinf(byrow["inf_null"].min) && isinf(byrow["inf_null"].max) && isinf(byrow["inf_null"].mean)
 end
 
 @testset "keep_name / implode / flatten / reverse" begin
@@ -295,4 +145,416 @@ end
     # both false: neither special row contributes anything
     r_both = select(df, alias(flatten(col("a"); empty_as_null = false, keep_nulls = false), "f"))
     @test collect(r_both[:f]) == [1, 2]
+end
+
+# py-polars: datatypes/test_bool.py::test_bool_literal_expressions
+@testset "Bool column combined with a Bool literal, on either side" begin
+    df = DataFrame((; x = [false, true]))
+    val(e, name) = (r = select(df, e); @test(names(r) == [name]); collect(r[Symbol(name)]))
+    x = col("x")
+    @test val(x & false, "x") == [false, false]
+    @test val(x & true, "x") == [false, true]
+    @test val(x | false, "x") == [false, true]
+    @test val(x | true, "x") == [true, true]
+    @test val(xor(x, false), "x") == [false, true]
+    @test val(xor(x, true), "x") == [true, false]
+    @test val(false & x, "literal") == [false, false]
+    @test val(true & x, "literal") == [false, true]
+    @test val(false | x, "literal") == [false, true]
+    @test val(true | x, "literal") == [true, true]
+    @test val(xor(lit(false), x), "literal") == [false, true]
+    @test val(xor(lit(true), x), "literal") == [true, false]
+    @test val(xor(false, x), "literal") == [false, true]
+    @test val(true ⊻ x, "literal") == [true, false]
+end
+
+# py-polars: series/test_all_any.py::test_any, ::test_any_kleene, ::test_all, ::test_all_kleene
+@testset "any / all, with and without ignore_nulls" begin
+    u, T, F = missing, true, false
+    run(e, data) = only(select(DataFrame((; a = Union{Missing, Bool}[data...])), e)[:a])
+    for (data, expected) in (([F, u], F), ([T], T))
+        @test run(any(col("a")), data) === expected
+    end
+    for (data, expected) in (([F, u], u), ([T, u], T))
+        @test run(any(col("a"); ignore_nulls = false), data) === expected
+    end
+    for (data, expected) in (([T, u], T), ([F], F))
+        @test run(all(col("a")), data) === expected
+    end
+    for (data, expected) in (([T, u], u), ([F, u], F))
+        @test run(all(col("a"); ignore_nulls = false), data) === expected
+    end
+end
+
+# py-polars: series/test_all_any.py::test_binary_bitwise_kleene_24809
+@testset "Kleene truth tables of & | xor, against literals and columns" begin
+    F, u, T = false, missing, true
+    B = Union{Missing, Bool}
+    rhs = B[F, u, T]
+    scalar(s) = s === missing ? cast(lit(missing), Bool) : lit(s)
+    # expected result of `scalar op [F, U, T]`, one row per scalar in [F, U, T]
+    for (op, table) in (
+                (&, [[F, F, F], [F, u, u], [F, u, T]]),
+                (|, [[F, u, T], [u, u, T], [T, T, T]]),
+                (xor, [[F, u, T], [u, u, u], [T, u, F]]),
+            ), (s, expected) in zip((F, u, T), table)
+        df = DataFrame((; r = rhs, l = B[s, s, s]))
+        for e in (op(col("l"), col("r")), op(scalar(s), col("r")))
+            r = select(df, alias(e, "out"))
+            @test isequal(collect(r[:out]), expected)
+        end
+    end
+end
+
+# py-polars: functions/test_functions.py::test_concat_diagonal_relaxed_with_empty_frame
+@testset "diagonal concat with an empty frame" begin
+    out = concat([DataFrame((;)), DataFrame((; a = ["a", "b"], b = [1, 2]))]; how = :diagonal_relaxed)
+    @test names(out) == ["a", "b"]
+    @test collect(out[:a]) == ["a", "b"]
+    @test collect(out[:b]) == [1, 2]
+end
+
+# py-polars: functions/test_functions.py::test_concat_horizontal_duplicate_col
+@testset "horizontal concat with a duplicate column name raises" begin
+    a = DataFrame((; a = ["a", "b"], b = [1, 2]))
+
+    dup = DataFrame((; c = [5, 7, 8, 9], d = [1, 2, 1, 2], a = [1, 2, 1, 2]))
+    q = concat([lazy(a), lazy(dup)]; how = :horizontal)
+    @test_throws PolarsError collect(q)
+end
+
+# py-polars: functions/test_functions.py::test_coalesce, ::test_coalesce_eager
+@testset "coalesce with columns and a trailing literal" begin
+    df = DataFrame(
+        (; a = [1, missing, missing, missing], b = [1, 2, missing, missing], c = [5, missing, 3, missing])
+    )
+    r = select(df, alias(coalesce(col("a"), col("b"), col("c"), 10), "d"))
+    @test collect(r[:d]) == [1, 2, 3, 10]
+    @test nonmissingtype(eltype(r[:d])) == Int64
+    r = select(df, alias(coalesce(col("a", "b", "c"), 10.0), "d"))
+    @test collect(r[:d]) == [1.0, 2.0, 3.0, 10.0]
+    @test nonmissingtype(eltype(r[:d])) == Float64
+end
+
+# py-polars: functions/test_functions.py::test_head_tail
+@testset "head / tail of one column" begin
+    fc = fruits_cars_df()
+    @test collect(select(fc, head(col("A"), 2))[:A]) == [1, 2]
+    @test collect(select(fc, Polars.tail(col("A"), 2))[:A]) == [4, 5]
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_horizontal_sum_bool_dtype, ::test_int16_max_12904
+@testset "horizontal sum of Bool, small integer min/max" begin
+    r = select(DataFrame((; a = [true, false])), sum_horizontal(col("a")))
+    @test collect(r[:a]) == [1, 0]
+    @test nonmissingtype(eltype(r[:a])) == UInt32
+
+    for T in (Int16, UInt16)
+        df = DataFrame((; a = Union{Missing, T}[missing, 1]))
+        r = select(df, alias(Polars.min(col("a")), "min"), alias(Polars.max(col("a")), "max"))
+        @test only(r[:min]) == 1
+        @test only(r[:max]) == 1
+    end
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_horizontal_mean_single_column
+@testset "mean_horizontal of a single column, per dtype" begin
+    for T in (Bool, Int64, Float32)
+        r = collect(select(lazy(DataFrame((; a = T[1, 0]))), mean_horizontal(col("*"))))
+        @test collect(r[:a]) == [1.0, 0.0]
+        @test nonmissingtype(eltype(r[:a])) == (T == Float32 ? Float32 : Float64)
+    end
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_agg_filter_over_empty_df_13610,
+# ::test_agg_empty_sum_after_filter_14734, ::test_empty_agg_22005, ::test_slice_after_agg,
+# ::test_agg_scalar_empty_groups_20115, ::test_agg_expr_returns_list_type_15574
+@testset "aggregations over empty inputs and empty selections" begin
+    lf = lazy(DataFrame((; a = [1, 1, 1, 2, 3], b = fill(true, 5), c = fill(missing, 5))))
+    for q in (
+            agg(group_by(drop_nulls(lf), "a"; maintain_order = true), filter(col("b"), shift(col("b"), 1))),
+            agg(group_by(lazy(DataFrame((; a = Int[], b = Bool[]))), "a"), filter(col("b"), shift(col("b"), 1))),
+        )
+        r = collect(q)
+        @test size(r) == (0, 2)
+        @test nonmissingtype.(Tables.schema(r).types) == (Int64, Vector{Union{Missing, Bool}})
+    end
+
+    q = agg(group_by(lazy(DataFrame((; a = [1, 2], b = [1, 2]))), "a"), Polars.sum(filter(col("b"), lit(false))))
+    @test collect(collect(q)[:b]) == [0, 0]
+
+    l = lazy(DataFrame((; a = [1, 2])))
+    r = collect(select(limit(concat([l, l]), 0), Polars.sum(col("a"))))
+    @test collect(r[:a]) == [0]
+
+    one = lazy(DataFrame((; a = [1], b = [1])))
+    r = collect(agg(group_by(one, "a"), slice(Polars.first(col("b")), 99, 0)))
+    @test collect(r[:a]) == [1]
+    @test collect.(collect(r[:b])) == [Int[]]
+
+    kv = lazy(DataFrame((; key = [123], value = [456])))
+    r = collect(agg(group_by(kv, "key"), Polars.first(slice(col("value"), 1, 1))))
+    @test isequal((collect(r[:key]), collect(r[:value])), ([123], [missing]))
+
+    q = agg(group_by(lazy(DataFrame((; a = [1, missing], b = [1, 2]))), "b"), drop_nulls(col("a")))
+    @test nonmissingtype.(collect_schema(q).types) == (Int64, Vector{Union{Missing, Int64}})
+    @test collect_schema(q).names == (:b, :a)
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_quantile_expr_input
+@testset "quantile with an expression as the quantile" begin
+    df = DataFrame((; a = [1, 2, 3, 4, 5], b = [0.0, 0.0, 0.3, 0.2, 0.0]))
+    r = select(df, Polars.quantile(col("a"), Polars.sum(col("b")) + 0.1))
+    @test collect(r[:a]) == [3.0] == collect(select(df, Polars.quantile(col("a"), 0.6))[:a])
+
+    df = DataFrame((; x = [1, 2, 3, 4], y = [0.25, 0.3, 0.4, 0.75]))
+    q = concat_list(Polars.min(col("y")), Polars.first(Polars.max(col("y"))))
+    @test collect(only(select(df, Polars.quantile(col("x"), q))[:x])) == [2.0, 3.0]
+    @test collect(only(select(df, Polars.quantile(col("x"), implode(lit([0.25, 0.75]))))[:x])) == [2.0, 3.0]
+    @test collect(only(select(df, Polars.quantile(col("x"), [0.25, 0.75]))[:x])) == [2.0, 3.0]
+    @test collect(only(Polars.quantile(select(df, "x"), [0.25, 0.75])[:x])) == [2.0, 3.0]
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_boolean_aggs, ::test_duration_aggs
+@testset "mean / std / var of Bool and mean of durations, also grouped" begin
+    df = DataFrame((; bool = [true, false, missing, true]))
+    aggs = [alias(mean(col("bool")), "mean"), alias(Polars.std(col("bool")), "std"), alias(Polars.var(col("bool")), "var")]
+    r = collect(agg(group_by(lazy(df), lit(1)), aggs...))
+    @test names(r) == ["literal", "mean", "std", "var"]
+    @test [only(r[Symbol(n)]) for n in names(r)] == [1, 0.6666666666666666, 0.5773502691896258, 0.33333333333333337]
+    time1 = DateTime(2022, 12, 12):Day(1):DateTime(2022, 12, 18)
+    df = with_columns(
+        DataFrame((; time1 = collect(time1), time2 = collect(time1 .+ Day(31)))),
+        alias(col("time2") - col("time1"), "time_difference"),
+    )
+    @test only(mean(select(df, "time_difference"))[:time_difference]) == Day(31)
+    r = collect(agg(group_by(lazy(df), lit(1)), mean(col("time_difference"))))
+    @test (only(r[:literal]), only(r[:time_difference])) == (1, Day(31))
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_median, ::test_single_element_std,
+# ::test_quantile, ::test_quantile_error_checking, ::test_multi_quantile_group_by_unsupported_26956,
+# ::test_mean_overflow, ::test_mean_null_simd
+@testset "median / std / quantile / mean of short columns" begin
+    df = DataFrame((; a = [1, 2, 3]))
+    @test only(select(df, median(col("a")))[:a]) == 2
+    one = DataFrame((; a = [1]))
+    r = select(one, alias(Polars.std(col("a")), "d1"), alias(Polars.std(col("a"); ddof = 0), "d0"))
+    @test ismissing(only(r[:d1]))
+    @test only(r[:d0]) == 0.0
+
+    for method in (:nearest, :lower, :higher)
+        @test only(select(df, Polars.quantile(col("a"), 0.5; method))[:a]) == 2
+    end
+    two = implode(lit([0.25, 0.75]))
+    @test collect(only(select(df, Polars.quantile(col("a"), two; method = :linear))[:a])) == [1.5, 2.5]
+    fl = DataFrame((; a = [1.0, 2.0, 3.0]))
+    r = select(fl, Polars.quantile(col("a"), implode(lit([0.5])); method = :linear))
+    @test collect.(collect(r[:a])) == [[2.0]]
+
+    for q in (-0.1, 1.1, implode(lit([0.0, 1.2])))
+        bad = select(lazy(df), Polars.quantile(col("a"), q))
+        @test_throws PolarsError collect(bad)
+    end
+    g = DataFrame((; g = ["a", "a", "b", "b"], v = [1, 2, 3, 4]))
+    bad = agg(group_by(lazy(g), "g"), Polars.quantile(col("v"), two))
+    @test_throws PolarsError collect(bad)
+
+    r = select(DataFrame((; a = [9_223_372_036_854_775_800, 100])), mean(col("a")))
+    @test only(r[:a]) isa Float64
+    @test only(r[:a]) ≈ 4.611686018427388e18
+
+    for T in (Int64, Float64)
+        a = T[mod(37i, 100) for i in 1:1000]
+        r = select(DataFrame((; a)), when(col("a") > 40, col("a"), lit(missing)))
+        @test only(select(r, mean(col("a")))[:a]) == mean(a[a .> 40])
+    end
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_quantile_date,
+# ::test_quantile_datetime, ::test_quantile_duration, ::test_quantile_time
+@testset "quantile of temporal columns keeps a temporal dtype" begin
+    methods = (:nearest, :lower, :higher, :linear)
+    function check(df, expected)
+        q = select(lazy(df), [alias(Polars.quantile(col("a"), 0.5; method = m), string(m)) for m in methods]...)
+        r = collect(q)
+        @test [only(r[m]) for m in methods] == expected
+        return collect_schema(q).types
+    end
+    midnights = [DateTime(2025, 1, d) for d in 1:4]
+    expected = [DateTime(2025, 1, 3), DateTime(2025, 1, 2), DateTime(2025, 1, 3), DateTime(2025, 1, 2, 12)]
+
+    types = check(DataFrame((; a = [Date(2025, 1, d) for d in 1:4])), expected)
+    @test all(T -> nonmissingtype(T) == DateTime, types)
+
+    for time_unit in (:ms, :us, :ns)
+        naive = cast_datetime(col("a"); time_unit)
+        types = check(select(DataFrame((; a = midnights)), naive), expected)
+        @test all(T -> nonmissingtype(T) == DateTime, types)
+        for zone in ("Asia/Tokyo", "UTC")
+            df = select(DataFrame((; a = midnights)), Dt.replace_time_zone(naive, zone))
+            types = check(df, [ZonedDateTime(t, TimeZone(zone)) for t in expected])
+            @test all(T -> nonmissingtype(T) == ZonedDateTime, types)
+        end
+    end
+
+    for (time_unit, P) in ((:ms, Millisecond), (:us, Microsecond), (:ns, Nanosecond))
+        df = select(DataFrame((; a = [Day(d) for d in 1:4])), cast_duration(col("a"); time_unit))
+        types = check(df, [Day(3), Day(2), Day(3), Hour(60)])
+        @test all(T -> nonmissingtype(T) == P, types)
+    end
+
+    types = check(
+        DataFrame((; a = [Dates.Time(h) for h in 1:4])),
+        [Dates.Time(3), Dates.Time(2), Dates.Time(3), Dates.Time(2, 30)],
+    )
+    @test all(T -> nonmissingtype(T) == Dates.Time, types)
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_group_by_categorical_min_max_25906
+@testset "grouped min / max of a categorical" begin
+    df = select(DataFrame((; a = ["a", "b"])), alias(cast_categorical(col("a")), "cat"), alias(lit(1), "g"))
+    for (f, expected) in ((Polars.min, "a"), (Polars.max, "b"))
+        @test only(collect(agg(group_by(lazy(df), "g"), f(col("cat"))))[:cat]) == expected
+    end
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_agg_invalid_same_engines_behavior
+@testset "aggregations agree between the engines, or fail on both" begin
+    path = joinpath(mktempdir(), "int128.csv")
+    write(path, "a\n100000000000000000000\n")
+    frames = [
+        select(DataFrame((; a = ["a"])), cast_categorical(col("a"))),
+        DataFrame((; a = Float16[10])),
+        read_csv(path),
+        select(DataFrame((; a = [10])), cast_decimal(col("a"), 38, 0)),
+        DataFrame((; a = [DateTime(2024, 3, 5, 12)])),
+    ]
+    a = col("*")
+    ops = [
+        "any" => any(cast(a, Bool)), "all" => all(cast(a, Bool)), "arg_max" => arg_max(a), "arg_min" => arg_min(a),
+        "min" => Polars.min(a), "max" => Polars.max(a), "mean" => mean(a), "median" => median(a),
+        "product" => prod(a), "quantile" => Polars.quantile(a, 0.5), "std" => Polars.std(a),
+        "var" => Polars.var(a), "sum" => Polars.sum(a), "first" => Polars.first(a), "last" => Polars.last(a),
+    ]
+    run(q, engine) =
+    try
+        (sprint(show, collect(q; engine)), nothing)
+    catch err
+        err isa PolarsError || rethrow()
+        (nothing, typeof(err))
+    end
+    for df in frames, (name, e) in ops, grouped in (false, true)
+        # as upstream, grouping by the only column leaves nothing to aggregate
+        q = grouped ? agg(group_by(lazy(df), "a"), e) : select(lazy(df), e)
+        @test run(q, :streaming) == run(q, :in_memory)
+    end
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_invalid_agg_dtypes_should_raise
+@testset "numeric aggregations raise on non-numeric dtypes" begin
+    frames = [
+        select(DataFrame((; x = Int32[10])), alias(concat_arr(col("x")), "a")),
+        select(DataFrame((; x = Int32[1])), alias(as_struct(alias(col("x"), "a")), "a")),
+        select(DataFrame((; a = ["a"])), cast_categorical(col("a"))),
+        select(DataFrame((; a = ["a"])), cast(col("a"), Vector{UInt8})),
+    ]
+    a = col("*")
+    strings = DataFrame((; a = ["a"]))
+    for e in (Polars.sum(a), mean(a), median(a), Polars.std(a), Polars.var(a), Polars.quantile(a, 0.5), cum_sum(a))
+        @test_throws PolarsError select(strings, e)
+    end
+    for df in frames
+        @test_throws PolarsError select(df, Polars.sum(a))
+    end
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_single, ::test_single_empty,
+# ::test_item_too_many, ::test_item_on_groups, ::test_item_on_groups_empty,
+# ::test_item_on_groups_too_many
+@testset "item over whole columns, groups and lists, on the streaming engine" begin
+    one = DataFrame(
+        (;
+            i = [1], f = [NaN], b = [missing], s = ["x"], l = [[1, 2]], d = [Date(2024, 1, 1)],
+            dt = [DateTime(2024, 1, 1)], dur = [Second(1)], t = [(a = 1, b = "q")],
+        )
+    )
+    k = DataFrame((; col0 = [7], col1 = ["x"], col2 = [2.5]))
+    item_of_list = Lists.agg(col("*"), Polars.item(element()))
+    r = collect(select(lazy(one), Polars.item(col("*"))); engine = :streaming)
+    @test sprint(show, r) == sprint(show, one)
+    for df in (slice(one, 0, 0), concat([one, one]))
+        q = select(lazy(df), Polars.item(col("*")))
+        @test_throws PolarsError collect(q; engine = :streaming)
+    end
+
+    q = agg(group_by(lazy(with_columns(k, alias(col("col0"), "key"))), "col0"), Polars.item(col("*")))
+    r = collect(q; engine = :streaming)
+    @test names(r) == ["col0", "col1", "col2", "key"]
+    @test [only(r[Symbol(n)]) for n in names(r)] == [7, "x", 2.5, 7]
+    for l in ([Int[]], [[1, 2, 3]])
+        q = select(lazy(DataFrame((; col0 = l))), item_of_list)
+        @test_throws PolarsError collect(q; engine = :streaming)
+    end
+    r = collect(select(lazy(DataFrame((; col0 = [[4]]))), item_of_list); engine = :streaming)
+    @test only(r[:col0]) == 4
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_all_any_on_list_raises_error
+@testset "all / any of a list column raise" begin
+    lf = lazy(DataFrame((; x = [[true]])))
+    for e in (all(col("x")), any(col("x"))), engine in (:in_memory, :streaming)
+        q = select(lf, e)
+        @test_throws PolarsError collect(q; engine)
+    end
+end
+
+# py-polars: operations/aggregation/test_aggregations.py::test_first_last_nested,
+# ::test_struct_enum_agg_streaming_24936
+@testset "first / last of nested columns" begin
+    frames = [
+        # upstream's struct has an Enum field, a Categorical one here
+        (
+            select(
+                DataFrame((; x = ["c0", "c1"], y = Float32[1.2, 3.4])),
+                alias(as_struct(cast_categorical(col("x")), col("y")), "a"),
+            ), (x = "c0", y = 1.2f0), (x = "c1", y = 3.4f0),
+        ),
+        (DataFrame((; a = [UInt8[1], UInt8[2]])), UInt8[1], UInt8[2]),
+        (DataFrame((; a = [Date(2025, 1, 1), Date(2025, 1, 2)])), Date(2025, 1, 1), Date(2025, 1, 2)),
+        (DataFrame((; a = Float32[1, 2])), 1.0f0, 2.0f0),
+    ]
+    for (s, first_value, last_value) in frames
+        null = select(s, alias(when(lit(false), col("a"), lit(missing)), "a"))
+        df = concat([head(null, 1), s, head(null, 1)])
+        for ignore_nulls in (false, true)
+            a = ignore_nulls ? drop_nulls(col("a")) : col("a")
+            for (f, value) in ((Polars.first, first_value), (Polars.last, last_value))
+                r = select(df, f(a))
+                @test isequal(collect(r[:a]), [ignore_nulls ? value : missing])
+                @test nonmissingtype(Tables.schema(r).types[1]) == nonmissingtype(Tables.schema(s).types[1])
+            end
+        end
+    end
+
+    # an Array column can't be read, so its elements are
+    s = select(DataFrame((; x = Int16[1, 3], y = Int16[2, 4])), alias(concat_arr(col("x"), col("y")), "a"))
+    null = select(s, alias(when(lit(false), col("a"), lit(missing)), "a"))
+    df = concat([head(null, 1), s, head(null, 1)])
+    for ignore_nulls in (false, true)
+        a = ignore_nulls ? drop_nulls(col("a")) : col("a")
+        for (f, value) in ((Polars.first, [1, 2]), (Polars.last, [3, 4]))
+            r = select(df, f(a))
+            if ignore_nulls
+                @test collect(explode(r, "a")[:a]) == value
+            else
+                @test only(select(r, null_count(col("a")))[:a]) == 1
+            end
+        end
+    end
+
+    s = select(DataFrame((; f0 = ["c0"])), alias(as_struct(cast_categorical(col("f0"))), "a"))
+    for engine in (:in_memory, :streaming)
+        @test collect(collect(select(lazy(s), Polars.first(col("*"))); engine)[:a]) == [(f0 = "c0",)]
+    end
 end

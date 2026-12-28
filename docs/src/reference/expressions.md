@@ -619,7 +619,7 @@ instead of hardcoding an infix operator.
 | `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `pow(a, b)` | `+`, `-`, `*`, `^` |
 | `div(a, b)`, `rem(a, b)` | `÷`, `%` |
 | `/` *(pass the operator itself)* | `/` |
-| `xor(a, b)` | *(no operator equivalent)* |
+| `xor(a, b)` | `a .⊻ b` |
 | `Base.lt(a, b)` | *(no infix operator; use `.>` and flip arguments)* |
 
 ```@example expressions
@@ -627,8 +627,6 @@ comparisons = Dict("gt" => gt, "eq" => eq)
 op = comparisons["gt"] # picked at runtime, e.g. from user input
 select(df, op(col("x"), lit(2)) |> alias("cmp"))
 ```
-
-`xor` has no operator form at all, so it's the only one of these that must be called by name:
 
 ```@example expressions
 select(df, xor(col("y"), lit(true)) |> alias("not_y"))

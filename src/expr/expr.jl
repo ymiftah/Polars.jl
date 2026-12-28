@@ -38,7 +38,11 @@ for negative ones: these turn a UInt64 column into an Int64 one, and its values 
 _untyped_literal(v::Int64) = Expr(API.polars_expr_literal_untyped_int(v))
 
 _choice(v) = convert(Expr, v)
-_choice(v::Int64) = v < 0 ? convert(Expr, v) : _untyped_literal(v)
+# The smallest type that holds a negative one is no wider than the column, unless it has to be.
+_choice(v::Int64) = v >= 0 ? _untyped_literal(v) :
+    v >= typemin(Int8) ? convert(Expr, Int8(v)) :
+    v >= typemin(Int16) ? convert(Expr, Int16(v)) :
+    v >= typemin(Int32) ? convert(Expr, Int32(v)) : convert(Expr, v)
 
 """
     _choices(values)::Vector{Expr}
@@ -83,12 +87,8 @@ function Base.convert(::Type{Expr}, s::String)
     return Expr(polars_expr_literal_utf8(_str(s)...))
 end
 Base.convert(::Type{Expr}, s::AbstractString) = convert(Expr, String(s))
-function Base.convert(::Type{Expr}, v::AbstractVector)
-    df = DataFrame((; literal = collect(v)))
-    series = df[:literal]
-    out = API.polars_expr_lit_series(series)
-    return Expr(out)
-end
+Base.convert(::Type{Expr}, v::AbstractVector) = convert(Expr, DataFrame((; literal = collect(v)))[:literal])
+Base.convert(::Type{Expr}, series::Series) = Expr(API.polars_expr_lit_series(series))
 
 # Date/Time/DateTime literals: there is no dedicated `polars_expr_literal_date`/etc. FFI
 # primitive, so these compose the existing integer-literal + cast primitives instead, from the
@@ -182,6 +182,8 @@ for (op, dsl) in (
     end
 end
 
+Base.xor(a, b::Expr) = xor(convert(Expr, a), b)
+
 # Julia rewrites a literal negative exponent, `x^-1`, to a call of `inv`, which an `Expr` hasn't got.
 Base.literal_pow(::typeof(^), x::Expr, ::Val{p}) where {p} = x^p
 
@@ -194,6 +196,7 @@ Base.:-(expr::Expr) = Expr(API.polars_expr_neg(expr))
 # Not equivalent to `0 - expr`: on an unsigned-integer column, `0 - expr` silently
 # wraps (e.g. `UInt8` `0-1` gives `0xff`) where this raises instead, matching upstream's own
 # per-dtype overflow validation.
+Base.:+(expr::Expr) = expr
 
 """
     /(a::Polars.Expr, b)::Polars.Expr
@@ -296,13 +299,16 @@ passes through unchanged. Shared by every verb that accepts either a column name
 expression (`select`, `filter`, `group_by`, `sort`, `join`, `over`, ...), in place of each one
 repeating its own `ex -> ex isa String ? col(ex) : ex` inline.
 
-Exhaustive over the three accepted input shapes (no generic fallback method): passing anything
+A `Series` is a column by itself.
+
+Exhaustive over the accepted input shapes (no generic fallback method): passing anything
 else raises a clear `MethodError` right at the coercion site rather than deferring to a more
 confusing failure further downstream (e.g. inside a later `convert(Vector{Expr}, ...)`).
 """
 _as_expr(x::AbstractString) = col(String(x))
 _as_expr(x::Symbol) = col(String(x))
 _as_expr(x::Expr) = x
+_as_expr(x::Series) = convert(Expr, x)
 
 """
     nth(n::Int64)::Polars.Expr
@@ -352,6 +358,8 @@ end
 
 Transforms a literal value as an expression which will broadcast when used with other
 expressions.
+
+Note: a vector is a column of its values, and a [`Series`](@ref) one that keeps its name.
 """
 function lit(v)
     return convert(Expr, v)
@@ -500,8 +508,8 @@ to `Float64` or `String` to read its values.
     cast_categorical(expr::Polars.Expr)::Polars.Expr
 
 Casts `expr` to `Categorical`, using the global category registry shared by every Categorical
-column in the session; there is no per-column category set. Reading a Categorical column back already materializes
-it as `String` with no extra step (see the `Strings` namespace for string operations on it).
+column in the session; there is no per-column category set. The values of a Categorical column are
+read as `String`s. Cast it to `String` first for the functions of `Strings`.
 """
 @wrap_expr_method cast_categorical(expr::Expr) polars_expr_cast_categorical
 
@@ -608,7 +616,7 @@ end
     gen_impl_expr_binary!(polars_expr_eq, Expr::eq, "Elementwise equality between `a` and `b` -- the named-function form of `a .== b` (see [Named binary functions](@ref)). Comparing against `null` gives `null`, not `false` (three-valued logic).")
     gen_impl_expr_binary!(polars_expr_gt, Expr::gt, "Elementwise `a > b` -- the named-function form of `a .> b`.")
     gen_impl_expr_binary!(polars_expr_or, Expr::or, "Elementwise logical OR between two boolean expressions -- the named-function form of `a .| b`.")
-    gen_impl_expr_binary!(polars_expr_xor, Expr::xor, "Elementwise logical XOR between two boolean expressions. Has no operator equivalent in this package -- must be called by name.")
+    gen_impl_expr_binary!(polars_expr_xor, Expr::xor, "Elementwise logical XOR between two boolean expressions -- the named-function form of `a .⊻ b`.")
     gen_impl_expr_binary!(polars_expr_and, Expr::and, "Elementwise logical AND between two boolean expressions -- the named-function form of `a .& b`.")
 
     gen_impl_expr_binary!(polars_expr_pow, Expr::pow, "Elementwise `a ^ b` -- the named-function form of the `^` operator.")
@@ -621,7 +629,7 @@ end
 
     gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null, "Replaces every `null` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_null(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan, "Replaces every `NaN` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_nan(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
-    gen_impl_expr_binary!(polars_expr_is_in, Expr::is_in, "Row-wise boolean flag: `true` where the value of `a` appears in `b`, a `Vector` of values or a `List` expression.\n\n!!! note \"Has a curried form\"\n    `is_in(values)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
+    gen_impl_expr_binary!(polars_expr_is_in, Expr::is_in, "Row-wise boolean flag: `true` where the value of `a` appears in `b`, a `Vector` or `Set` of values or a `List` expression.\n\n!!! note \"Has a curried form\"\n    `is_in(values)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
 
     gen_impl_expr_binary!(polars_expr_shift, Expr::shift, "Shifts `a`'s values down by `b` rows (negative `b` shifts up), filling the vacated positions with `null`.\n\n!!! note \"Has a curried form\"\n    `shift(n)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_pct_change, Expr::pct_change, "Percent change between each value of `a` and the value `b` rows earlier: `(a[i] - a[i-b]) / a[i-b]`.\n\n!!! note \"Has a curried form\"\n    `pct_change(n)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
@@ -755,6 +763,8 @@ export has_nulls
 # `is_in` checks against a list, so a vector becomes a single one. `convert(Expr, ::AbstractVector)` has a row
 # for each value instead.
 is_in(expr::Expr, other::AbstractVector) = is_in(expr, implode(convert(Expr, other)))
+is_in(other::AbstractSet) = is_in(collect(other))
+is_in(expr::Expr, other::AbstractSet) = is_in(expr, collect(other))
 
 # `log`/`rem` (and, elsewhere, `replace`/`diff`/`round`) deliberately get no curry at all. It isn't
 # a dispatch-ambiguity concern, Julia always prefers Base's own concrete-type methods (e.g.
@@ -825,6 +835,8 @@ backward_fill(expr::Expr; limit::Union{Nothing, Integer} = nothing) = fill_null(
 export forward_fill, backward_fill
 
 @wrap_expr_method shift_and_fill(expr::Expr, n::Expr, fill_value::Expr) polars_expr_shift_and_fill "Like [`shift`](@ref), but the positions vacated by the shift are filled with `fill_value` instead of `missing`."
+# See `_choices`: the value fills in for a null, so it doesn't change the column's type.
+shift_and_fill(expr::Expr, n, fill_value::Int64) = shift_and_fill(expr, convert(Expr, n), _choice(fill_value))
 export shift_and_fill
 
 """
@@ -911,8 +923,10 @@ returns, per row, the sum of `x` within that row's `g` group.
   `partition_by`), or `:join` (collect each group's result into a list, joined back onto every
   row of that group).
 - `order_by`: an optional column/expression (string/symbol/`Expr`) to sort by *within* each
-  group before evaluating `expr`, without affecting the frame's own row order. At least one of
-  `partition_by`/`order_by` must be given. `descending`/`nulls_last` control that ordering.
+  group before evaluating `expr`, without affecting the frame's own row order.
+  `descending`/`nulls_last` control that ordering.
+
+Without any `partition_by`, the whole frame is one group.
 """
 function over(
         expr::Expr, partition_by...;
@@ -1129,6 +1143,7 @@ level: a genuine list *value* reaches the plan through `lit`, which returns an `
 never a `Vector` here."""
 _expr_flatten(x) = (_as_expr(x),)
 _expr_flatten(xs::AbstractVector) = (_as_expr(x) for x in xs)
+_expr_flatten(x::Series) = (_as_expr(x),)
 
 """Coerces an iterable of column references (names, `Expr`s, `Selector`s, or `Vector`s of any of
 those, flattened one level via [`_expr_flatten`](@ref)) into a `Vector{Expr}` ready to have its

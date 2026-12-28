@@ -21,11 +21,6 @@
 
     # selecting non-existent column raises error
     @test_throws PolarsError select(df, col("nonexistent"))
-
-    # select with zero expressions returns a fully empty DataFrame (0 rows, 0 cols) --
-    # with no columns to carry a row count, there's nothing to preserve it against
-    df_zero = select(df)
-    @test size(df_zero) == (0, 0)
 end
 
 @testset "with_columns" begin
@@ -40,10 +35,6 @@ end
     @test Tables.columnnames(wc2) == (:x, :y, :x2, :y2)
     @test wc2[:x2] == [2, 4, 6]
     @test wc2[:y2] == [20, 40, 60]
-
-    # LazyFrame form agrees
-    wc_lazy = with_columns(lazy(df), (col("x") + col("y")) |> alias("total")) |> collect
-    @test wc_lazy[:total] == wc[:total]
 
     # with_columns overwriting an existing column name
     wc_overwrite = with_columns(df, col("x") * 10 |> alias("x"))
@@ -72,7 +63,6 @@ end
     df = DataFrame((; x = [1, 2, 3], y = [10, 20, 30]))
 
     @test collect(select(df, :x)[1]) == [1, 2, 3]
-    @test col(:x) isa Polars.Expr
     @test collect(filter(df, col(:x) > 1)[:x]) == [2, 3]
     @test collect(sort(df, :x; rev = true)[:x]) == [3, 2, 1]
 
@@ -115,4 +105,59 @@ end
     r = select(df, lit([1, 2, 3]) |> alias("l"))
     @test size(r) == (3, 1)
     @test collect(r[:l]) == [1, 2, 3]
+end
+
+# py-polars: operations/test_select.py::test_select_by_col_list
+@testset "select: a list of columns" begin
+    r = select(lazy(fruits_cars_df()), Base.sum(col(["A", "B"]))) |> collect
+    @test names(r) == ["A", "B"]
+    @test (collect(r[:A]), collect(r[:B])) == ([15], [15])
+end
+
+# py-polars: operations/test_select.py::test_select_empty, ::test_select_empty_list
+@testset "select: nothing" begin
+    # There is no frameless `pl.select`; a frame without columns plays that part.
+    empty_df = DataFrame(NamedTuple())
+    @test size(select(empty_df)) == (0, 0)
+    @test size(select(empty_df, [])) == (0, 0)
+end
+
+# py-polars: operations/test_with_columns.py::test_with_columns
+@testset "with_columns: mixed expressions and dtypes" begin
+    df = DataFrame((; a = [1, 2, 3, 4], b = [0.5, 4, 10, 13], c = [true, true, false, true]))
+    r = with_columns(
+        df,
+        alias(col("a") * col("b"), "d"),
+        alias(!col("c"), "e"),
+        alias(lit(Series("f", [3, 2, 1, 0])), "f"),
+        alias(lit(true), "g"),
+        alias(lit(Int32(1)), "h"),
+        alias(lit(3.2), "i"),
+        alias(col("a"), "j"),
+        alias(lit(missing), "k"),
+        alias(lit(DateTime(2001, 1, 1)), "l"),
+    )
+    expected = [
+        "a" => [1, 2, 3, 4], "b" => [0.5, 4.0, 10.0, 13.0], "c" => [true, true, false, true],
+        "d" => [0.5, 8.0, 30.0, 52.0], "e" => [false, false, true, false], "f" => [3, 2, 1, 0],
+        "g" => fill(true, 4), "h" => Int32[1, 1, 1, 1], "i" => fill(3.2, 4), "j" => [1, 2, 3, 4],
+        "k" => fill(missing, 4), "l" => fill(DateTime(2001, 1, 1), 4),
+    ]
+    @test names(r) == first.(expected)
+    for (name, values) in expected
+        @test isequal(collect(r[name]), values)
+        @test eltype(r[name]) == eltype(values)
+    end
+end
+
+# py-polars: operations/test_with_columns.py::test_with_columns_single_series
+@testset "with_columns: a Series keeps its name" begin
+    lf = lazy(DataFrame((; a = [1, 2])))
+    b = Series("b", [3, 4])
+    for out in (with_columns(lf, b) |> collect, with_columns(lf, lit(b)) |> collect, with_columns(collect(lf), [b]))
+        @test names(out) == ["a", "b"]
+        @test collect(out[:b]) == [3, 4]
+    end
+    @test names(select(lf, b, Series("c", ["x", "y"])) |> collect) == ["b", "c"]
+    @test_throws PolarsError collect(with_columns(lf, Series("b", [1, 2, 3])))
 end

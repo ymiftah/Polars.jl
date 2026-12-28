@@ -88,15 +88,34 @@ function write_ipc(
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing
     )
+    # polars 0.55: only its sink splits a frame into record batches.
+    record_batch_size === nothing || return mktempdir() do dir
+        path = joinpath(dir, "f")
+        sink_ipc(df, path; compression, compression_level, record_batch_size)
+        open(file -> write(io, file), path)
+        return nothing
+    end
     return _write_through(io) do user, callback
-        polars_dataframe_write_ipc(
-            df, user, callback, compression, Nullable(compression_level), Nullable(record_batch_size)
-        )
+        polars_dataframe_write_ipc(df, user, callback, compression, Nullable(compression_level), C_NULL)
     end
 end
-function write_ipc(p::String, df::DataFrame; kwargs...)
+function write_ipc(
+        p::String, df::DataFrame;
+        compression::Symbol = :uncompressed,
+        compression_level::Union{Nothing, Integer} = nothing,
+        record_batch_size::Union{Nothing, Integer} = nothing
+    )
     occursin("://", p) && error("write_ipc writes local files; use sink_ipc for cloud URIs")
-    return _overwriting(p -> open(io -> write_ipc(io, df; kwargs...), p, "w"), p)
+    return _overwriting(p) do p
+        # A pipe or a device. The sink would hang on a pipe.
+        ispath(p) && return open(io -> write_ipc(io, df; compression, compression_level, record_batch_size), p, "w")
+        # For the same SystemError as from the other writers, if there can't be a file. It is removed again
+        # because the sink would write to another one first, to replace it.
+        close(open(p, "w"))
+        rm(p)
+        # Unlike the writer, the sink makes record batches of a good size out of the chunks of `df`.
+        sink_ipc(df, p; compression, compression_level, record_batch_size)
+    end
 end
 
 """

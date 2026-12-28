@@ -213,6 +213,33 @@ function Base.getindex(column::_TextColumn, i::Int)
     end
 end
 
+"""Writes `cell` as `show` does, but a list or a struct without its type, which is in the header of the
+column and would leave no room for the values."""
+_print_cell(io::IO, cell) = show(io, cell)
+function _print_cell(io::IO, cell::AbstractVector)
+    print(io, '[')
+    # No more than a cell has room for.
+    for (i, value) in enumerate(Iterators.take(cell, _CELL_WIDTH))
+        i == 1 || print(io, ", ")
+        _print_cell(io, value)
+    end
+    return print(io, ']')
+end
+function _print_cell(io::IO, cell::NamedTuple)
+    isempty(cell) && return print(io, "(;)")
+    print(io, '(')
+    for (i, name) in enumerate(keys(cell))
+        i == 1 || print(io, ", ")
+        print(io, name, " = ")
+        _print_cell(io, cell[i])
+    end
+    return print(io, length(cell) == 1 ? ",)" : ")")
+end
+
+const _CELL_WIDTH = 32
+_shown_cell(cell, row, column) = cell
+_shown_cell(cell::Union{AbstractVector, NamedTuple}, row, column) = sprint(_print_cell, cell; context = :compact => true)
+
 """`df` with `_TextColumn`s in it, for PrettyTables."""
 struct _TextTable <: Tables.AbstractColumns
     schema::Tables.Schema
@@ -254,8 +281,9 @@ function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
         title_alignment = :l,
         column_label_alignment = :l,
         compact_printing = true,
-        maximum_data_column_widths = 32,
+        maximum_data_column_widths = _CELL_WIDTH,
         vertical_crop_mode = :middle,
+        formatters = [_shown_cell],
         highlighters = [PrettyTables.TextHighlighter(_pretty_tables_highlighter_func, PrettyTables.Crayon(foreground = :dark_gray))],
         table_format = format,
     )
@@ -280,7 +308,7 @@ end
 function Base.hash(df::DataFrame, h::UInt)
     h = hash(:Polars_DataFrame, h)
     for n in names(df)
-        h = hash(collect(df[n]), h)
+        h = hash(collect(df[n]), hash(n, h))
     end
     return h
 end

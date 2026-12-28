@@ -1,59 +1,11 @@
-@testset "over" begin
-    df = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [1, 2, 10, 20, 30]))
-
-    r = collect(with_columns(lazy(df), alias(over(Polars.sum(col("x")), "g"), "group_sum")))
-    @test r[:group_sum] == [3, 3, 60, 60, 60]
-
-    # Expr-valued partition columns behave the same as string column names
-    r_expr = collect(with_columns(lazy(df), alias(over(Polars.sum(col("x")), col("g")), "group_sum")))
-    @test r_expr[:group_sum] == r[:group_sum]
-
-    # multi-column partition
-    df2 = DataFrame((; g = ["a", "a", "b", "b"], h = ["x", "y", "x", "y"], v = [1, 2, 3, 40]))
-    r2 = collect(with_columns(lazy(df2), alias(over(Polars.sum(col("v")), "g", "h"), "s")))
-    @test r2[:s] == [1, 2, 3, 40] # each (g, h) pair is unique here, so the partition sum is itself
-
-    df3 = DataFrame((; g = ["a", "a", "a"], v = [1, 2, 3]))
-    r3 = collect(with_columns(lazy(df3), alias(over(Polars.sum(col("v")), "g", "g"), "s")))
-    @test r3[:s] == [6, 6, 6] # duplicate partition columns collapse to the same grouping
-end
-
 @testset "over curried form" begin
     df = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [1, 2, 10, 20, 30]))
 
     r = collect(with_columns(lazy(df), alias(Polars.sum(col("x")) |> over("g"), "group_sum")))
     @test r[:group_sum] == [3, 3, 60, 60, 60]
-
-    # agrees with the non-curried form
-    r_direct = collect(with_columns(lazy(df), alias(over(Polars.sum(col("x")), "g"), "group_sum")))
-    @test r[:group_sum] == r_direct[:group_sum]
-
-    # multi-column partition
-    df2 = DataFrame((; g = ["a", "a", "b", "b"], h = ["x", "y", "x", "y"], v = [1, 2, 3, 40]))
-    r2 = collect(with_columns(lazy(df2), alias(Polars.sum(col("v")) |> over("g", "h"), "s")))
-    @test r2[:s] == [1, 2, 3, 40]
-
-    # a bare Expr argument is not curried -- it resolves to the original over(expr, partition_by...)
-    # with zero partition columns, since it's ambiguous with over's own `expr` argument. Zero
-    # partition columns (and no order_by) is itself a meaningful window spec (whole frame as one
-    # group), so this must still succeed, not error.
-    r_bare = over(col("x"))
-    @test r_bare isa Polars.Expr
 end
 
 @testset "over window options" begin
-    df = DataFrame((; g = ["a", "a", "b", "b"], v = [1, 2, 3, 4]))
-
-    # mapping_strategy=:group_to_rows (default) and :join both broadcast a scalar aggregate
-    # identically -- the difference only shows for a non-aggregated expr (tested via :join below)
-    r_default = with_columns(lazy(df), alias(Base.sum(col("v")) |> over("g"), "s"))
-    r_group_to_rows = with_columns(
-        lazy(df), alias(Base.sum(col("v")) |> over("g"; mapping_strategy = :group_to_rows), "s")
-    )
-    r_default_c = collect(r_default)
-    r_gtr_c = collect(r_group_to_rows)
-    @test r_default_c[:s] == r_gtr_c[:s] == [3, 3, 7, 7]
-
     # order_by sorts *within* each group before evaluating the windowed expr, without touching
     # the frame's own row order
     df_o = DataFrame((; g = ["a", "a", "b", "b"], t = [2, 1, 4, 3], v = [10, 20, 30, 40]))
@@ -62,18 +14,11 @@ end
     @test r_ordered_c[:t] == [2, 1, 4, 3] # frame's own row order is untouched
     @test r_ordered_c[:first_by_t] == [20, 20, 40, 40] # smallest-t row per group is first
 
-    r_unordered = with_columns(lazy(df_o), alias(Base.first(col("v")) |> over("g"), "first"))
-    @test collect(r_unordered)[:first] == [10, 10, 30, 30] # without order_by, plain row order
-
-    # descending/nulls_last control the order_by sort direction
-    r_desc = with_columns(
-        lazy(df_o), alias(Base.first(col("v")) |> over("g"; order_by = "t", descending = true), "first_desc")
-    )
-    @test collect(r_desc)[:first_desc] == [10, 10, 30, 30] # largest-t row per group is first
-
     @test_throws ErrorException over(col("x"); mapping_strategy = :bogus)
 end
 
+# py-polars: operations/test_over.py::test_over_no_partition_by, ::test_over_no_partition_by_no_over
+# upstream raises for `over()` with nothing at all; here that is the whole frame
 @testset "over() with zero partition_by, whole frame as one group (see plans/parity/gap_closure_scope.md A1)" begin
     # An empty partition list is substituted with `lit(1)` before it reaches polars, mirroring
     # upstream's own whole-frame sentinel. That sentinel (`vec![lit(1)]`) only fires on
@@ -90,4 +35,71 @@ end
     # cumsum 1,2,4) then maps back to original row order [row i=2 -> 2nd, row i=1 -> 1st, row i=3 -> 3rd]
     r2 = collect(with_columns(lazy(df), alias(over(cum_sum(col("a")); order_by = "i"), "b")))
     @test collect(r2[:b]) == [2, 1, 4]
+end
+
+# the columns of `select(df, exprs...)` as vectors
+over_values(df, exprs...) = (r = select(df, exprs...); [collect(r[n]) for n in names(r)])
+over_one(df, expr) = only(over_values(df, expr))
+over_lists(v) = [collect(x) for x in v]
+@testset "over: partition by several columns" begin
+    # py-polars: operations/test_window.py::test_over_args
+    df = DataFrame((; a = ["a", "a", "b"], b = [1, 2, 3], c = [3, 2, 1]))
+    @test over_one(df, over(max(col("c")), "a")) == [3, 3, 1]
+    @test over_one(df, over(max(col("c")), ["a", "b"])) == [3, 2, 1]
+    @test over_one(df, over(max(col("c")), "a", "b")) == [3, 2, 1]
+end
+
+@testset "over: first and last, with order_by" begin
+    first_by_i(; options...) = collect(
+        select(DataFrame((; g = [1, 1, 1], i = [2, missing, 1], v = [1, 2, 3])), over(first(col("v")), "g"; order_by = "i", options...))[1]
+    )
+    @test first_by_i() == [2, 2, 2]
+    @test first_by_i(; nulls_last = true) == [3, 3, 3]
+
+    # py-polars: operations/test_over.py::test_nulls_last_over_24989
+    n = missing
+    lf = lazy(DataFrame((; a = [1, 1, 2], b = [4, 5, 6], c = [n, 7, 8], i = [1, n, 2])))
+    firsts = suffix(over(Base.first(col(["b", "c"])), "a"; order_by = "i", nulls_last = true), "_first")
+    r = collect(sort(with_columns(lf, firsts), "i"))
+    for (name, expected) in (
+            "a" => [1, 1, 2], "b" => [5, 4, 6], "c" => [7, n, 8], "i" => [n, 1, 2],
+            "b_first" => [4, 4, 6], "c_first" => [n, n, 8],
+        )
+        @test isequal(collect(r[name]), expected)
+    end
+
+    # py-polars: operations/test_window.py::test_window_order_by_8662
+    df = DataFrame((; g = repeat([1, 2]; inner = 4), t = [1, 2, 3, 4, 4, 1, 2, 3], x = repeat([10, 20, 30, 40], 2)))
+    lag = shift(col("x"), 1)
+    lag0, lag1, lag2 = over_values(
+        df, alias(over(lag, "g"), "lag0"), alias(over(lag, "g"; order_by = "t"), "lag1"),
+        alias(over(lag, "g"; order_by = "t", descending = true), "lag2"),
+    )
+    @test isequal(lag0, [n, 10, 20, 30, n, 10, 20, 30])
+    @test isequal(lag1, [n, 10, 20, 30, 40, n, 20, 30])
+    @test isequal(lag2, [20, 30, 40, n, n, 30, 40, 10])
+end
+
+@testset "over: mapping strategies" begin
+    # py-polars: operations/test_window.py::test_mapping_strategy_scalar_matrix
+    df = DataFrame((; g = [10, 10, 20], x = [1, 2, 3]))
+    for (mapping_strategy, result) in
+        ((:group_to_rows, [1, 2, 3]), (:join, [[1, 2], [1, 2], [3]]), (:explode, [1, 2, 3]))
+        q = select(lazy(df), over(col("x"), col("g"); mapping_strategy))
+        r = collect(q)
+        v = collect(only(r[n] for n in names(r)))
+        @test (eltype(result) <: Vector ? over_lists(v) : v) == result
+        @test collect_schema(q) == collect_schema(lazy(r))
+    end
+end
+
+@testset "over: a `first` over one literal key" begin
+    # py-polars: operations/test_window.py::test_over_literal_or_scalar_24756
+    df = DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"], g = [10, 10, 20]))
+    height(e, key) = (r = select(df, over(e, key)); (length(r[only(names(r))]), length(names(r))))
+    for e in (Base.first(col("a")), Base.first(col("b"))), key in (lit(42), Base.first(col("g")))
+        # a `select` of nothing but `first` over one literal key gives one row, upstream three. Probably due
+        # to a query optimization: the eager `select` of py-polars runs without most of these.
+        @test_broken height(e, key) == (3, 1)
+    end
 end

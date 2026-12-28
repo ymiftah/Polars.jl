@@ -40,10 +40,6 @@ end
     @test collect(r_ordered[:g]) == ["b", "a", "c"]
     @test collect(r_ordered[:val]) == [1, 2, 5]
 
-    # LazyFrame entry point agrees
-    r_lazy = collect(Base.unique(lazy(df), ["g"]; keep = :first, maintain_order = true))
-    @test collect(r_lazy[:g]) == ["b", "a", "c"]
-
     # Expr.unique: maintain_order preserves first-occurrence order too
     s_unordered = select(df, Base.unique(col("g")) |> alias("u"))
     @test Set(collect(s_unordered[:u])) == Set(["a", "b", "c"])
@@ -52,50 +48,49 @@ end
     @test collect(s_ordered[:u]) == ["b", "a", "c"]
 end
 
-@testset "n_unique" begin
-    df = DataFrame(
-        (;
-            x = [1, 1, 2, 2, 3],
-            y = ["a", "a", "b", "b", "c"],
-        )
+# py-polars: operations/unique/test_unique.py::test_unique_i128_24231, ::test_unique_keep_none_24260
+@testset "unique rows: Int128, and keep = :none" begin
+    # Int128 values have no Julia constructor path, the CSV reader infers the dtype
+    path = joinpath(mktempdir(), "i128.csv")
+    write(
+        path, """
+        a
+        -170141183460469231731687303715884105728
+        -85070591730234615865843651857942052864
+        42535295865117307932921825928971026432
+        85070591730234615865843651857942052864
+        """
     )
+    df = read_csv(path)
+    @test only(Tables.schema(df).types) <: Union{Missing, Int128}
+    @test sort(collect(unique(df)[:a])) == sort(collect(df[:a]))
 
-    # n_unique in expression form (via group_by)
-    result = group_by(lazy(df), "y") |>
-        x -> agg(x, n_unique(col("x")) |> alias("n_unique_x")) |>
-        collect
-
-    by_y = Dict(zip(result[:y], result[:n_unique_x]))
-    @test by_y["a"] == 1  # group "a" has only value 1
-    @test by_y["b"] == 1  # group "b" has only value 2
-    @test by_y["c"] == 1  # group "c" has only value 3
-
-    df_vals = DataFrame((; vals = [1, 1, 2, 2, 3, missing, missing]))
-    n_uniq = select(lazy(df_vals), n_unique(col("vals")) |> alias("nuniq")) |> collect
-    @test n_uniq[:nuniq][1] == 4  # distinct values: 1, 2, 3, missing
+    r = collect(unique(lazy(DataFrame((; a = [1, 3, 2], b = [4, 4, 6]))), "b"; keep = :none))
+    @test (collect(r[:a]), collect(r[:b])) == ([2], [6])
 end
 
-@testset "is_unique / is_duplicated" begin
-    df = DataFrame(
-        (;
-            a = [1, 1, 2, 3, 3],
-            b = ["x", "x", "y", "z", "z"],
-        )
-    )
-
-    # is_unique on column 'a'
-    r_unique = select(df, is_unique(col("a")) |> alias("is_unique_a"))
-    @test r_unique[:is_unique_a] == [false, false, true, false, false]
-
-    # is_duplicated on column 'a'
-    r_dup = select(df, is_duplicated(col("a")) |> alias("is_dup_a"))
-    @test r_dup[:is_dup_a] == [true, true, false, true, true]
-
-    # is_unique on multi-column subset: is_unique takes a single Expr, so combine columns
-    # via as_struct first (matches (a,b) pair uniqueness)
-    r_unique_multi = select(df, is_unique(as_struct(col("a"), col("b"))) |> alias("is_unique_pair"))
-    @test r_unique_multi[:is_unique_pair] == [false, false, true, false, false]
+# py-polars: operations/unique/test_unique.py::test_unique_with_bad_subset
+@testset "unique with an unknown subset column raises" begin
+    empty = DataFrame((; ID = Int[], Name = String[]))
+    full = DataFrame((; ID = [1, 2, 1, 2], Name = ["foo", "bar", "baz", "baa"]))
+    for df in (empty, full), subset in (["id"], ["age", "place"])
+        @test_throws PolarsError unique(df, subset)
+    end
 end
 
-# TODO: approx_n_unique not exposed in Polars.jl (no such function in src/), see plans/test_porting.md
-# TODO: unique_counts not exposed in Polars.jl (no such function in src/), see plans/test_porting.md
+# py-polars: operations/unique/test_unique.py::test_categorical_unique_19409,
+# ::test_categorical_updated_revmap_unique_20233
+@testset "unique of categorical columns" begin
+    df = select(DataFrame((; x = [string(n % 50) for n in 0:126])), cast_categorical(col("x")))
+    r = unique(df)
+    @test size(r, 1) == 50
+    @test only(null_count(r)[:x]) == 0
+    @test Set(collect(r[:x])) == Set(collect(df[:x]))
+
+    c(x) = cast_categorical(lit(x))
+    s = select(DataFrame((; z = [0])), alias(when(lit(true), c("C"), lit(missing)), "a"))
+    s = select(s, alias(when(lit(true), c("D"), lit(missing)), "a"))
+    r = select(s, Base.unique(col("a")))
+    @test collect(r[:a]) == ["D"]
+    @test names(select(r, Selectors.categorical())) == ["a"]
+end

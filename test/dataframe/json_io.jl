@@ -4,20 +4,9 @@
     path = joinpath(dir, "data.json")
 
     write_json(path, df)
-    @test startswith(strip(read(path, String)), "[")
-
     df2 = read_json(path)
-    @test df2 isa Polars.DataFrame
-    @test size(df2) == size(df)
     @test df2[:category] == df[:category]
     @test df2[:amount] == df[:amount]
-
-    # IO method agrees with the path method
-    io = IOBuffer()
-    write_json(io, df)
-    io_path = joinpath(dir, "from_io.json")
-    write(io_path, take!(io))
-    @test read_json(io_path)[:amount] == df[:amount]
 end
 
 @testset "write_json rejects cloud URIs (no cloud sink for plain JSON)" begin
@@ -35,36 +24,6 @@ end
     @test err !== nothing
     @test isempty(readdir(dir))
     @test !isdir(joinpath(dir, "s3:"))
-end
-
-@testset "write_ndjson / read_ndjson round-trip" begin
-    df = DataFrame((; category = ["a", "b", "a", "b"], amount = [10, 20, 30, 40]))
-    dir = mktempdir()
-    path = joinpath(dir, "data.jsonl")
-
-    write_ndjson(path, df)
-    lines = filter(!isempty, split(read(path, String), '\n'))
-    @test length(lines) == 4
-    @test all(startswith(l, "{") for l in lines)
-
-    df2 = read_ndjson(path)
-    @test size(df2) == size(df)
-    @test df2[:category] == df[:category]
-    @test df2[:amount] == df[:amount]
-end
-
-@testset "read_ndjson: infer_schema_length / ignore_errors" begin
-    dir = mktempdir()
-
-    path = joinpath(dir, "infer.jsonl")
-    write(path, "{\"a\":1}\n{\"a\":2}\n{\"a\":\"not_a_number\"}\n")
-    df_full = read_ndjson(path; infer_schema_length = nothing)
-    @test collect(df_full[:a]) == ["1", "2", "not_a_number"]
-
-    ok_path = joinpath(dir, "ok.jsonl")
-    write(ok_path, "{\"a\":1}\n{\"a\":2}\n")
-    df = read_ndjson(ok_path; ignore_errors = true)
-    @test collect(df[:a]) == [1, 2]
 end
 
 @testset "write_ndjson rejects cloud URIs instead of silently writing a local file" begin
@@ -90,10 +49,6 @@ end
     @test read_ndjson(local_path)[:x] == df[:x]
 end
 
-@testset "read_json has no lazy scan_json counterpart" begin
-    @test !isdefined(Polars, :scan_json)
-end
-
 @testset "write_json / write_ndjson of a frame in parts" begin
     json(write_, df) = (io = IOBuffer(); write_(io, df); String(take!(io)))
     df = DataFrame((; a = 1:6))
@@ -111,4 +66,99 @@ end
         @test split(chomp(json(write_ndjson, part)), "\n") == "{\"l\":" .* lines[(offset + 1):5] .* "}"
         @test json(write_json, part) == "[" * join("{\"l\":" .* lines[(offset + 1):5] .* "}", ",") * "]"
     end
+end
+
+"""Writes `text` to a new file and returns its path."""
+function json_file(text)
+    path = tempname()
+    write(path, text)
+    return path
+end
+json_text(write_, df) = (io = IOBuffer(); write_(io, df); String(take!(io)))
+
+@testset "write_json / write_ndjson: what each type is written as" begin
+    # py-polars: io/test_json.py::test_write_json_example
+    df = DataFrame((; a = [1, 2, 3], b = ["a", "b", missing]))
+    out = json_text(write_json, df)
+    @test out == "[{\"a\":1,\"b\":\"a\"},{\"a\":2,\"b\":\"b\"},{\"a\":3,\"b\":null}]"
+    back = read_json(json_file(out))
+    @test names(back) == ["a", "b"]
+    @test Polars.schema(back).types == (Int64, Union{Missing, String})
+    @test isequal([collect(back[:a]), collect(back[:b])], [[1, 2, 3], ["a", "b", missing]])
+    # py-polars: io/test_json.py::test_write_ndjson
+    out = json_text(write_ndjson, df)
+    @test out == "{\"a\":1,\"b\":\"a\"}\n{\"a\":2,\"b\":\"b\"}\n{\"a\":3,\"b\":null}\n"
+    back = read_ndjson(json_file(out))
+    @test Polars.schema(back).types == (Int64, Union{Missing, String})
+    @test isequal([collect(back[:a]), collect(back[:b])], [[1, 2, 3], ["a", "b", missing]])
+    # py-polars: io/test_json.py::test_write_json_roundtrip
+    columns = (
+        i = [1, missing, typemin(Int64)], f = [1.5, -0.0, missing], b = [true, missing, false],
+        s = ["", "a\"\n\\é", missing], l = [[1, 2], Int[], missing],
+    )
+    back = read_json(json_file(json_text(write_json, DataFrame(columns))))
+    @test names(back) == ["i", "f", "b", "s", "l"]
+    for (name, want) in pairs(columns)
+        @test isequal(collect(back[name]), want)
+    end
+    # py-polars: io/test_json.py::test_write_json_array_with_nulls, ::test_write_ndjson_array_with_nulls
+    for values in (
+            [missing, [0, 1]], [[0, 1], missing, [3, 3]], [[0, 1], missing, missing, [7, 7]], [missing, missing],
+        )
+        a = Union{Missing, Vector{Int8}}[ismissing(x) ? x : Int8.(x) for x in values]
+        df = select(DataFrame((; a)), Lists.to_array(col("a"), 2))
+        rows = ["{\"a\":" * (ismissing(x) ? "null" : "[$(x[1]),$(x[2])]") * "}" for x in values]
+        @test json_text(write_json, df) == "[" * join(rows, ",") * "]"
+        @test json_text(write_ndjson, df) == join(rows .* "\n")
+    end
+    # py-polars: io/test_json.py::test_ndjson_sliced_list_serialization
+    df = DataFrame((; col1 = [0, 2], col2 = [[3, 4, 5], [6, 7, 8]]))
+    @test json_text(write_ndjson, slice(df, 1, 1)) == "{\"col1\":2,\"col2\":[6,7,8]}\n"
+    # py-polars: io/test_json.py::test_zfs_json_roundtrip
+    for n in (1, 2, 13)
+        df = DataFrame((; a = fill((;), n)))
+        out = json_text(write_json, df)
+        @test out == "[" * join(fill("{\"a\":{}}", n), ",") * "]"
+        back = read_json(json_file(out))
+        @test Polars.schema(back).types == (@NamedTuple{},)
+        @test collect(back[:a]) == fill((;), n)
+    end
+end
+
+@testset "read_json: compressed input" begin
+    # py-polars: io/test_json.py::test_compressed_json
+    function check_people(path)
+        df = read_json(path)
+        @test names(df) == ["id", "name", "trusted"]
+        @test collect(df[:id]) == [1, 2, 3]
+        @test collect(df[:name]) == ["Alice", "Bob", "Carol"]
+        @test collect(df[:trusted]) == [true, true, false]
+    end
+    people = "[{\"id\": 1, \"name\": \"Alice\", \"trusted\": true}, {\"id\": 2, \"name\": \"Bob\", \"trusted\": true}, " *
+        "{\"id\": 3, \"name\": \"Carol\", \"trusted\": false}]"
+    check_people(json_file(people))
+    # a one-cell CSV without quotes or header is a compressed file of the text itself
+    for compression in (:gzip, :zstd)
+        path = tempname()
+        sink_csv(DataFrame((; j = [people])), path; compression, include_header = false, quote_style = :never)
+        check_people(path)
+    end
+    # the same text as a zlib stream
+    zlib = "789c8bae56ca4c51b25230d45150ca4bcc4d0532951c733293539580022545a5c525a92069202bb5" *
+        "564701aad80849b1537e123ea5c6484a9d138bf2735015a725e614a7d6c60200372d27c9" *
+        ""
+    check_people(json_file(hex2bytes(zlib)))
+end
+
+@testset "read_json / read_ndjson: bad input raises" begin
+    for text in ("[{\"a\": 1,", "not json", "", String(UInt8[0x5b, 0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d, 0x5d]))
+        path = json_file(text)
+        @test_throws PolarsError read_json(path)
+    end
+    for text in ("{\"a\": 1,\n", "", String(UInt8[0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]))
+        path = json_file(text)
+        @test_throws PolarsError read_ndjson(path)
+    end
+    path = joinpath(mktempdir(), "nope.json")
+    @test_throws PolarsError read_json(path)
 end

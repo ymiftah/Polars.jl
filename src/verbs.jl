@@ -131,10 +131,16 @@ Concatenate multiple frames. `how` selects the mode:
 - `:diagonal`: stack rows, matching columns by *name* -- frames may have different columns
   (missing ones are filled with `missing`).
 - `:diagonal_relaxed`: `:diagonal` with the same supertype relaxation as `:vertical_relaxed`.
-- `:horizontal`: stack columns side by side (all frames must have the same row count).
+- `:horizontal`: stack columns side by side. Shorter frames are filled up with `missing`.
 """
-concat(frames::Vector{DataFrame}; how::Symbol = :vertical) =
-    collect(concat(map(lazy, frames); how))
+function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
+    # As in `vstack`, any frame can follow one without columns.
+    if how in (:vertical, :vertical_relaxed)
+        start = findfirst(frame -> size(frame, 2) > 0, frames)
+        start === nothing || (frames = frames[start:end])
+    end
+    return collect(concat(map(lazy, frames); how))
+end
 concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) =
     LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
 
@@ -160,8 +166,9 @@ vstack(df::DataFrame, other::DataFrame) = DataFrame(polars_dataframe_vstack(df, 
 Fill `null` values in `df` with `value`: a plain value, an `Expr`, or a `Symbol` naming a column.
 
 Note: a plain value only fills the columns that can hold such a value: a number the numeric ones, a
-string the String and Categorical ones, `true` the Bool ones, a `Date` the Date ones, and so on. An
-`Expr` fills every column, which changes the ones of another dtype to one that fits both.
+string the String and Categorical ones, `true` the Bool ones, a `Date` the Date ones, and so on, and
+each of them the columns of dtype Null. An `Expr` fills every column, which changes the ones of
+another dtype to one that fits both.
 
 Note: distinct from the `Expr`-level [`fill_null`](@ref) (fills nulls within one expression, for
 use inside [`select`](@ref)/[`with_columns`](@ref)) and from
@@ -178,7 +185,7 @@ function fill_null(df::LazyFrame, value)
         return _apply(API.polars_lazy_frame_fill_null, df, value)
     end
     value isa AbstractString && (value = lit(value))
-    return with_columns(df, fill_null(Selectors.as_expr(columns), value))
+    return with_columns(df, fill_null(Selectors.as_expr(columns | Selectors.by_dtype(Missing)), value))
 end
 fill_null(df::DataFrame, value) = fill_null(lazy(df), value) |> collect
 
@@ -327,7 +334,7 @@ literal in `[0, 1]`), using the given interpolation `method` (see the per-`Expr`
 [`Statistics.quantile`](@ref) for the choices).
 """
 Statistics.quantile(df::Union{DataFrame, LazyFrame}, q; method::Symbol = :nearest) =
-    _apply(API.polars_lazy_frame_quantile, df, convert(Expr, q), method)
+    _apply(API.polars_lazy_frame_quantile, df, _quantile_expr(q), method)
 
 """
     Base.prod(df::LazyFrame)::LazyFrame

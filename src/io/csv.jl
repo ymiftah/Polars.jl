@@ -23,9 +23,11 @@ Rust learns the dtypes. `nothing` if there are none. `option` is what the caller
 function _schema_frame(schema::AbstractDict, option)
     isempty(schema) && return nothing
     return DataFrame(
-        Series[_empty_series(T, String(name); option = "$option[$(repr(name))]") for (name, T) in schema]
+        Series[_schema_series(T, String(name); option = "$option[$(repr(name))]") for (name, T) in schema]
     )
 end
+# The CategoricalArrays extension adds a method, for a Categorical column.
+_schema_series(T, name; option) = _empty_series(T, name; option)
 
 """
     scan_csv(path::String;
@@ -70,7 +72,8 @@ Lazily scans a CSV file, glob pattern, or directory of CSV files, without readin
 - `infer_schema_length`: rows to sample for schema inference (`nothing` does a full scan).
 - `schema_overrides`: the types of some columns, as in `Dict("id" => String, "price" => Float64)`,
   which overwrite the inferred ones. The other columns are still inferred. Without a header, the
-  names are `"column_1"`, `"column_2"`, ...
+  names are `"column_1"`, `"column_2"`, ... The type of a categorical column is the element type of a
+  vector of CategoricalArrays.jl, `CategoricalValue{String, UInt32}`.
 - `ignore_errors`: continue with the next batch when a parse error is encountered.
 - `low_memory`: trade speed for lower peak memory use.
 - `rechunk`: rechunk each file's columns into contiguous memory after reading.

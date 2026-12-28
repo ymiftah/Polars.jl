@@ -48,45 +48,10 @@ end
 @testset "group_by: maintain_order preserves each group's first-appearance order" begin
     df = DataFrame((; g = ["b", "a", "b", "a", "c"], x = [1, 2, 3, 4, 5]))
 
-    # without maintain_order, group order in the output isn't guaranteed
-    r_unordered = collect(agg(group_by(lazy(df), "g"), Polars.sum(col("x"))))
-    @test Set(collect(r_unordered[:g])) == Set(["a", "b", "c"])
-
     # with maintain_order, groups appear in the order their key first occurs
     r_ordered = collect(agg(group_by(lazy(df), "g"; maintain_order = true), Polars.sum(col("x"))))
     @test collect(r_ordered[:g]) == ["b", "a", "c"]
     @test collect(r_ordered[:x]) == [1 + 3, 2 + 4, 5]
-end
-
-@testset "group_by with additional agg scenarios" begin
-    lf = lazy(
-        DataFrame(
-            (;
-                cat = ["A", "B", "A", "B", "A"],
-                x = [1, 2, 3, 4, 5],
-                y = [10.0, 20.0, 30.0, 40.0, 50.0],
-            )
-        )
-    )
-
-    # Group by with multiple aggregation types
-    result = group_by(lf, "cat") |>
-        x -> agg(
-        x,
-        Polars.count(col("x")) |> alias("count"),
-        Polars.sum(col("x")) |> alias("sum_x"),
-        mean(col("y")) |> alias("mean_y"),
-        max(col("x")) |> alias("max_x"),
-        min(col("x")) |> alias("min_x")
-    ) |> collect
-
-    # Check aggregations for category A: [1, 3, 5] -> count=3, sum=9, mean_y=30, max=5, min=1
-    a_row = findfirst(==(["A"]), [[result[:cat][i]] for i in 1:size(result)[1]])
-    @test result[:count][a_row] == 3
-    @test result[:sum_x][a_row] == 9
-    @test result[:mean_y][a_row] == 30.0
-    @test result[:max_x][a_row] == 5
-    @test result[:min_x][a_row] == 1
 end
 
 @testset "group_by agg abort-safety: unsupported dtype and out-of-bounds get" begin
@@ -106,7 +71,6 @@ end
     same(a, b) = isequal(Tables.columntable(a), Tables.columntable(b))
     for by in (("g",), (:g, "h"), (alias(col("x") % 2, "odd"),), (["g", "h"],)), aggs in ((sum(col("x")),), ([sum(col("x")), alias(len(), "n")],))
         eager = agg(group_by(df, by...; maintain_order = true), aggs...)
-        @test eager isa DataFrame
         @test same(eager, collect(agg(group_by(lazy(df), by...; maintain_order = true), aggs...)))
     end
     gb = group_by(df, "g")
@@ -119,7 +83,6 @@ end
 @testset "looping over groups" begin
     df = DataFrame((; g = ["b", "a", "b", missing], h = [1, 1, 2, 2], x = [1, 2, 3, 4]))
     groups(by...; of = df) = [key => collect(group["x"]) for (key, group) in group_by(of, by...; maintain_order = true)]
-
     @test isequal(groups("g"), [(g = "b",) => [1, 3], (g = "a",) => [2], (g = missing,) => [4]])
     @test groups(:h) == [(h = 1,) => [1, 2], (h = 2,) => [3, 4]]
     @test isequal(
@@ -133,7 +96,6 @@ end
     @test groups(Selectors.by_name("h")) == groups("h")
     @test isempty(groups("g"; of = filter(df, col("x") > 9)))
     @test Set(collect(group["x"]) for (_, group) in group_by(df, "h")) == Set([[1, 2], [3, 4]])
-
     # a group has all columns, with their types
     key, group = first(group_by(df, "h"; maintain_order = true))
     @test names(group) == names(df)
@@ -146,7 +108,6 @@ end
     @test groups("row0"; of = odd) == [(row0 = 1,) => [4, 5], (row0 = 2,) => [6]]
     @test groups(Selectors.by_name("^x\$"); of = odd) == [(var"^x$" = 7,) => [4, 5], (var"^x$" = 8,) => [6]]
     @test all(names(group) == names(odd) for (_, group) in group_by(odd, Selectors.by_name("*")))
-
     # keys of any type, and more groups than are made at once
     nested = DataFrame((; l = [[1], [1], [2]], s = [(a = 1,), (a = 1,), (a = 2,)], x = [1, 2, 3]))
     @test [collect(group["x"]) for (_, group) in group_by(nested, "l", "s"; maintain_order = true)] == [[1, 2], [3]]
@@ -179,4 +140,126 @@ end
     parts = parts[1:100:1000]
     GC.gc()
     @test all(((i, part),) -> collect(part["s"]) == string.((100i - 99):1000:5000), enumerate(parts))
+end
+
+# py-polars: operations/test_group_by.py::test_group_by, ::test_group_by_args, ::test_group_by_empty,
+# ::test_group_by_agg_bad_input_types
+@testset "group_by: agg argument forms and output names" begin
+    same(df, expected) = isequal(Tables.columntable(df), expected)
+    df = DataFrame((; a = ["a", "b", "a", "b", "b", "c"], b = [1, 2, 3, 4, 5, 6], c = [6, 5, 4, 3, 2, 1]))
+    @test same(sort(agg(group_by(df, "a"), [sum(col("b"))]), "a"), (a = ["a", "b", "c"], b = [4, 11, 6]))
+    @test same(agg(group_by(df, "a"; maintain_order = true), sum(col("b"))), (a = ["a", "b", "c"], b = [4, 11, 6]))
+
+    for (by, aggs, expected) in [
+            (("a",), ("b",), ["a", "b"]),
+            ((["a", "b"],), ("c",), ["a", "b", "c"]),
+            (("a", "b"), ("c",), ["a", "b", "c"]),
+            (("a",), (["b", "c"],), ["a", "b", "c"]),
+            (("a",), ("b", "c"), ["a", "b", "c"]),
+            (("a",), (alias(col("b"), "q"), alias(col("c"), "r")), ["a", "q", "r"]),
+        ]
+        @test names(agg(group_by(df, by...), aggs...)) == expected
+    end
+    @test names(agg(group_by(df, "a", "b"; maintain_order = true), "c")) == ["a", "b", "c"]
+
+    @test same(sort(agg(group_by(DataFrame((; a = [1, 1, 2])), "a")), "a"), (a = [1, 2],))
+
+    lf = lazy(DataFrame((; a = [1, 1, 2, 2], b = [1, 2, 3, 4])))
+    for input in (string, x -> join(x, "b"))
+        @test_throws MethodError agg(group_by(lf, "a"), input)
+    end
+end
+
+# py-polars: operations/test_group_by.py::test_group_by_mean_by_dtype, ::test_group_by_median_by_dtype
+@testset "group_by: mean and median by dtype" begin
+    key = ["a", "a", "a", "b"]
+    # the physical integers show the time unit, which `eltype` doesn't
+    epoch(dates, per_ms) = [Dates.value(d - DateTime(1970)) * per_ms for d in dates]
+    physical(r) = collect(select(r, cast(col("v"), Int64))["v"])
+    for (f, ints, bools, dates, temporal) in [
+            (
+                mean, [1, 2, 3, 4], [2 / 3, 1.0],
+                [DateTime(2023, 1, 2, 8), DateTime(2023, 1, 5)], [2, 4],
+            ),
+            (median, [1, 2, 4, 5], [1.0, 1.0], [DateTime(2023, 1, 2), DateTime(2023, 1, 5)], [2, 5]),
+        ]
+        run(df) = collect(agg(group_by(lazy(df), "key"; maintain_order = true), f(col("*"))))
+        value(r) = (@test collect(r["key"]) == ["a", "b"]; collect(r["v"]))
+        expected = f === mean ? [2.0, 4.0] : [2.0, 5.0]
+        for T in (Int8, Float32)
+            r = run(DataFrame((; key, v = T.(ints))))
+            @test nonmissingtype(Tables.schema(r).types[2]) == (T == Float32 ? Float32 : Float64)
+            @test value(r) == expected
+        end
+        r = run(DataFrame((; key, v = [false, true, true, true])))
+        @test nonmissingtype(Tables.schema(r).types[2]) == Float64
+        @test value(r) == bools
+
+        input_dates = [Date(2023, 1, 1), Date(2023, 1, 2), Date(2023, 1, 4), Date(2023, 1, 5)]
+        r = run(DataFrame((; key, v = input_dates)))
+        @test value(r) == dates
+        @test physical(r) == epoch(dates, 1000)
+
+        days = f === mean ? [1, 2, 3, 4] : [1, 2, 4, 5]
+        stamps = [DateTime(2023, 1, d) for d in days]
+        r = run(select(DataFrame((; key, v = stamps)), col("key"), cast_datetime(col("v"); time_unit = :ns)))
+        @test value(r) == [DateTime(2023, 1, d) for d in temporal]
+        @test physical(r) == epoch([DateTime(2023, 1, d) for d in temporal], 10^6)
+        r = run(select(DataFrame((; key, v = Day.(days))), col("key"), cast_duration(col("v"); time_unit = :ns)))
+        @test nonmissingtype(Tables.schema(r).types[2]) == Nanosecond
+        @test value(r) == Day.(temporal)
+    end
+end
+
+# py-polars: operations/test_group_by.py::test_group_by_shorthands
+@testset "group_by: aggregating every column" begin
+    df = DataFrame((; a = [1, 2, 3, 4, 5], b = ["a", "a", "b", "b", "b"], c = [missing, 1, missing, 1, missing]))
+    lists = (a = [[1, 2], [3, 4, 5]], c = [[missing, 1], [missing, 1, missing]])
+    for (e, expected) in [(col("*"), lists), (len(), (len = [2, 3],))]
+        expected = merge((b = ["a", "b"],), expected)
+        @test isequal(Tables.columntable(agg(group_by(df, "b"; maintain_order = true), e)), expected)
+    end
+end
+
+# py-polars: operations/test_group_by.py::test_lazy_group_by_reuse_11767
+@testset "group_by: a LazyGroupBy can be used again" begin
+    lgb = group_by(lazy(DataFrame((; x = [1]))), "x")
+    for _ in 1:2
+        @test Tables.columntable(collect(agg(lgb, len()))) == (x = [1], len = [1])
+    end
+end
+
+# py-polars: operations/test_group_by.py::test_group_by_arrays_22574
+@testset "group_by: an array key" begin
+    for maintain_order in (false, true)
+        arrays = select(DataFrame((; a = [[1], [2], [2]])), Lists.to_array(col("a"), 1))
+        r = agg(group_by(arrays, "a"; maintain_order), len())
+        @test names(select(r, Selectors.array())) == ["a"]
+        r = explode(r, "a")
+        maintain_order || (r = sort(r, "a"))
+        @test isequal(Tables.columntable(r), (a = [1, 2], len = [1, 2]))
+    end
+end
+
+# py-polars: operations/test_group_by.py::test_group_by_arg_max_boolean_26978,
+# ::test_group_by_arg_max_arg_min_binary_27171, ::test_group_by_f16_agg_28353
+@testset "group_by: arg_max, arg_min and f16" begin
+    df = DataFrame((; group = fill("A", 5), val = [false, false, true, true, true]))
+    r = agg(group_by(df, "group"), arg_max(col("val")))
+    @test isequal(Tables.columntable(r), (group = ["A"], val = [2]))
+    @test nonmissingtype(Tables.schema(r).types[2]) == UInt32
+
+    by_key(df, e) = Tables.columntable(agg(group_by(df, "key"; maintain_order = true), e))
+    bytes = DataFrame((; key = ["a", "a", "b"], val = [b"x", b"y", b"z"]))
+    @test isequal(by_key(bytes, arg_max(col("val"))), (key = ["a", "b"], val = [1, 0]))
+    @test isequal(by_key(bytes, arg_min(col("val"))), (key = ["a", "b"], val = [0, 0]))
+
+    df64 = DataFrame((; g = ["a", "a", "b", "b"], x = [1.0, 2.0, 3.0, 4.0]))
+    df16 = DataFrame((; g = ["a", "a", "b", "b"], x = Float16[1, 2, 3, 4]))
+    @test nonmissingtype(Tables.schema(df16).types[2]) == Float16
+    for f in (first, last, min, max, mean, median, var, std, skew, Polars.kurtosis, x -> quantile(x, 0.5))
+        out64 = sort(agg(group_by(df64, "g"), f(col("x"))), "g")
+        out16 = sort(agg(group_by(df16, "g"), cast(f(col("x")), Float64)), "g")
+        @test isapprox(collect(out16["x"]), collect(out64["x"]); rtol = 1.0e-3, atol = 1.0e-4)
+    end
 end

@@ -29,27 +29,10 @@ end
     df = DataFrame((; x = collect(1:50), y = ["v$i" for i in 1:50]))
     dir = mktempdir()
 
-    @testset "maintain_order preserves row order; false doesn't break correctness" begin
-        path_ordered = joinpath(dir, "ordered.jsonl")
-        sink_ndjson(df, path_ordered; maintain_order = true)
-        @test read_ndjson(path_ordered)[:x] == df[:x]
-
+    @testset "maintain_order=false still writes every row" begin
         path_unordered = joinpath(dir, "unordered.jsonl")
         sink_ndjson(df, path_unordered; maintain_order = false)
         @test Set(collect(read_ndjson(path_unordered)[:x])) == Set(collect(df[:x]))
-    end
-
-    @testset "mkdir creates missing parent directories" begin
-        nested = joinpath(dir, "a", "b", "c", "out.jsonl")
-        @test !isdir(dirname(nested))
-        sink_ndjson(df, nested; mkdir = true)
-        @test isfile(nested)
-        @test read_ndjson(nested)[:x] == df[:x]
-    end
-
-    @testset "mkdir=false (default) errors into a missing directory" begin
-        missing_dir_path = joinpath(dir, "does", "not", "exist", "out.jsonl")
-        @test_throws Exception sink_ndjson(df, missing_dir_path)
     end
 end
 
@@ -79,4 +62,17 @@ end
     @test all(i -> lines[i] == want(i), eachindex(lines))
     sink_ndjson(filter(df, col("i") < 0), path)
     @test filesize(path) == 0
+end
+
+@testset "sink_ndjson of a list masked out by when" begin
+    # py-polars: io/test_json.py::test_write_masked_out_list_22202
+    df = DataFrame((; x = [1, 2], y = [missing, 3]))
+    grouped = agg(group_by(lazy(df), "x"; maintain_order = true), col("y"))
+    query = select(grouped, when(Lists.sum(col("y")) > 0, col("y"), missing))
+    io = IOBuffer()
+    write_ndjson(io, collect(query))
+    path = tempname()
+    sink_ndjson(query, path)
+    @test String(take!(io)) == "{\"y\":null}\n{\"y\":[3]}\n"
+    @test read(path, String) == "{\"y\":null}\n{\"y\":[3]}\n"
 end

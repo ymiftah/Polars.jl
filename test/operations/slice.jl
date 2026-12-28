@@ -1,0 +1,25 @@
+# Offsets are 0-based. `slice` has no default length, so upstream's `None` is written as `typemax(Int)`.
+
+@testset "slice and limit" begin
+    # py-polars: operations/test_slice.py::test_python_slicing_data_frame
+    df = DataFrame((; a = [1, 2, 3], b = ["a", "b", "c"]))
+    for (offset, len, a, b) in [
+            (1, 10, [2, 3], ["b", "c"]), (1, 2, [2, 3], ["b", "c"]),
+            (1, typemax(Int), [2, 3], ["b", "c"]), (-5, 4, [1, 2], ["a", "b"]),
+        ]
+        r = slice(df, offset, len)
+        @test r[:a] == a
+        @test r[:b] == b
+    end
+
+    # py-polars: operations/test_slice.py::test_python_slicing_series
+    s = DataFrame((; a = UInt8.(0:5)))
+    for (offset, len, expected) in [
+            (2, 3, [2, 3, 4]), (-2, typemax(Int32), [4, 5]),
+        ]
+        @test select(s, slice(col("a"), offset, len))[:a] == expected
+    end
+
+    # negative `n` is rejected here (see the `head` docstring)
+    @test_throws ArgumentError limit(DataFrame((; a = 0:9)), -7)
+end

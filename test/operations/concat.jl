@@ -7,24 +7,10 @@
     @test r[:id] == [1, 2, 3, 4]
     @test r[:name] == ["x", "y", "z", "w"]
 
-    # LazyFrame entry point agrees, and stacks every frame in the list including the first
-    r_lazy = concat([lazy(a), lazy(b)]) |> collect
-    @test r_lazy[:id] == r[:id]
-    @test r_lazy[:name] == r[:name]
-
-    # concatenating a frame with itself doubles it, including the first occurrence
-    r_self = concat([a, a])
-    @test size(r_self) == (4, 2)
-    @test r_self[:id] == [1, 2, 1, 2]
-
     # single-frame concat is a no-op
     r_single = concat([a])
     @test size(r_single) == (2, 2)
     @test r_single[:id] == [1, 2]
-
-    # explicit how=:vertical agrees with the default
-    r_explicit = concat([a, b]; how = :vertical)
-    @test r_explicit[:id] == r[:id]
 end
 
 @testset "concat how modes" begin
@@ -61,18 +47,66 @@ end
     @test_throws ErrorException concat([a, e]; how = :bogus)
 end
 
+# py-polars: functions/test_concat.py::test_concat_with_empty_dataframes, ::test_concat_to_empty
 @testset "concat with empty (0-row) frames" begin
     # a 0-row frame with a real (non-empty) schema concatenates cleanly with data on either side
     # (py-polars test_concat_with_empty_dataframes)
     empty_typed = DataFrame((; a = Int64[], b = String[]))
     data = DataFrame((; a = [1, 2], b = ["x", "y"]))
-    @test collect(concat([empty_typed, data])[:a]) == [1, 2]
-    @test collect(concat([data, empty_typed])[:a]) == [1, 2]
+    for out in (concat([empty_typed, data]), concat([data, empty_typed]))
+        @test collect(out[:a]) == [1, 2]
+        @test collect(out[:b]) == ["x", "y"]
+    end
 
     # a genuinely SCHEMA-LESS frame (0 rows, 0 columns -- distinct from a 0-row frame that still
-    # has a real column schema, above) fails to concat here even though py-polars' `pl.concat`
-    # treats it as vacuously compatible with anything (py-polars test_concat_to_empty). Confirmed
-    # live divergence -- see plans/parity/api_gap_audit.md Group 1.
+    # has a real column schema, above) can be followed by any other
     schemaless = DataFrame(NamedTuple())
-    @test_broken collect(concat([schemaless, DataFrame((; a = [1]))])[:a]) == [1]
+    @test collect(concat([schemaless, DataFrame((; a = [1]))])[:a]) == [1]
+    relaxed = concat([schemaless, DataFrame((; a = [1])), DataFrame((; a = [2.5]))]; how = :vertical_relaxed)
+    @test collect(relaxed[:a]) == [1.0, 2.5]
+    @test size(concat([schemaless, schemaless])) == (0, 0)
+    @test_throws PolarsError concat([DataFrame((; a = [1])), schemaless])
+end
+
+# py-polars: functions/test_concat.py::test_concat_horizontally_strict
+@testset "concat :horizontal pads shorter frames with nulls" begin
+    d1 = DataFrame((; c = [11], d = [42]))
+    d2 = DataFrame((; c = [11, 12], d = [42, 24]))
+    d3 = DataFrame((; a = [0, 1, 2], b = [1, 2, 3]))
+    for (left, c, d) in [(d1, [11, missing, missing], [42, missing, missing]), (d2, [11, 12, missing], [42, 24, missing])]
+        for out in (concat([left, d3]; how = :horizontal), collect(concat([lazy(left), lazy(d3)]; how = :horizontal)))
+            @test names(out) == ["c", "d", "a", "b"]
+            @test isequal(collect(out[:c]), c)
+            @test isequal(collect(out[:d]), d)
+            @test collect(out[:a]) == [0, 1, 2]
+            @test collect(out[:b]) == [1, 2, 3]
+        end
+    end
+end
+
+# py-polars: functions/test_concat.py::test_concat_df, ::test_concat_series, ::test_concat_single_element, ::test_concat_invalid_how_parameter, ::test_concat_unsupported_type, ::test_concat_invalid_schema_err_20355
+@testset "concat: repeated inputs and errors" begin
+    df1 = DataFrame((; a = [2, 1, 3], b = [1, 2, 3], c = [1, 2, 3]))
+    r = concat([df1, df1, df1])
+    @test collect(r[:a]) == repeat([2, 1, 3], 3)
+    @test collect(r[:c]) == repeat([1, 2, 3], 3)
+    @test collect(df1[:a]) == [2, 1, 3]
+    @test size(df1) == (3, 3)
+
+    @test_throws PolarsError concat(DataFrame[])
+    @test_throws PolarsError concat(Polars.LazyFrame[])
+
+    lf1 = lazy(DataFrame((; x = [1], y = [missing])))
+    lf2 = lazy(DataFrame((; y = [1])))
+    @test_throws PolarsError collect(concat([lf1, lf2]); engine = :streaming)
+end
+
+# py-polars: functions/test_concat.py::test_concat_ordered_union_slice_done_28272, ::test_concat_lf_stack_overflow
+@testset "concat: nested unions" begin
+    bar = lazy(DataFrame((; a = [0])))
+    for i in 0:999
+        bar = concat([bar, lazy(DataFrame((; a = [i])))])
+    end
+    out = collect(bar)
+    @test collect(out[:a]) == [0; 0:999]
 end

@@ -26,4 +26,10 @@ end
 Polars._wiretype(::Type{<:CategoricalValue{T}}, outer::Tuple) where {T} = Polars._wiretype(T, outer)
 Polars._wirevalue(::Type{W}, x::CategoricalValue) where {W} = Polars._wirevalue(W, unwrap(x))
 
+# `schema_overrides = Dict("x" => eltype(v))` for a categorical vector `v`
+Polars._schema_series(::Type{<:Union{Missing, CategoricalValue{<:AbstractString}}}, name; option) =
+    Polars.Series(name, categorical(String[]))
+# `Missing` alone is a subtype of that `Union` too.
+Polars._schema_series(::Type{Missing}, name; option) = Polars._empty_series(Missing, name; option)
+
 end

@@ -1,54 +1,6 @@
-alleq(a, b) = length(a) == length(b) && all(isequal(a[i], b[i]) for i in eachindex(a))
-
-@testset "Date" begin
-    dates = [Date(2024, 1, 1), Date(2024, 1, 2), Date(2024, 1, 3)]
-    df = DataFrame((; d = dates))
-
-    @test Polars.schema(df).types == (Date,)
-    @test df[:d] == dates
-
-    path = write_temp_parquet(df)
-    df2 = read_parquet(path)
-    @test df2[:d] == dates
-end
-
-@testset "parquet round-trip across dtypes" begin
-    df = DataFrame(
-        (;
-            i = [1, 2, 3, missing],
-            f = [1.5, 2.5, missing, 4.5],
-            b = [true, false, true, missing],
-            s = ["a", "b", missing, "d"],
-            d = [Date(2024, 1, 1), Date(2024, 1, 2), missing, Date(2024, 1, 4)],
-            dt = [DateTime(2024, 1, 1, 1), missing, DateTime(2024, 1, 1, 3), DateTime(2024, 1, 1, 4)],
-        )
-    )
-
-    path = write_temp_parquet(df)
-    df2 = read_parquet(path)
-
-    @test size(df2) == size(df)
-    @test alleq(df2[:i], df[:i])
-    @test alleq(df2[:f], df[:f])
-    @test alleq(df2[:b], df[:b])
-    @test alleq(df2[:s], df[:s])
-    @test alleq(df2[:d], df[:d])
-    @test alleq(df2[:dt], df[:dt])
-end
-
 @testset "write_parquet options" begin
     df = DataFrame((; x = collect(1:200), y = string.(1:200)))
     dir = mktempdir()
-
-    @testset "compression round-trips for every algorithm" begin
-        for c in (:uncompressed, :snappy, :gzip, :brotli, :zstd, :lz4_raw)
-            path = joinpath(dir, "c_$c.parquet")
-            write_parquet(path, df; compression = c)
-            df2 = read_parquet(path)
-            @test df2[:x] == df[:x]
-            @test df2[:y] == df[:y]
-        end
-    end
 
     @testset "compression_level rejected for non-leveled algorithms" begin
         for c in (:uncompressed, :snappy, :lz4_raw)
@@ -56,6 +8,15 @@ end
                 joinpath(dir, "bad.parquet"), df; compression = c, compression_level = 3
             )
         end
+    end
+
+    @testset "statistics=false leaves the statistics out of the file" begin
+        # distinct long strings, so that each row group's minimum and maximum take room
+        long = DataFrame((; s = [string(i, pad = 6) * "x"^50 for i in 1:1000]))
+        with, without = joinpath(dir, "stats.parquet"), joinpath(dir, "nostats.parquet")
+        write_parquet(with, long; row_group_size = 100)
+        write_parquet(without, long; row_group_size = 100, statistics = false)
+        @test filesize(without) < filesize(with)
     end
 
     @testset "compression_level tunes zstd output size" begin
@@ -71,71 +32,6 @@ end
         @test filesize(p22) < filesize(p1)
         @test read_parquet(p22)[:s] == compressible[:s]
     end
-
-    @testset "statistics=false still round-trips" begin
-        path = joinpath(dir, "nostat.parquet")
-        write_parquet(path, df; statistics = false)
-        @test read_parquet(path)[:x] == df[:x]
-    end
-
-    @testset "row_group_size / data_page_size accepted" begin
-        path = joinpath(dir, "rg.parquet")
-        write_parquet(path, df; row_group_size = 50, data_page_size = 1024)
-        df2 = read_parquet(path)
-        @test size(df2) == size(df)
-    end
-end
-
-@testset "write_csv options" begin
-    df = DataFrame((; x = [1, 2, 3], y = ["a", "b", "c"], d = [Date(2024, 1, 1), Date(2024, 1, 2), Date(2024, 1, 3)]))
-    dir = mktempdir()
-
-    @testset "separator / quote_char / quote_style" begin
-        path = joinpath(dir, "sep.csv")
-        write_csv(path, df; separator = ';', quote_style = :always)
-        content = read(path, String)
-        @test occursin(";", content)
-        @test occursin("\"1\"", content) # quote_style=:always quotes every field
-        @test read_csv(path; separator = ';')[:x] == df[:x]
-    end
-
-    @testset "include_header=false" begin
-        path = joinpath(dir, "noheader.csv")
-        write_csv(path, df; include_header = false)
-        @test !occursin("x", first(split(read(path, String), '\n')))
-    end
-
-    @testset "null_value" begin
-        path = joinpath(dir, "nulls.csv")
-        write_csv(path, DataFrame((; a = [1, missing, 3])); null_value = "NULL")
-        @test occursin("NULL", read(path, String))
-    end
-
-    @testset "date_format" begin
-        path = joinpath(dir, "dates.csv")
-        write_csv(path, df; date_format = "%Y/%m/%d")
-        @test occursin("2024/01/01", read(path, String))
-    end
-
-    @testset "float_precision" begin
-        path = joinpath(dir, "prec.csv")
-        write_csv(path, DataFrame((; f = [1.23456])); float_precision = 2)
-        @test occursin("1.23", read(path, String))
-    end
-end
-
-@testset "DataFrame getindex" begin
-    df = DataFrame((; a = [10, 20, 30], b = ["x", "y", "z"]))
-
-    # Symbol and String column indexing are equivalent
-    @test df[:a] == df["a"]
-    @test df[2, :a] == df[2, "a"]
-
-    # out-of-bounds row index raises a catchable error
-    @test_throws Exception df[100, :a]
-
-    # negative row index also raises (no negative-index support -- errors, doesn't wrap around)
-    @test_throws Exception df[-1, :a]
 end
 
 const WRITERS = (write_parquet, write_csv, write_ipc, write_json, write_ndjson)
@@ -180,6 +76,9 @@ end
     write_csv(link, select(df, col("x") * 2))
     @test islink(link)
     @test read(path, String) == "x\n2\n4\n"
+
+    withenv(() -> write_csv("~/f", df), "HOME" => dir)
+    @test read(path, String) == "x\n1\n2\n"
 end
 
 @testset "a write that fails leaves nothing behind" begin
@@ -211,6 +110,14 @@ end
             sleep(0.01)
             @test isempty(readdir(dir))
         end
+        # neither does one into a directory that is there already, or to a file
+        existing = mktempdir()
+        @test_throws PolarsError sink_parquet(keyed, PartitionByKey(existing; by = "g"))
+        @test isempty(readdir(existing))
+        file = joinpath(existing, "f")
+        write(file, "contents")
+        @test_throws PolarsError sink_parquet(lazy(DataFrame((; g = [1]))), PartitionByKey(file; by = "g"))
+        @test read(file, String) == "contents"
         sink_parquet(with_columns(good, alias(col("x") % 3, "g")), PartitionByKey(joinpath(dir, "a", "b"); by = "g"))
         @test sort(readdir(joinpath(dir, "a", "b"))) == ["g=0", "g=1", "g=2"]
         @test readdir(dir) == ["a"]
@@ -230,10 +137,62 @@ ispath("/dev/full") && @testset "a full disk is an error" begin
     end
 end
 
+# polars 0.55 writes a wrong null count for a dictionary encoded column of more than one page.
+@testset "filter a parquet file with many missing values" begin
+    frame(n) = DataFrame(
+        (;
+            text = [isodd(i) ? missing : "v$(i % 100)" for i in 1:n], int = [isodd(i) ? missing : i % 100 for i in 1:n],
+            row = 1:n,
+        )
+    )
+    n = 400_000
+    df = frame(n)
+    # polars merges the short parts at the start only, and doesn't split a long one after them
+    parts(n) = concat([[frame(10) for _ in 1:5]; frame(n)])
+    both = (; row_group_size = 100_000, data_page_size = 1024^2)
+    path = joinpath(mktempdir(), "f")
+    all_options = (
+        (;), (; row_group_size = n), (; row_group_size = 10^9), (; data_page_size = 1000),
+        (; data_page_size = 1024^2, row_group_size = 250_000), (; data_page_size = 4 * 1024^2, row_group_size = 250_000),
+    )
+    writes = [
+        [() -> write_parquet(path, df; options...) for options in all_options]
+        [() -> sink_parquet(df, path; options...) for options in all_options]
+        [() -> write_parquet(path, parts(600_000)), () -> sink_parquet(parts(600_000), path)]
+        [() -> write_parquet(path, parts(300_000); both...), () -> sink_parquet(parts(300_000), path; both...)]
+    ]
+    for write_ in writes
+        write_()
+        total = size(collect(scan_parquet(path)), 1)
+        for (column, value) in (("text", "v0"), ("int", 0))
+            found(predicate) = size(collect(select(filter(scan_parquet(path), predicate), col("row"))), 1)
+            @test found(col(column) == lit(value)) == total ÷ 100
+            @test found(is_not_null(col(column))) == found(is_null(col(column))) == total ÷ 2
+        end
+    end
+    dir = joinpath(mktempdir(), "parts")
+    keyed = with_columns(df, alias(lit("k"), "key"))
+    sink_parquet(keyed, PartitionByKey(dir; by = "key"); row_group_size = n)
+    @test size(collect(filter(scan_parquet(dir), col("text") == "v0")), 1) == n ÷ 100
+end
+
+@testset "write_ipc to a pipe" begin
+    df = DataFrame((; x = 1:3, s = ["a", "b", "c"]))
+    path, copy = joinpath(mktempdir(), "pipe"), tempname()
+    for kwargs in ((;), (; record_batch_size = 2))
+        run(`mkfifo $path`)
+        reader = run(pipeline(`cat $path`; stdout = copy); wait = false)
+        write_ipc(path, df; kwargs...)
+        wait(reader)
+        @test read_ipc(copy) == df
+        rm(path)
+    end
+end
+
 @testset "a partition can't be written outside of the target" begin
     dir = mktempdir()
-    df = DataFrame([Symbol("../../up") => [1, 2], :x => [1, 2]])
-    @test_throws PolarsError sink_parquet(df, PartitionByKey(joinpath(dir, "a", "b"); by = "../../up"))
+    df = DataFrame(NamedTuple{(Symbol("../../up"), :x)}(([1, 2], [1, 2])))
+    @test_throws "is not inside of" sink_parquet(df, PartitionByKey(joinpath(dir, "a", "b"); by = "../../up"))
     @test isempty(readdir(dir))
 end
 

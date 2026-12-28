@@ -31,6 +31,17 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   collecting its values directly (e.g. write straight to parquet), or `explode(df, "col")` it to
   get its elements as rows.
 
+- **Filtering a scan of a Parquet file from another program that uses polars 0.55 can miss rows**, up to
+  all of them, if a column has many missing values. polars writes a wrong number of missing values for
+  row groups of more than about 200,000 rows, or with small data pages. Read such a file with
+  `scan_parquet(path; use_statistics = false)`. `write_parquet` and `sink_parquet` of this package avoid
+  the problem, but files written by version 0.9.0 or older can have it.
+
+- **`sink_parquet` with [`PartitionByKey`](@ref) loses rows on macOS and Windows if two values of a key
+  differ only in case**, such as `"a"` and `"A"`, and there is no error. The file systems there usually
+  ignore case, so both are written to the same file. Partition by
+  `Strings.lowercase(col("k")) |> alias("k_lower")` instead.
+
 - **The rows of `slice(scan_ndjson(path), offset, length)` are off if the file has blank lines**, which
   polars counts as rows there.
 
@@ -68,6 +79,10 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   `PolarsError` ("datatypes of join keys don't match") rather than silently producing wrong
   matches — cast one side to the other's resolution first (`cast_datetime(expr; time_unit)`).
 
+- **A time zone with daylight saving time can only be read up to 2037.** Reading a later value into
+  Julia raises an `UnhandledTimeError`, because the rules of TimeZones.jl end there. Convert the column
+  to UTC with `Dt.convert_time_zone`, or drop its zone with `Dt.replace_time_zone(expr, nothing)`.
+
 - **Datetime or Duration columns of two different units are compared, added and so on in the coarser
   one.** `Nanosecond(1500)` in one column equals `Microsecond(1)` in another. A plain value next to a
   column, as in `col("d") == Microsecond(1)`, never rounds the column, but is rounded itself if the
@@ -79,6 +94,10 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   2^53 only: `col("id") + 1`, `col("hash") % 10`, or `col("id") == col("n")` with an `Int64` column
   `n`. Write `col("hash") % UInt64(10)`, or cast one of the columns. Comparing with a plain integer, as
   in `col("id") == 5`, is exact, and so are the values that `fill_null`, `coalesce` and `when` pick.
+
+- **Computing with a `Float32` column and a plain number is done in `Float64`**, unlike in py-polars:
+  `col("x") * 2` is a `Float64` column, and `col("x") == 0.1` is `false` for `0.1f0`. Write `2.0f0` and
+  `0.1f0`. The integers that `fill_null`, `coalesce` and `when` pick leave the column a `Float32`.
 
 - **Dividing an integer column by zero with `÷`, `%`, `fld` or `mod` gives `missing`**, where Julia
   throws a `DivideError`. `/` gives `Inf` or `NaN`, as in Julia.
@@ -105,10 +124,15 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   that `JoinArgs.slice` panics unconditionally in the current polars version regardless of collect
   engine (`"impl error: slice is not handled"`) — caught cleanly as a `PolarsError`, not a crash,
   but there is no working codepath behind it to expose. `head`/`tail` on the joined result cover
-  the common cases (e.g. `head(innerjoin(a, b, "k"), 10)`); there is no offset+length frame-level
-  `slice` yet either (see `plans/parity/api_gap_audit.md`'s Group 6).
+  the common cases (e.g. `head(innerjoin(a, b, "k"), 10)`), and so does `slice(df, offset, length)`.
 
-- **`Polars.Meta.is_literal` reports `false` for a `Date`/`Time`/`DateTime` literal**
+- **Selecting columns after a `crossjoin` and a `filter` that compares columns of both frames can fail
+  with "not found"**, if the filter uses a column that was renamed with the `suffix` and the `select`
+  leaves it out:
+  `select(filter(crossjoin(l, r), col("a") != col("c_right")), col("d"))`. Select the columns of the
+  filter too, or `collect` before the `select`.
+
+- **`Polars.Meta.is_literal` reports `false` for a `Date`/`Time`/`DateTime`/`Period` literal**
   (`lit(Date(2024, 1, 1))`, etc.), diverging from py-polars. These are built as a cast over an
   integer literal rather than a genuine `Literal` node (see [Literals & casting](@ref)), so
   `is_literal` correctly reports what the expression tree actually contains. This is cosmetic
@@ -133,8 +157,9 @@ engine of polars. It is newer than the in-memory engine, which `collect` uses by
 
 **These give another result, without an error:**
 
-- `group_by_dynamic` and `join_asof` on a column that isn't sorted. The in-memory engine raises an
-  error, the streaming engine computes something.
+- `group_by_dynamic` on a column that isn't sorted. The in-memory engine raises an error, the streaming
+  engine computes something unless there are keys to group by.
+- `join_asof` with `by` on a column that isn't sorted, which neither engine checks.
 - `join_asof` misses matches if the key of the right frame has missing values at its end. Remove them
   first.
 - `Strings.to_date` and `Strings.to_datetime` without a `format` guess it for one part of the column at

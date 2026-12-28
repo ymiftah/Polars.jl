@@ -35,17 +35,22 @@ Variance of the values, with `ddof` degrees of freedom subtracted (defaults to `
 """
 @wrap_expr_method Statistics.var(expr::Expr; ddof::Integer = 1) polars_expr_var
 
+"""A vector of quantiles has to be one list value, not a column of numbers."""
+_quantile_expr(q) = convert(Expr, q)
+_quantile_expr(q::AbstractVector) = implode(convert(Expr, q))
+
 """
     quantile(expr::Polars.Expr, q; method::Symbol=:nearest)::Polars.Expr
 
 Computes the `q`-th quantile (`q` an `Expr` or a numeric literal in `[0, 1]`) of the values, using
 the given interpolation `method`: one of `:nearest` (default), `:lower`, `:higher`, `:midpoint`,
-`:linear`, `:equiprobable`.
+`:linear`, `:equiprobable`. A vector of quantiles gives a list of the values at each of them.
 
 !!! note
     No curried (`|>`) form -- use `x -> quantile(x, 0.5)` instead.
 """
-@wrap_expr_method Statistics.quantile(expr::Expr, q::Expr; method::Symbol = :nearest) polars_expr_quantile
+Statistics.quantile(expr::Expr, q; method::Symbol = :nearest) =
+    Expr(API.polars_expr_quantile(expr, _quantile_expr(q), method))
 
 export mean, median, std, var, quantile
 
