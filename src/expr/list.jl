@@ -150,10 +150,7 @@ module Lists
     Converts a `List`-typed `expr` to a fixed-width `Array` column of the given `width` (every row's
     list must have exactly `width` elements).
 
-    !!! warning "Result cannot be materialized into Julia yet"
-        The `Array` dtype this produces cannot currently be read back into a Julia value (see
-        [Limitations](@ref)). Selecting/passing the column onward (e.g. `Selectors.array()`, writing
-        straight to parquet) works fine; `df[:col]` on the result raises an error.
+    Note: each value of an `Array` column is read as a `Vector`, like that of a `List` column.
     """
     @wrap_expr_method to_array(expr::Expr, width::Integer) polars_expr_list_to_array
     export to_array

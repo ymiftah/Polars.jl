@@ -162,6 +162,8 @@ this — their docstrings stay implementation notes for maintainers, as today.
   Datetimes at the *coarser* of their units, so a coarse literal silently truncates a finer column
   (`filter` returns wrong rows), while joins need equal units. `src/arrow/write.jl` converts
   `DateTime` at every nesting level because Arrow.jl's own choice is `:ms`.
+- **Decimals go to polars with 38 digits, on purpose** — `dec"1.25"` is a `Decimal{3, 2}`, and polars gives
+  null for its sum with a `Decimal{3, 1}` if that needs a fourth digit (py-polars sends 38 too).
 - **Julia → polars goes through Arrow.jl; polars → Julia does not** (`src/arrow/read.jl`). Arrow.jl's
   reader rejects two things polars exports: Categorical columns, whose schema says dictionary while
   the array holds plain indices, and all-null columns.

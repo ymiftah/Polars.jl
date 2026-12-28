@@ -27,8 +27,8 @@ using Polars, Dates
 | `List(T)` | `Vector{T}` (plain nested `Vector`, not a `Series`) | `Union{Vector{T},Missing}` |
 | `Struct` | `NamedTuple` (one field per struct field) | `Union{NamedTuple{...},Missing}` |
 | `Categorical`/`Enum` | `String` (dictionary-encoded; resolved via the referenced dictionary's own type) | `Union{String,Missing}` |
-| `Decimal` | *(cannot be materialized — see below)* | |
-| `Array` (fixed-size list) | *(cannot be materialized — see below)* | |
+| `Decimal(P, S)` | `Decimal{P, S, Int128}` of [DataDecimals.jl](https://github.com/JuliaData/DataDecimals.jl) | `Union{...,Missing}` |
+| `Array(T, N)` (fixed-size list) | `Vector{T}`, as for a `List` | `Union{Vector{T},Missing}` |
 | `Null` | `Missing` (always) | |
 
 ```@example datatypes
@@ -53,6 +53,7 @@ A `DateTime` holds whole milliseconds, so a finer `Datetime` is rounded down whe
 | `Tuple` | `Struct` with fields `"1"`, `"2"`, ... |
 | a plain `struct` | `Struct` with its fields |
 | `AbstractDict` | `List` of `Struct`s with fields `key` and `value` |
+| `Decimal{P, S}`, `DecimalValue` | `Decimal(38, S)`, as sums and products of fewer digits can be null in polars |
 | `CategoricalArray` of strings | `Categorical` (a categorical value inside a list or a struct is stored as its string) |
 | a `Series` | that same column, dtype included |
 | any other pooled column | its values, not a `Categorical` |
@@ -60,18 +61,24 @@ A `DateTime` holds whole milliseconds, so a finer `Datetime` is rounded down whe
 A column of an abstract element type such as `Any` gets its dtype from its values: the type Julia
 promotes them to, so `Any[1, 2.5]` becomes `Float64`. It raises an error if they have no type in common.
 
+## Decimals
+
+A `Decimal` is an exact number with a fixed number of digits after the point, such as an amount of money.
+With DataDecimals.jl, `dec"1.25"` is one, and `Decimal{10, 2}` is the type of those with 2 digits after the
+point and 10 in all:
+
+```@example datatypes
+using DataDecimals
+prices = DataFrame((; item = ["a", "b"], price = [dec"19.99", dec"5.00"]))
+select(prices, col("item"), col("price") * 3, alias(col("price") > dec"10", "expensive"))
+```
+
+`cast(col("x"), Decimal{10, 2})` turns a column into decimals, and `schema_overrides = Dict("x" => Decimal{10, 2})`
+reads one of a CSV file as such.
+
 ## Nullability
 
 A column with zero nulls reports a non-`Union` `eltype`; one with any nulls reports
 `Union{T,Missing}` — see [Series](@ref) and [DataFrame](@ref)'s `Tables.schema` for where this is
 observed. `collect_schema` on a `LazyFrame` (see [LazyFrame](@ref)) hasn't executed the query, so it
 can't know actual null counts and conservatively reports every column as nullable.
-
-## Known gaps
-
-- **`Decimal` columns can be cast/queried (`cast_decimal`, `Selectors.decimal()`) but not read back
-  into Julia** — materializing one raises an "unknown schema format" error. See
-  [Limitations](@ref).
-- **`Array` (fixed-size list) has no materialization path either**, and `Selectors.array()` raises
-  an error in this build rather than selecting columns. See [Limitations](@ref) and
-  [Selectors](@ref).

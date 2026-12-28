@@ -1,4 +1,4 @@
-using Polars, Test, Dates, Tables, Statistics
+using Polars, Test, DataDecimals, Dates, Tables, Statistics
 
 include("fixtures.jl")
 

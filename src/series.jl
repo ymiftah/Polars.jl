@@ -16,8 +16,8 @@ mutable struct Series{T} <: AbstractVector{T}
         ptr == C_NULL && error("cannot build a Series from a null pointer")
 
         # No finalizer is registered yet at this point, so an error anywhere below (e.g.
-        # `load_series_schema`/`parse_format` throwing on an unsupported dtype such as a
-        # fixed-size list, see `src/arrow/schema.jl`) would otherwise leak `ptr` -- catch, destroy
+        # `load_series_schema`/`parse_format` throwing on an unsupported dtype,
+        # see `src/arrow/schema.jl`) would otherwise leak `ptr` -- catch, destroy
         # the still-owned pointer, and rethrow the original error.
         try
             _, T, fmt = load_series_schema(polars_series_schema(ptr))
@@ -136,7 +136,7 @@ Base.@assume_effects :foldable _has_bulk_only_field(::Type{NT}) where {NT <: Nam
 
 function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{MaybeMissing{Vector}, MaybeMissing{String}, MaybeMissing{NamedTuple}}}
     checkbounds(series, index)
-    if _has_bulk_only_field(nomissing(MT))
+    if startswith(series.fmt, "+w") || _has_bulk_only_field(nomissing(MT))
         row = _read_nested(series[index:index])
         row === nothing || return only(row)
     end

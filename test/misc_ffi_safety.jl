@@ -191,25 +191,6 @@ end
     @test df[:zoned][1] == ZonedDateTime(t, tz"UTC")
 end
 
-@testset "fixed-size-list schema raises a clear error, not a TypeError (Julia-side P0.2)" begin
-    # An unsupported fixed-size-list schema must reach its "not supported" message rather than
-    # dying earlier in a `TypeError` (asserting on a bare `Int64` `n_children` field, say, instead
-    # of a comparison against it). `DataFrame` never sends one, so drive `parse_format` directly
-    # against a hand-built schema.
-    format = "+w:4"
-    err = GC.@preserve format try
-        Polars.parse_format(
-            Polars.API.ArrowSchema(
-                Base.unsafe_convert(Cstring, format), C_NULL, C_NULL, 0, 1, C_NULL, C_NULL, C_NULL, C_NULL
-            )
-        )
-    catch e
-        e
-    end
-    @test err isa ErrorException
-    @test contains(err.msg, "Array")
-end
-
 @testset "GC stress: Value accessors survive interleaved GC" begin
     # The `Value` ccalls (polars_value_duration_get/datetime_get/date_get/time_get) pass `value`
     # itself, not the raw `value.ptr`, so the `unsafe_convert`-based rooting keeps the wrapper (and
@@ -222,7 +203,7 @@ end
     # The companion guarantee -- the Series constructor destroying its owned pointer when
     # `parse_format` throws on an unsupported dtype (`src/series.jl`) -- has no independent test
     # here: there's no way to construct a genuinely unsupported-dtype `Series` through this
-    # package's public API (see the fixed-size-list testset above), so the only assertion available
+    # package's public API, so the only assertion available
     # is that ordinary construction installs a working finalizer, which the rest of this suite
     # already exercises continuously.
     df = DataFrame(

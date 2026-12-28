@@ -121,6 +121,9 @@ const _NUMERIC_FORMATS = Dict{String, DataType}(
     "e" => Float16, "f" => Float32, "g" => Float64,
 )
 
+"""The type whose values a column of this format stores as they are, or `nothing`."""
+_plain_type(fmt::String) = startswith(fmt, "d:") ? _decimal_type(fmt) : get(_NUMERIC_FORMATS, fmt, nothing)
+
 """Exports `series`' data via `polars_series_export_carray` and wraps the result as an
 `ExportedArray`."""
 _export_carray(series::Series) = ExportedArray(polars_series_export_carray(series))
@@ -154,7 +157,7 @@ returned; release is deferred to `h`'s own finalizer instead, once the returned 
 reachable."""
 function _dispatch_read(fmt::String, series::Series, zerocopy::Bool)
     isempty(fmt) && return nothing # dictionary-encoded -- see `load_series_schema`'s sentinel
-    fmt in ("+l", "+L", "+s") && return _read_nested(series)
+    startswith(fmt, "+") && return _read_nested(series)
 
     h = _export_carray(series)
     ca, bufs = _buffers(h)
@@ -178,8 +181,8 @@ function _read_view_dispatch(
         fmt::String, ca::CArrowArray, bufs::Vector, zerocopy::Bool,
         keepalive::Union{ExportedArray, Nothing}
     )
-    if haskey(_NUMERIC_FORMATS, fmt)
-        T = _NUMERIC_FORMATS[fmt]
+    T = _plain_type(fmt)
+    if T !== nothing
         return _read_numeric(T, ca, bufs, zerocopy, keepalive)
     elseif fmt == "b"
         return _read_bool(ca, bufs)
@@ -446,7 +449,7 @@ end
 """
     _read_nested(series::Series)
 
-Bulk reader for List and Struct columns, nested to any depth, or `nothing` if a leaf has no bulk
+Bulk reader for List, Array and Struct columns, nested to any depth, or `nothing` if a leaf has no bulk
 reader (see `_bulk_readable`), in which case the whole column goes through per-element `getindex`.
 
 Always copies: each list row must be its own `Vector`, and a struct row is assembled from its
@@ -476,9 +479,9 @@ timezone-aware one (which needs the TimeZones extension).
 function _bulk_readable(schema::CArrowSchema)
     schema.dictionary == C_NULL || return false
     fmt = unsafe_string(schema.format)
-    fmt in ("+l", "+L", "+s") && return all(_bulk_readable, _children(schema))
+    startswith(fmt, "+") && return all(_bulk_readable, _children(schema))
     startswith(fmt, "ts") && return length(fmt) == 4 # "tsX:", nothing after the colon
-    return fmt == "b" || fmt == "n" || haskey(_NUMERIC_FORMATS, fmt) ||
+    return fmt == "b" || fmt == "n" || _plain_type(fmt) !== nothing ||
         fmt in ("vu", "vz", "u", "U", "z", "Z", "tdD", "ttu", "ttn", "tDn", "tDu", "tDm")
 end
 
@@ -494,6 +497,8 @@ function _read_tree(schema::CArrowSchema, ca::CArrowArray)
         return _read_list(Int32, schema, ca)
     elseif fmt == "+L"
         return _read_list(Int64, schema, ca)
+    elseif startswith(fmt, "+w:")
+        return _read_array(parse(Int, fmt[4:end]), schema, ca)
     elseif fmt == "+s"
         NT = nomissing(parse_format(schema))
         return _read_struct(NT, Tuple(_read_children(schema, ca, Int(ca.offset), Int(ca.length))), ca)
@@ -561,6 +566,14 @@ function _read_list_rows(offsets::Ptr, first::Int, data::Vector{T}, ca::CArrowAr
         data[(Int(unsafe_load(offsets, i + 1)) - first + 1):(Int(unsafe_load(offsets, i + 2)) - first)]
     end
 end
+
+"""Arrow's FixedSizeList: row `i` is the `width` values that follow those of the rows before it."""
+function _read_array(width::Int, schema::CArrowSchema, ca::CArrowArray)
+    values = only(_read_children(schema, ca, Int(ca.offset) * width, Int(ca.length) * width))
+    return _read_array_rows(width, values, ca)
+end
+_read_array_rows(width::Int, values::Vector{T}, ca::CArrowArray) where {T} =
+    _read_rows(i -> values[(i * width + 1):((i + 1) * width)], Vector{T}, ca)
 
 """Arrow's Struct: row `i` is made of row `i` of each child. The struct array's own offset applies to
 its children, on top of theirs."""

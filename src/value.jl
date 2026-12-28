@@ -54,6 +54,14 @@ end
 
 load_value(::Value{Missing}) = missing # the Null dtype, e.g. of a struct field
 
+load_value(value::Value{Float16}) =
+    polars_value_type(value) == PolarsValueTypeNull ? missing : Float16(polars_value_get_f32(value))
+function load_value(value::Value{T}) where {T <: Union{Int128, UInt128, Decimal}}
+    polars_value_type(value) == PolarsValueTypeNull && return missing
+    x = polars_value_get_int128(value)
+    return reinterpret(T, ((x.high % Int128) << 64) | x.low)
+end
+
 function load_value(value::Value{String})
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
@@ -66,7 +74,7 @@ function load_value(value::Value{Vector{UInt8}})
     return _written_bytes((user, callback) -> polars_value_binary_get(value, user, callback))
 end
 
-"""List elements materialize as a plain `Vector` (see `parse_format`'s `+l`/`+L` arm in
+"""List and Array elements materialize as a plain `Vector` (see `parse_format`'s `+l`/`+L` arm in
 arrow/schema.jl for why -- consistent with Struct elements
 materializing as a plain `NamedTuple`, not a `Series`, just below). `polars_value_list_get`
 still returns a genuine one-off `polars_series_t` per element (this is the per-row fallback
@@ -81,41 +89,14 @@ end
 function load_value(value::Value{NT}) where {NT <: NamedTuple}
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    _, types = NT.parameters
-    types = types.parameters
-
-    field_values = map(enumerate(types)) do args
-        field_index, T = args
-        field_value = polars_value_struct_get(value, field_index - 1)
-
-        # NOTE: Polars cannot figure the type of a single value whose type is null?
-        if polars_value_type(field_value) == PolarsValueTypeUnknown
-            # `polars_value_struct_get` hands back a freshly `Box`ed, owned value. Every other
-            # path here transfers that ownership to a `Value{T}` (whose finalizer destroys it),
-            # but this one returns before any wrapper exists -- so it has to be destroyed by hand,
-            # or a null-typed struct field leaks one `polars_value_t` per element read.
-            API.polars_value_destroy(field_value)
-            # `Unknown` is also what a dtype without a code gets, and that is no reason to drop a value.
-            nomissing(T) <: BulkOnlyType && error(
-                "cannot read a $(nomissing(T)) field of a struct that also has a Categorical or timezone-aware " *
-                    "field -- select the struct's fields as columns of their own instead (`unnest`)"
-            )
-            return missing
-        end
-
-        T = nomissing(T)
-        load_value(Value{T}(field_value, value))
+    field_values = map(enumerate(fieldtypes(NT))) do (i, T)
+        load_value(Value{nomissing(T)}(polars_value_struct_get(value, i - 1), value))
     end
 
     return NT(field_values)
 end
 
 function load_value(value::Value{TT}) where {TT <: Dates.Period}
-    # Unlike a bare untyped null (`PolarsValueTypeUnknown`, already caught one level up by the
-    # NamedTuple loader), a null value in a *schema-typed* slot -- e.g. a struct field declared
-    # Duration -- reports its real dtype even while null, so this guard (present on every other
-    # `load_value` method) is required here too; without it, `polars_value_duration_get` errors
-    # with a confusing "expected a duration value, got Null" instead of returning `missing`.
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
     v = polars_value_duration_get(value)
@@ -142,7 +123,6 @@ function _since_epoch(p::P) where {P <: Union{Dates.Nanosecond, Dates.Microsecon
 end
 
 function load_value(value::Value{Dates.DateTime})
-    # See the matching comment on the `Dates.Period` method above.
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
     v = polars_value_datetime_get(value)
@@ -160,14 +140,12 @@ function load_value(value::Value{Dates.DateTime})
 end
 
 function load_value(value::Value{Date})
-    # See the matching comment on the `Dates.Period` method above.
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
     return Date(1970, 01, 01) + Dates.Day(polars_value_date_get(value))
 end
 
 function load_value(value::Value{Dates.Time})
-    # See the matching comment on the `Dates.Period` method above.
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
     # polars' `Time` is always nanoseconds since midnight (it carries no TimeUnit, unlike

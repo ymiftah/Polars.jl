@@ -14,22 +14,13 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
   column is silently dropped rather than raising) — **`scan_csv`/`scan_ipc` have no equivalent.**
   See [Developer](@ref) for why.
 
-- **A `Decimal`-typed column can be queried/cast (`cast_decimal`, `Selectors.decimal()`) but not
-  materialized back into Julia.** Reading its values (`df[:col]`) raises an error — there's no
-  Julia-side decimal type this package maps it to yet, unlike every other dtype in
-  [Data types](@ref). Keep decimal columns on the lazy/query side (cast to `Float64`/`String`
-  before collecting if you need the values in Julia). The rest of the frame is unaffected:
-  `schema`/`collect_schema` give `Any` as the type of such a column, and `show` prints it.
+- **A `Decimal` computed from narrow ones can be `missing` where the values have too many digits.** The sum
+  of a `Decimal(3, 2)` and a `Decimal(3, 1)` column is computed with 3 digits in polars. Cast columns with
+  few digits, which come from a file or `cast_decimal`, to `Decimal{38, S}` first. Those made from Julia
+  values already are.
 
 - **An `Int128` or `UInt128` column can be read into Julia, but not made from Julia values.** Such a
   column comes from a file, or from integers too large for an `Int64` in a CSV or JSON file.
-
-- **An `Array` (fixed-size list)-typed column can be selected/built from an existing List column
-  (`Selectors.array()`, `Lists.to_array`) but not materialized back into Julia**, same shape of gap
-  as `Decimal` above — the Arrow schema decoder recognizes the format but has no read path for it
-  yet, and `show` prints its values as `(not readable)`. Select/pass the column onward instead of
-  collecting its values directly (e.g. write straight to parquet), or `explode(df, "col")` it to
-  get its elements as rows.
 
 - **Filtering a scan of a Parquet file from another program that uses polars 0.55 can miss rows**, up to
   all of them, if a column has many missing values. polars writes a wrong number of missing values for

@@ -18,12 +18,10 @@ function describe(df::DataFrame; percentiles::AbstractVector{<:Real} = [0.25, 0.
         ArgumentError("cannot describe a frame that has a column named \"statistic\", rename it first")
     )
     isempty(names_) && throw(ArgumentError("cannot describe a frame that has no columns"))
-    # Decimals have no Julia type (see `schema`), but all the statistics of numbers. Categoricals are
-    # `String`s in Julia, but have no order that says anything about the values.
-    decimals = names(select(df, Selectors.decimal()))
+    # Categoricals are `String`s in Julia, but have no order that says anything about the values.
     categoricals = names(select(df, Selectors.categorical()))
     types_ = map(names_, sch.types) do name, T
-        name in decimals ? Real : name in categoricals ? Any : nomissing(T)
+        name in categoricals ? Any : nomissing(T)
     end
 
     is_numeric(T) = T <: Real && T != Bool

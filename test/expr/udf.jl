@@ -133,9 +133,6 @@ end
         # Even if the exception can't be shown.
         unshowable() = map_batches(s -> throw(UnshowableError()), col("x"); return_type = Int64)
         @test occursin("UnshowableError", raised(() -> values(x, unshowable())).message)
-        # A type that has no Julia counterpart, before one that has.
-        decimals = [cast_decimal(col("x"), 10, 2), col("x")]
-        @test occursin("unknown schema format", raised(() -> values(x, map_batches((a, b) -> b, decimals; return_type = Int64))).message)
     end
 
     @testset "a query inside the function" begin

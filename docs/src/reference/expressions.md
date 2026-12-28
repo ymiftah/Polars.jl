@@ -597,7 +597,7 @@ cast_categorical
 `cast(expr, dtype)` handles every plain, parameter-free dtype (`Bool`, `Int64`, `Float64`,
 `String`, ...); `cast_datetime`/`cast_duration`/`cast_categorical`/`cast_decimal` cover the
 dtypes that need extra parameters a single-type argument can't carry (time unit/zone, precision/
-scale).
+scale). For decimals there is such a type too, `Decimal{10, 2}` of DataDecimals.jl, see [Decimals](@ref).
 
 ```@example expressions
 dfc = DataFrame((; ns = Int64[0, 3_600_000_000_000]))

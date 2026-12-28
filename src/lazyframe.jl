@@ -90,7 +90,7 @@ and `Union{T,Missing}` per column; since the query hasn't run, actual null count
 every column is conservatively reported as nullable. See [`schema`](@ref) for a `DataFrame`'s
 schema refined by actual null counts.
 
-Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
+Note: the type of a column whose values cannot be read into Julia, such as a `Datetime` with a time zone without TimeZones.jl, is `Any`.
 """
 function collect_schema(df::LazyFrame)
     return load_dataframe_schema(polars_lazy_frame_collect_schema(df))

@@ -1,10 +1,11 @@
-# Array (fixed-size list) columns, `concat_arr` and `reshape`. An Array column can't be read into Julia,
-# so values are compared through an empty List column concatenated with it, which casts it to a List.
+# Array (fixed-size list) columns, `concat_arr` and `reshape`.
+using TimeZones
 
-ar_empty(depth) = depth == 1 ? Vector{Missing}[] : Vector{Vector{Missing}}[]
-function ar_values(df, name = first(names(df)); depth = 1)
-    empty = DataFrame(NamedTuple{(Symbol(name),)}((ar_empty(depth),)))
-    return collect(concat([empty, select(df, col(name))]; how = :vertical_relaxed)[name])
+# The values of a column, read at once and one by one.
+function ar_values(df, name = first(names(df)))
+    values = collect(df[name])
+    @test isequal([df[name][i] for i in eachindex(df[name])], values)
+    return values
 end
 # polars' name of the dtype of the first column
 ar_dtype(df) = String(strip(split(split(Polars.native_repr(df), "\n")[5], '┆')[1], ['│', ' ']))
@@ -45,7 +46,33 @@ ar_array(values, width) = select(DataFrame((; a = values)), Lists.to_array(col("
     data = [[[1, 2], [3, missing]], [[missing, missing], [4, missing]], missing]
     out = select(DataFrame((; a = data)), Lists.to_array(Lists.apply(col("a"), Lists.to_array(element(), 2)), 2))
     @test ar_dtype(out) == "array[i64, (2, 2)]"
-    @test isequal(ar_values(out; depth = 2), data)
+    @test isequal(ar_values(out), data)
+end
+
+@testset "Array columns inside others, sliced and shown" begin
+    data = [[1, 2], missing, [3, missing], [missing, missing], [5, 6]]
+    df = select(DataFrame((; a = data)), Lists.to_array(col("a"), 2))
+    @test Polars.schema(df).types == (Union{Missing, Vector{Union{Missing, Int}}},)
+    for (offset, n) in ((0, 5), (1, 3), (2, 2), (4, 1), (5, 0))
+        @test isequal(ar_values(slice(df, offset, n)), data[(offset + 1):(offset + n)])
+    end
+    @test isequal(ar_values(filter(df, is_not_null(col("a")))), data[[1, 3, 4, 5]])
+    @test isequal(ar_values(concat([slice(df, 1, 2), slice(df, 4, 1)])), data[[2, 3, 5]])
+    @test isequal(only(ar_values(select(df, implode(col("a"))))), data)
+    @test isequal(ar_values(select(df, as_struct(col("a")))), [(; a) for a in data])
+    twice = select(slice(df, 2, 2), concat_arr(col("a"), col("a"))) # of Arrays, one that is as long as both
+    @test isequal(ar_values(twice), [[x; x] for x in data[3:4]])
+    @test isequal(ar_values(ar_array([Int[], missing, Int[]], 0)), [Int[], missing, Int[]])
+    @test ar_values(select(DataFrame((; x = 1:12)), reshape(col("x"), 2, 3, 2)))[2] == [[7, 8], [9, 10], [11, 12]]
+
+    # the two kinds of values that aren't read from the exported buffers
+    zoned = ZonedDateTime(2024, 1, 1, tz"Europe/Paris")
+    df = select(DataFrame((; c = ["x", "y"], t = [zoned, zoned])), concat_arr(cast_categorical(col("c")), cast_categorical(lit("z"))), concat_arr("t"))
+    @test ar_values(df, "c") == [["x", "z"], ["y", "z"]] && ar_values(df, "t") == [[zoned], [zoned]]
+    @test ar_values(select(df, as_struct(col("*")))) == [(c = ["x", "z"], t = [zoned]), (c = ["y", "z"], t = [zoned])]
+
+    shown = sprint(show, MIME("text/plain"), ar_array(data, 2))
+    @test occursin("[3, missing]", shown)
 end
 
 # py-polars: datatypes/test_array.py::test_array_in_group_by_iter, ::test_array_in_group_by

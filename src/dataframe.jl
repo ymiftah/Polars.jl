@@ -216,6 +216,7 @@ end
 """Writes `cell` as `show` does, but a list or a struct without its type, which is in the header of the
 column and would leave no room for the values."""
 _print_cell(io::IO, cell) = show(io, cell)
+_print_cell(io::IO, cell::Decimal) = print(io, cell)
 function _print_cell(io::IO, cell::AbstractVector)
     print(io, '[')
     # No more than a cell has room for.
@@ -352,7 +353,7 @@ Implements the Tables.jl interface method: returns a `Tables.Schema` with column
 refined by each column's actual null count (unlike [`collect_schema`](@ref) on a `LazyFrame`, which
 hasn't executed the query and so must conservatively report every column as nullable).
 
-Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
+Note: the type of a column whose values cannot be read into Julia, such as a `Datetime` with a time zone without TimeZones.jl, is `Any`.
 """
 function schema(df::DataFrame)
     (; names, types) = load_dataframe_schema(API.polars_dataframe_schema(df))

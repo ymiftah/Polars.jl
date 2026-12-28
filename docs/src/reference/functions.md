@@ -98,8 +98,7 @@ concat_list
 
 `format(fmt, args...)` fills a `{}`-templated string with `args`, one per placeholder, row-wise —
 the row-wise counterpart of `Base.string` over several columns. `concat_arr(exprs...)` combines
-`exprs` row-wise into a fixed-size `Array` column; see its docstring for the current limitation on
-materializing/introspecting an `Array`-dtype result. `concat_str`/`concat_list` are the same family
+`exprs` row-wise into a fixed-size `Array` column. `concat_str`/`concat_list` are the same family
 of row-wise horizontal combinators, joining into a `String`/`List` respectively instead of a
 fixed-size `Array`.
 

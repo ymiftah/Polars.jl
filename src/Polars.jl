@@ -1,16 +1,17 @@
 module Polars
 
-import Arrow, DataAPI, Durations, PrecompileTools, PrettyTables, Tables
+import Arrow, DataAPI, DataDecimals, Durations, PrecompileTools, PrettyTables, Tables
 using Arrow: ArrowTypes
+using DataDecimals: Decimal
 
 const MaybeMissing{T} = Union{T, Missing}
 const PhysicalDType = Union{
     Bool, Int8, Int16, Int32, Int64, UInt8,
     UInt16, UInt32, UInt64, Float32, Float64,
 }
-# Types the C API has no function to get a single value of, neither on its own nor as a field of a
-# struct, so these are read in bulk instead: much slower for a single element, but the only way.
-const BulkOnlyType = Union{Float16, Int128, UInt128}
+# Types that libpolars 0.9.1 has no function to get a single value of, neither on its own nor as a field of
+# a struct, so these are read in bulk instead: much slower for a single element. Later versions have one.
+const BulkOnlyType = Union{Float16, Int128, UInt128, Decimal}
 
 const ColId = Union{AbstractString, Symbol}
 

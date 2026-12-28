@@ -69,9 +69,6 @@ Some polars capabilities are gated behind Cargo features that aren't enabled by 
   `Selectors.array()`/`Lists.to_array` are wrapped) -- but there's no `.arr` namespace (no
   operations on an Array column once built) and no write-side path from raw Julia nested data
   directly to an Array column (only via `Lists.to_array` over an existing List column).
-- `Decimal` columns can be cast/queried but not materialized back into Julia — the Arrow C Data
-  Interface format-string decoder (`parse_format` in `src/arrow/schema.jl`) doesn't yet handle the
-  Decimal format code.
 
 ## Memory management & concurrency
 

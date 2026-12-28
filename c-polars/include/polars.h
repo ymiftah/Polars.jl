@@ -334,6 +334,14 @@ typedef void (*UdfRelease)(const void *user);
  */
 typedef int32_t (*CollectNotify)(void *handle);
 
+/**
+ * The two halves of a 128-bit integer, for which C has no type.
+ */
+typedef struct polars_int128_t {
+  uint64_t low;
+  uint64_t high;
+} polars_int128_t;
+
 uintptr_t polars_version(const uint8_t **out);
 
 /**
@@ -2691,12 +2699,21 @@ const struct polars_error_t *polars_value_get_i32(struct polars_value_t *value, 
 
 const struct polars_error_t *polars_value_get_i64(struct polars_value_t *value, int64_t *out);
 
-const struct polars_error_t *polars_value_get_f32(struct polars_value_t *value, float *out);
-
 const struct polars_error_t *polars_value_get_f64(struct polars_value_t *value, double *out);
 
 /**
- * Returns the value as a Series when the dtype of the value is a list.
+ * Returns the value of a Float32, or of a Float16, for which C has no type.
+ */
+const struct polars_error_t *polars_value_get_f32(struct polars_value_t *value, float *out);
+
+/**
+ * Returns the value of a 128-bit integer, or that of a Decimal without its decimal point.
+ */
+const struct polars_error_t *polars_value_get_int128(struct polars_value_t *value,
+                                                     struct polars_int128_t *out);
+
+/**
+ * Returns the value as a Series when the dtype of the value is a list or an array.
  */
 const struct polars_error_t *polars_value_list_get(struct polars_value_t *value,
                                                    struct polars_series_t **out);

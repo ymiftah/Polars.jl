@@ -148,6 +148,12 @@ function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
     return cast_duration(convert(Expr, Dates.value(_exact_period(Dates.Microsecond, p))); time_unit = :us)
 end
 
+# From its digits, since there is no C function for a literal of this type. For the precision, see `_wiretype`.
+function Base.convert(::Type{Expr}, x::DataDecimals.AbstractDecimal)
+    x = convert(_wiredecimal(DataDecimals.scale(x)), x)
+    return cast_decimal(convert(Expr, string(x)), precision(x), DataDecimals.scale(x))
+end
+
 Base.convert(::Type{Expr}, p::Dates.CompoundPeriod) =
     convert(Expr, _total(p, "can't be a value, as months and years differ in length. Add it to a column of dates instead"))
 
@@ -468,8 +474,8 @@ Supported targets: `Missing`, the physical numeric types, `Bool`, `String`, `Vec
 below), and `Dates.Nanosecond`/`Dates.Microsecond`/`Dates.Millisecond` (Duration, resolution
 implied by the chosen `Period` subtype). Any other target raises an error.
 
-`Categorical`, `Decimal`, `List`, and `Struct` need parameters this single-type-argument form
-can't carry -- see [`cast_categorical`](@ref)/[`cast_decimal`](@ref) for those.
+A `Decimal{P, S}` of DataDecimals.jl is a target too, short for [`cast_decimal`](@ref). `Categorical`,
+`List`, and `Struct` have no Julia type for this form -- see [`cast_categorical`](@ref) for the first.
 
 `time_unit`/`time_zone` only apply to a `DateTime` target (ignored otherwise):
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
@@ -494,6 +500,8 @@ function cast(
         return cast_duration(expr; time_unit = :us)
     elseif dtype == Dates.Millisecond
         return cast_duration(expr; time_unit = :ms)
+    elseif dtype isa Type{<:Decimal}
+        return _cast_decimal(expr, dtype)
     end
 
     value_type = _plain_value_type_code(dtype)
@@ -502,6 +510,8 @@ function cast(
     return Expr((strict ? API.polars_expr_strict_cast : API.polars_expr_cast)(expr, value_type))
 end
 cast(dtype; kwargs...) = expr -> cast(expr, dtype; kwargs...)
+_cast_decimal(expr, ::Type{<:Decimal{P, S}}) where {P, S} = cast_decimal(expr, P, S)
+_cast_decimal(expr, dtype) = error("could not cast to type $dtype, which has no precision and scale")
 
 """
     cast_datetime(expr::Polars.Expr; time_unit::Symbol=:us,
@@ -540,9 +550,9 @@ pass `time_unit` as a keyword.
 Casts `expr` to `Decimal(precision, scale)` (`1 <= precision <= 38`; `scale` is the number of
 digits after the decimal point).
 
-Note: a `Decimal` column cannot be read into Julia yet, only shown, so this is mainly useful for
-writing out decimal-typed columns, e.g. to parquet. [`schema`](@ref) gives `Any` as its type. Cast it
-to `Float64` or `String` to read its values.
+Note: the values of a `Decimal` column are read as `Decimal`s of DataDecimals.jl. With `using
+DataDecimals`, `dec"1.25"` is such a value, which can be used in an expression and in a column, and
+`cast(expr, Decimal{10, 2})` is the same as `cast_decimal(expr, 10, 2)`.
 """
 @wrap_expr_method cast_decimal(expr::Expr, precision::Integer, scale::Integer) polars_expr_cast_decimal curried = true
 
@@ -715,9 +725,7 @@ Reshapes `expr` into an `Array`-dtype column of the given dimensions. A `-1` as 
 dimension is inferred from the length (only that position; a `-1` elsewhere raises a
 `PolarsError`).
 
-Note: an `Array` column cannot be read into Julia yet. Building and collecting the query works, but
-indexing the resulting `DataFrame` with the column raises an error, and [`schema`](@ref) gives `Any`
-as its type. [`explode`](@ref) the column to get its elements as rows.
+Note: each value of an `Array` column is read as a `Vector`, like that of a `List` column.
 """
 function Base.reshape(expr::ExprLike, dims::Integer...)
     isempty(dims) && throw(ArgumentError("reshape needs at least one dimension"))
@@ -1257,7 +1265,7 @@ end
 
 export format
 
-@wrap_expr_method concat_arr(exprs...) polars_expr_concat_arr "Horizontally concatenates `exprs` into a single fixed-size `Array` column, one element per input expression -- the `Array`-dtype counterpart of [`concat_list`](@ref). All inputs must share a dtype. \n\nNote: an `Array` column cannot be read into Julia yet. Building and collecting the query works, but indexing the resulting `DataFrame` with the column raises an error, and [`schema`](@ref) gives `Any` as its type. [`explode`](@ref) the column to get its elements as rows."
+@wrap_expr_method concat_arr(exprs...) polars_expr_concat_arr "Horizontally concatenates `exprs` into a single fixed-size `Array` column, one element per input expression -- the `Array`-dtype counterpart of [`concat_list`](@ref). All inputs must share a dtype. \n\nNote: each value of an `Array` column is read as a `Vector`, like that of a `List` column."
 
 export concat_arr
 

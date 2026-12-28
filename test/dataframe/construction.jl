@@ -198,24 +198,11 @@ end
     @test collect(DataFrame((; x = [pi, pi]))[:x]) == [Float64(pi), Float64(pi)]
 end
 
-@testset "a column of a dtype without a Julia type doesn't hide the others" begin
-    df = select(
-        DataFrame((; x = [1, missing], l = [[1, 2], [3, 4]])), col("x"),
-        cast_decimal(col("x"), 10, 2) |> alias("dec"), Lists.to_array(col("l"), 2) |> alias("arr"),
-    )
-    @test names(df) == ["x", "dec", "arr"]
-    @test Polars.schema(df).types == (Union{Missing, Int64}, Any, Any)
-    @test collect_schema(lazy(df)).types == (Union{Missing, Int64}, Any, Any)
-    @test Tables.schema(df).names == (:x, :dec, :arr)
-    @test isequal(collect(df[:x]), [1, missing])
-    # reading the column itself still says what is wrong
-    @test_throws ErrorException df[:dec]
-    @test_throws "Array dtype" df[:arr]
-
-    shown = sprint(show, MIME("text/plain"), df)
-    @test occursin("2×3 DataFrame", shown)
-    @test occursin("1.00", shown) # polars' own text for a Decimal
-    @test occursin("(not readable)", shown) # polars can't cast an Array to a String
+@testset "a column that can't be read is shown as the text polars casts it to" begin
+    # Such as a Datetime with a time zone, without TimeZones.jl. The tests load it, so the text of others.
+    df = select(DataFrame((; x = [1.5, missing], l = [[1, 2], [3, 4]])), col("x"), Lists.to_array(col("l"), 2))
+    @test isequal(collect(Polars._TextColumn(df, :x)), ["1.5", missing])
+    @test collect(Polars._TextColumn(df, :l)) == ["(not readable)", "(not readable)"] # there is no such cast
 end
 
 @testset "Null columns are `Missing`, and can be stored again" begin
