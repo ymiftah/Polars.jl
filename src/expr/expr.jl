@@ -80,10 +80,7 @@ function Base.convert(::Type{Expr}, ::Missing)
     return Expr(out)
 end
 function Base.convert(::Type{Expr}, s::String)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = polars_expr_literal_utf8(s, ncodeunits(s), out)
-    polars_error(err)
-    return Expr(out[])
+    return Expr(polars_expr_literal_utf8(_str(s)...))
 end
 Base.convert(::Type{Expr}, s::AbstractString) = convert(Expr, String(s))
 function Base.convert(::Type{Expr}, v::AbstractVector)
@@ -151,6 +148,16 @@ _neq(a::Expr, b::Expr) = not(eq(a, b))
 
 _true_div(a::Expr, b::Expr) = Expr(API.polars_expr_div(a, b))
 
+"""
+    Base.lt(a::Polars.Expr, b::Polars.Expr)::Polars.Expr
+
+Elementwise `a < b` -- the named-function form of the `<` operator. Call it qualified as `Base.lt(a, b)`, or use `.>` with the arguments flipped.
+
+See also [the polars documentation](https://docs.rs/polars/latest/polars/prelude/enum.Expr.html#method.lt).
+"""
+Base.lt(a::Expr, b::Expr) = Expr(API.polars_expr_lt(a, b)) # `Base` doesn't export it, so `@wrap_simple_ops` can't make it
+Base.lt(a::Expr, b) = Base.lt(a, convert(Expr, b))
+
 # For each `op`, this generates:
 #   - `(Expr, Expr)`      -- the plain case, dispatches straight to `dsl`
 #   - `(Expr, Any)` / `(Any, Expr)`  -- `convert`s the literal side to an `Expr` first
@@ -159,9 +166,6 @@ _true_div(a::Expr, b::Expr) = Expr(API.polars_expr_div(a, b))
 #     with the `(Expr, Any)` method above and make `col("x") == missing` raise a `MethodError:
 #     ambiguous`. These route `missing` through `convert(Expr, missing)` -- a real DSL null
 #     literal -- so it participates in the DSL's own null-propagation instead of Julia's.
-# `dsl` is looked up unqualified except `Base.lt`, which collides with an unexported internal
-# `Base.lt` binding and must stay qualified (same class of gotcha as `Expr::product`/
-# `Base.product`).
 for (op, dsl) in (
         (:(==), :eq), (:!=, :_neq),
         (:<, :(Base.lt)), (:<=, :_le),
@@ -279,21 +283,10 @@ column name `"*"` will select all columns in the dataframe.
 
 Several names select multiple columns by name: `sum(col("a", "b"))` sums each of the two.
 """
-function col(name::AbstractString)
-    expr = Ref{Ptr{polars_expr_t}}()
-    err = polars_expr_col(name, ncodeunits(name), expr)
-    polars_error(err)
-    return Expr(expr[])
-end
+col(name::AbstractString) = Expr(polars_expr_col(_str(name)...))
 col(name::Symbol) = col(String(name))
 col(first::ColId, second::ColId, rest::ColId...) = col(ColId[first, second, rest...])
-function col(names::AbstractVector{<:ColId})
-    owned_names, ptrs, lens = _name_ptrs(names)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = GC.@preserve owned_names polars_expr_cols(ptrs, lens, length(ptrs), out)
-    polars_error(err)
-    return Expr(out[])
-end
+col(names::AbstractVector{<:ColId}) = Expr(polars_expr_cols(_names(names)...))
 
 """
     _as_expr(x)::Expr
@@ -311,35 +304,6 @@ _as_expr(x::AbstractString) = col(String(x))
 _as_expr(x::Symbol) = col(String(x))
 _as_expr(x::Expr) = x
 
-"""Shared `time_unit` resolver (`:ns`/`:us`/`:ms`) for every function accepting one -- `cast`,
-[`cast_datetime`](@ref), [`cast_duration`](@ref) here, plus `Dt.timestamp` and
-`Strings.to_datetime`."""
-_time_unit_enum(time_unit::Symbol) = _enum_lookup(
-    time_unit, "time_unit",
-    :ns => API.PolarsTimeUnitNanosecond,
-    :us => API.PolarsTimeUnitMicrosecond,
-    :ms => API.PolarsTimeUnitMillisecond,
-)
-
-"""Shared `null_behavior` resolver (`:ignore`/`:drop`) for [`diff`](@ref) here and `Lists.diff`."""
-_null_behavior_enum(null_behavior::Symbol) = _enum_lookup(
-    null_behavior, "null_behavior",
-    :ignore => API.PolarsNullBehaviorIgnore,
-    :drop => API.PolarsNullBehaviorDrop,
-)
-
-"""Shared `closed` window resolver (`:left`/`:right`/`:both`/`:none`, `polars_closed_window_t`)
-for `group_by_dynamic`/`rolling` (`src/group_by.jl`) and [`date_range`](@ref)/
-[`datetime_range`](@ref)/[`time_range`](@ref) here. Distinct from `is_between`'s own
-`polars_closed_interval_t` above -- a different C enum, not interchangeable."""
-_closed_window_enum(closed::Symbol) = _enum_lookup(
-    closed, "closed",
-    :left => API.PolarsClosedWindowLeft,
-    :right => API.PolarsClosedWindowRight,
-    :both => API.PolarsClosedWindowBoth,
-    :none => API.PolarsClosedWindowNone,
-)
-
 """
     nth(n::Int64)::Polars.Expr
 
@@ -352,10 +316,7 @@ Note: `n = 0` is an `ArgumentError`, since there is no column 0 in one-based ind
 function nth(n)
     iszero(n) && throw(ArgumentError("nth is 1-based: n must be ≥ 1 (or negative to count from the end), got 0"))
     n_zero = n < 0 ? n : n - 1
-    expr = Ref{Ptr{polars_expr_t}}()
-    err = polars_expr_nth(n_zero, expr)
-    polars_error(err)
-    return Expr(expr[])
+    return Expr(polars_expr_nth(n_zero))
 end
 
 """
@@ -380,11 +341,11 @@ function len()
     return Expr(API.polars_expr_len())
 end
 
-@wrap_rename_method alias polars_expr_alias "Renames the result of this expression to a new name."
-@wrap_rename_method prefix polars_expr_prefix "Adds a prefix to the name of the resulting expression."
-@wrap_rename_method suffix polars_expr_suffix "Adds a suffix to the name of the resulting expression."
-@wrap_rename_method prefix_fields polars_expr_prefix_fields "Adds a prefix to every *field name* of a Struct-typed expression (contrast [`prefix`](@ref), which renames the expression's own output name, not its fields)."
-@wrap_rename_method suffix_fields polars_expr_suffix_fields "Adds a suffix to every *field name* of a Struct-typed expression (contrast [`suffix`](@ref), which renames the expression's own output name, not its fields)."
+@wrap_expr_method alias(expr::Expr, s::AbstractString) polars_expr_alias "Renames the result of this expression to a new name." curried = true
+@wrap_expr_method prefix(expr::Expr, s::AbstractString) polars_expr_prefix "Adds a prefix to the name of the resulting expression." curried = true
+@wrap_expr_method suffix(expr::Expr, s::AbstractString) polars_expr_suffix "Adds a suffix to the name of the resulting expression." curried = true
+@wrap_expr_method prefix_fields(expr::Expr, s::AbstractString) polars_expr_prefix_fields "Adds a prefix to every *field name* of a Struct-typed expression (contrast [`prefix`](@ref), which renames the expression's own output name, not its fields)." curried = true
+@wrap_expr_method suffix_fields(expr::Expr, s::AbstractString) polars_expr_suffix_fields "Adds a suffix to every *field name* of a Struct-typed expression (contrast [`suffix`](@ref), which renames the expression's own output name, not its fields)." curried = true
 
 """
     lit(x)::Polars.Expr
@@ -488,14 +449,7 @@ function cast(
     value_type = _plain_value_type_code(dtype)
     value_type === nothing && error("could not cast to type $dtype")
 
-    out = Ref{Ptr{polars_expr_t}}()
-    err = if strict
-        API.polars_expr_strict_cast(expr, value_type, out)
-    else
-        API.polars_expr_cast(expr, value_type, out)
-    end
-    polars_error(err)
-    return Expr(out[])
+    return Expr((strict ? API.polars_expr_strict_cast : API.polars_expr_cast)(expr, value_type))
 end
 cast(dtype; kwargs...) = expr -> cast(expr, dtype; kwargs...)
 
@@ -512,15 +466,9 @@ implementation. `Datetime` needs its own entry point because `polars_value_type_
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
 - `time_zone`: `nothing` (default, naive) or an IANA time zone name
 """
-function cast_datetime(
-        expr::Expr; time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing
-    )
-    unit_enum = _time_unit_enum(time_unit)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_cast_datetime(expr, unit_enum, _optional_string(time_zone)..., out)
-    polars_error(err)
-    return Expr(out[])
-end
+@wrap_expr_method cast_datetime(
+    expr::Expr; time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing
+) polars_expr_cast_datetime
 
 """
     cast_duration(expr::Polars.Expr; time_unit::Symbol=:us)::Polars.Expr
@@ -533,14 +481,7 @@ pass `time_unit` as a keyword.
 
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
 """
-function cast_duration(expr::Expr; time_unit::Symbol = :us)
-    unit_enum = _time_unit_enum(time_unit)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_cast_duration(expr, unit_enum, out)
-    polars_error(err)
-    return Expr(out[])
-end
-@curry cast_duration(; time_unit::Symbol = :us)
+@wrap_expr_method cast_duration(expr::Expr; time_unit::Symbol = :us) polars_expr_cast_duration curried = true
 
 """
     cast_decimal(expr::Polars.Expr, precision::Integer, scale::Integer)::Polars.Expr
@@ -553,11 +494,7 @@ Note: a `Decimal` column cannot be read into Julia yet, only shown, so this is m
 writing out decimal-typed columns, e.g. to parquet. [`schema`](@ref) gives `Any` as its type. Cast it
 to `Float64` or `String` to read its values.
 """
-function cast_decimal(expr::Expr, precision::Integer, scale::Integer)
-    out = API.polars_expr_cast_decimal(expr, Csize_t(precision), Csize_t(scale))
-    return Expr(out)
-end
-@curry cast_decimal(precision::Integer, scale::Integer)
+@wrap_expr_method cast_decimal(expr::Expr, precision::Integer, scale::Integer) polars_expr_cast_decimal curried = true
 
 """
     cast_categorical(expr::Polars.Expr)::Polars.Expr
@@ -566,10 +503,7 @@ Casts `expr` to `Categorical`, using the global category registry shared by ever
 column in the session; there is no per-column category set. Reading a Categorical column back already materializes
 it as `String` with no extra step (see the `Strings` namespace for string operations on it).
 """
-function cast_categorical(expr::Expr)
-    out = API.polars_expr_cast_categorical(expr)
-    return Expr(out)
-end
+@wrap_expr_method cast_categorical(expr::Expr) polars_expr_cast_categorical
 
 """
     when(cond::Polars.Expr, then, otherwise)::Polars.Expr
@@ -599,12 +533,7 @@ function when(pairs::Pair...; otherwise)
     conds = Expr[convert(Expr, first(p)) for p in pairs]
     vals = _choices((map(last, pairs)..., otherwise))
     otherwise = pop!(vals)
-    GC.@preserve conds vals begin
-        cond_ptrs = Ptr{polars_expr_t}[_handle_ptr(c) for c in conds]
-        val_ptrs = Ptr{polars_expr_t}[_handle_ptr(v) for v in vals]
-        out = API.polars_expr_when_then(cond_ptrs, val_ptrs, length(cond_ptrs), otherwise)
-    end
-    return Expr(out)
+    return Expr(API.polars_expr_when_then(conds, vals, length(conds), otherwise))
 end
 
 # We just copy the rust code here and generate functions on the fly.
@@ -677,7 +606,6 @@ end
     gen_impl_expr!(polars_expr_upper_bound, Expr::upper_bound, "A single-row column holding the largest value `expr`'s dtype can represent.")
 
     gen_impl_expr_binary!(polars_expr_eq, Expr::eq, "Elementwise equality between `a` and `b` -- the named-function form of `a .== b` (see [Named binary functions](@ref)). Comparing against `null` gives `null`, not `false` (three-valued logic).")
-    gen_impl_expr_binary!(polars_expr_lt, Expr::lt, "Elementwise `a < b` -- the named-function form of the `<` operator. Call it qualified as `Base.lt(a, b)`, or use `.>` with the arguments flipped.")
     gen_impl_expr_binary!(polars_expr_gt, Expr::gt, "Elementwise `a > b` -- the named-function form of `a .> b`.")
     gen_impl_expr_binary!(polars_expr_or, Expr::or, "Elementwise logical OR between two boolean expressions -- the named-function form of `a .| b`.")
     gen_impl_expr_binary!(polars_expr_xor, Expr::xor, "Elementwise logical XOR between two boolean expressions. Has no operator equivalent in this package -- must be called by name.")
@@ -712,10 +640,7 @@ The Shannon entropy of `expr`'s value distribution, as a single row. `base` is t
 !!! note "Has a curried form"
     The keyword-only method above, for `|>` pipelines.
 """
-function entropy(expr::Expr; base::Real = ℯ, normalize::Bool = true)
-    return Expr(API.polars_expr_entropy(expr, Float64(base), normalize))
-end
-@curry entropy(; base::Real = ℯ, normalize::Bool = true)
+@wrap_expr_method entropy(expr::Expr; base::Real = ℯ, normalize::Bool = true) polars_expr_entropy curried = true
 
 """
     extend_constant(expr::Polars.Expr, value, n)::Polars.Expr
@@ -723,11 +648,7 @@ end
 Appends `n` copies of `value` to the end of `expr`. `value` and `n` may be expressions or plain
 scalars; `value` may be `missing`, which appends nulls.
 """
-function extend_constant(expr::Expr, value, n)
-    return Expr(
-        API.polars_expr_extend_constant(expr, convert(Expr, value), convert(Expr, n)),
-    )
-end
+@wrap_expr_method extend_constant(expr::Expr, value::Expr, n::Expr) polars_expr_extend_constant
 
 """
     shuffle(expr::Polars.Expr; seed::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -735,11 +656,7 @@ end
 Randomly permutes `expr`'s values. `seed` makes the permutation reproducible; `nothing` (the
 default) draws a fresh seed from the OS each call.
 """
-function shuffle(expr::Expr; seed::Union{Nothing, Integer} = nothing)
-    seed_ref = seed === nothing ? Ptr{UInt64}(C_NULL) : Ref(UInt64(seed))
-    out = GC.@preserve seed_ref API.polars_expr_shuffle(expr, seed_ref)
-    return Expr(out)
-end
+@wrap_expr_method shuffle(expr::Expr; seed::Union{Nothing, Integer} = nothing) polars_expr_shuffle
 
 """
     Base.reshape(expr::Polars.Expr, dims::Integer...)::Polars.Expr
@@ -754,9 +671,7 @@ as its type. [`explode`](@ref) the column to get its elements as rows.
 """
 function Base.reshape(expr::Expr, dims::Integer...)
     isempty(dims) && throw(ArgumentError("reshape needs at least one dimension"))
-    dims_vec = Int64[Int64(d) for d in dims]
-    out = GC.@preserve dims_vec API.polars_expr_reshape(expr, pointer(dims_vec), length(dims_vec))
-    return Expr(out)
+    return Expr(API.polars_expr_reshape(expr, collect(Int64, dims), length(dims)))
 end
 
 export entropy, extend_constant, shuffle
@@ -794,7 +709,7 @@ than being a plain function, so it's reachable unqualified -- see [`any`](@ref) 
 complementary reduction, and the top-level [`all_horizontal`](@ref)/[`any_horizontal`](@ref) for
 the row-wise (not per-column) versions across multiple expressions.
 """
-Base.all(expr::Expr; ignore_nulls::Bool = true) = Expr(API.polars_expr_all(expr, ignore_nulls))
+@wrap_expr_method Base.all(expr::Expr; ignore_nulls::Bool = true) polars_expr_all
 
 """
     any(expr::Polars.Expr; ignore_nulls::Bool=true)::Polars.Expr
@@ -803,7 +718,7 @@ Whether any value of `expr` is `true`, one result per group (or a single overall
 a `group_by`). If `ignore_nulls` is `false`, three-valued (Kleene) logic applies: a `null` present
 with no `true` value makes the result `null`. See [`all`](@ref) for the complementary reduction.
 """
-Base.any(expr::Expr; ignore_nulls::Bool = true) = Expr(API.polars_expr_any(expr, ignore_nulls))
+@wrap_expr_method Base.any(expr::Expr; ignore_nulls::Bool = true) polars_expr_any
 
 """
     log(base::Polars.Expr, x::Polars.Expr)::Polars.Expr
@@ -837,14 +752,8 @@ a `group_by`).
 has_nulls(expr::Expr) = null_count(expr) > 0
 export has_nulls
 
-# The plain `Fix2`-style curries for `is_in`/`fill_null`/`fill_nan`/`shift`/`pct_change` are
-# generated by `@wrap_simple_ops` from each primal's own `curried = true` option, right next to it
-# in the block above. This is the one exception -- `is_in` also needs an `AbstractVector`-specific
-# overload (more specific than the macro-generated `is_in(b) = Base.Fix2(is_in, convert(Expr,
-# b))`, so it dispatches ahead of it) that `implode`s the vector into a single list-typed `Expr`
-# first: the plain `convert(Expr, ::AbstractVector)` above builds a per-row *Series* literal
-# instead, the wrong shape for `is_in`'s membership check against `b`.
-is_in(other::AbstractVector) = Base.Fix2(is_in, implode(convert(Expr, other)))
+# `is_in` checks against a list, so a vector becomes a single one. `convert(Expr, ::AbstractVector)` has a row
+# for each value instead.
 is_in(expr::Expr, other::AbstractVector) = is_in(expr, implode(convert(Expr, other)))
 
 # `log`/`rem` (and, elsewhere, `replace`/`diff`/`round`) deliberately get no curry at all. It isn't
@@ -862,7 +771,6 @@ is_in(expr::Expr, other::AbstractVector) = is_in(expr, implode(convert(Expr, oth
 
 # See `_choices`: the value fills in for a null, so it doesn't change the column's type.
 fill_null(expr::Expr, value::Int64) = fill_null(expr, _choice(value))
-fill_null(value::Int64) = Base.Fix2(fill_null, value)
 
 """
     fill_null(expr::Polars.Expr; strategy::Symbol, limit::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -882,22 +790,9 @@ Replaces every `null` value in `expr` using a fill *strategy* instead of a fixed
 !!! note "Has a curried form"
     The keyword-only method above, for `|>` pipelines.
 """
-function fill_null(expr::Expr; strategy::Symbol, limit::Union{Nothing, Integer} = nothing)
-    strategy_enum = _enum_lookup(
-        strategy, "fill_null strategy",
-        :backward => API.PolarsFillNullStrategyBackward,
-        :forward => API.PolarsFillNullStrategyForward,
-        :mean => API.PolarsFillNullStrategyMean,
-        :min => API.PolarsFillNullStrategyMin,
-        :max => API.PolarsFillNullStrategyMax,
-        :zero => API.PolarsFillNullStrategyZero,
-        :one => API.PolarsFillNullStrategyOne,
-    )
-    limit_ref = limit === nothing ? Ptr{UInt32}(C_NULL) : Ref(UInt32(limit))
-    out = GC.@preserve limit_ref API.polars_expr_fill_null_with_strategy(expr, strategy_enum, limit_ref)
-    return Expr(out)
-end
-@curry fill_null(; strategy::Symbol, limit::Union{Nothing, Integer} = nothing)
+@wrap_expr_method fill_null(
+    expr::Expr; strategy::Symbol, limit::Union{Nothing, Integer} = nothing
+) polars_expr_fill_null_with_strategy curried = true
 
 """
     forward_fill(expr::Polars.Expr; limit::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -938,26 +833,14 @@ export shift_and_fill
 Rounds to `decimals` decimal places, breaking ties according to `mode`: one of
 `:half_to_even` (default, banker's rounding), `:half_away_from_zero`, `:to_zero`.
 """
-function Base.round(expr::Expr, decimals::Integer = 0; mode::Symbol = :half_to_even)
-    mode_enum = _enum_lookup(
-        mode, "round mode",
-        :half_to_even => API.PolarsRoundModeHalfToEven,
-        :half_away_from_zero => API.PolarsRoundModeHalfAwayFromZero,
-        :to_zero => API.PolarsRoundModeToZero,
-    )
-    out = API.polars_expr_round(expr, UInt32(decimals), mode_enum)
-    return Expr(out)
-end
+@wrap_expr_method Base.round(expr::Expr, decimals::Integer = 0; mode::Symbol = :half_to_even) polars_expr_round
 
-@wrap_expr_method clip(expr::Expr, min::Expr, max::Expr) polars_expr_clip "Clips the values to the `[min, max]` range (values outside are set to the nearest bound)."
-@curry clip(min, max)
+@wrap_expr_method clip(expr::Expr, min::Expr, max::Expr) polars_expr_clip "Clips the values to the `[min, max]` range (values outside are set to the nearest bound)." curried = true
 export clip
 
-@wrap_expr_method clip_min(expr::Expr, min::Expr) polars_expr_clip_min "Clips values below `min` up to `min` (values `>= min`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_max`](@ref) for the upper-bound-only form."
-@curry clip_min(min)
+@wrap_expr_method clip_min(expr::Expr, min::Expr) polars_expr_clip_min "Clips values below `min` up to `min` (values `>= min`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_max`](@ref) for the upper-bound-only form." curried = true
 
-@wrap_expr_method clip_max(expr::Expr, max::Expr) polars_expr_clip_max "Clips values above `max` down to `max` (values `<= max`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_min`](@ref) for the lower-bound-only form."
-@curry clip_max(max)
+@wrap_expr_method clip_max(expr::Expr, max::Expr) polars_expr_clip_max "Clips values above `max` down to `max` (values `<= max`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_min`](@ref) for the lower-bound-only form." curried = true
 
 export clip_min, clip_max
 
@@ -973,21 +856,9 @@ or `:none`.
 If `lower_bound` is greater than `upper_bound`, the result is `false` everywhere, since no value
 can satisfy the condition.
 """
-function is_between(expr::Expr, lower_bound, upper_bound; closed::Symbol = :both)
-    lower_bound = convert(Expr, lower_bound)
-    upper_bound = convert(Expr, upper_bound)
-    closed_enum = _enum_lookup(
-        closed, "closed",
-        :both => API.PolarsClosedIntervalBoth,
-        :left => API.PolarsClosedIntervalLeft,
-        :right => API.PolarsClosedIntervalRight,
-        :none => API.PolarsClosedIntervalNone,
-    )
-    out = API.polars_expr_is_between(expr, lower_bound, upper_bound, closed_enum)
-    return Expr(out)
-end
-
-@curry is_between(lower_bound, upper_bound; closed::Symbol = :both)
+@wrap_expr_method is_between(
+    expr::Expr, lower_bound::Expr, upper_bound::Expr; closed::Symbol = :both
+) polars_expr_is_between curried = true
 
 export is_between
 
@@ -999,12 +870,7 @@ list-typed expressions built via [`implode`](@ref) for multi-value mappings). Va
 `old` are left unchanged.
 
 """
-function Base.replace(expr::Expr, old, new)
-    old = convert(Expr, old)
-    new = convert(Expr, new)
-    out = API.polars_expr_replace(expr, old, new)
-    return Expr(out)
-end
+@wrap_expr_method Base.replace(expr::Expr, old::Expr, new::Expr) polars_expr_replace
 
 """
     replace_strict(expr::Polars.Expr, old, new; default=nothing)::Polars.Expr
@@ -1015,10 +881,8 @@ finding one raises an error when the query runs; pass `default = missing` to mak
 function replace_strict(expr::Expr, old, new; default = nothing)
     old = convert(Expr, old)
     new = convert(Expr, new)
-    default_expr = default === nothing ? nothing : convert(Expr, default)
-    default_ptr = default_expr === nothing ? C_NULL : _handle_ptr(default_expr)
-    out = GC.@preserve default_expr API.polars_expr_replace_strict(expr, old, new, default_ptr)
-    return Expr(out)
+    default = default === nothing ? C_NULL : convert(Expr, default)
+    return Expr(API.polars_expr_replace_strict(expr, old, new, default))
 end
 
 @curry replace_strict(old, new; default = nothing)
@@ -1031,8 +895,7 @@ export replace_strict
 Product of the values.
 
 """
-Base.prod(expr::Expr) = Expr(API.polars_expr_product(expr))
-
+@wrap_expr_method Base.prod(expr::Expr) polars_expr_product
 
 """
     over(expr::Polars.Expr, partition_by...; mapping_strategy::Symbol=:group_to_rows,
@@ -1059,24 +922,11 @@ function over(
         nulls_last::Bool = false
     )
     partition_by = _expr_vector(partition_by)
-    mapping_enum = _enum_lookup(
-        mapping_strategy, "over mapping_strategy",
-        :group_to_rows => API.PolarsWindowMappingGroupsToRows,
-        :explode => API.PolarsWindowMappingExplode,
-        :join => API.PolarsWindowMappingJoin,
+    order_by = order_by === nothing ? C_NULL : _as_expr(order_by)
+    out = API.polars_expr_over(
+        expr, partition_by, length(partition_by), order_by, descending, nulls_last, mapping_strategy
     )
-    order_by_expr = order_by === nothing ? nothing : _as_expr(order_by)
-    GC.@preserve partition_by order_by_expr begin
-        partition_ptrs = Ptr{polars_expr_t}[_handle_ptr(p) for p in partition_by]
-        order_by_ptr = order_by_expr === nothing ? Ptr{polars_expr_t}(C_NULL) : _handle_ptr(order_by_expr)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_over(
-            expr, partition_ptrs, length(partition_ptrs), order_by_ptr,
-            descending, nulls_last, mapping_enum, out
-        )
-        polars_error(err)
-    end
-    return Expr(out[])
+    return Expr(out)
 end
 
 """
@@ -1104,12 +954,7 @@ own values -- typically used inside [`over`](@ref)/[`agg`](@ref) for "most recen
 function sort_by(expr::Expr, by...; rev = false, nulls_last::Bool = false, maintain_order::Bool = false)
     by = _expr_vector(by)
     n_by = length(by)
-    descending = _descending(rev, n_by)
-    GC.@preserve by begin
-        by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
-        out = API.polars_expr_sort_by(expr, by_ptrs, n_by, descending, nulls_last, maintain_order)
-    end
-    return Expr(out)
+    return Expr(API.polars_expr_sort_by(expr, by, n_by, _descending(rev, n_by), nulls_last, maintain_order))
 end
 
 """
@@ -1131,12 +976,9 @@ export sort_by
 
 Returns the index values that would sort `expr`.
 """
-function arg_sort(expr::Expr; descending::Bool = false, nulls_last::Bool = false)
-    out = API.polars_expr_arg_sort(expr, descending, nulls_last)
-    return Expr(out)
-end
-
-@curry arg_sort(; descending::Bool = false, nulls_last::Bool = false)
+@wrap_expr_method arg_sort(
+    expr::Expr; descending::Bool = false, nulls_last::Bool = false
+) polars_expr_arg_sort curried = true
 
 export arg_sort
 
@@ -1192,11 +1034,7 @@ end
 Returns the first `n` values of `expr`'s result (default: polars' own default of 10). Distinct
 from `head` on a `LazyFrame`/`DataFrame`, which takes the first `n` whole rows.
 """
-function head(expr::Expr, n::Union{Nothing, Integer} = nothing)
-    n_ref = n === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(n))
-    out = GC.@preserve n_ref API.polars_expr_head(expr, n_ref)
-    return Expr(out)
-end
+@wrap_expr_method head(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_head
 
 """
     tail(expr::Polars.Expr, n::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -1210,11 +1048,7 @@ Returns the last `n` values of `expr`'s result (default: polars' own default of 
     `function tail(...)` here would instead create a *new*, separate binding that shadows
     `Base.tail` for the rest of the module, breaking `import Base: tail` wherever it runs next.
 """
-function Base.tail(expr::Expr, n::Union{Nothing, Integer} = nothing)
-    n_ref = n === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(n))
-    out = GC.@preserve n_ref API.polars_expr_tail(expr, n_ref)
-    return Expr(out)
-end
+@wrap_expr_method Base.tail(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_tail
 
 """
     limit(expr::Polars.Expr, n::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -1235,12 +1069,7 @@ Slices `expr`'s own result: `length` values starting at `offset` (0-based; `offs
 negative, counting from the end). `offset`/`length` accept anything `lit` does (an `Expr`, or a
 literal value promoted via `convert(Expr, ...)`).
 """
-function slice(expr::Expr, offset, length)
-    offset = convert(Expr, offset)
-    length = convert(Expr, length)
-    out = API.polars_expr_slice(expr, offset, length)
-    return Expr(out)
-end
+@wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_slice
 
 export slice
 
@@ -1257,11 +1086,7 @@ behaviour when `index` is out of bounds: `true` gives `missing`, `false` (the de
     (or possible) here; see the matching note on [`tail`](@ref) above for why this must be
     `Base.get(...)`, not a plain `function get(...)`.
 """
-function Base.get(expr::Expr, index; null_on_oob::Bool = false)
-    index = convert(Expr, index)
-    out = API.polars_expr_get(expr, index, null_on_oob)
-    return Expr(out)
-end
+@wrap_expr_method Base.get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_get
 
 """
     top_k_by(expr::Polars.Expr, k, by...; rev=false)::Polars.Expr
@@ -1275,12 +1100,7 @@ function top_k_by(expr::Expr, k, by...; rev = false)
     k = convert(Expr, k)
     by = _expr_vector(by)
     n_by = length(by)
-    descending = _descending(rev, n_by)
-    GC.@preserve by begin
-        by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
-        out = API.polars_expr_top_k_by(expr, k, by_ptrs, n_by, descending)
-    end
-    return Expr(out)
+    return Expr(API.polars_expr_top_k_by(expr, k, by, n_by, _descending(rev, n_by)))
 end
 
 export top_k_by
@@ -1295,18 +1115,12 @@ function bottom_k_by(expr::Expr, k, by...; rev = false)
     k = convert(Expr, k)
     by = _expr_vector(by)
     n_by = length(by)
-    descending = _descending(rev, n_by)
-    GC.@preserve by begin
-        by_ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in by]
-        out = API.polars_expr_bottom_k_by(expr, k, by_ptrs, n_by, descending)
-    end
-    return Expr(out)
+    return Expr(API.polars_expr_bottom_k_by(expr, k, by, n_by, _descending(rev, n_by)))
 end
 
 export bottom_k_by
 
 @wrap_expr_method item(expr::Expr; allow_empty::Bool = false) polars_expr_item "The aggregation form of `item`: raises unless `expr` evaluates to exactly one value (per group, or overall). If `allow_empty` is `true`, zero values is also accepted and produces `missing` instead of raising -- more than one value always raises regardless. Distinct from `Polars.item` on a `DataFrame`/`Series` (a `(1,1)`-shape accessor, not an aggregation)."
-
 
 """One argument's contribution to an expression list: an `AbstractVector` argument is flattened
 one level (so `sort(df, [:a, :b])` means the same as `sort(df, :a, :b)`, matching the `Vector`
@@ -1332,20 +1146,14 @@ Note: a string is a column name here. Wrap it in [`lit`](@ref) to fall back to t
 function Base.coalesce(first::Expr, rest...)
     rest = map(x -> x isa Union{Selector, AbstractString, Symbol} ? _as_expr(x) : x, rest)
     exprs = _choices((first, rest...))
-    GC.@preserve exprs begin
-        ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_coalesce(ptrs, length(ptrs), out)
-        polars_error(err)
-    end
-    return Expr(out[])
+    return Expr(API.polars_expr_coalesce(exprs, length(exprs)))
 end
 
-@wrap_multi_expr_function as_struct polars_expr_as_struct false "Collects `exprs` (columns or expressions) into a single `Struct`-typed expression, one field per input (named after each input's own output name). The write-side counterpart to [`Structs.field_by_name`](@ref)/[`Structs.field_by_index`](@ref)."
+@wrap_expr_method as_struct(exprs...) polars_expr_as_struct "Collects `exprs` (columns or expressions) into a single `Struct`-typed expression, one field per input (named after each input's own output name). The write-side counterpart to [`Structs.field_by_name`](@ref)/[`Structs.field_by_index`](@ref)."
 
 export as_struct
 
-@wrap_multi_expr_function concat_list polars_expr_concat_list false "Horizontally concatenates the `List`-typed `exprs` into a single `List` per row (row `i`'s output is every input's row-`i` list, in order, flattened one level). Distinct from [`Lists.join`](@ref Polars.Lists.join) (string-joins one row's own list into a scalar) and [`concat`](@ref) (stacks whole frames, not per-row lists). Errors if `exprs` is empty."
+@wrap_expr_method concat_list(exprs...) polars_expr_concat_list "Horizontally concatenates the `List`-typed `exprs` into a single `List` per row (row `i`'s output is every input's row-`i` list, in order, flattened one level). Distinct from [`Lists.join`](@ref Polars.Lists.join) (string-joins one row's own list into a scalar) and [`concat`](@ref) (stacks whole frames, not per-row lists). Errors if `exprs` is empty."
 
 export concat_list
 
@@ -1359,19 +1167,9 @@ as empty) instead. Distinct from [`Strings.join`](@ref Polars.Strings.join) (an 
 value) and [`Lists.join`](@ref Polars.Lists.join) (joins each row's own list independently) -- this concatenates
 sibling columns within each row.
 """
-function concat_str(exprs...; separator::AbstractString = "", ignore_nulls::Bool = false)
-    exprs = _expr_vector(exprs)
-    separator = String(separator)
-    GC.@preserve exprs begin
-        ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_concat_str(
-            ptrs, length(ptrs), separator, ncodeunits(separator), ignore_nulls, out
-        )
-        polars_error(err)
-    end
-    return Expr(out[])
-end
+@wrap_expr_method concat_str(
+    exprs...; separator::AbstractString = "", ignore_nulls::Bool = false
+) polars_expr_concat_str
 
 export concat_str
 
@@ -1390,28 +1188,21 @@ template.
 """
 function format(fmt::AbstractString, args...)
     exprs = _expr_vector(args)
-    fmt = String(fmt)
-    GC.@preserve exprs begin
-        ptrs = Ptr{polars_expr_t}[_handle_ptr(e) for e in exprs]
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_format(fmt, ncodeunits(fmt), ptrs, length(ptrs), out)
-        polars_error(err)
-    end
-    return Expr(out[])
+    return Expr(API.polars_expr_format(_str(fmt)..., exprs, length(exprs)))
 end
 
 export format
 
-@wrap_multi_expr_function concat_arr polars_expr_concat_arr false "Horizontally concatenates `exprs` into a single fixed-size `Array` column, one element per input expression -- the `Array`-dtype counterpart of [`concat_list`](@ref). All inputs must share a dtype. \n\nNote: an `Array` column cannot be read into Julia yet. Building and collecting the query works, but indexing the resulting `DataFrame` with the column raises an error, and [`schema`](@ref) gives `Any` as its type. [`explode`](@ref) the column to get its elements as rows."
+@wrap_expr_method concat_arr(exprs...) polars_expr_concat_arr "Horizontally concatenates `exprs` into a single fixed-size `Array` column, one element per input expression -- the `Array`-dtype counterpart of [`concat_list`](@ref). All inputs must share a dtype. \n\nNote: an `Array` column cannot be read into Julia yet. Building and collecting the query works, but indexing the resulting `DataFrame` with the column raises an error, and [`schema`](@ref) gives `Any` as its type. [`explode`](@ref) the column to get its elements as rows."
 
 export concat_arr
 
-@wrap_multi_expr_function all_horizontal polars_expr_all_horizontal false "Row-wise (horizontal) boolean AND across `exprs`. The output column is named `\"all\"` unless [`alias`](@ref)ed."
-@wrap_multi_expr_function any_horizontal polars_expr_any_horizontal false "Row-wise (horizontal) boolean OR across `exprs`. The output column is named `\"any\"` unless [`alias`](@ref)ed."
-@wrap_multi_expr_function min_horizontal polars_expr_min_horizontal false "Row-wise (horizontal) minimum across `exprs`. The output column is named `\"min\"` unless [`alias`](@ref)ed."
-@wrap_multi_expr_function max_horizontal polars_expr_max_horizontal false "Row-wise (horizontal) maximum across `exprs`. The output column is named `\"max\"` unless [`alias`](@ref)ed."
-@wrap_multi_expr_function sum_horizontal polars_expr_sum_horizontal true "Row-wise (horizontal) sum across `exprs`. If `ignore_nulls` is `true` (default), nulls are treated as `0`; if `false`, any null in a row makes that row's sum `null`.\n\nNote: the values are added up in the type `exprs` have in common, like with `+`. Unlike with [`sum`](@ref), small integer types are not widened and can overflow."
-@wrap_multi_expr_function _mean_horizontal polars_expr_mean_horizontal true "polars' own, which overflows on small integers."
+@wrap_expr_method all_horizontal(exprs...) polars_expr_all_horizontal "Row-wise (horizontal) boolean AND across `exprs`. The output column is named `\"all\"` unless [`alias`](@ref)ed."
+@wrap_expr_method any_horizontal(exprs...) polars_expr_any_horizontal "Row-wise (horizontal) boolean OR across `exprs`. The output column is named `\"any\"` unless [`alias`](@ref)ed."
+@wrap_expr_method min_horizontal(exprs...) polars_expr_min_horizontal "Row-wise (horizontal) minimum across `exprs`. The output column is named `\"min\"` unless [`alias`](@ref)ed."
+@wrap_expr_method max_horizontal(exprs...) polars_expr_max_horizontal "Row-wise (horizontal) maximum across `exprs`. The output column is named `\"max\"` unless [`alias`](@ref)ed."
+@wrap_expr_method sum_horizontal(exprs...; ignore_nulls::Bool = true) polars_expr_sum_horizontal "Row-wise (horizontal) sum across `exprs`. If `ignore_nulls` is `true` (default), nulls are treated as `0`; if `false`, any null in a row makes that row's sum `null`.\n\nNote: the values are added up in the type `exprs` have in common, like with `+`. Unlike with [`sum`](@ref), small integer types are not widened and can overflow."
+@wrap_expr_method _mean_horizontal(exprs...; ignore_nulls::Bool = true) polars_expr_mean_horizontal "polars' own, which overflows on small integers."
 
 # polars adds the values up in the type they have in common, and only then divides: the mean of two
 # UInt8 columns is wrong from a sum of 256 on. Dividing by 1 makes integers Float64s, and leaves floats
@@ -1433,17 +1224,7 @@ Fills `null`s by interpolating between the surrounding non-null values, using `m
 (default) or `:nearest`. Leading/trailing `null`s (with no non-null value on one side) remain
 `null`.
 """
-function interpolate(expr::Expr; method::Symbol = :linear)
-    method_enum = _enum_lookup(
-        method, "interpolation method",
-        :linear => API.PolarsInterpolationMethodLinear,
-        :nearest => API.PolarsInterpolationMethodNearest,
-    )
-    out = API.polars_expr_interpolate(expr, method_enum)
-    return Expr(out)
-end
-
-@curry interpolate(; method::Symbol = :linear)
+@wrap_expr_method interpolate(expr::Expr; method::Symbol = :linear) polars_expr_interpolate curried = true
 
 export interpolate
 
@@ -1454,12 +1235,7 @@ Computes the first discrete difference between shifted items (`expr[i] - expr[i 
 `null_behavior` is one of `:ignore` (default, pads the first `n` values with `null`) or `:drop`
 (drops the first `n` values instead).
 """
-function Base.diff(expr::Expr, n = 1; null_behavior::Symbol = :ignore)
-    n = convert(Expr, n)
-    behavior = _null_behavior_enum(null_behavior)
-    out = API.polars_expr_diff(expr, n, behavior)
-    return Expr(out)
-end
+@wrap_expr_method Base.diff(expr::Expr, n::Expr = 1; null_behavior::Symbol = :ignore) polars_expr_diff
 
 # `to_lowercase`/`to_uppercase` are exported by `@wrap_simple_ops` itself (they're generated in
 # this file's block alongside `keep_name`), so they are deliberately absent here.

@@ -25,7 +25,9 @@ their input. Mutators (`filter`, `select`, `sort`) borrow `&mut (*handle).inner`
 Julia wrapper clones first, so no caller observes it. `*_destroy` does `Box::from_raw`.
 
 **Errors.** Fallible functions return `*const polars_error_t` (null = success), the result coming via
-an out-param (`out: *mut *mut polars_foo_t`); Julia follows every such ccall with `polars_error(err)`.
+an out-param (`out: *mut *mut polars_foo_t`). The generated binding checks the error: in Julia,
+`polars_foo(args...)` returns the result, or throws a `PolarsError`. Only the bindings with a callback
+and three others return the error, for `polars_error(err)` (see `check_errors` in `gen/generate.jl`).
 A panic unwinding across `extern "C"` aborts the host process (a defined abort since Rust 1.81, not
 UB — you get SIGABRT and the panic message on stderr, uncatchable from Julia), so **anything that can
 fail — including parses — must use this shape, never `.unwrap()`/`.expect()`/`panic!`** (see
@@ -34,19 +36,17 @@ which catches an upstream panic and returns it as a `polars_error_t`; the entry 
 handle/`usize`/`bool` or void have no error channel and so cannot be covered — do not expose an
 operation that can panic through one of those.
 
-**Marshalling.** `Vec<Expr>` args → `*const *const polars_expr_t` + length under `GC.@preserve`
-(convert incoming `String`/`Symbol` to `col(...)` first). Optional scalars → nullable pointers
-(`x === nothing ? Ptr{T}(C_NULL) : Ref(T(x))`). Rust enums need a `#[repr(C)] pub enum`
-mirror plus match-based conversion, passed **by value** -- a `c_enum!` if every value stands for one
-of the polars enum, else by hand. Strings → `(ptr, len)` pairs, i.e.
-`(s, ncodeunits(s))` — **always `ncodeunits`, never `length`**, a *character* count that cuts
-non-ASCII args mid-codepoint and surfaces as `incomplete utf-8 byte sequence`; this was wrong at all
-24 sites once, and ASCII-only tests never catch it. Optional strings: null ptr = `None`
-(`_optional_string`); an empty string is a value.
-Lists of column names go through `_name_ptrs` (`src/verbs.jl`), which returns `(owned, ptrs, lens)`
-— **`GC.@preserve` the returned `owned`, never the argument you passed in**: for anything but a
-`Vector{String}` (a `Vector{Symbol}`, say) `owned` is a freshly converted copy that nothing else
-roots, and the `Ref` allocation every call site makes before its ccall is a live GC safepoint.
+**Marshalling.** `ccall` converts every argument (`Base.cconvert`) and keeps it alive until the call
+returns, so pass Julia values as they are: a handle, a `Vector` of handles or numbers, any number, a
+`Symbol` for a C enum. What takes several C arguments, or may be `nothing`, goes through a helper of
+`src/arguments.jl`, whose header has the whole table: `_str(s)...`, `_names(columns)...`, `Nullable(x)`.
+- Strings are `(ptr, len)` pairs, where a null pointer is `None` and an empty string a value. The length
+  is in **bytes (`ncodeunits`), never `length`**, which cuts non-ASCII text; ASCII-only tests don't
+  notice. `_str` does it right, and also for a `SubString`.
+- Only a pointer made by hand (`pointer`, `unsafe_convert`) needs `GC.@preserve`, until the call returns.
+- A Rust enum needs a `#[repr(C)] pub enum` mirror plus match-based conversion, passed **by value** --
+  a `c_enum!` if every value stands for one of the polars enum, else by hand -- and a `cconvert` method
+  with its `Symbol`s in `src/arguments.jl`.
 
 **Generation pipeline — never hand-edit either end.** Rust → (cbindgen) `c-polars/include/polars.h`
 → (Clang.jl) `src/api/generated.jl`. Regenerate with `c-polars/regen_header.sh`, then
@@ -102,7 +102,8 @@ path is safe — exercise every option combination live.**
    regenerate the header and bindings. For one that builds an `Expr`, use `try_expr_fn!`
    (`c-polars/src/lib.rs`): it adds `guard_error`, `out` and the clones of the handles by itself.
 2. Write the Julia entry point in the category-matching file; export it (or from the
-   `Lists`/`Strings`/`Dt`/`Structs` submodule).
+   `Lists`/`Strings`/`Dt`/`Structs` submodule). For one that returns an `Expr`, use a macro of
+   `src/macros.jl`, whose header says which. Write it by hand only if it needs code of its own.
 3. Build, restart the REPL, and **exercise it live before writing tests** — this suite has real
    coverage gaps; whole operations have shipped untested.
 4. Add tests under the matching `test/<category>/`, reusing `test/fixtures.jl` builders (no committed
@@ -132,11 +133,9 @@ this — their docstrings stay implementation notes for maintainers, as today.
 
 ## Known sharp edges
 
-- **`@wrap_simple_ops` qualifies by `isdefined(Base, f)`, not `isexported`** — colliding with an
-  unexported Base name (e.g. `product`) makes the wrapper unreachable via `UndefVarError`; hand-write
-  it under the exported name (`prod`), as `std`/`var`/`quantile`/`rank` already are. It also passes
-  args in source order, so an op whose polars arg order differs from its Base binding must be
-  hand-written — `log` silently computed the reverse of `log(base, x)`.
+- **The macros pass arguments in the order of the signature** and check only how many there are, so a
+  function whose C parameters have another order must be hand-written — `log` silently computed the
+  reverse of `log(base, x)`. Test with arguments that can't be swapped.
 - **Division follows Julia, not polars**: `/` is upstream's `true_div` (Rust's own `/` floors
   integers), `fld`/`mod` are upstream's `floor_div`/`%`, and `÷`/`%` are composed from those two in
   `src/expr/expr.jl`, because upstream has no division that rounds toward zero.

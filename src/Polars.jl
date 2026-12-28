@@ -77,12 +77,13 @@ using Statistics
 
 include("./handles.jl")
 
-# The wrapper-generating macros, and the argument-marshalling rules they share. Included before
-# anything that wraps a `polars_*` symbol, since Julia resolves a macro at parse time and every
-# later file expands these. See the file header for which shape each macro covers, and prefer
-# extending one over hand-writing a wrapper -- the marshalling it encodes (`ncodeunits` not
-# `length` for a `(ptr, len)` pair, `polars_error` after every fallible call) is the part that
-# goes wrong silently.
+# How Julia values become the arguments of a C function: strings, lists of names, optional numbers and
+# the `Symbol`s that stand for C enums.
+include("./arguments.jl")
+
+# The macros that generate wrappers. Included before anything that wraps a `polars_*` symbol, since
+# Julia resolves a macro at parse time. See the file header for which shape each macro covers, and
+# prefer extending one over writing a wrapper by hand.
 include("./macros.jl")
 
 # Arrow C Data Interface. Julia -> polars goes through Arrow.jl (`write.jl`). polars -> Julia is read
@@ -118,7 +119,8 @@ end
 
 Base.showerror(io::IO, err::PolarsError) = print(io, "PolarsError: ", err.message)
 
-function polars_error(err::Ptr{polars_error_t})
+# The generated bindings call this for every function that can fail (see `gen/generate.jl`).
+function API.polars_error(err::Ptr{polars_error_t})
     err == C_NULL && return
     str = Ref{Ptr{UInt8}}()
     len = polars_error_message(err, str)
@@ -148,24 +150,12 @@ include("./group_by.jl")
 include("./select.jl")
 include("./verbs.jl")
 
-# `expr/struct.jl` must follow `verbs.jl`: `Structs.rename_fields` does `using ..Polars:
-# _name_ptrs`, and `using`-ing a name before its defining `include` has run produces an
-# "Imported binding was undeclared at import time" warning (harmless at runtime -- Julia resolves
-# it once `Polars` finishes loading -- but avoidable by just respecting the real dependency order).
 include("./expr/struct.jl")
 
-# `expr/selectors.jl` must likewise follow `verbs.jl` (its `module Selectors` also does `using
-# ..Polars: _name_ptrs`, for `by_name` -- same reasoning as `struct.jl` just above). Its top-level
-# section (before its own `module Selectors`) separately requires `expr/expr.jl` to already be
-# loaded: it adds a new `_as_expr` method for the `Selector` type it defines, extending the
-# function `expr/expr.jl` first declares -- see that file's own header comment for why the method
-# lives in a different file from `_as_expr`'s others. Both orderings hold simultaneously since
-# `expr/expr.jl` loads well before `verbs.jl` already.
+# `expr/selectors.jl` must follow `expr/expr.jl`: it adds an `_as_expr` method for the `Selector` type
+# it defines, extending the function that `expr/expr.jl` first declares -- see that file's own header
+# comment for why the method lives in a different file from `_as_expr`'s others.
 include("./expr/selectors.jl")
-
-# `expr/meta.jl` (`module Meta`) has no `_name_ptrs`-style ordering dependency of its own (unlike
-# `struct.jl`/`selectors.jl` just above), but lives in this same family -- grouped here rather
-# than immediately after `expr/expr.jl` purely for stylistic proximity to its siblings.
 include("./expr/meta.jl")
 
 include("./join.jl")
@@ -180,9 +170,7 @@ include("./io/csv.jl")
 include("./io/ipc.jl")
 include("./io/json.jl")
 
-# `Expr` methods (both the `@wrap_simple_ops`-generated ones and the hand-written ones needing
-# extra args the macro's plain shape can't express, e.g. `mean`/`median`/`std`/`var`/`quantile`)
-# export themselves inline in src/expr/expr.jl, next to their definitions, rather than here --
+# `Expr` methods export themselves inline in src/expr/expr.jl, next to their definitions, rather than here --
 # see that file for the full list. The `Lists`/`Strings`/`Dt`/`Structs` namespace submodules
 # likewise export their own members from their own files, for qualified use (`Lists.get`, etc.).
 export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,

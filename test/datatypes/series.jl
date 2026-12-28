@@ -341,17 +341,11 @@ end
     # error pointer, never `.unwrap()` a Rust panic across the `extern "C"` boundary (which aborts
     # the whole Julia process, uncatchably).
     s_str = Series(:names, ["a", "b"])
-    out = Ref{Ptr{Polars.polars_value_t}}()
-    err = Polars.API.polars_series_get(s_str, 99, out)
-    @test err != C_NULL
-    Polars.API.polars_error_destroy(err)
+    @test_throws PolarsError Polars.API.polars_series_get(s_str, 99)
 
     # ... and so must the numeric getter family
     s_num = Series(:nums, [1, 2, 3])
-    num_out = Ref{Int64}()
-    num_err = Polars.API.polars_series_get_i64(s_num, 99, num_out)
-    @test num_err != C_NULL
-    Polars.API.polars_error_destroy(num_err)
+    @test_throws PolarsError Polars.API.polars_series_get_i64(s_num, 99)
 
     # `polars_series_is_null` is documented to answer `false` (not error) out of bounds
     @test Polars.API.polars_series_is_null(s_num, 99) == false

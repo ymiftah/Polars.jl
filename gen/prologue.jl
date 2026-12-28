@@ -34,3 +34,6 @@ else
             "`cd c-polars && cargo build --release`."
     )
 end
+
+# Throws the error of a failed call. The method is in src/Polars.jl.
+function polars_error end

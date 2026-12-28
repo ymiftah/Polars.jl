@@ -1,29 +1,18 @@
 import Statistics: cor, cov, mean, median, quantile, std, var
 
-"""Shared `method` resolver for [`quantile`](@ref) and [`rolling_quantile`](@ref)."""
-_quantile_method_enum(method::Symbol) = _enum_lookup(
-    method, "quantile method",
-    :nearest => API.PolarsQuantileMethodNearest,
-    :lower => API.PolarsQuantileMethodLower,
-    :higher => API.PolarsQuantileMethodHigher,
-    :midpoint => API.PolarsQuantileMethodMidpoint,
-    :linear => API.PolarsQuantileMethodLinear,
-    :equiprobable => API.PolarsQuantileMethodEquiprobable,
-)
-
 """
     mean(expr::Polars.Expr)::Polars.Expr
 
 Arithmetic mean of the values.
 """
-Statistics.mean(expr::Expr) = Expr(API.polars_expr_mean(expr))
+@wrap_expr_method Statistics.mean(expr::Expr) polars_expr_mean
 
 """
     median(expr::Polars.Expr)::Polars.Expr
 
 Median of the values.
 """
-Statistics.median(expr::Expr) = Expr(API.polars_expr_median(expr))
+@wrap_expr_method Statistics.median(expr::Expr) polars_expr_median
 
 """
     std(expr::Polars.Expr; ddof::Integer=1)::Polars.Expr
@@ -34,10 +23,7 @@ Standard deviation of the values, with `ddof` degrees of freedom subtracted (def
 !!! note
     No curried (`|>`) form -- use `x -> std(x; ddof=2)` instead.
 """
-function Statistics.std(expr::Expr; ddof::Integer = 1)
-    out = API.polars_expr_std(expr, UInt8(ddof))
-    return Expr(out)
-end
+@wrap_expr_method Statistics.std(expr::Expr; ddof::Integer = 1) polars_expr_std
 
 """
     var(expr::Polars.Expr; ddof::Integer=1)::Polars.Expr
@@ -47,10 +33,7 @@ Variance of the values, with `ddof` degrees of freedom subtracted (defaults to `
 !!! note
     No curried (`|>`) form -- use `x -> var(x; ddof=2)` instead.
 """
-function Statistics.var(expr::Expr; ddof::Integer = 1)
-    out = API.polars_expr_var(expr, UInt8(ddof))
-    return Expr(out)
-end
+@wrap_expr_method Statistics.var(expr::Expr; ddof::Integer = 1) polars_expr_var
 
 """
     quantile(expr::Polars.Expr, q; method::Symbol=:nearest)::Polars.Expr
@@ -62,12 +45,7 @@ the given interpolation `method`: one of `:nearest` (default), `:lower`, `:highe
 !!! note
     No curried (`|>`) form -- use `x -> quantile(x, 0.5)` instead.
 """
-function Statistics.quantile(expr::Expr, q; method::Symbol = :nearest)
-    q = convert(Expr, q)
-    method_enum = _quantile_method_enum(method)
-    out = API.polars_expr_quantile(expr, q, method_enum)
-    return Expr(out)
-end
+@wrap_expr_method Statistics.quantile(expr::Expr, q::Expr; method::Symbol = :nearest) polars_expr_quantile
 
 export mean, median, std, var, quantile
 
@@ -82,10 +60,7 @@ Compute the covariance between two expressions.
 !!! note
     No curried (`|>`) form.
 """
-function Statistics.cov(a::Expr, b::Expr; ddof::Integer = 1)
-    out = API.polars_expr_cov(a, b, UInt8(ddof))
-    return Expr(out)
-end
+Statistics.cov(a::Expr, b::Expr; ddof::Integer = 1) = Expr(API.polars_expr_cov(a, b, ddof))
 
 """
     cor(a::Polars.Expr, b::Polars.Expr)::Polars.Expr
@@ -96,10 +71,7 @@ A constant (zero-variance) input gives `NaN`.
 
 See also [`spearman_rank_corr`](@ref) for the rank correlation.
 """
-function Statistics.cor(a::Expr, b::Expr)
-    out = API.polars_expr_pearson_corr(a, b)
-    return Expr(out)
-end
+Statistics.cor(a::Expr, b::Expr) = Expr(API.polars_expr_pearson_corr(a, b))
 
 export cov, cor
 
@@ -114,52 +86,35 @@ rank.
 
 See also [`cor`](@ref) for the Pearson correlation.
 """
-function spearman_rank_corr(a::Expr, b::Expr; propagate_nans::Bool = false)
-    out = API.polars_expr_spearman_rank_corr(a, b, propagate_nans)
-    return Expr(out)
-end
+spearman_rank_corr(a::Expr, b::Expr; propagate_nans::Bool = false) =
+    Expr(API.polars_expr_spearman_rank_corr(a, b, propagate_nans))
 
 export spearman_rank_corr
 
-@wrap_expr_method skew(expr::Expr; bias::Bool = true) polars_expr_skew "Compute the sample skewness of the values.\n\nFor normally distributed data, the skewness should be about zero. For unimodal continuous distributions, a skewness value greater than zero means that there is more weight in the right tail of the distribution.\n\nThe sample skewness is computed as the Fisher-Pearson coefficient of skewness. If `bias` is `false`, the calculation is corrected for statistical bias."
-
-@curry skew(; bias::Bool = true)
+@wrap_expr_method skew(expr::Expr; bias::Bool = true) polars_expr_skew "Compute the sample skewness of the values.\n\nFor normally distributed data, the skewness should be about zero. For unimodal continuous distributions, a skewness value greater than zero means that there is more weight in the right tail of the distribution.\n\nThe sample skewness is computed as the Fisher-Pearson coefficient of skewness. If `bias` is `false`, the calculation is corrected for statistical bias." curried = true
 
 export skew
 
-@wrap_expr_method kurtosis(expr::Expr; fisher::Bool = true, bias::Bool = true) polars_expr_kurtosis "Compute the kurtosis (Fisher or Pearson) of the values.\n\nKurtosis is the fourth central moment divided by the square of the variance. If `fisher` is `true` (default), `3.0` is subtracted from the result so that a normal distribution gives `0.0`; if `false`, Pearson's definition is used (`3.0` for a normal distribution). If `bias` is `false`, the calculation is corrected for statistical bias.\n\nA constant (zero-variance) input gives `NaN`, not an error.\n\nWith StatsBase.jl loaded, the bare `kurtosis(expr)`/`skewness(expr)` also work."
+@wrap_expr_method kurtosis(expr::Expr; fisher::Bool = true, bias::Bool = true) polars_expr_kurtosis "Compute the kurtosis (Fisher or Pearson) of the values.\n\nKurtosis is the fourth central moment divided by the square of the variance. If `fisher` is `true` (default), `3.0` is subtracted from the result so that a normal distribution gives `0.0`; if `false`, Pearson's definition is used (`3.0` for a normal distribution). If `bias` is `false`, the calculation is corrected for statistical bias.\n\nA constant (zero-variance) input gives `NaN`, not an error.\n\nWith StatsBase.jl loaded, the bare `kurtosis(expr)`/`skewness(expr)` also work." curried = true
 
-@curry kurtosis(; fisher::Bool = true, bias::Bool = true)
-
-
-@wrap_expr_method top_k(expr::Expr, k::Expr) polars_expr_top_k "Returns the `k` largest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters)."
-@curry top_k(k)
+@wrap_expr_method top_k(expr::Expr, k::Expr) polars_expr_top_k "Returns the `k` largest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters)." curried = true
 export top_k
 
-@wrap_expr_method bottom_k(expr::Expr, k::Expr) polars_expr_bottom_k "Returns the `k` smallest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). The complement of [`top_k`](@ref)."
-@curry bottom_k(k)
+@wrap_expr_method bottom_k(expr::Expr, k::Expr) polars_expr_bottom_k "Returns the `k` smallest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). The complement of [`top_k`](@ref)." curried = true
 export bottom_k
 
-
 """
-    value_counts(expr::Polars.Expr; sort::Bool=false, parallel::Bool=false, name::String="count",
+    value_counts(expr::Polars.Expr; sort::Bool=false, parallel::Bool=false, name::AbstractString="count",
                  normalize::Bool=false)::Polars.Expr
 
 Counts the occurrences of each unique value in `expr`, returning a `Struct` column mapping value
 to count (field `name`, default `"count"`). If `sort` is `true`, results are sorted by count
 descending. If `normalize` is `true`, counts become fractions of the total instead.
 """
-function value_counts(
-        expr::Expr; sort::Bool = false, parallel::Bool = false, name::String = "count",
-        normalize::Bool = false
-    )
-    out = Ref{Ptr{polars_expr_t}}()
-    err = API.polars_expr_value_counts(expr, sort, parallel, name, ncodeunits(name), normalize, out)
-    polars_error(err)
-    return Expr(out[])
-end
-
-@curry value_counts(; sort::Bool = false, parallel::Bool = false, name::String = "count", normalize::Bool = false)
+@wrap_expr_method value_counts(
+    expr::Expr; sort::Bool = false, parallel::Bool = false, name::AbstractString = "count",
+    normalize::Bool = false
+) polars_expr_value_counts curried = true
 
 export value_counts
 
@@ -169,17 +124,10 @@ export value_counts
 
 Randomly samples `n` values from `expr`. If `seed` is given, sampling is reproducible.
 """
-function sample_n(
-        expr::Expr, n; with_replacement::Bool = false, shuffle::Bool = false,
-        seed::Union{Nothing, Integer} = nothing
-    )
-    n = convert(Expr, n)
-    seed_ref = seed === nothing ? Ptr{UInt64}(C_NULL) : Ref(UInt64(seed))
-    out = GC.@preserve seed_ref API.polars_expr_sample_n(expr, n, with_replacement, shuffle, seed_ref)
-    return Expr(out)
-end
-
-@curry sample_n(n; with_replacement::Bool = false, shuffle::Bool = false, seed::Union{Nothing, Integer} = nothing)
+@wrap_expr_method sample_n(
+    expr::Expr, n::Expr; with_replacement::Bool = false, shuffle::Bool = false,
+    seed::Union{Nothing, Integer} = nothing
+) polars_expr_sample_n curried = true
 
 export sample_n
 
@@ -190,32 +138,18 @@ export sample_n
 Randomly samples a `frac` fraction of the values from `expr`. If `seed` is given, sampling is
 reproducible.
 """
-function sample_frac(
-        expr::Expr, frac; with_replacement::Bool = false, shuffle::Bool = false,
-        seed::Union{Nothing, Integer} = nothing
-    )
-    frac = convert(Expr, frac)
-    seed_ref = seed === nothing ? Ptr{UInt64}(C_NULL) : Ref(UInt64(seed))
-    out = GC.@preserve seed_ref API.polars_expr_sample_frac(expr, frac, with_replacement, shuffle, seed_ref)
-    return Expr(out)
-end
-
-@curry sample_frac(frac; with_replacement::Bool = false, shuffle::Bool = false, seed::Union{Nothing, Integer} = nothing)
+@wrap_expr_method sample_frac(
+    expr::Expr, frac::Expr; with_replacement::Bool = false, shuffle::Bool = false,
+    seed::Union{Nothing, Integer} = nothing
+) polars_expr_sample_frac curried = true
 
 export sample_frac
 
-
-@wrap_expr_method cum_sum(expr::Expr; reverse::Bool = false) polars_expr_cum_sum "Cumulative sum of the values. If `reverse` is `true`, accumulates from the last value to the first."
-@wrap_expr_method cum_prod(expr::Expr; reverse::Bool = false) polars_expr_cum_prod "Cumulative product of the values. If `reverse` is `true`, accumulates from the last value to the first."
-@wrap_expr_method cum_min(expr::Expr; reverse::Bool = false) polars_expr_cum_min "Cumulative minimum of the values. If `reverse` is `true`, accumulates from the last value to the first."
-@wrap_expr_method cum_max(expr::Expr; reverse::Bool = false) polars_expr_cum_max "Cumulative maximum of the values. If `reverse` is `true`, accumulates from the last value to the first."
-@wrap_expr_method cum_count(expr::Expr; reverse::Bool = false) polars_expr_cum_count "Cumulative count of non-null values. If `reverse` is `true`, accumulates from the last value to the first."
-
-@curry cum_sum(; reverse::Bool = false)
-@curry cum_prod(; reverse::Bool = false)
-@curry cum_min(; reverse::Bool = false)
-@curry cum_max(; reverse::Bool = false)
-@curry cum_count(; reverse::Bool = false)
+@wrap_expr_method cum_sum(expr::Expr; reverse::Bool = false) polars_expr_cum_sum "Cumulative sum of the values. If `reverse` is `true`, accumulates from the last value to the first." curried = true
+@wrap_expr_method cum_prod(expr::Expr; reverse::Bool = false) polars_expr_cum_prod "Cumulative product of the values. If `reverse` is `true`, accumulates from the last value to the first." curried = true
+@wrap_expr_method cum_min(expr::Expr; reverse::Bool = false) polars_expr_cum_min "Cumulative minimum of the values. If `reverse` is `true`, accumulates from the last value to the first." curried = true
+@wrap_expr_method cum_max(expr::Expr; reverse::Bool = false) polars_expr_cum_max "Cumulative maximum of the values. If `reverse` is `true`, accumulates from the last value to the first." curried = true
+@wrap_expr_method cum_count(expr::Expr; reverse::Bool = false) polars_expr_cum_count "Cumulative count of non-null values. If `reverse` is `true`, accumulates from the last value to the first." curried = true
 
 export cum_sum, cum_prod, cum_min, cum_max, cum_count
 
@@ -231,10 +165,9 @@ values required in the window before a result is computed (defaults to `window_s
 leading `min_samples - 1` rows are `null`). `center` labels each window's result at its middle
 row instead of its last.
 """
-function rolling_mean(expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-    out = API.polars_expr_rolling_mean(expr, Csize_t(window_size), Csize_t(min_samples), center)
-    return Expr(out)
-end
+@wrap_expr_method rolling_mean(
+    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
+) polars_expr_rolling_mean curried = true
 
 """
     rolling_sum(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
@@ -243,10 +176,9 @@ end
 Apply a rolling sum over the values. See [`rolling_mean`](@ref) for the meaning of `window_size`,
 `min_samples`, and `center`.
 """
-function rolling_sum(expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-    out = API.polars_expr_rolling_sum(expr, Csize_t(window_size), Csize_t(min_samples), center)
-    return Expr(out)
-end
+@wrap_expr_method rolling_sum(
+    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
+) polars_expr_rolling_sum curried = true
 
 """
     rolling_min(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
@@ -255,10 +187,9 @@ end
 Apply a rolling minimum over the values. See [`rolling_mean`](@ref) for the meaning of
 `window_size`, `min_samples`, and `center`.
 """
-function rolling_min(expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-    out = API.polars_expr_rolling_min(expr, Csize_t(window_size), Csize_t(min_samples), center)
-    return Expr(out)
-end
+@wrap_expr_method rolling_min(
+    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
+) polars_expr_rolling_min curried = true
 
 """
     rolling_max(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
@@ -267,10 +198,9 @@ end
 Apply a rolling maximum over the values. See [`rolling_mean`](@ref) for the meaning of
 `window_size`, `min_samples`, and `center`.
 """
-function rolling_max(expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-    out = API.polars_expr_rolling_max(expr, Csize_t(window_size), Csize_t(min_samples), center)
-    return Expr(out)
-end
+@wrap_expr_method rolling_max(
+    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
+) polars_expr_rolling_max curried = true
 
 """
     rolling_std(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
@@ -280,13 +210,10 @@ Compute a rolling standard deviation. See [`rolling_mean`](@ref) for the meaning
 `window_size`, `min_samples`, and `center`. `ddof` is the "delta degrees of freedom": the divisor
 used for a window of length `N` is `N - ddof`.
 """
-function rolling_std(
-        expr::Expr, window_size::Integer;
-        min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1
-    )
-    out = API.polars_expr_rolling_std(expr, Csize_t(window_size), Csize_t(min_samples), center, UInt8(ddof))
-    return Expr(out)
-end
+@wrap_expr_method rolling_std(
+    expr::Expr, window_size::Integer;
+    min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1
+) polars_expr_rolling_std curried = true
 
 """
     rolling_var(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
@@ -296,13 +223,10 @@ Compute a rolling variance. See [`rolling_mean`](@ref) for the meaning of `windo
 `min_samples`, and `center`. `ddof` is the "delta degrees of freedom": the divisor used for a
 window of length `N` is `N - ddof`.
 """
-function rolling_var(
-        expr::Expr, window_size::Integer;
-        min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1
-    )
-    out = API.polars_expr_rolling_var(expr, Csize_t(window_size), Csize_t(min_samples), center, UInt8(ddof))
-    return Expr(out)
-end
+@wrap_expr_method rolling_var(
+    expr::Expr, window_size::Integer;
+    min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1
+) polars_expr_rolling_var curried = true
 
 """
     rolling_median(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
@@ -311,10 +235,9 @@ end
 Apply a rolling median. See [`rolling_mean`](@ref) for the meaning of `window_size`,
 `min_samples`, and `center`.
 """
-function rolling_median(expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-    out = API.polars_expr_rolling_median(expr, Csize_t(window_size), Csize_t(min_samples), center)
-    return Expr(out)
-end
+@wrap_expr_method rolling_median(
+    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
+) polars_expr_rolling_median curried = true
 
 """
     rolling_quantile(expr::Polars.Expr, window_size::Integer, quantile::Real;
@@ -332,20 +255,9 @@ function rolling_quantile(
         min_samples::Integer = window_size, center::Bool = false, method::Symbol = :nearest
     )
     0 <= quantile <= 1 || throw(ArgumentError("quantile should be between 0.0 and 1.0, got $quantile"))
-    method_enum = _quantile_method_enum(method)
-    out = API.polars_expr_rolling_quantile(
-        expr, Csize_t(window_size), Csize_t(min_samples), center, Float64(quantile), method_enum
-    )
-    return Expr(out)
+    return Expr(API.polars_expr_rolling_quantile(expr, window_size, min_samples, center, quantile, method))
 end
 
-@curry rolling_mean(window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-@curry rolling_sum(window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-@curry rolling_min(window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-@curry rolling_max(window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
-@curry rolling_std(window_size::Integer; min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1)
-@curry rolling_var(window_size::Integer; min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1)
-@curry rolling_median(window_size::Integer; min_samples::Integer = window_size, center::Bool = false)
 @curry rolling_quantile(
     window_size::Integer, quantile::Real; min_samples::Integer = window_size, center::Bool = false,
     method::Symbol = :nearest,
@@ -354,27 +266,13 @@ end
 export rolling_mean, rolling_sum, rolling_min, rolling_max, rolling_std, rolling_var,
     rolling_median, rolling_quantile
 
-
 """
     rank(expr::Polars.Expr; method::Symbol=:dense, descending::Bool=false)::Polars.Expr
 
 Assigns ranks to the values, dealing with ties according to `method`: one of `:average`,
 `:min`, `:max`, `:dense` (default), `:ordinal`.
 """
-function rank(expr::Expr; method::Symbol = :dense, descending::Bool = false)
-    method_enum = _enum_lookup(
-        method, "rank method",
-        :average => API.PolarsRankMethodAverage,
-        :min => API.PolarsRankMethodMin,
-        :max => API.PolarsRankMethodMax,
-        :dense => API.PolarsRankMethodDense,
-        :ordinal => API.PolarsRankMethodOrdinal,
-    )
-    out = API.polars_expr_rank(expr, method_enum, descending)
-    return Expr(out)
-end
-
-@curry rank(; method::Symbol = :dense, descending::Bool = false)
+@wrap_expr_method rank(expr::Expr; method::Symbol = :dense, descending::Bool = false) polars_expr_rank curried = true
 
 export rank
 
@@ -426,9 +324,8 @@ function ewm_mean(
         expr::Expr; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
         adjust::Bool = true, min_samples::Integer = 1, ignore_nulls::Bool = true
     )
-    a = _resolve_ewm_alpha(; com, span, half_life, alpha)
-    out = API.polars_expr_ewm_mean(expr, a, adjust, Csize_t(min_samples), ignore_nulls)
-    return Expr(out)
+    alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
+    return Expr(API.polars_expr_ewm_mean(expr, alpha, adjust, min_samples, ignore_nulls))
 end
 
 @curry ewm_mean(;
@@ -452,9 +349,8 @@ function ewm_std(
         expr::Expr; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
         adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = true
     )
-    a = _resolve_ewm_alpha(; com, span, half_life, alpha)
-    out = API.polars_expr_ewm_std(expr, a, adjust, bias, Csize_t(min_samples), ignore_nulls)
-    return Expr(out)
+    alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
+    return Expr(API.polars_expr_ewm_std(expr, alpha, adjust, bias, min_samples, ignore_nulls))
 end
 
 @curry ewm_std(;
@@ -477,9 +373,8 @@ function ewm_var(
         expr::Expr; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
         adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = true
     )
-    a = _resolve_ewm_alpha(; com, span, half_life, alpha)
-    out = API.polars_expr_ewm_var(expr, a, adjust, bias, Csize_t(min_samples), ignore_nulls)
-    return Expr(out)
+    alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
+    return Expr(API.polars_expr_ewm_var(expr, alpha, adjust, bias, min_samples, ignore_nulls))
 end
 
 @curry ewm_var(;
@@ -489,12 +384,8 @@ end
 
 export ewm_var
 
-# Builds the `(owned, label_ptrs, label_lens)` triple shared by `cut`/`qcut`/`qcut_uniform` --
-# `owned` being the `Vector{String}` the caller must name in its own `GC.@preserve`, see
-# `_name_ptrs`. `labels === nothing` becomes an empty list, i.e. `n_labels = 0`, the FFI convention
-# for "generate interval-string labels".
-_cut_labels(labels::Union{Nothing, Vector{String}}) =
-    _name_ptrs(labels === nothing ? String[] : labels)
+# Without labels, polars makes them up from the intervals.
+_cut_labels(labels::Union{Nothing, Vector{String}}) = _names(something(labels, String[]))
 
 """
     cut(expr::Polars.Expr, breaks::AbstractVector{<:Real}; labels::Union{Nothing,Vector{String}}=nothing,
@@ -522,16 +413,9 @@ function cut(
         expr::Expr, breaks::AbstractVector{<:Real};
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false
     )
-    breaks_f64 = Vector{Float64}(breaks)
-    labels_v, ptrs, lens = _cut_labels(labels)
-    GC.@preserve breaks_f64 labels_v begin
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_cut(
-            expr, pointer(breaks_f64), length(breaks_f64), ptrs, lens, length(ptrs), left_closed, out
-        )
-        polars_error(err)
-    end
-    return Expr(out[])
+    breaks = Vector{Float64}(breaks)
+    out = API.polars_expr_cut(expr, breaks, length(breaks), _cut_labels(labels)..., left_closed)
+    return Expr(out)
 end
 
 @curry cut(breaks::AbstractVector{<:Real}; labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false)
@@ -554,17 +438,11 @@ function qcut(
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false,
         allow_duplicates::Bool = false
     )
-    probs_f64 = Vector{Float64}(probs)
-    labels_v, ptrs, lens = _cut_labels(labels)
-    GC.@preserve probs_f64 labels_v begin
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_qcut(
-            expr, pointer(probs_f64), length(probs_f64), ptrs, lens, length(ptrs),
-            left_closed, allow_duplicates, out
-        )
-        polars_error(err)
-    end
-    return Expr(out[])
+    probs = Vector{Float64}(probs)
+    out = API.polars_expr_qcut(
+        expr, probs, length(probs), _cut_labels(labels)..., left_closed, allow_duplicates
+    )
+    return Expr(out)
 end
 
 @curry qcut(
@@ -586,15 +464,7 @@ function qcut_uniform(
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false,
         allow_duplicates::Bool = false
     )
-    labels_v, ptrs, lens = _cut_labels(labels)
-    GC.@preserve labels_v begin
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_qcut_uniform(
-            expr, Csize_t(n_bins), ptrs, lens, length(ptrs), left_closed, allow_duplicates, out
-        )
-        polars_error(err)
-    end
-    return Expr(out[])
+    return Expr(API.polars_expr_qcut_uniform(expr, n_bins, _cut_labels(labels)..., left_closed, allow_duplicates))
 end
 
 @curry qcut_uniform(

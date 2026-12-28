@@ -49,12 +49,7 @@ Materializes the polars value as a Julia value of type `T`.
 function load_value(value::Value{T}) where {T <: PhysicalDType}
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    f = _value_getter(T)
-    out = Ref{T}()
-    err = f(value, out)
-    polars_error(err)
-
-    return out[]
+    return _value_getter(T)(value)
 end
 
 load_value(::Value{Missing}) = missing # the Null dtype, e.g. of a struct field
@@ -80,12 +75,7 @@ this returns."""
 function load_value(value::Value{V}) where {V <: Vector}
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    out = Ref{Ptr{polars_series_t}}()
-
-    err = polars_value_list_get(value, out)
-    polars_error(err)
-
-    return collect(Series(out[]))
+    return collect(Series(polars_value_list_get(value)))
 end
 
 function load_value(value::Value{NT}) where {NT <: NamedTuple}
@@ -96,10 +86,7 @@ function load_value(value::Value{NT}) where {NT <: NamedTuple}
 
     field_values = map(enumerate(types)) do args
         field_index, T = args
-        field_value_out = Ref{Ptr{polars_value_t}}()
-        err = polars_value_struct_get(value, field_index - 1, field_value_out)
-        polars_error(err)
-        field_value = field_value_out[]
+        field_value = polars_value_struct_get(value, field_index - 1)
 
         # NOTE: Polars cannot figure the type of a single value whose type is null?
         if polars_value_type(field_value) == PolarsValueTypeUnknown
@@ -131,17 +118,15 @@ function load_value(value::Value{TT}) where {TT <: Dates.Period}
     # with a confusing "expected a duration value, got Null" instead of returning `missing`.
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    v = Ref{Int64}()
-    err = polars_value_duration_get(value, v)
-    polars_error(err)
+    v = polars_value_duration_get(value)
 
     tu = polars_value_time_unit(value)
     if tu == API.PolarsTimeUnitNanosecond
-        return Dates.Nanosecond(v[])
+        return Dates.Nanosecond(v)
     elseif tu == API.PolarsTimeUnitMicrosecond
-        return Dates.Microsecond(v[])
+        return Dates.Microsecond(v)
     elseif tu == API.PolarsTimeUnitMillisecond
-        return Dates.Millisecond(v[])
+        return Dates.Millisecond(v)
     end
 
     error("invalid duration")
@@ -160,17 +145,15 @@ function load_value(value::Value{Dates.DateTime})
     # See the matching comment on the `Dates.Period` method above.
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    v = Ref{Int64}()
-    err = polars_value_datetime_get(value, v)
-    polars_error(err)
+    v = polars_value_datetime_get(value)
 
     tu = polars_value_time_unit(value)
     if tu == API.PolarsTimeUnitNanosecond
-        return _since_epoch(Dates.Nanosecond(v[]))
+        return _since_epoch(Dates.Nanosecond(v))
     elseif tu == API.PolarsTimeUnitMicrosecond
-        return _since_epoch(Dates.Microsecond(v[]))
+        return _since_epoch(Dates.Microsecond(v))
     elseif tu == API.PolarsTimeUnitMillisecond
-        return _since_epoch(Dates.Millisecond(v[]))
+        return _since_epoch(Dates.Millisecond(v))
     end
 
     error("invalid datetime")
@@ -180,20 +163,14 @@ function load_value(value::Value{Date})
     # See the matching comment on the `Dates.Period` method above.
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    v = Ref{Int32}()
-    err = polars_value_date_get(value, v)
-    polars_error(err)
-    return Date(1970, 01, 01) + Dates.Day(v[])
+    return Date(1970, 01, 01) + Dates.Day(polars_value_date_get(value))
 end
 
 function load_value(value::Value{Dates.Time})
     # See the matching comment on the `Dates.Period` method above.
     polars_value_type(value) == PolarsValueTypeNull && return missing
 
-    v = Ref{Int64}()
-    err = polars_value_time_get(value, v)
-    polars_error(err)
     # polars' `Time` is always nanoseconds since midnight (it carries no TimeUnit, unlike
     # Datetime/Duration), and `Dates.Time` is nanosecond-resolution too, so this is exact.
-    return Dates.Time(Dates.Nanosecond(v[]))
+    return Dates.Time(Dates.Nanosecond(polars_value_time_get(value)))
 end

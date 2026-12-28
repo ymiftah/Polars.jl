@@ -15,13 +15,7 @@ function explode(
         lf::LazyFrame, columns::Vector{<:ColId};
         empty_as_null::Bool = true, keep_nulls::Bool = true
     )
-    owned_names, ptrs, lens = _name_ptrs(columns)
-    GC.@preserve owned_names begin
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_explode(lf, ptrs, lens, length(ptrs), empty_as_null, keep_nulls, out)
-        polars_error(err)
-    end
-    return LazyFrame(out[])
+    return LazyFrame(polars_lazy_frame_explode(lf, _names(columns)..., empty_as_null, keep_nulls))
 end
 
 """
@@ -47,17 +41,11 @@ function unpivot(
         on::Union{ColId, Vector{<:ColId}} = String[], variable_name::Union{Nothing, AbstractString} = nothing,
         value_name::Union{Nothing, AbstractString} = nothing
     )
-    index_names, index_ptrs, index_lens = _name_ptrs(_name_vector(index))
-    on_names, on_ptrs, on_lens = _name_ptrs(_name_vector(on))
-    GC.@preserve index_names on_names begin
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_unpivot(
-            lf, index_ptrs, index_lens, length(index_ptrs), on_ptrs, on_lens, length(on_ptrs),
-            _optional_string(variable_name)..., _optional_string(value_name)..., out
-        )
-        polars_error(err)
-    end
-    return LazyFrame(out[])
+    out = polars_lazy_frame_unpivot(
+        lf, _names(_name_vector(index))..., _names(_name_vector(on))..., _str(variable_name)...,
+        _str(value_name)...
+    )
+    return LazyFrame(out)
 end
 
 """
@@ -86,17 +74,7 @@ function unnest(
         lf::LazyFrame, columns::Vector{<:ColId};
         separator::Union{Nothing, AbstractString} = nothing
     )
-    separator_arg = separator === nothing ? Ptr{UInt8}(C_NULL) : separator
-    separator_len = separator === nothing ? 0 : ncodeunits(separator)
-    owned_names, ptrs, lens = _name_ptrs(columns)
-    GC.@preserve owned_names begin
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_unnest(
-            lf, ptrs, lens, length(ptrs), separator_arg, separator_len, out
-        )
-        polars_error(err)
-    end
-    return LazyFrame(out[])
+    return LazyFrame(polars_lazy_frame_unnest(lf, _names(columns)..., _str(separator)...))
 end
 
 """
@@ -128,7 +106,6 @@ function pivot(
     index = index isa AbstractVector ? String.(index) : [String(index)]
     values = values isa AbstractVector ? String.(values) : [String(values)]
 
-    separator = String(separator)
     lf = lazy(df)
     # `maintain_order = true` unconditionally, *not* `pivot`'s own `maintain_order` keyword: these
     # distinct values become the output's column names, so their order is part of the result
@@ -136,28 +113,11 @@ function pivot(
     # controls the index rows' order, which is a separate question.
     on_columns = collect(Base.unique(select(lf, map(col, on)...); maintain_order = true))
 
-    naming_enum = if column_naming == :auto
-        API.PolarsPivotColumnNamingAuto
-    elseif column_naming == :combine
-        API.PolarsPivotColumnNamingCombine
-    else
-        error("unknown column_naming $column_naming, expected one of (:auto, :combine)")
-    end
-
-    on_names, on_ptrs, on_lens = _name_ptrs(on)
-    index_names, index_ptrs, index_lens = _name_ptrs(index)
-    values_names, values_ptrs, values_lens = _name_ptrs(values)
-    GC.@preserve on_names index_names values_names begin
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = polars_lazy_frame_pivot(
-            lf, on_ptrs, on_lens, length(on_ptrs), on_columns,
-            index_ptrs, index_lens, length(index_ptrs),
-            values_ptrs, values_lens, length(values_ptrs),
-            agg, maintain_order, separator, ncodeunits(separator), naming_enum, out
-        )
-        polars_error(err)
-    end
-    return collect(LazyFrame(out[]))
+    out = polars_lazy_frame_pivot(
+        lf, _names(on)..., on_columns, _names(index)..., _names(values)..., agg, maintain_order,
+        _str(separator)..., column_naming
+    )
+    return collect(LazyFrame(out))
 end
 
 """
@@ -174,18 +134,8 @@ function upsample(
         df::DataFrame, time_column::ColId; by::Vector{<:ColId} = String[], every::AbstractString,
         stable::Bool = true
     )
-    time_column = String(time_column)
-    every = String(every)
-    by_names, by_ptrs, by_lens = _name_ptrs(by)
-    GC.@preserve by_names begin
-        out = Ref{Ptr{polars_dataframe_t}}()
-        err = polars_dataframe_upsample(
-            df, by_ptrs, by_lens, length(by_ptrs), time_column, ncodeunits(time_column), every,
-            ncodeunits(every), stable, out
-        )
-        polars_error(err)
-    end
-    return DataFrame(out[])
+    out = polars_dataframe_upsample(df, _names(by)..., _str(String(time_column))..., _str(every)..., stable)
+    return DataFrame(out)
 end
 
 """
@@ -215,15 +165,6 @@ function Base.transpose(
         df::DataFrame; keep_names_as::Union{Nothing, AbstractString} = nothing,
         new_col_names::Union{Nothing, Vector{<:ColId}} = nothing
     )
-    keep_names_as_arg = keep_names_as === nothing ? Ptr{UInt8}(C_NULL) : keep_names_as
-    keep_names_as_len = keep_names_as === nothing ? 0 : ncodeunits(keep_names_as)
-    owned_names, ptrs, lens = _name_ptrs(something(new_col_names, String[]))
-    GC.@preserve owned_names begin
-        out = Ref{Ptr{polars_dataframe_t}}()
-        err = polars_dataframe_transpose(
-            df, keep_names_as_arg, keep_names_as_len, ptrs, lens, length(ptrs), out
-        )
-        polars_error(err)
-    end
-    return DataFrame(out[])
+    names = _names(something(new_col_names, String[]))
+    return DataFrame(polars_dataframe_transpose(df, _str(keep_names_as)..., names...))
 end

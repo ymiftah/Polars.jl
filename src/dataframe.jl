@@ -52,8 +52,7 @@ end
 function _import_table(table::WireTable)
     schema = Ref{API.ArrowSchema}()
     array = Ref{API.ArrowArray}()
-    out = Ref{Ptr{polars_dataframe_t}}()
-    err = GC.@preserve schema array begin
+    out = GC.@preserve schema array begin
         schema_ptr = Base.unsafe_convert(Ptr{API.ArrowSchema}, schema)
         array_ptr = Base.unsafe_convert(Ptr{API.ArrowArray}, array)
         # A throw in here leaves nothing to release: the structs are filled last.
@@ -61,12 +60,13 @@ function _import_table(table::WireTable)
         # The array struct crosses by value, which moves it: Rust owns the copy it gets and releases
         # that one whether or not the import succeeds, so this side must not touch `array` again.
         # The schema is only borrowed, so releasing it stays this side's job.
-        e = API.polars_dataframe_new_from_carrow(schema_ptr, unsafe_load(array_ptr), out)
-        _release_or_throw(unsafe_load(schema_ptr).release, Ptr{Cvoid}(schema_ptr))
-        e
+        try
+            API.polars_dataframe_new_from_carrow(schema_ptr, unsafe_load(array_ptr))
+        finally
+            _release_or_throw(unsafe_load(schema_ptr).release, Ptr{Cvoid}(schema_ptr))
+        end
     end
-    polars_error(err)
-    return DataFrame(out[])
+    return DataFrame(out)
 end
 
 """
@@ -77,15 +77,9 @@ cloned, not consumed. Column names are each series' own `name`; a series with an
 assigned `"column_i"` (0-based) instead. Duplicate resulting names raise an error.
 """
 function DataFrame(series::AbstractVector{<:Series})
-    # Indexing the argument may create the series on the fly, so keep the series, not just the argument.
+    # Indexing the argument may create the series on the fly, so pass the series, not the argument.
     series = collect(Series, series)
-    GC.@preserve series begin
-        ptrs = Ptr{polars_series_t}[_handle_ptr(s) for s in series]
-        out = Ref{Ptr{polars_dataframe_t}}()
-        err = API.polars_dataframe_new_from_series(ptrs, length(ptrs), out)
-        polars_error(err)
-        return DataFrame(out[])
-    end
+    return DataFrame(API.polars_dataframe_new_from_series(series, length(series)))
 end
 
 function Base.size(df::DataFrame)
@@ -117,11 +111,7 @@ Base.getindex(df::DataFrame, idx::Int) = Tables.getcolumn(df, idx)
 # through it (rather than the reverse) so the common `df["a"]` path allocates one `String`, not a
 # `Symbol` plus a second `String` converted back out of it.
 function Base.getindex(df::DataFrame, name::AbstractString)
-    s = String(name)
-    out = Ref{Ptr{polars_series_t}}()
-    err = polars_dataframe_get(df, s, ncodeunits(s), out)
-    polars_error(err)
-    return Series(out[])
+    return Series(polars_dataframe_get(df, _str(name)...))
 end
 Base.getindex(df::DataFrame, s::Symbol) = getindex(df, String(s))
 
@@ -310,10 +300,7 @@ function _column_names(df::DataFrame)
     cached = df.column_names
     cached === nothing || return cached
 
-    out = Ref{CArrowSchema}()
-    err = API.polars_dataframe_schema(df, out)
-    polars_error(err)
-    resolved = load_dataframe_schema(out[]).names
+    resolved = load_dataframe_schema(API.polars_dataframe_schema(df)).names
     df.column_names = resolved
     return resolved
 end
@@ -340,10 +327,7 @@ hasn't executed the query and so must conservatively report every column as null
 Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
 """
 function schema(df::DataFrame)
-    schema_out = Ref{CArrowSchema}()
-    err = API.polars_dataframe_schema(df, schema_out)
-    polars_error(err)
-    (; names, types) = load_dataframe_schema(schema_out[])
+    (; names, types) = load_dataframe_schema(API.polars_dataframe_schema(df))
 
     # Refine types by real null counts -- each `df[name]` is an Arc-refcount clone
     # (`polars_dataframe_get`), and the `Series` constructor already fetches

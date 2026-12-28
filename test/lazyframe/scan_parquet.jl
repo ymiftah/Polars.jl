@@ -173,7 +173,7 @@ end
         # Regression guard for the `length` vs `ncodeunits` bug class documented in CLAUDE.md (24
         # sites truncated multi-byte UTF-8 mid-codepoint by passing a *character* count instead of
         # a *byte* count across the FFI boundary). `_with_cloud_options` builds its key/value
-        # pointer arrays via `_name_ptrs` (src/verbs.jl), which is already correct (uses
+        # lengths via `_names` (src/arguments.jl), which is already correct (uses
         # `ncodeunits`) -- this proves it end-to-end: if the byte length were wrong, the value
         # would be truncated mid-codepoint and Rust's UTF-8 validation in
         # `polars_cloud_options_new` would reject it with an "incomplete utf-8 byte sequence"

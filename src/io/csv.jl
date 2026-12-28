@@ -12,25 +12,7 @@ function _csv_byte(c::Char, name::Symbol)
     )
     return UInt8(c)
 end
-
-function _quote_style_enum(quote_style::Symbol)
-    quote_style == :necessary && return API.PolarsQuoteStyleNecessary
-    quote_style == :always && return API.PolarsQuoteStyleAlways
-    quote_style == :non_numeric && return API.PolarsQuoteStyleNonNumeric
-    quote_style == :never && return API.PolarsQuoteStyleNever
-    return error(
-        "unknown quote_style $quote_style, expected one of (:necessary, :always, :non_numeric, :never)"
-    )
-end
-
-function _csv_compression_enum(compression::Symbol)
-    compression == :uncompressed && return API.PolarsCsvCompressionUncompressed
-    compression == :gzip && return API.PolarsCsvCompressionGzip
-    compression == :zstd && return API.PolarsCsvCompressionZstd
-    return error(
-        "unknown compression $compression, expected one of (:uncompressed, :gzip, :zstd)"
-    )
-end
+_csv_byte(::Nothing, ::Symbol) = nothing
 
 """
     _schema_frame(schema, option)
@@ -132,39 +114,18 @@ function scan_csv(
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
     overrides = _schema_frame(schema_overrides, "schema_overrides")
-    n_rows_ref = n_rows === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(n_rows))
-    row_index_name_arg = row_index_name === nothing ? Ptr{UInt8}(C_NULL) : row_index_name
-    row_index_name_len = row_index_name === nothing ? 0 : ncodeunits(row_index_name)
-    quote_char_ref = quote_char === nothing ? Ptr{UInt8}(C_NULL) : Ref(_csv_byte(quote_char, :quote_char))
-    comment_prefix_arg = comment_prefix === nothing ? Ptr{UInt8}(C_NULL) : comment_prefix
-    comment_prefix_len = comment_prefix === nothing ? 0 : ncodeunits(comment_prefix)
-    null_value_arg = null_value === nothing ? Ptr{UInt8}(C_NULL) : null_value
-    null_value_len = null_value === nothing ? 0 : ncodeunits(null_value)
-    infer_schema_length_ref = infer_schema_length === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(infer_schema_length))
-    include_file_paths_arg = include_file_paths === nothing ? Ptr{UInt8}(C_NULL) : include_file_paths
-    include_file_paths_len = include_file_paths === nothing ? 0 : ncodeunits(include_file_paths)
-
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve n_rows_ref quote_char_ref infer_schema_length_ref overrides begin
-            options = (
-                path, ncodeunits(path), n_rows_ref, row_index_name_arg, row_index_name_len,
-                UInt32(row_index_offset), has_header, _csv_byte(separator, :separator), quote_char_ref,
-                comment_prefix_arg, comment_prefix_len, Csize_t(skip_rows),
-                Csize_t(skip_rows_after_header), null_value_arg, null_value_len, missing_is_null,
-                truncate_ragged_lines, try_parse_dates, infer_schema_length_ref, ignore_errors,
-                low_memory, rechunk, cache, glob, include_file_paths_arg, include_file_paths_len,
-                allow_missing_columns,
-            )
-            if overrides === nothing
-                polars_lazy_frame_scan_csv(options..., cloud_options, out)
-            else
-                polars_lazy_frame_scan_csv_with_schema(options..., _handle_ptr(overrides), cloud_options, out)
-            end
-        end
+    out = _with_cloud_options(storage_options) do cloud_options
+        options = (
+            _str(path)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
+            _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
+            _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_value)..., missing_is_null,
+            truncate_ragged_lines, try_parse_dates, Nullable(infer_schema_length), ignore_errors, low_memory,
+            rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns,
+        )
+        overrides === nothing ? polars_lazy_frame_scan_csv(options..., cloud_options) :
+            polars_lazy_frame_scan_csv_with_schema(options..., overrides, cloud_options)
     end
-    polars_error(err)
-    return LazyFrame(out[])
+    return LazyFrame(out)
 end
 
 """
@@ -225,28 +186,13 @@ function write_csv(
         float_precision::Union{Nothing, Integer} = nothing,
         decimal_comma::Bool = false
     )
-    null_value_arg = null_value === nothing ? Ptr{UInt8}(C_NULL) : null_value
-    null_value_len = null_value === nothing ? 0 : ncodeunits(null_value)
-    line_terminator_arg = line_terminator === nothing ? Ptr{UInt8}(C_NULL) : line_terminator
-    line_terminator_len = line_terminator === nothing ? 0 : ncodeunits(line_terminator)
-    date_format_arg = date_format === nothing ? Ptr{UInt8}(C_NULL) : date_format
-    date_format_len = date_format === nothing ? 0 : ncodeunits(date_format)
-    time_format_arg = time_format === nothing ? Ptr{UInt8}(C_NULL) : time_format
-    time_format_len = time_format === nothing ? 0 : ncodeunits(time_format)
-    datetime_format_arg = datetime_format === nothing ? Ptr{UInt8}(C_NULL) : datetime_format
-    datetime_format_len = datetime_format === nothing ? 0 : ncodeunits(datetime_format)
-    float_precision_ref = float_precision === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(float_precision))
-    quote_style_enum = _quote_style_enum(quote_style)
-
     return _write_through(io) do user, callback
-        GC.@preserve float_precision_ref begin
-            polars_dataframe_write_csv(
-                df, user, callback, include_header, include_bom, _csv_byte(separator, :separator), _csv_byte(quote_char, :quote_char),
-                null_value_arg, null_value_len, line_terminator_arg, line_terminator_len,
-                quote_style_enum, date_format_arg, date_format_len, time_format_arg, time_format_len,
-                datetime_format_arg, datetime_format_len, float_precision_ref, decimal_comma
-            )
-        end
+        polars_dataframe_write_csv(
+            df, user, callback, include_header, include_bom, _csv_byte(separator, :separator),
+            _csv_byte(quote_char, :quote_char), _str(null_value)..., _str(line_terminator)..., quote_style,
+            _str(date_format)..., _str(time_format)..., _str(datetime_format)..., Nullable(float_precision),
+            decimal_comma
+        )
     end
 end
 function write_csv(p::String, df::DataFrame; kwargs...)
@@ -297,36 +243,15 @@ function sink_csv(
         maintain_order::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    null_value_arg = null_value === nothing ? Ptr{UInt8}(C_NULL) : null_value
-    null_value_len = null_value === nothing ? 0 : ncodeunits(null_value)
-    line_terminator_arg = line_terminator === nothing ? Ptr{UInt8}(C_NULL) : line_terminator
-    line_terminator_len = line_terminator === nothing ? 0 : ncodeunits(line_terminator)
-    date_format_arg = date_format === nothing ? Ptr{UInt8}(C_NULL) : date_format
-    date_format_len = date_format === nothing ? 0 : ncodeunits(date_format)
-    time_format_arg = time_format === nothing ? Ptr{UInt8}(C_NULL) : time_format
-    time_format_len = time_format === nothing ? 0 : ncodeunits(time_format)
-    datetime_format_arg = datetime_format === nothing ? Ptr{UInt8}(C_NULL) : datetime_format
-    datetime_format_len = datetime_format === nothing ? 0 : ncodeunits(datetime_format)
-    float_precision_ref = float_precision === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(float_precision))
-    quote_style_enum = _quote_style_enum(quote_style)
-    compression_enum = _csv_compression_enum(compression)
-    compression_level_ref = compression_level === nothing ? Ptr{UInt32}(C_NULL) : Ref(UInt32(compression_level))
-
     return _overwriting(path) do path
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = _with_cloud_options(storage_options) do cloud_options
-            GC.@preserve float_precision_ref compression_level_ref begin
-                polars_lazy_frame_sink_csv(
-                    lf, path, ncodeunits(path), include_header, include_bom, _csv_byte(separator, :separator),
-                    _csv_byte(quote_char, :quote_char), null_value_arg, null_value_len, line_terminator_arg,
-                    line_terminator_len, quote_style_enum, date_format_arg, date_format_len,
-                    time_format_arg, time_format_len, datetime_format_arg, datetime_format_len,
-                    float_precision_ref, decimal_comma, compression_enum, compression_level_ref, mkdir,
-                    maintain_order, cloud_options, out
-                )
-            end
+        out = _with_cloud_options(storage_options) do cloud_options
+            polars_lazy_frame_sink_csv(
+                lf, _str(path)..., include_header, include_bom, _csv_byte(separator, :separator),
+                _csv_byte(quote_char, :quote_char), _str(null_value)..., _str(line_terminator)..., quote_style,
+                _str(date_format)..., _str(time_format)..., _str(datetime_format)..., Nullable(float_precision),
+                decimal_comma, compression, Nullable(compression_level), mkdir, maintain_order, cloud_options
+            )
         end
-        polars_error(err)
-        collect(LazyFrame(out[]); engine = :streaming)
+        collect(LazyFrame(out); engine = :streaming)
     end
 end
