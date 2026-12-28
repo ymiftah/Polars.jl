@@ -20,6 +20,10 @@ writes one file per distinct combination of `by`'s values, under directories nam
   exactly one file per partition.
 
 Passed as the `path` argument to [`sink_parquet`](@ref) in place of a plain path string.
+
+Note: on macOS and Windows, whose file systems usually ignore case, rows are lost without an error if two
+values of a key differ only in case, such as `"a"` and `"A"`. Partition by
+`Strings.lowercase(col("k")) |> alias("k_lower")` instead.
 """
 struct PartitionByKey
     base_path::String

@@ -58,7 +58,10 @@ end
     ascii = string.(Char.(32:126))
     codes = collect(32:126)
     keep = ascii .!= "*"
-    @test roundtrips(ascii[keep], codes[keep])
+    # Separately, as "strings=a" and "strings=A" are the same directory on macOS and Windows.
+    upper = 'A' .<= only.(ascii) .<= 'Z'
+    @test roundtrips(ascii[keep .& upper], codes[keep .& upper])
+    @test roundtrips(ascii[keep .& .!upper], codes[keep .& .!upper])
     @test roundtrips(["*"], [42])
     # polars 0.55 doesn't encode `*`, and reads the directory "strings=*" as a pattern when another one
     # sorts before it, as that of "=" (written as %3D) does: the scan fails on the lengths
