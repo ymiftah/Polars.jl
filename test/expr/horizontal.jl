@@ -48,26 +48,16 @@ end
 @testset "format: bad placeholders and arguments" begin
     df = DataFrame((; x = [1, 2]))
     @test_throws PolarsError select(df, format("{} {}", lit(1)))
-    @test_throws MethodError format("{}", 1)
+    @test_throws "Use `lit`" format("{}", 1)
 end
 
-@testset "concat_arr: builds an Array-dtype plan; materializing it is not yet supported (py-polars functions/as_datatype/test_concat_arr.py)" begin
+# py-polars: functions/as_datatype/test_concat_arr.py::test_concat_arr
+@testset "concat_arr" begin
     df = DataFrame((; age = [1, 2]))
     lf = select(lazy(df), alias(concat_arr(col("age"), col("age")), "arr"))
-
-    # building the plan and running `explain` on it both succeed
     @test occursin("arr.concat", explain(lf))
-
-    # collect() itself succeeds -- the failure is in reading the Array column afterward
-    d = collect(lf)
-
-    # the schema has no Julia type for the Array column, and indexing into it fails -- so upstream's own
-    # `test_concat_arr`/`test_concat_arr_broadcast`/`test_concat_arr_logical_types_20917` value
-    # assertions cannot be ported: there is no way from this package's public API to read the
-    # resulting Array-typed values back out. Only plan-construction/collect-success is checked.
-    @test collect_schema(lf).types == (Any,)
-    @test_throws ErrorException d[:arr]
-
+    @test collect_schema(lf).types == (Union{Missing, Vector{Union{Missing, Int64}}},)
+    @test collect(collect(lf)[:arr]) == [[1, 1], [2, 2]]
     @test_throws PolarsError concat_arr()
 end
 
@@ -127,7 +117,7 @@ end
         @test vals(df, min_horizontal(inputs...)) == low
         @test vals(df, max_horizontal(inputs...)) == high
     end
-    @test_throws MethodError min_horizontal("a", 3)
+    @test_throws "Use `lit`" min_horizontal("a", 3)
 end
 
 # py-polars: operations/aggregation/test_horizontal.py::test_sum_null_dtype

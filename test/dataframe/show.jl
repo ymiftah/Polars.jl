@@ -103,8 +103,7 @@ end
         Polars.cast_decimal(col("s"), 38, 38),
     )
     @test occursin("0.14282911023321884847623576259…", _shown(df; size = (24, 200)))
-    # a Decimal column can't be read into Julia
-    @test_throws ErrorException df["s"]
+    @test string(df["s"][1]) == "0.14282911023321884847623576259639164703"
 end
 
 # py-polars: operations/test_display.py::test_format_25625

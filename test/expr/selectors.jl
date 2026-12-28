@@ -242,7 +242,7 @@ end
     @test sort(names(select(df, S.all()))) == ["a", "b", "x", "y"]
 end
 
-@testset "Selector composes with with_columns/sort, and mixing Selector/Expr is a MethodError" begin
+@testset "Selector composes with with_columns/sort, with a row filter too" begin
     df = DataFrame((; a = Int64[3, 1, 2], b = Float64[30.0, 10.0, 20.0], x = ["p", "q", "r"]))
 
     # inside with_columns (a Selector flows through `_as_expr` exactly like a column-name string)
@@ -271,19 +271,6 @@ end
     @test collect(filter(dfb, col(:a) .> 1)[:a]) == [2, 3]
     @test collect(filter(dfb, "flag")[:a]) == [1, 3]
     @test collect(filter(dfb, :flag)[:a]) == [1, 3]
-
-    # Mixing a plain Expr with a Selector via |/&/-/xor is a decided, deliberate `MethodError` in
-    # both operand orders -- not a silent (and possibly wrong) promotion of `col("x")` to a
-    # selector. Verified live, not assumed: this exercises the actual dispatch, not just a read
-    # of the source.
-    @test_throws MethodError S.numeric() | col("x")
-    @test_throws MethodError col("x") | S.numeric()
-    @test_throws MethodError S.numeric() & col("x")
-    @test_throws MethodError col("x") & S.numeric()
-    @test_throws MethodError S.numeric() - col("x")
-    @test_throws MethodError col("x") - S.numeric()
-    @test_throws MethodError xor(S.numeric(), col("x"))
-    @test_throws MethodError xor(col("x"), S.numeric())
 end
 
 @testset "Selectors.empty: matches nothing, not exported (collides with Base.empty)" begin
@@ -319,6 +306,68 @@ end
     @test collect(r[:i]) == [2, 4]
     @test collect(r[:f]) == [1.0, 3.0]
     @test names(select(df, cast(S.as_expr(S.numeric() - S.integer()), String))) == ["f"]
+end
+
+# py-polars: test_selectors.py::test_selector_expr_dispatch, test_selector_ops
+@testset "a selector is computed with like an expression" begin
+    df = DataFrame((; i = [1, 2, 3], f = [0.5, 1.5, missing], s = ["a", "b", "c"], b = [true, false, true]))
+    vals(e) = Dict(name => collect(select(df, e)[name]) for name in names(select(df, e)))
+    n = S.numeric()
+
+    # the same as for the columns by name
+    named = col("i", "f")
+    for f in (
+            x -> x + 1, x -> x - 1, x -> x .* 2, x -> x^2, x -> -x, x -> x / 2, x -> x ÷ 2, x -> x % 2,
+            x -> fld(x, 2), x -> mod(x, 2), x -> x > 1, x -> x <= 1, x -> x == 1, x -> x != 1, x -> x == missing,
+            x -> x + col("i"), x -> x + x, x -> x * x, x -> x == x, x -> x - mean(x), x -> (x - Polars.min(x)) / std(x),
+            sum, x -> std(x; ddof = 0), x -> fill_null(x, 0), fill_null(0), x -> cast(x, Float32), suffix("_x"),
+            x -> over(sum(x), "b"), x -> filter(x, col("i") > 1), x -> sort(x; rev = true), sort_by("i"; rev = true),
+            x -> is_in(x, [1, 2]), x -> clip(x, 1, 2), x -> shift(x, 1), x -> rolling_mean(x, 2), x -> quantile(x, 0.5),
+            x -> coalesce(x, 0), x -> when(x > 1, x, 0), lit, x -> (x > 1) | true,
+        )
+        @test isequal(vals(f(n)), vals(f(named)))
+    end
+    @test vals(col("i") + S.float())["i"][1:2] == [1.5, 3.5]
+    @test vals(Strings.uppercase(S.string())) == Dict("s" => ["A", "B", "C"])
+    @test vals(cor(S.integer(), S.integer()))["i"] ≈ [1.0]
+    @test vals(Lists.first(implode(S.integer()))) == Dict("i" => [1])
+    @test Polars.Meta.is_column(S.integer()) == false
+
+    # two selectors make another one, except with an operator on numbers
+    @test (n - S.integer()) isa Polars.Selector
+    @test names(select(df, n - S.integer())) == ["f"]
+    @test names(select(df, n - S.by_name("i") + 1)) == ["f"]
+
+    # Next to an expression, `|`, `&` and `⊻` are the logical ones. A plain column could be meant either way.
+    @test vals(S.boolean() & (col("i") > 1)) == Dict("b" => [false, false, true])
+    @test vals((col("i") > 1) & S.boolean()) == Dict("i" => [false, false, true])
+    @test vals(S.boolean() ⊻ true) == vals(~S.as_expr(S.boolean())) == Dict("b" => [false, true, false])
+    @test vals(true ⊻ S.boolean())["literal"] == [false, true, false]
+    for op in (|, &, ⊻)
+        @test_throws "Selectors.by_name(\"b\")" op(S.boolean(), col("b"))
+        @test_throws "Selectors.by_name(\"b\")" op(col("b"), S.boolean())
+    end
+end
+
+@testset "every function on expressions takes a selector" begin
+    missing_methods = Method[]
+    for mod in (Polars, Polars.Lists, Polars.Strings, Polars.Dt, Polars.Structs)
+        for owner in (mod, Base, Polars.Statistics), name in names(owner; all = true)
+            startswith(string(name), r"[#_]") && continue
+            isdefined(owner, name) && getfield(owner, name) isa Function || continue
+            f = getfield(owner, name)
+            for m in methods(f, mod)
+                types = Base.unwrap_unionall(m.sig).parameters[2:end]
+                # one argument at a time, also of a function that takes any number of them
+                for (i, T) in enumerate(types)
+                    Base.unwrapva(T) === Polars.Expr || continue
+                    hasmethod(f, Tuple{types[1:(i - 1)]..., Polars.Selector, types[(i + 1):end]...}) || push!(missing_methods, m)
+                end
+            end
+        end
+    end
+    # what every object has, and `~` of a selector is another selector
+    @test missing_methods == filter(m -> m.name in (:deepcopy_internal,), missing_methods)
 end
 
 @testset "~selector and !selector are the complement" begin

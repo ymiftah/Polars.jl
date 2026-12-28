@@ -184,7 +184,10 @@ end
     @test isequal(r(fill_null(col("n"), Second(1))), [Nanosecond(1500), Nanosecond(1000), Nanosecond(10^9)])
     @test vals(lit(Day(200_000)))[1] == Day(200_000) # more than fits in nanoseconds
     @test_throws InexactError lit(Week(typemax(Int64)))
-    @test_throws MethodError lit(Month(1)) # not a fixed length of time
+    @test_throws "months and years differ in length" lit(Month(1))
+    @test_throws "months and years differ in length" lit(Month(1) + Day(1))
+    @test vals(lit(Hour(1) + Minute(30)))[1] == Minute(90)
+    @test isempty(vals(lit(Hour(1) - Minute(90)) > Second(0)) |> filter(identity))
     @test collect(select(DataFrame((; f = Float16[1, 2])), col("f") > Float16(1.5))[1]) == [false, true]
 end
 
@@ -237,4 +240,26 @@ end
 # py-polars: constructors/test_strictness.py::test_list_constructor_strictness
 @testset "a column of lists with different element types is refused" begin
     @test_throws ArgumentError Series("a", [[1], ["two"]])
+end
+
+@testset "a value that polars has no type for says what to do instead" begin
+    x = col("x")
+    for (value, hint) in (
+            nothing => "use `missing` for a null", :a => "use `col(:a)`", 1 // 2 => "such as `Int64` or `Float64`",
+            big(2) => "such as `Int64` or `Float64`", sin => "use `map_batches`", Month(1) => "differ in length",
+            (1, 2) => "of type `Tuple{Int64, Int64}`",
+        )
+        for f in (lit, v -> x == v, v -> v != x, v -> fill_null(x, v), v -> is_between(x, 0, v))
+            @test_throws ArgumentError f(value)
+            @test_throws hint f(value)
+        end
+    end
+    df = DataFrame((; x = [1, missing], g = ['a', 'b']))
+    @test_throws "use `missing` for a null" fill_null(df, nothing)
+    @test_throws "expected a column" select(df, 1)
+    @test_throws "expected a column" sort(df, nothing)
+
+    # a `Char` is a string of one character, as in a column of them
+    @test collect(filter(df, col("g") == 'a')[:x]) == [1]
+    @test collect(select(df, lit('é'))[1]) == ["é"]
 end

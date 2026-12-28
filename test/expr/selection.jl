@@ -66,18 +66,13 @@ end
     @test sort(r3[:s]) == sort(df4[:x])
 end
 
-@testset "Base.reshape: builds an Array-dtype plan; materializing it is not yet supported" begin
+@testset "Base.reshape" begin
     df = DataFrame((; x = [1.0, 2.0, 3.0, 4.0]))
     lf = select(lazy(df), alias(Base.reshape(col("x"), 2, 2), "r"))
 
-    # building the plan and running `explain` on it both succeed
     @test occursin("reshape()", explain(lf))
-
-    # collect() itself succeeds -- the failure is in reading the Array column afterward
-    d = collect(lf)
-
-    @test collect_schema(lf).types == (Any,) # no Julia type for it
-    @test_throws ErrorException d[:r]
+    @test collect_schema(lf).types == (Union{Missing, Vector{Union{Missing, Float64}}},)
+    @test collect(collect(lf)[:r]) == [[1, 2], [3, 4]]
 
     # operations/test_reshape.py -- upstream error paths.
     # Without dimensions, polars would panic.

@@ -61,7 +61,7 @@ Polars.Dt.strftime
 Polars.Dt.to_string
 ```
 
-Duration intervals use Polars duration strings (`"1d"`, `"4h"`, `"30m"`, `"5s"`). `Dt.to_string` is an alias for `Dt.strftime`.
+Duration intervals are Polars duration strings (`"1d"`, `"4h"`, `"30m"`, `"5s"`) or `Dates` periods (`Day(1)`, `Hour(4)`). `Dt.to_string` is an alias for `Dt.strftime`.
 
 ```@example dt
 select(
@@ -70,6 +70,16 @@ select(
     col("ts") |> Dt.round("1h") |> alias("rounded"),
     col("ts") |> Dt.offset_by("+1d") |> alias("plus_1d"),
     col("ts") |> Dt.strftime("%Y-%m-%d") |> alias("formatted"),
+)
+```
+
+Periods can also be added and subtracted with `+` and `-`. Adding months or years gives the last day of the month where the day does not exist, as in Julia:
+
+```@example dt
+select(
+    df,
+    col("ts") + Month(1) |> alias("next_month"),
+    col("ts") - Hour(2) |> alias("earlier"),
 )
 ```
 

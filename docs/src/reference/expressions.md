@@ -301,7 +301,7 @@ select(
 ```
 
 !!! note "`log` argument order"
-    `log(base, x)` follows `Base.log` (`log(2, 8) == 3`), taking the base first rather than the value first. Write `log(lit(2), col("x"))` for $\log_2(x)$.
+    `log(x)` is the natural logarithm. `log(base, x)` follows `Base.log` (`log(2, 8) == 3`), taking the base first rather than the value first. Write `log(lit(2), col("x"))` for $\log_2(x)$.
 
 ```@example expressions
 df_math2 = DataFrame((; x = [1.0, 100.0], theta = [1.0, 0.0]))
@@ -537,7 +537,7 @@ cast_decimal
 cast_categorical
 ```
 
-`cast` handles all plain Julia types as well as `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, and `Dates.Millisecond`. Use `cast_datetime`, `cast_duration`, `cast_decimal`, and `cast_categorical` when passing explicit Polars dtype parameters:
+`cast` handles all plain Julia types as well as `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, and `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)). Use `cast_datetime`, `cast_duration`, `cast_decimal`, and `cast_categorical` when passing explicit Polars dtype parameters:
 
 ```@example expressions
 df_cast = DataFrame((; ns = Int64[0, 3_600_000_000_000]))

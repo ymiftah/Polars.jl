@@ -131,7 +131,7 @@ end
         for (a, b) in ((l, r), (sorted_l, sorted_r)), join in (innerjoin, leftjoin, rightjoin, outerjoin),
                 nulls_equal in (false, true)
             q = join(a, b, col("key"); nulls_equal)
-            # A Decimal column can't be read, so compare it as text.
+            # Decimals are compared as text.
             f === to_decimal && (q = select(q, cast(col("*"), String)))
             _st_engines(q; ordered = false) || push!(bad, (i, join, nulls_equal))
         end

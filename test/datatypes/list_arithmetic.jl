@@ -1,6 +1,6 @@
 # Arithmetic on List and Array columns. `fld` and `mod` are polars' `//` and `%`, `/` its `truediv`.
 
-# An Array column can't be read into Julia: concatenating it onto an empty List column casts it to one.
+# The values of a List column, or of an Array column, which concatenating it onto an empty List column casts to one.
 function la_values(df, name, depth)
     T = depth == 1 ? Vector{Missing} : Vector{Vector{Vector{Missing}}}
     empty = DataFrame(NamedTuple{(Symbol(name),)}((T[],)))

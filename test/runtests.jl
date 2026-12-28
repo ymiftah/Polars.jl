@@ -1,4 +1,4 @@
-using Polars, Test, Dates, Tables, Statistics
+using Polars, Test, DataDecimals, Dates, Tables, Statistics
 
 include("fixtures.jl")
 
@@ -15,6 +15,7 @@ include("fixtures.jl")
     include("dataframe/json_io.jl")
     include("dataframe/describe.jl")
     include("dataframe/dataframe.jl")
+    include("dataframe/indexing.jl")
     include("dataframe/show.jl")
 
     include("lazyframe/lazy_vs_eager.jl")
@@ -69,6 +70,7 @@ include("fixtures.jl")
     include("expr/null_handling.jl")
     include("expr/is_in.jl")
     include("expr/lit_vector.jl")
+    include("expr/periods.jl")
     include("expr/statistics.jl")
     include("expr/value_counts.jl")
     include("expr/rolling.jl")

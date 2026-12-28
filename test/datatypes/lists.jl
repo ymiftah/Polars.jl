@@ -143,16 +143,6 @@ end
     @test sort(collect(only(r_union_curried[:u]))) == sort(collect(only(r_union[:u])))
 end
 
-@testset "Lists.to_array: no Julia type in the schema, reading it raises (see plans/parity/gap_closure_scope.md)" begin
-    df = DataFrame((; a = [[1, 2], [3, 4]]))
-    lf = select(lazy(df), alias(Lists.to_array(col("a"), 2), "arr"))
-    dfr = collect(lf)
-
-    # the schema has no Julia type for it, and reading it raises a clean error, not a process abort
-    @test collect_schema(lf).types == (Any,)
-    @test_throws ErrorException dfr[:arr]
-end
-
 @testset "nested list Series honours its own declared eltype" begin
     # `Series{T} <: AbstractVector{T}` promises `s[i]::T`. For a List-of-List column the
     # per-element path returned a narrower Vector type than `parse_format` declared, and Julia's

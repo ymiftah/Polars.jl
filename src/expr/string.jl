@@ -1,5 +1,5 @@
 module Strings
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike
 
     @wrap_simple_ops begin
         gen_impl_expr_str!(polars_expr_str_to_uppercase, StringNameSpace::uppercase, "Converts each string of `expr` to uppercase.")
@@ -91,7 +91,7 @@ module Strings
     [`replace_all`](@ref)). If `literal` is `true`, `pat` is treated as a plain substring rather than
     a regex.
     """
-    function replace_n(expr::Expr, pat, value, n::Integer; literal::Bool = false)
+    function replace_n(expr::ExprLike, pat, value, n::Integer; literal::Bool = false)
         pat, value = convert(Expr, pat), convert(Expr, value)
         return Expr(API.polars_expr_str_replace_n(expr, pat, value, literal, n)) # in another order
     end
@@ -126,7 +126,7 @@ module Strings
     !!! warning "Unavailable in this build"
         See [Developer](@ref) for why, and how to enable it.
     """
-    function to_integer(::Expr; base::Integer = 10, strict::Bool = true)
+    function to_integer(::ExprLike; base::Integer = 10, strict::Bool = true)
         return error(
             "Strings.to_integer is unavailable in this build: polars' `to_integer` requires " *
                 "the `string_to_integer` Cargo feature, which c-polars does not currently " *
@@ -143,7 +143,7 @@ module Strings
     !!! warning "Unavailable in this build"
         See [Developer](@ref) for why, and how to enable it.
     """
-    function reverse(::Expr)
+    function reverse(::ExprLike)
         return error(
             "Strings.reverse is unavailable in this build: polars' string `reverse` requires " *
                 "the `string_reverse` Cargo feature, which c-polars does not currently enable. " *

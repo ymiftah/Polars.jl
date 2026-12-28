@@ -108,7 +108,7 @@ right row `>=` the left key), or `:nearest`.
   polars requires both to be set together, so setting only one is an error.
 - `tolerance`: how far the matched right key may be from the left key; unmatched rows beyond the
   tolerance get `missing`. A number in the same unit as the `on` column if that is numeric, or a time
-  duration specified as a string, for example `"5m"`, `"2h15m"` or `"1d6h"`, if it is temporal. Note:
+  duration specified as a string, for example `"5m"`, `"2h15m"` or `"1d6h"`, or as a `Dates.Period`, if it is temporal. Note:
   a number for a temporal column counts in the unit that it is stored in: microseconds for one made of
   `DateTime`s, nanoseconds for `Time`s and days for `Date`s.
 - `allow_eq`: whether an exactly-equal key counts as a match (default `true`).
@@ -126,7 +126,7 @@ function join_asof(
         by_left::Union{ColId, Vector{<:ColId}} = String[],
         by_right::Union{ColId, Vector{<:ColId}} = String[],
         strategy::Symbol = :backward,
-        tolerance::Union{Nothing, Real, AbstractString} = nothing,
+        tolerance::Union{Nothing, Real, DurationLike} = nothing,
         allow_eq::Bool = true,
         check_sortedness::Bool = true,
         suffix::Union{Nothing, AbstractString} = nothing,
@@ -157,7 +157,7 @@ function join_asof(
             Nullable(tolerance isa Integer ? nothing : tolerance), options...
         )
     else
-        polars_lazy_frame_join_asof(keys..., strategy, _str(tolerance)..., options...)
+        polars_lazy_frame_join_asof(keys..., strategy, _str(tolerance === nothing ? nothing : _duration_string(tolerance))..., options...)
     end
     return LazyFrame(out)
 end

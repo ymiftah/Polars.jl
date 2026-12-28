@@ -158,10 +158,10 @@ col("weight") |> mean |> alias("avg_weight")
 col("height") |> mean |> alias("avg_height")
 ```
 
-You can also expand by data type or name pattern using [`Selectors`](@ref). Call `Selectors.as_expr` to turn a selector into an expression for further computation:
+You can also expand by data type or name pattern using [`Selectors`](@ref). A selector can be used in further computation like any other expression:
 
 ```@example expr-contexts
-expr = ((Selectors.by_dtype(Float64) |> Selectors.as_expr) * 1.1) |> suffix("*1.1")
+expr = (Selectors.by_dtype(Float64) * 1.1) |> suffix("*1.1")
 select(df, expr)
 ```
 

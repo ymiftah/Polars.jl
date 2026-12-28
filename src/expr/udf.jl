@@ -215,6 +215,8 @@ _copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T} =
 """An empty series of the type that `type` becomes in polars. `option` is where the caller got it."""
 _empty_series(type::Type, name = "return_type"; option = "return_type") =
     type === Missing ? Series(name, Missing[]) : _empty_nullable_series(nonmissingtype(type), name, option)
+_empty_nullable_series(::Type{T}, name, option) where {P, S, T <: Decimal{P, S}} =
+    select(DataFrame(NamedTuple()), alias(_cast_decimal(lit(Missing[]), T), name))[1]
 function _empty_nullable_series(::Type{T}, name, option) where {T}
     isconcretetype(T) || throw(
         ArgumentError("`$option` must be a concrete type such as `Float64` or `Vector{Int64}`, not `$T`")

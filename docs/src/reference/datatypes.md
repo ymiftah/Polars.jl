@@ -25,8 +25,8 @@ using Polars, Dates, Tables
 | `List(T)` | `Vector{T}` | `Union{Vector{T},Missing}` |
 | `Struct` | `NamedTuple` | `Union{NamedTuple{...},Missing}` |
 | `Categorical` / `Enum` | `String` | `Union{String,Missing}` |
-| `Decimal` | *(not materializable; keep in lazy/query side)* | |
-| `Array` (fixed-size list) | *(not materializable; keep in lazy/query side or `explode`)* | |
+| `Decimal(P, S)` | `Decimal{P, S, Int128}` of [DataDecimals.jl](https://github.com/JuliaData/DataDecimals.jl) | `Union{...,Missing}` |
+| `Array(T, N)` (fixed-size list) | `Vector{T}`, as for a `List` | `Union{Vector{T},Missing}` |
 | `Null` | `Missing` | |
 
 ```@example datatypes
@@ -46,6 +46,7 @@ In addition to the types above, `DataFrame(table)` converts these Julia inputs:
 | `DateTime` | `Datetime` (`:us`) |
 | `ZonedDateTime` (single zone per column) | `Datetime` in that zone |
 | `Second`, `Minute`, `Hour`, `Day`, `Week` | `Duration` (`:ms`) |
+| `Decimal{P, S}`, `DecimalValue` | `Decimal(38, S)` |
 | `Symbol`, `Char` | `String` |
 | `Tuple` | `Struct` with fields `"1"`, `"2"`, ... |
 | Plain Julia `struct` | `Struct` with its fields |
@@ -56,11 +57,24 @@ In addition to the types above, `DataFrame(table)` converts these Julia inputs:
 
 Columns with an abstract element type (such as `Vector{Any}`) are promoted to their common Julia type (e.g. `Any[1, 2.5]` becomes `Float64`), or raise an error if no common type exists.
 
+## Decimals
+
+A `Decimal` is an exact number with a fixed number of digits after the point, such as an amount of money. With DataDecimals.jl, `dec"19.99"` is a decimal, and `Decimal{10, 2}` is the type of those with 10 digits, 2 of them after the point:
+
+```@example datatypes
+using DataDecimals
+
+prices = DataFrame((; item = ["a", "b"], price = [dec"19.99", dec"5.00"]))
+select(
+    prices,
+    col("item"),
+    col("price") * 3 |> alias("total"),
+    (col("price") > dec"10") |> alias("expensive"),
+)
+```
+
+Use `cast(Decimal{10, 2})` to convert a column to decimals, and `schema_overrides = Dict("x" => Decimal{10, 2})` to read a CSV column as such.
+
 ## Nullability
 
 On a materialized `DataFrame` or `Series`, columns without nulls report a concrete element type (`T`), while columns with nulls report `Union{T,Missing}`. On a `LazyFrame`, [`collect_schema`](@ref) cannot know null counts without executing the query and conservatively reports every column as `Union{T,Missing}`.
-
-## Current gaps
-
-- **`Decimal`** columns can be cast and queried (`cast_decimal`, `Selectors.decimal()`) and written to disk, but cannot yet be materialized into Julia vectors. Cast to `Float64` or `String` before reading values into Julia.
-- **`Array`** (fixed-size list) columns can be selected (`Selectors.array()`), created via `Lists.to_array` or `concat_arr`, and written to disk, but cannot yet be materialized directly into Julia. Use `explode` to unpack elements as rows. See [Limitations](@ref).

@@ -49,7 +49,7 @@ the given interpolation `method`: one of `:nearest` (default), `:lower`, `:highe
 !!! note
     No curried (`|>`) form -- use `x -> quantile(x, 0.5)` instead.
 """
-Statistics.quantile(expr::Expr, q; method::Symbol = :nearest) =
+Statistics.quantile(expr::ExprLike, q; method::Symbol = :nearest) =
     Expr(API.polars_expr_quantile(expr, _quantile_expr(q), method))
 
 export mean, median, std, var, quantile
@@ -65,7 +65,7 @@ Compute the covariance between two expressions.
 !!! note
     No curried (`|>`) form.
 """
-Statistics.cov(a::Expr, b::Expr; ddof::Integer = 1) = Expr(API.polars_expr_cov(a, b, ddof))
+Statistics.cov(a::ExprLike, b::ExprLike; ddof::Integer = 1) = Expr(API.polars_expr_cov(a, b, ddof))
 
 """
     cor(a::Polars.Expr, b::Polars.Expr)::Polars.Expr
@@ -76,7 +76,7 @@ A constant (zero-variance) input gives `NaN`.
 
 See also [`spearman_rank_corr`](@ref) for the rank correlation.
 """
-Statistics.cor(a::Expr, b::Expr) = Expr(API.polars_expr_pearson_corr(a, b))
+Statistics.cor(a::ExprLike, b::ExprLike) = Expr(API.polars_expr_pearson_corr(a, b))
 
 export cov, cor
 
@@ -91,7 +91,7 @@ rank.
 
 See also [`cor`](@ref) for the Pearson correlation.
 """
-spearman_rank_corr(a::Expr, b::Expr; propagate_nans::Bool = false) =
+spearman_rank_corr(a::ExprLike, b::ExprLike; propagate_nans::Bool = false) =
     Expr(API.polars_expr_spearman_rank_corr(a, b, propagate_nans))
 
 export spearman_rank_corr
@@ -256,7 +256,7 @@ resolved -- one of `:nearest` (default), `:lower`, `:higher`, `:midpoint`, `:lin
 `ArgumentError`.
 """
 function rolling_quantile(
-        expr::Expr, window_size::Integer, quantile::Real;
+        expr::ExprLike, window_size::Integer, quantile::Real;
         min_samples::Integer = window_size, center::Bool = false, method::Symbol = :nearest
     )
     0 <= quantile <= 1 || throw(ArgumentError("quantile should be between 0.0 and 1.0, got $quantile"))
@@ -326,7 +326,7 @@ absolute (`false`) positions when nulls are present.
     Time-based EWM (`ewm_mean_by`) is not implemented.
 """
 function ewm_mean(
-        expr::Expr; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
+        expr::ExprLike; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
         adjust::Bool = true, min_samples::Integer = 1, ignore_nulls::Bool = true
     )
     alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
@@ -351,7 +351,7 @@ Compute the exponentially-weighted moving standard deviation. See [`ewm_mean`](@
 If `bias` is `false` (default), the calculation is corrected for statistical bias.
 """
 function ewm_std(
-        expr::Expr; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
+        expr::ExprLike; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
         adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = true
     )
     alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
@@ -375,7 +375,7 @@ Compute the exponentially-weighted moving variance. See [`ewm_mean`](@ref) for
 for `bias`.
 """
 function ewm_var(
-        expr::Expr; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
+        expr::ExprLike; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
         adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = true
     )
     alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
@@ -415,7 +415,7 @@ With CategoricalArrays.jl loaded, the bare `cut(expr, breaks)` also works.
 See also [`qcut`](@ref)/[`qcut_uniform`](@ref) for quantile-based binning.
 """
 function cut(
-        expr::Expr, breaks::AbstractVector{<:Real};
+        expr::ExprLike, breaks::AbstractVector{<:Real};
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false
     )
     breaks = Vector{Float64}(breaks)
@@ -439,7 +439,7 @@ Returns a `Categorical` column, which materializes as `String`. See [`cut`](@ref
 and [`qcut_uniform`](@ref) for uniformly-spaced probabilities given as a bin count.
 """
 function qcut(
-        expr::Expr, probs::AbstractVector{<:Real};
+        expr::ExprLike, probs::AbstractVector{<:Real};
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false,
         allow_duplicates::Bool = false
     )
@@ -465,7 +465,7 @@ Like [`qcut`](@ref), but with `n_bins` uniformly-spaced quantile probabilities i
 explicit `probs` list.
 """
 function qcut_uniform(
-        expr::Expr, n_bins::Integer;
+        expr::ExprLike, n_bins::Integer;
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false,
         allow_duplicates::Bool = false
     )

@@ -4,7 +4,7 @@ mutable struct DataFrame
     # to cache for a handle's whole lifetime: no C entry point renames, adds, or drops a column of
     # an existing `polars_dataframe_t` in place (every such verb goes through `LazyFrame` and
     # yields a *new* frame), so a handle's column names never change once it exists.
-    column_names::Union{Nothing, Tuple{Vararg{Symbol}}}
+    column_names::Union{Nothing, Vector{Symbol}}
 
     DataFrame(ptr::Ptr{polars_dataframe_t}) =
         _own_handle!(polars_dataframe_destroy, new(ptr, nothing))
@@ -23,7 +23,7 @@ a Categorical column, whereas any other pooled column is stored as its values.
 Note: a `Vector` of plain numbers is shared with the `DataFrame` rather than copied, so do not
 modify it afterwards. Pass a `copy` of it if you need to.
 """
-function DataFrame(table)
+function DataFrame(@nospecialize(table))
     table = WireTable(table)
     names, columns = getfield(table, :names), getfield(table, :columns)
     own = findall(column -> column isa Series, columns)
@@ -152,12 +152,12 @@ this method the call falls through to `Base`'s generic iteration path and report
 about `length`, which names neither the problem nor the fix.
 
 To get a `Vector` of one column use `collect(df[name])`; to run a query use
-`collect(lazy(df))`; to iterate the columns use `Tables.columns(df)`.
+`collect(lazy(df))`; to iterate the columns use `(df[name] for name in names(df))`.
 """
 Base.collect(df::DataFrame) = throw(
     ArgumentError(
         "a DataFrame is already materialized -- there is nothing to collect. Use " *
-            "`collect(df[name])` for one column as a Vector, `Tables.columns(df)` to iterate " *
+            "`collect(df[name])` for one column as a Vector, `df[name] for name in names(df)` to iterate " *
             "the columns, or `collect(lazy(df))` to run a query."
     )
 )
@@ -216,6 +216,7 @@ end
 """Writes `cell` as `show` does, but a list or a struct without its type, which is in the header of the
 column and would leave no room for the values."""
 _print_cell(io::IO, cell) = show(io, cell)
+_print_cell(io::IO, cell::Decimal) = print(io, cell)
 function _print_cell(io::IO, cell::AbstractVector)
     print(io, '[')
     # No more than a cell has room for.
@@ -240,9 +241,10 @@ const _CELL_WIDTH = 32
 _shown_cell(cell, row, column) = cell
 _shown_cell(cell::Union{AbstractVector, NamedTuple}, row, column) = sprint(_print_cell, cell; context = :compact => true)
 
-"""`df` with `_TextColumn`s in it, for PrettyTables."""
+"""`df` for PrettyTables, with a `_TextColumn` where a column can't be read. Its type is the same for all
+tables, or Julia would compile PrettyTables anew for every one with other columns."""
 struct _TextTable <: Tables.AbstractColumns
-    schema::Tables.Schema
+    schema::Tables.Schema{nothing, nothing}
     columns::Vector{AbstractVector}
 end
 Tables.schema(table::_TextTable) = getfield(table, :schema)
@@ -252,11 +254,10 @@ Tables.getcolumn(table::_TextTable, name::Symbol) =
     Tables.getcolumn(table, findfirst(==(name), Tables.columnnames(table))::Int)
 Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolumn(table, Int(column))[row]
 
-function _showable(df::DataFrame)
-    sch = schema(df)
-    Any in sch.types || return df
-    columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(sch.names, sch.types)]
-    return _TextTable(sch, columns)
+function _TextTable(df::DataFrame)
+    names, types = _names_and_types(df)
+    columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(names, types)]
+    return _TextTable(Tables.Schema(names, types; stored = true), columns)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
@@ -275,7 +276,7 @@ function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
     )
 
     return PrettyTables.pretty_table(
-        io, _showable(df);
+        io, _TextTable(df);
         alignment_anchor_fallback = :r,
         title = Base.summary(df),
         title_alignment = :l,
@@ -328,14 +329,11 @@ function _column_names(df::DataFrame)
     cached = df.column_names
     cached === nothing || return cached
 
-    resolved = load_dataframe_schema(API.polars_dataframe_schema(df)).names
+    resolved, _ = load_dataframe_schema(API.polars_dataframe_schema(df))
     df.column_names = resolved
     return resolved
 end
 
-# A comprehension, not `collect(String.(...))`: the names arrive as an N-tuple, and broadcasting
-# over a tuple compiles a fresh specialization for every distinct column count.
-#
 # The docstring below must stay *immediately* adjacent to the definition for Documenter to locate it
 # (this method is spliced into reference documentation).
 """
@@ -352,20 +350,22 @@ Implements the Tables.jl interface method: returns a `Tables.Schema` with column
 refined by each column's actual null count (unlike [`collect_schema`](@ref) on a `LazyFrame`, which
 hasn't executed the query and so must conservatively report every column as nullable).
 
-Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
+Note: the type of a column whose values cannot be read into Julia, such as a `Datetime` with a time zone without TimeZones.jl, is `Any`.
 """
-function schema(df::DataFrame)
-    (; names, types) = load_dataframe_schema(API.polars_dataframe_schema(df))
+schema(df::DataFrame) = Tables.Schema(_names_and_types(df)...)
+
+"""What `schema(df)` has, as two vectors. See `load_dataframe_schema`."""
+function _names_and_types(df::DataFrame)
+    names, types = load_dataframe_schema(API.polars_dataframe_schema(df))
 
     # Refine types by real null counts -- each `df[name]` is an Arc-refcount clone
     # (`polars_dataframe_get`), and the `Series` constructor already fetches
     # `polars_series_null_count` (a validity-bitmap count, no query engine), so this is a plain
     # per-column metadata read rather than a `select` query over the whole frame.
-    types = map(zip(names, types)) do (name, T)
-        T !== Any && iszero(df[name].null_count) ? nomissing(T) : T
+    for (i, name) in enumerate(names)
+        types[i] !== Any && iszero(df[name].null_count) && (types[i] = nomissing(types[i]))
     end
-
-    return Tables.Schema(names, types)
+    return names, types
 end
 
 Tables.istable(::DataFrame) = true
@@ -393,9 +393,9 @@ once. Holding the names here keeps positional column iteration (what many Tables
 via `Tables.columns`) O(ncols) overall, rather than the O(ncols²) it would cost if
 `Tables.getcolumn(cols, ::Int)` resolved names afresh on every call.
 """
-struct DataFrameColumns{N}
+struct DataFrameColumns
     df::DataFrame
-    names::NTuple{N, Symbol}
+    names::Vector{Symbol}
 end
 
 Tables.columns(df::DataFrame) = DataFrameColumns(df, _column_names(df))
@@ -406,12 +406,12 @@ Tables.columns(cols::DataFrameColumns) = cols
 
 Tables.istable(::DataFrameColumns) = true
 Tables.columnaccess(::DataFrameColumns) = true
-Tables.columnnames(cols::DataFrameColumns) = cols.names
+Tables.columnnames(cols::DataFrameColumns) = Tuple(cols.names)
 Tables.getcolumn(cols::DataFrameColumns, col::Symbol) = getindex(cols.df, col)
 Tables.getcolumn(cols::DataFrameColumns, idx::Int) = Tables.getcolumn(cols, cols.names[idx])
 schema(cols::DataFrameColumns) = schema(cols.df)
 
 # Cheap (schema-only, no query) -- see `_column_names`'s docstring.
-Tables.columnnames(df::DataFrame) = _column_names(df)
+Tables.columnnames(df::DataFrame) = Tuple(_column_names(df))
 Tables.getcolumn(df::DataFrame, col::Symbol) = getindex(df, col)
-Tables.getcolumn(df::DataFrame, idx::Int) = Tables.getcolumn(df, Tables.columnnames(df)[idx])
+Tables.getcolumn(df::DataFrame, idx::Int) = Tables.getcolumn(df, _column_names(df)[idx])

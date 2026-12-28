@@ -416,12 +416,12 @@ end
     @test isequal(df[:n][2], (a = missing, b = 3))
     @test isequal(collect(df[:n]), [df[:n][1], df[:n][2]])
 
-    # A Categorical next to it is read value by value, where polars has no Float16.
+    # A Categorical next to it is read value by value.
     mixed = select(
         DataFrame((; a = Float16[1], c = ["x"])),
         as_struct(col("a"), cast_categorical(col("c"))) |> alias("n"),
     )
-    @test_throws "Float16" mixed[:n][1]
+    @test mixed[:n][1] == (a = Float16(1), c = "x")
 end
 
 @testset "an empty column has the element type its series says" begin

@@ -41,6 +41,15 @@ function _resolve_tz_aware_datetime_type end
 
 _children(schema::CArrowSchema) = [unsafe_load(unsafe_load(schema.children, i)) for i in 1:schema.n_children]
 
+"""
+The type of the values of a Decimal column, whose format is "d:precision,scale": they are stored as the
+128-bit integers that a `Decimal` with this storage holds.
+"""
+function _decimal_type(fmt::String)
+    precision, scale = parse.(Int, split(fmt[3:end], ','))
+    return Decimal{precision, scale, Int128}
+end
+
 function parse_format(schema)
     # Dictionary-encoded fields (e.g. low-cardinality strings) carry their
     # logical type in the referenced dictionary schema, not in `format`
@@ -72,6 +81,7 @@ function parse_format(schema)
     fmt == "z" && return MaybeMissing{Vector{UInt8}}
     fmt == "Z" && return MaybeMissing{Vector{UInt8}}
     fmt == "vz" && return MaybeMissing{Vector{UInt8}}
+    startswith(fmt, "d:") && return MaybeMissing{_decimal_type(fmt)}
 
     # All three resolutions collapse to the same real `Dates.DateTime` -- there's no
     # resolution-tagged DateTime type in the stdlib, and the actual resolution is re-derived at
@@ -114,28 +124,16 @@ function parse_format(schema)
         return MaybeMissing{NamedTuple{names, types}}
     end
 
-    # List columns materialize as plain nested `Vector`s (not `Series`) -- see `_read_nested` in
-    # arrow/read.jl for the bulk reader and its docstring for why this is the right contract
+    # List and Array columns materialize as plain nested `Vector`s (not `Series`) -- see `_read_nested`
+    # in arrow/read.jl for the bulk reader and its docstring for why this is the right contract
     # (consistent with Struct materializing as a plain `NamedTuple` just above, not a `Series`).
-    if fmt in ("+l", "+L")
+    if fmt in ("+l", "+L") || startswith(fmt, "+w:")
         schema.n_children == 1 || error(
             "malformed Arrow List schema: expected exactly 1 child, got $(schema.n_children)"
         )
         children = unsafe_load(schema.children) |> unsafe_load
         T = parse_format(children)
         return MaybeMissing{Vector{T}}
-    end
-
-    if startswith(fmt, "+w") # Fixed size list (polars' Array dtype)
-        # `Series`/`getindex`/`load_value` have no materialization path for a fixed-size-list
-        # element type (unlike the `+l`/`+L` List case just above) -- raise here with a clear
-        # explanation rather than returning an `NTuple` type that then fails opaquely (a bare
-        # `MethodError` from `getindex`) the moment anyone actually reads the column.
-        error(
-            "Array dtype (fixed-size list, arrow format \"$fmt\") is not supported -- " *
-                "Polars.jl cannot materialize it into a Julia value yet. `explode` the column to " *
-                "get its elements as rows, or keep the data in a List column instead."
-        )
     end
 
     error("unknown schema format $fmt")
@@ -156,8 +154,7 @@ at construction time so `read_series` doesn't need to re-fetch and re-parse the 
 """
 function load_series_schema(schema::CArrowSchema)
     # `finally`, not a release after the parse: `parse_format` throws for a column type this
-    # package cannot represent (Decimal, a fixed-size array, a tz-aware Datetime without
-    # TimeZones.jl, ...), and the Rust-allocated schema must be released on that path too.
+    # package cannot represent (such as a tz-aware Datetime without TimeZones.jl), and the Rust-allocated schema must be released on that path too.
     try
         fmt = schema.dictionary != C_NULL ? "" : unsafe_string(schema.format)
         return (unsafe_string(schema.name), parse_format(schema), fmt)
@@ -180,7 +177,7 @@ end
 
 """
 The Julia element type of a column, `Any` for one whose values cannot be read into Julia, such as a
-Decimal: such a column must not get in the way of the others, nor of its own name. Reading it still
+Datetime with a time zone without TimeZones.jl: such a column must not get in the way of the others, nor of its own name. Reading it still
 throws `parse_format`'s explanation.
 """
 function _column_type(schema::CArrowSchema)
@@ -193,7 +190,10 @@ function _column_type(schema::CArrowSchema)
 end
 
 """
-    Internal API
+    load_dataframe_schema(schema::CArrowSchema)::Tuple{Vector{Symbol}, Vector{Type}}
+
+The names and types of the columns. Not a `Tables.Schema`, which has them as type parameters: Julia would
+compile whatever takes one anew for every table with other columns.
 
 !!! warning
     The schema should not be used afterwards as it is freed within
@@ -213,7 +213,7 @@ function load_dataframe_schema(schema::CArrowSchema)
             error("invalid polars schema: expected the name \"polars.dataframe\", got \"$name\"")
 
         columns = _children(schema)
-        return Tables.Schema([unsafe_string(c.name) for c in columns], [_column_type(c) for c in columns])
+        return Symbol[Symbol(unsafe_string(c.name)) for c in columns], Type[_column_type(c) for c in columns]
     finally
         _release_imported_schema(schema)
     end

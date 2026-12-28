@@ -344,9 +344,8 @@ The product of the non-null values of every column of `df`, returning a single-r
 same column names.
 """
 function Base.prod(df::LazyFrame)
-    sch = collect_schema(df)
     exprs = Expr[]
-    for (name, T) in zip(sch.names, sch.types)
+    for (name, T) in zip(_names_and_types(df)...)
         e = nomissing(T) <: Real ? Base.prod(_exact_col(name)) : lit(missing)
         push!(exprs, alias(e, String(name)))
     end

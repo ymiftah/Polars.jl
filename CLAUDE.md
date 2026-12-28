@@ -103,7 +103,9 @@ path is safe — exercise every option combination live.**
    (`c-polars/src/lib.rs`): it adds `guard_error`, `out` and the clones of the handles by itself.
 2. Write the Julia entry point in the category-matching file; export it (or from the
    `Lists`/`Strings`/`Dt`/`Structs` submodule). For one that returns an `Expr`, use a macro of
-   `src/macros.jl`, whose header says which. Write it by hand only if it needs code of its own.
+   `src/macros.jl`, whose header says which. Write it by hand only if it needs code of its own, and then
+   take `expr::ExprLike`, not `expr::Expr`, so that it accepts a `Selector` as the generated ones do. A
+   length of time is a `DurationLike`, passed as `_str(_duration_string(x))...`.
 3. Build, restart the REPL, and **exercise it live before writing tests** — this suite has real
    coverage gaps; whole operations have shipped untested.
 4. Add tests under the matching `test/<category>/`, reusing `test/fixtures.jl` builders (no committed
@@ -160,6 +162,8 @@ this — their docstrings stay implementation notes for maintainers, as today.
   Datetimes at the *coarser* of their units, so a coarse literal silently truncates a finer column
   (`filter` returns wrong rows), while joins need equal units. `src/arrow/write.jl` converts
   `DateTime` at every nesting level because Arrow.jl's own choice is `:ms`.
+- **Decimals go to polars with 38 digits, on purpose** — `dec"1.25"` is a `Decimal{3, 2}`, and polars gives
+  null for its sum with a `Decimal{3, 1}` if that needs a fourth digit (py-polars sends 38 too).
 - **Julia → polars goes through Arrow.jl; polars → Julia does not** (`src/arrow/read.jl`). Arrow.jl's
   reader rejects two things polars exports: Categorical columns, whose schema says dictionary while
   the array holds plain indices, and all-null columns.

@@ -11,6 +11,7 @@
 # |:------------------------------------|:---------------|:------------------------------|
 # | a string, or `nothing`              | `_str(x)...`   | pointer, length               |
 # | a vector of column names            | `_names(x)...` | pointers, lengths, their number |
+# | a length of time                    | `_str(_duration_string(x))...` | pointer, length of `"2d"` |
 # | a number or a Bool, or `nothing`    | `Nullable(x)`  | pointer to it                 |
 # | a handle, or `nothing`              | `something(x, C_NULL)` | the handle            |
 #
@@ -34,6 +35,48 @@ The three C arguments of a list of column names.
 function _names(columns::AbstractVector{<:ColId})
     names = String[String(column) for column in columns]
     return names, Csize_t[ncodeunits(name) for name in names], length(names)
+end
+
+"""What a length of time can be given as: `Dates.Day(2)`, or `"2d"`, which is what polars parses."""
+const DurationLike = Union{AbstractString, Dates.Period, Dates.CompoundPeriod}
+
+"""
+    _duration_string(x::DurationLike)::String
+
+The string for a length of time that polars parses, such as `"2d"` for `Dates.Day(2)`.
+"""
+_duration_string(x::AbstractString) = String(x)
+_duration_string(x::Dates.Period) = string(Dates.value(x), _duration_unit(x))
+function _duration_string(x::Dates.CompoundPeriod)
+    isempty(x.periods) && return "0ns"
+    # A minus sign applies to the whole string.
+    allequal(signbit(Dates.value(p)) for p in x.periods) ||
+        return _duration_string(_total(x, "can't be a single length of time, as it has parts of both signs"))
+    sign = Dates.value(first(x.periods)) < 0 ? "-" : ""
+    return sign * join(string(abs(Dates.value(p)), _duration_unit(p)) for p in x.periods)
+end
+_duration_string(x) = throw(
+    ArgumentError(
+        "expected a length of time, such as `Day(2)` or \"2d\", or \"2i\" for an integer column, got $(repr(x))"
+    )
+)
+
+_duration_unit(::Dates.Year) = "y"
+_duration_unit(::Dates.Quarter) = "q"
+_duration_unit(::Dates.Month) = "mo"
+_duration_unit(::Dates.Week) = "w"
+_duration_unit(::Dates.Day) = "d"
+_duration_unit(::Dates.Hour) = "h"
+_duration_unit(::Dates.Minute) = "m"
+_duration_unit(::Dates.Second) = "s"
+_duration_unit(::Dates.Millisecond) = "ms"
+_duration_unit(::Dates.Microsecond) = "us"
+_duration_unit(::Dates.Nanosecond) = "ns"
+
+"""The length of `x` as one number, or an error with `problem` if it has months, which differ in length."""
+function _total(x::Dates.CompoundPeriod, problem)
+    all(p -> p isa Dates.FixedPeriod, x.periods) || throw(ArgumentError("`$x` $problem"))
+    return sum(p -> Dates.Nanosecond(p), x.periods; init = Dates.Nanosecond(0))
 end
 
 """

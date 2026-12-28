@@ -29,7 +29,7 @@ exist).
 function Base.show(io::IO, lf::LazyFrame)
     print(io, "LazyFrame(")
     try
-        print(io, join(collect_schema(lf).names, ", "))
+        print(io, join(first(_names_and_types(lf)), ", "))
     catch
         print(io, "?")
     end
@@ -90,11 +90,12 @@ and `Union{T,Missing}` per column; since the query hasn't run, actual null count
 every column is conservatively reported as nullable. See [`schema`](@ref) for a `DataFrame`'s
 schema refined by actual null counts.
 
-Note: the type of a column whose values cannot be read into Julia, such as a Decimal one, is `Any`.
+Note: the type of a column whose values cannot be read into Julia, such as a `Datetime` with a time zone without TimeZones.jl, is `Any`.
 """
 function collect_schema(df::LazyFrame)
-    return load_dataframe_schema(polars_lazy_frame_collect_schema(df))
+    return Tables.Schema(_names_and_types(df)...)
 end
+_names_and_types(df::LazyFrame) = load_dataframe_schema(polars_lazy_frame_collect_schema(df))
 
 """
     explain(df::LazyFrame; optimized::Bool=true)::String

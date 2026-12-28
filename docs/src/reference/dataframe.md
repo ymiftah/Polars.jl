@@ -40,7 +40,16 @@ Use `size(df)` for `(nrows, ncols)`, `df[:col]` or `df["col"]` to extract a [`Se
 df[:x], size(df), df[2, :x]
 ```
 
+A range, vector, or `Bool` mask of rows, and a vector or [selector](@ref Selectors) of columns, gives another `DataFrame`:
+
+```@example dataframe
+df[2:end, [:x]]
+```
+
+To keep the rows that meet a condition, prefer `filter`.
+
 ```@docs
+Base.getindex(::DataFrame, ::Colon)
 Base.names
 get_column
 Polars.item
@@ -193,7 +202,7 @@ group_by_dynamic
 rolling
 ```
 
-`group_by_dynamic` groups rows into fixed time buckets, while `rolling` computes a sliding window anchored at each row's timestamp. See [Time series](@ref) in the user guide for examples.
+`group_by_dynamic` groups rows into fixed time buckets, while `rolling` computes a sliding window anchored at each row's timestamp. Window sizes are duration strings (`"1d"`, `"4h"`) or `Dates` periods (`Day(1)`, `Hour(4)`). See [Time series](@ref) in the user guide for examples.
 
 ### Upsampling
 

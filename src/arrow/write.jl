@@ -24,6 +24,10 @@ it at some depth.
   `Second`, for which polars has none: `Millisecond`.
 - `Symbol` or `Char`, which Arrow.jl marks as an extension type that polars doesn't know: `String`.
 - An irrational number such as `pi`: `Float64`.
+- A `Decimal`: one of the same scale and the largest precision that polars has. Where polars needs a
+  common type of two Decimals, it takes the larger precision, and a value with too many digits for it
+  becomes null: `dec"10.5"`, a `Decimal{3, 1}`, plus `dec"1.25"`, a `Decimal{3, 2}`, is null.
+- A `DecimalValue`, whose scale isn't part of its type: `Any`.
 
 `outer` holds the struct types `T` was reached through. A type that contains itself has no Arrow
 equivalent, so the walk stops there and leaves it to Arrow.jl to say so.
@@ -36,6 +40,8 @@ function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     T <: Union{Week, Day, Hour, Minute, Second} && return Millisecond
     T <: Union{Symbol, Char} && return String
     T <: AbstractIrrational && return Float64
+    T <: Decimal && return _wiredecimal(T)
+    T <: DataDecimals.DecimalValue && return Any
     isconcretetype(T) || return Any
     if T <: AbstractVector
         W = _wiretype(eltype(T), outer)
@@ -54,6 +60,13 @@ function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     return T
 end
 
+const _DECIMAL_DIGITS = 38
+_wiredecimal(::Type{<:Decimal{P, S}}) where {P, S} = _wiredecimal(S) # also without the third parameter
+_wiredecimal(::Type{<:Decimal}) = Any
+_wiredecimal(scale::Integer) = Decimal{_DECIMAL_DIGITS, _decimal_scale(scale), Int128}
+_decimal_scale(scale) = 0 <= scale <= _DECIMAL_DIGITS ? Int(scale) :
+    throw(ArgumentError("a decimal in polars has 0 to $_DECIMAL_DIGITS digits after the point, not $scale"))
+
 """Whether Arrow.jl writes a `T` as a struct of its fields, i.e. nothing has given it an Arrow
 mapping of its own (as `ZonedDateTime` and `UUID`, both structs too, have)."""
 _is_plain_struct(::Type{T}) where {T} =
@@ -70,7 +83,7 @@ _wirevalue(::Type{W}, x::W) where {W} = x
 _wirevalue(::Type{W}, x) where {W} = _wirenonmissing(nonmissingtype(W), x)
 _wirenonmissing(::Type{WireDateTime}, x::DateTime) = WireDateTime(x)
 _wirenonmissing(::Type{WireDateTime}, x::Date) = WireDateTime(DateTime(x))
-_wirenonmissing(::Type{P}, x::Period) where {P <: Period} = _exact_period(P, x)
+_wirenonmissing(::Type{P}, x::Period) where {P <: Period} = P(x)
 _wirenonmissing(::Type{String}, x::Union{Symbol, Char}) = string(x)
 _wirenonmissing(::Type{W}, x::Number) where {W <: Number} = convert(W, x)
 _wirenonmissing(::Type{String}, x::AbstractString) = String(x)
@@ -144,6 +157,7 @@ end
 The type to send `x` as where its own type doesn't settle that (`_wiretype` is `Any`), judged by
 the values it contains. `Any` if those have no type in common.
 """
+_wiretypeof(x::DataDecimals.DecimalValue) = _wiredecimal(DataDecimals.scale(x))
 function _wiretypeof(x::T) where {T}
     W = _wiretype(T)
     W === Any || return W
@@ -185,6 +199,9 @@ function _commontype(::Type{A}, ::Type{B}) where {A, B}
         return any(==(Any), types) ? Any : NamedTuple{fieldnames(A), Tuple{types...}}
     end
     A <: AbstractString && B <: AbstractString && return String
+    A <: Decimal && B <: Decimal && return _wiredecimal(max(DataDecimals.scale(A), DataDecimals.scale(B)))
+    A <: Decimal && B <: Integer && return A
+    A <: Integer && B <: Decimal && return B
     T = promote_type(A, B)
     return isconcretetype(T) ? T : Any
 end
@@ -204,10 +221,11 @@ Tables.getcolumn(t::WireTable, i::Int) = getfield(t, :columns)[i]
 Tables.getcolumn(t::WireTable, name::Symbol) =
     getfield(t, :columns)[findfirst(==(name), getfield(t, :names))::Int]
 
-function WireTable(table)
+function WireTable(@nospecialize(table))
     if table isa NamedTuple
         # Tables.jl would take its values for the rows of the table.
-        for (name, column) in pairs(table)
+        for name in keys(table)
+            column = table[name]
             column isa AbstractVector ||
                 throw(ArgumentError("column `$name` must be a vector, not a `$(nameof(typeof(column)))`: `collect` an iterator, and `fill` a column with a single value"))
         end

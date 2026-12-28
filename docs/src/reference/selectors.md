@@ -2,7 +2,7 @@
 
 The `Selectors` module (corresponding to Python Polars' `polars.selectors` / `cs`) selects columns by data type, name, position, or pattern.
 
-Every function except `Selectors.as_expr` returns a `Selector`, which can be passed directly to frame verbs (`select`, `with_columns`, `sort`, ...) and combined using set operations (`|`, `&`, `-`, `xor`, `~`). Call `Selectors.as_expr` to convert a selector into an `Expr` for further piped transformations.
+Every function except `Selectors.as_expr` returns a `Selector`, which can be passed directly to frame verbs (`select`, `with_columns`, `sort`, ...) and combined using set operations (`|`, `&`, `-`, `xor`, `~`). In any other operation or expression function, a selector stands for the columns it selects (see [Computing with selected columns](@ref)).
 
 ```@setup selectors
 using Polars
@@ -101,7 +101,25 @@ select(df, ~Selectors.numeric())
     Use `xor(a, b)` or `a ⊻ b` for symmetric difference; `^` is reserved for exponentiation in Julia.
 
 !!! warning "Combining `Selector` and `Expr`"
-    Combining a `Selector` with an `Expr` via `|`, `&`, or `-` raises a `MethodError`. Wrap column names in `Selectors.by_name(...)` instead (e.g. `Selectors.numeric() | Selectors.by_name("x")`).
+    `|`, `&`, and `xor` of a `Selector` and an `Expr` raise an `ArgumentError`, because `Selectors.numeric() | col("x")` could mean a set of columns or a logical "or" of their values. Write `Selectors.numeric() | Selectors.by_name("x")` for the first, and `Selectors.as_expr(Selectors.boolean()) | col("x")` for the second.
+
+## Computing with selected columns
+
+Pass a selector anywhere an expression is accepted. The computation is applied to each selected column:
+
+```@example selectors
+select(df, Selectors.numeric() * 2)
+```
+
+```@example selectors
+select(df, (Selectors.numeric() - mean(Selectors.numeric())) / std(Selectors.numeric()))
+```
+
+`|`, `&`, `-`, `xor`, and `~` between selectors always return another selector. Call `Selectors.as_expr` to apply them to the values instead:
+
+```@example selectors
+select(df, ~Selectors.as_expr(Selectors.boolean()))
+```
 
 ## Scope notes
 

@@ -258,10 +258,52 @@ gen_value_get!(polars_value_get_i8, i8, Int8);
 gen_value_get!(polars_value_get_i16, i16, Int16);
 gen_value_get!(polars_value_get_i32, i32, Int32);
 gen_value_get!(polars_value_get_i64, i64, Int64);
-gen_value_get!(polars_value_get_f32, f32, Float32);
 gen_value_get!(polars_value_get_f64, f64, Float64);
 
-/// Returns the value as a Series when the dtype of the value is a list.
+/// Returns the value of a Float32, or of a Float16, for which C has no type.
+#[no_mangle]
+pub unsafe extern "C" fn polars_value_get_f32(
+    value: *mut polars_value_t,
+    out: *mut f32,
+) -> *const polars_error_t {
+    guard_error(|| {
+        match &(*value).inner {
+            AnyValue::Float32(v) => *out = *v,
+            AnyValue::Float16(v) => *out = f32::from(*v),
+            other => return make_error(format!("expected a Float32 value, got {other:?}")),
+        }
+        std::ptr::null()
+    })
+}
+
+/// The two halves of a 128-bit integer, for which C has no type.
+#[repr(C)]
+pub struct polars_int128_t {
+    low: u64,
+    high: u64,
+}
+
+/// Returns the value of a 128-bit integer, or that of a Decimal without its decimal point.
+#[no_mangle]
+pub unsafe extern "C" fn polars_value_get_int128(
+    value: *mut polars_value_t,
+    out: *mut polars_int128_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let bits = match &(*value).inner {
+            AnyValue::Int128(v) | AnyValue::Decimal(v, _, _) => *v as u128,
+            AnyValue::UInt128(v) => *v,
+            other => return make_error(format!("expected a 128-bit value, got {other:?}")),
+        };
+        *out = polars_int128_t {
+            low: bits as u64,
+            high: (bits >> 64) as u64,
+        };
+        std::ptr::null()
+    })
+}
+
+/// Returns the value as a Series when the dtype of the value is a list or an array.
 #[no_mangle]
 pub unsafe extern "C" fn polars_value_list_get(
     value: *mut polars_value_t,
@@ -269,7 +311,9 @@ pub unsafe extern "C" fn polars_value_list_get(
 ) -> *const polars_error_t {
     guard_error(|| {
         match &(*value).inner {
-            AnyValue::List(series) => *out = make_series(series.clone()),
+            AnyValue::List(series) | AnyValue::Array(series, _) => {
+                *out = make_series(series.clone())
+            }
             other => return make_error(format!("expected a list value, got {other:?}")),
         }
         std::ptr::null()

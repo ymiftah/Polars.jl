@@ -314,7 +314,7 @@ end
             @test order == (nulls_last ? [positions; 1] : [1; positions])
         end
     end
-    # an Array column can't be read, so it is exploded after sorting
+    # an Array column, exploded after sorting
     for (width, lists) in (
             (1, Union{Missing, Vector{S}}[["A"], missing, [missing], ["B"]]),
             (2, Union{Missing, Vector{S}}[["A", "C"], missing, [missing, "Z"], ["B", "B"]]),

@@ -36,7 +36,7 @@
 # | anything else: numbers, `Symbol`s     | as it is         | `x`                       |
 #
 # `ccall` does the rest, see `src/arguments.jl`. An `Expr` loses its type so that a plain value can be given in
-# its place: `clip(col("x"), 0, 10)`.
+# its place: `clip(col("x"), 0, 10)`. The first one, `expr::Expr`, can be a `Selector` too (`ExprLike`).
 #
 # The C function must have its parameters in the order of the signature, positional arguments first. The macros
 # check their *number* only. So write a function by hand if its order is another one.
@@ -190,13 +190,15 @@ macro wrap_expr_method(signature, cname, options...)
     end
     positional, keywords = _argument.(positional), _argument.(keywords)
     append!(passed, last.(positional), last.(keywords))
+    documented = _signature(f, Any[self, first.(positional)...], first.(keywords))
+    self == :(expr::Expr) && (self = :(expr::$(_here(:ExprLike))))
     generated = _signature(f, Any[self, first.(positional)...], first.(keywords))
     definition = _definition(__source__, generated, first_lines..., :(return $(_call(cname, passed))))
 
     out = Base.Expr(:block)
     push!(
         out.args, isempty(description) ? :(Core.@__doc__ $definition) :
-            _documented(__source__, _docstring(generated, "Polars.Expr", only(description)), definition)
+            _documented(__source__, _docstring(documented, "Polars.Expr", only(description)), definition)
     )
     curried && push!(out.args, _curried(__source__, f, first.(positional), first.(keywords)))
     return esc(out)
@@ -260,9 +262,10 @@ function _simple_op(mod::Module, line, entry)
     )
 
     call = _call(cname, is_binary ? Any[:a, :b] : Any[:expr])
+    like, as_expr = _here(:ExprLike), x -> :($(_here(:convert))($(_here(:Expr)), $x))
+    is_binary || (signature = :($f(expr::$like)))
     out = Any[_documented(line, docstring, _definition(line, signature, :(return $call)))]
-    is_binary &&
-        push!(out, _definition(line, :($f(a::Expr, b)), :(return $f(a, $(_here(:convert))($(_here(:Expr)), b)))))
+    is_binary && push!(out, _definition(line, :($f(a::$like, b)), :(return $f($(as_expr(:a)), $(as_expr(:b))))))
     is_curried && push!(out, _curried(line, f, [:b], []))
     in_base || push!(out, :(export $name))
     return out

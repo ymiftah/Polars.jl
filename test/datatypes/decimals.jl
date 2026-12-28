@@ -1,6 +1,11 @@
-# A Decimal column cannot be read into Julia: values are checked as strings, which show the whole
-# scale, and dtypes through the display.
-decimal_strings(df, name) = collect(select(df, cast(col(name), String))[name])
+# Values are checked as strings, which show the whole scale, and dtypes through the display.
+function decimal_strings(df, name)
+    values = collect(df[name])
+    @test nonmissingtype(eltype(values)) <: Union{Missing, Decimal}
+    strings = [ismissing(x) ? missing : string(x) for x in values]
+    @test isequal(collect(select(df, cast(col(name), String))[name]), strings)
+    return strings
+end
 decimal_dtype(df, name) = String(strip(split(Polars.native_repr(select(df, col(name))), '\n')[5], ['│', ' ']))
 # the `keys` columns are left as they are, and come first
 function decimal_frame(precision, scale; keys = (;), columns...)
@@ -147,7 +152,7 @@ end
     for op in (*, /, -, +)
         planned = collect_schema(select(lazy(q), op(col("x"), col("x"))))
         r = select(q, op(col("x"), col("x")))
-        @test planned.types == (Any,)
+        @test planned.types == (Union{Missing, Decimal{38, 2, Int128}},)
         @test decimal_dtype(r, "x") == "decimal[38,2]"
     end
 
@@ -381,4 +386,87 @@ end
     )
     r = select(df, [alias(f(col("a", "b", "c")), n) for (n, f) in fs]...)
     @test [decimal_strings(r, n) for n in ("min", "max", "sum")] == [["1.111"], ["3.300"], ["6.631"]]
+end
+
+@testset "Decimals of Julia" begin
+    values = [dec"1.25", dec"-10.5", missing, dec"0"]
+    df = DataFrame((; x = values, l = [[dec"1.5"], missing, [missing], Decimal{2, 1}[]], s = [(; a = x) for x in values]))
+    # Always with 38 digits, as in py-polars: polars gives null for the sum of a Decimal(3, 2) and a Decimal(3, 1)
+    # if it needs four.
+    @test decimal_dtype(df, "x") == "decimal[38,2]"
+    @test eltype(df[:x]) == Union{Missing, Decimal{38, 2, Int128}}
+    for column in keys(Tables.columntable(df))
+        @test isequal(collect(df[column]), Tables.columntable(df)[column])
+        @test isequal([df[column][i] for i in 1:4], collect(df[column]))
+    end
+    @test isequal(collect(df[:x]), values)
+    @test isequal(collect(df[:l]), [[dec"1.5"], missing, [missing], []])
+    @test isequal(collect(df[:s]), [(; a = x) for x in values])
+    @test occursin("1.25", sprint(show, MIME("text/plain"), df)) && !occursin("(\"", sprint(show, MIME("text/plain"), df))
+
+    narrow = select(DataFrame((; x = ["1.25", "-9.99"])), cast(col("x"), Decimal{3, 2}))
+    @test decimal_dtype(narrow, "x") == "decimal[3,2]" && eltype(narrow[:x]) == Decimal{3, 2, Int128}
+    @test decimal_dtype(DataFrame(narrow), "x") == decimal_dtype(DataFrame((; x = narrow[:x])), "x") == "decimal[3,2]"
+    x = col("x")
+    for (e, expected) in (
+            x + dec"0.001" => ["1.251", "-9.989"], dec"10.5" - x => ["9.25", "20.49"], x * dec"2" => ["2.50", "-19.98"],
+            fill_null(x, dec"0") => ["1.25", "-9.99"], when(x > dec"1", dec"0.5", dec"100") => ["0.5", "100.0"],
+            coalesce(x, dec"12345.678") => ["1.250", "-9.990"], lit(dec"0.05") => ["0.05"],
+            lit(typemax(DataDecimals.Decimal128{2})) => ["9"^36 * ".99"],
+            lit(DataDecimals.DecimalValue(-12345, 3)) => ["-12.345"], lit(DataDecimals.Decimal256{1}("1.5")) => ["1.5"],
+        )
+        @test decimal_strings(select(narrow, alias(e, "r")), "r") == expected
+    end
+    for (e, expected) in (
+            (x > dec"1.249") => [true, false], (x == dec"1.250") => [true, false], (dec"-9.99" != x) => [true, false],
+            is_between(x, dec"-10", dec"0") => [false, true],
+        )
+        @test collect(select(narrow, e)[1]) == expected
+    end
+    @test isequal(collect(select(df, is_in(x, [dec"1.25", dec"0"]))[1]), [true, false, missing, true])
+    @test decimal_strings(fill_null(df[:, ["x"]], dec"7.125"), "x")[3] in ("7.12", "7.125")
+
+    # columns of several types, and of types that hold less than a column needs
+    column(values) = decimal_strings(DataFrame((; x = values)), "x")
+    @test column([dec"1.5", dec"1.25"]) == column(Any[dec"1.5", dec"1.25"]) == ["1.50", "1.25"]
+    @test column(Any[1, dec"1.5", missing, big(2) |> Int])[[1, 2, 4]] == ["1.0", "1.5", "2.0"]
+    @test column([DataDecimals.DecimalValue(1, 3), DataDecimals.DecimalValue(1, 2)]) == ["0.001", "0.010"]
+    @test isempty(column(Decimal{10, 2}[])) && isequal(column(Union{Missing, Decimal64{2}}[missing]), [missing])
+    @test_throws "0 to 38 digits" DataFrame((; x = [DataDecimals.Decimal256{40}("1.5")]))
+    @test_throws "0 to 38 digits" lit(DataDecimals.Decimal256{40}("1.5"))
+    negative = DataDecimals.Decimal{5, -2, Int64}
+    @test_throws "0 to 38 digits" DataFrame((; x = negative[]))
+    @test_throws "0 to 38 digits" cast(col("x"), negative)
+    @test_throws "0 to 38 digits" map_batches(identity, col("x"); return_type = negative)
+    @test_throws OverflowError DataFrame((; x = [typemax(DataDecimals.Decimal256{2})]))
+    @test_throws OverflowError lit(typemax(DataDecimals.Decimal256{2}))
+    @test_throws "has no precision and scale" cast(x, Decimal)
+
+    # next to a Categorical, which makes polars.jl read a struct field by field
+    mixed = select(
+        DataFrame((; c = ["x", "y"], d = [dec"-1.5", missing], f = [Float16(0.5), missing])),
+        alias(as_struct(cast_categorical(col("c")), col("d"), col("f")), "s"),
+    )
+    @test isequal(collect(mixed[:s]), [(c = "x", d = dec"-1.5", f = Float16(0.5)), (c = "y", d = missing, f = missing)])
+    @test mixed[:s][1].d isa Decimal{38, 1, Int128}
+end
+
+@testset "Decimals in files and functions" begin
+    df = DataFrame((; a = [dec"1.25", dec"-3.5"], b = [missing, dec"1e-10"]))
+    dir = mktempdir()
+    path(name) = joinpath(dir, name)
+    write_parquet(path("x.parquet"), df)
+    write_ipc(path("x.arrow"), df)
+    write_csv(path("x.csv"), df)
+    @test isequal(read_parquet(path("x.parquet")), df) && isequal(read_ipc(path("x.arrow")), df)
+    back = read_csv(path("x.csv"); schema_overrides = Dict("a" => Decimal{5, 2}, "b" => Union{Missing, Decimal64{10}}))
+    @test decimal_dtype(back, "a") == "decimal[5,2]" && decimal_dtype(back, "b") == "decimal[18,10]"
+    @test isequal(back, df)
+
+    twice(x) = 2x
+    @test decimal_strings(select(df, map_elements(twice, col("a"))), "a") == ["2.50", "-7.00"]
+    r = select(df, map_elements(twice, col("a"); return_type = Decimal{10, 3}))
+    @test decimal_strings(r, "a") == ["2.500", "-7.000"] && decimal_dtype(r, "a") == "decimal[10,3]"
+    @test decimal_strings(select(df, map_batches(x -> 2 .* x, col("a"))), "a") == ["2.50", "-7.00"]
+    @test isequal(Tables.rowtable(df), [(a = dec"1.25", b = missing), (a = dec"-3.5", b = dec"1e-10")])
 end

@@ -373,6 +373,16 @@ Wakes whoever waits for a query. Has the signature of libuv's `uv_async_send`.
 """
 const CollectNotify = Ptr{Cvoid}
 
+"""
+    polars_int128_t
+
+The two halves of a 128-bit integer, for which C has no type.
+"""
+struct polars_int128_t
+    low::UInt64
+    high::UInt64
+end
+
 function polars_version(out)
     return @ccall gc_safe = true libpolars.polars_version(out::Ptr{Ptr{UInt8}})::Csize_t
 end
@@ -2953,12 +2963,6 @@ function polars_value_get_i64(value)
     return out[]
 end
 
-function polars_value_get_f32(value)
-    out = Ref{Cfloat}()
-    polars_error(@ccall gc_safe = true libpolars.polars_value_get_f32(value::Ptr{polars_value_t}, out::Ptr{Cfloat})::Ptr{polars_error_t})
-    return out[]
-end
-
 function polars_value_get_f64(value)
     out = Ref{Cdouble}()
     polars_error(@ccall gc_safe = true libpolars.polars_value_get_f64(value::Ptr{polars_value_t}, out::Ptr{Cdouble})::Ptr{polars_error_t})
@@ -2966,9 +2970,31 @@ function polars_value_get_f64(value)
 end
 
 """
+    polars_value_get_f32(value)
+
+Returns the value of a Float32, or of a Float16, for which C has no type.
+"""
+function polars_value_get_f32(value)
+    out = Ref{Cfloat}()
+    polars_error(@ccall gc_safe = true libpolars.polars_value_get_f32(value::Ptr{polars_value_t}, out::Ptr{Cfloat})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_value_get_int128(value)
+
+Returns the value of a 128-bit integer, or that of a Decimal without its decimal point.
+"""
+function polars_value_get_int128(value)
+    out = Ref{polars_int128_t}()
+    polars_error(@ccall gc_safe = true libpolars.polars_value_get_int128(value::Ptr{polars_value_t}, out::Ptr{polars_int128_t})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
     polars_value_list_get(value)
 
-Returns the value as a Series when the dtype of the value is a list.
+Returns the value as a Series when the dtype of the value is a list or an array.
 """
 function polars_value_list_get(value)
     out = Ref{Ptr{polars_series_t}}()

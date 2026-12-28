@@ -61,7 +61,6 @@ end
     @test df[:, 2] == [3, 4, 5, 6]
     @test df[1:2, "a"] == [1.0, 2.0]
     @test df[[1, 3], :b] == [3, 5]
-    @test_throws MethodError df[[true, false, true], [false, true]]
 
     ext = DataFrame((; a = [1, 2, 3], b = [1.0, 2.0, 3.0], c = ["a", "b", "c"]))
     @test ext[2, 3] == "b"

@@ -537,7 +537,7 @@ end
         end
     end
 
-    # an Array column can't be read, so its elements are
+    # an Array column, of which the elements are compared
     s = select(DataFrame((; x = Int16[1, 3], y = Int16[2, 4])), alias(concat_arr(col("x"), col("y")), "a"))
     null = select(s, alias(when(lit(false), col("a"), lit(missing)), "a"))
     df = concat([head(null, 1), s, head(null, 1)])

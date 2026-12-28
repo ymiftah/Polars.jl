@@ -47,7 +47,6 @@ Where a default differs from Python's (see below), the port passes the argument,
 - Column names for a CSV file without a header, and encodings other than UTF-8.
 - The shortcuts of `group_by` (`sum`, `head`, `len`) and `map_groups`.
 - `when` without `otherwise`, and new columns as keywords (`select(df; y = …)`).
-- Selectors in arithmetic or aggregations need `Selectors.as_expr`.
 - `DataFrame` versions of `sample`, `gather_every`, `is_duplicated`, `is_unique` and `n_unique`; `hstack` of two frames; `rename` with a function.
 - `infer_schema_length` for `read_json`, which its own error message recommends.
 
@@ -60,7 +59,7 @@ Where a default differs from Python's (see below), the port passes the argument,
 
 **Types**
 
-- Enum, and the functions of Categorical. Decimal and Array columns can't be read into Julia.
+- Enum, and the functions of Categorical.
 
 **Functions**
 

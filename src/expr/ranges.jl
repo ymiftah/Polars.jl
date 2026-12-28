@@ -116,7 +116,7 @@ to *microseconds* first (`:s` x1_000_000, `:ms` x1_000) and always land on `Date
 second/sub-millisecond input; `:d` casts to `Date`, whose physical representation is already
 days-since-epoch.
 """
-function from_epoch(expr::Expr, time_unit::Symbol = :s)
+function from_epoch(expr::ExprLike, time_unit::Symbol = :s)
     if time_unit in (:ns, :us)
         return cast_datetime(expr; time_unit)
     elseif time_unit == :s
@@ -154,31 +154,31 @@ end
 export int_range
 
 """
-    date_range(start, stop; interval::AbstractString="1d", closed::Symbol=:both)::Polars.Expr
+    date_range(start, stop; interval="1d", closed::Symbol=:both)::Polars.Expr
 
 Create a column of type `Date` with a sequential range of dates from `start` to `stop` (inclusive
-or exclusive per `closed`), separated by `interval`. `start`/`stop` may be expressions or plain
+or exclusive per `closed`), separated by `interval`, such as `"1h"` or `Hour(1)`. `start`/`stop` may be expressions or plain
 scalars (e.g. `Date`s); `stop` is named `end` upstream -- `end` is a reserved word in Julia.
 
 Note: only the `start`/`stop`/`interval` argument combination is wrapped -- the `num_samples`-driven
 combination (`start` and `num_samples` without `stop`, etc.) and the per-row `date_ranges`
 (list-valued) variant are not exposed by this package.
 """
-function date_range(start, stop; interval::AbstractString = "1d", closed::Symbol = :both)
+function date_range(start, stop; interval::DurationLike = "1d", closed::Symbol = :both)
     start = convert(Expr, start)
     stop = convert(Expr, stop)
-    return Expr(API.polars_expr_date_range(start, stop, _str(interval)..., closed))
+    return Expr(API.polars_expr_date_range(start, stop, _str(_duration_string(interval))..., closed))
 end
 
 export date_range
 
 """
-    datetime_range(start, stop; interval::AbstractString="1d", closed::Symbol=:both,
+    datetime_range(start, stop; interval="1d", closed::Symbol=:both,
                    time_unit::Union{Nothing,Symbol}=nothing,
                    time_zone::Union{Nothing,AbstractString}=nothing)::Polars.Expr
 
 Create a column of type `Datetime` with a sequential range of datetimes from `start` to `stop`
-(inclusive or exclusive per `closed`), separated by `interval`, at resolution `time_unit`.
+(inclusive or exclusive per `closed`), separated by `interval`, such as `"1h"` or `Hour(1)`, at resolution `time_unit`.
 `start`/`stop` may be expressions or plain scalars (e.g. `DateTime`s); `stop` is named `end`
 upstream -- `end` is a reserved word in Julia. By default, `time_unit` is `:ns` if `interval` has
 nanoseconds, and `:us` otherwise.
@@ -188,33 +188,33 @@ combination and the per-row `datetime_ranges` (list-valued) variant are not expo
 package.
 """
 function datetime_range(
-        start, stop; interval::AbstractString = "1d", closed::Symbol = :both,
+        start, stop; interval::DurationLike = "1d", closed::Symbol = :both,
         time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing,
     )
-    time_unit = something(time_unit, occursin("ns", interval) ? :ns : :us)
+    time_unit = something(time_unit, occursin("ns", _duration_string(interval)) ? :ns : :us)
     start = convert(Expr, start)
     stop = convert(Expr, stop)
-    out = API.polars_expr_datetime_range(start, stop, _str(interval)..., closed, time_unit, _str(time_zone)...)
+    out = API.polars_expr_datetime_range(start, stop, _str(_duration_string(interval))..., closed, time_unit, _str(time_zone)...)
     return Expr(out)
 end
 
 export datetime_range
 
 """
-    time_range(start, stop; interval::AbstractString="1h", closed::Symbol=:both)::Polars.Expr
+    time_range(start, stop; interval="1h", closed::Symbol=:both)::Polars.Expr
 
 Create a column of type `Time` with a sequential range of time values from `start` to `stop`
-(inclusive or exclusive per `closed`), separated by `interval`. `start`/`stop` may be expressions or
+(inclusive or exclusive per `closed`), separated by `interval`, such as `"1h"` or `Hour(1)`. `start`/`stop` may be expressions or
 plain scalars (e.g. `Dates.Time`s); `stop` is named `end` upstream -- `end` is a reserved word in
 Julia.
 
 Note: only the singular, row-independent range is wrapped -- the per-row `time_ranges`
 (list-valued) variant is not exposed by this package.
 """
-function time_range(start, stop; interval::AbstractString = "1h", closed::Symbol = :both)
+function time_range(start, stop; interval::DurationLike = "1h", closed::Symbol = :both)
     start = convert(Expr, start)
     stop = convert(Expr, stop)
-    return Expr(API.polars_expr_time_range(start, stop, _str(interval)..., closed))
+    return Expr(API.polars_expr_time_range(start, stop, _str(_duration_string(interval))..., closed))
 end
 
 export time_range

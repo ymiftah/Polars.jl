@@ -166,7 +166,7 @@ end
 
     lf = lazy(DataFrame((; a = [1, 1, 2, 2], b = [1, 2, 3, 4])))
     for input in (string, x -> join(x, "b"))
-        @test_throws MethodError agg(group_by(lf, "a"), input)
+        @test_throws "expected a column" agg(group_by(lf, "a"), input)
     end
 end
 
