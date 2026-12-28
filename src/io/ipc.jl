@@ -1,5 +1,5 @@
 """
-    scan_ipc(path::String;
+    scan_ipc(source;
              n_rows::Union{Nothing,Integer}=nothing,
              row_index_name::Union{Nothing,AbstractString}=nothing,
              row_index_offset::Integer=0,
@@ -13,6 +13,8 @@
 
 Lazily scans an Arrow IPC (Feather) file, glob pattern, or directory of (optionally
 Hive-partitioned) IPC files, without reading it into memory.
+`source` is a path, or the contents of one file: a `Vector{UInt8}`, or an `IO`, which is read to its
+end right away.
 
 - `n_rows`: only scan the first `n_rows` rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
@@ -30,7 +32,7 @@ Hive-partitioned) IPC files, without reading it into memory.
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
 """
 function scan_ipc(
-        path;
+        source;
         n_rows::Union{Nothing, Integer} = nothing,
         row_index_name::Union{Nothing, AbstractString} = nothing,
         row_index_offset::Integer = 0,
@@ -48,23 +50,29 @@ function scan_ipc(
     # upstream inconsistency between formats, not something fixable from `c-polars` without
     # patching vendored polars. The FFI parameter stays (always `false` here) so a future polars
     # upgrade that fixes this needs only a Julia-side change.
+    options = (
+        Nullable(n_rows), _str(row_index_name)..., row_index_offset, rechunk, cache, glob,
+        _str(include_file_paths)..., Nullable(hive_partitioning), allow_missing_columns, false,
+    )
+    _check_source(source, storage_options)
+    if source isa InMemory
+        bytes = _bytes(source)
+        return LazyFrame(polars_lazy_frame_scan_ipc_buffer(bytes, length(bytes), options...))
+    end
     out = _with_cloud_options(storage_options) do cloud_options
-        polars_lazy_frame_scan_ipc(
-            _str(path)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, rechunk, cache, glob,
-            _str(include_file_paths)..., Nullable(hive_partitioning), allow_missing_columns, false,
-            cloud_options
-        )
+        polars_lazy_frame_scan_ipc(_str(source)..., options..., cloud_options)
     end
     return LazyFrame(out)
 end
 
 """
-    read_ipc(path::String; kwargs...)::DataFrame
+    read_ipc(source; kwargs...)::DataFrame
 
-Reads a dataframe stored in an Arrow IPC (Feather) file. Accepts the same keyword options as
+Reads a dataframe stored in an Arrow IPC (Feather) file. `source` is a path, a `Vector{UInt8}` with the
+contents of a file, or an `IO` to read them from. Accepts the same keyword options as
 [`scan_ipc`](@ref).
 """
-read_ipc(path; kwargs...) = collect(scan_ipc(path; kwargs...))
+read_ipc(source; kwargs...) = collect(scan_ipc(source; kwargs...))
 
 """
     write_ipc(io::IO, df::DataFrame;

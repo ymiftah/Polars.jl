@@ -44,17 +44,16 @@ Where a default differs from Python's (see below), the port passes the argument,
 
 **Every day**
 
-- Column names for a CSV file without a header, and encodings other than UTF-8.
+- CSV files in an encoding other than UTF-8 (`encoding = :utf8_lossy` replaces the bytes that aren't).
 - The shortcuts of `group_by` (`sum`, `head`, `len`) and `map_groups`.
 - `DataFrame` versions of `sample`, `gather_every`, `is_duplicated`, `is_unique` and `n_unique`; `hstack` of two frames; `rename` with a function.
-- `infer_schema_length` for `read_json`, which its own error message recommends.
 
 **Data in and out**
 
 - Delta Lake and Iceberg. Reading the Parquet files of a Delta table directly also reads replaced rows: 684 instead of 171 here.
 - Excel, databases, Avro and DuckDB have no functions of their own, but XLSX.jl, SQLite.jl, Avro.jl and DuckDB.jl work with
   `DataFrame(…)` and give the same results (c02, c10, g06). Other databases weren't tested.
-- Reading from memory (`IOBuffer`), and JSON held in a text column (`json_decode`, `json_path_match`).
+- JSON held in a text column (`json_decode`, `json_path_match`).
 
 **Types**
 

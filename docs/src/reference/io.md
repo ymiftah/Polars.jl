@@ -44,6 +44,26 @@ write(csv_path, "code,price\n007,1\n010,2.5\n")
 read_csv(csv_path; schema_overrides = Dict("code" => String))
 ```
 
+`new_columns` names the columns of a file without a header, or replaces the names of the header:
+
+```@example io
+write(csv_path, "007,1\n010,2.5\n")
+read_csv(csv_path; has_header = false, new_columns = ["code", "price"], schema_overrides = Dict("code" => String))
+```
+
+## Reading from memory
+
+Every `read_*` and `scan_*` function also takes the contents of a file in the place of its path: a `Vector{UInt8}`, or an `IO`, which is read to its end. A `String` is always a path.
+
+```@example io
+read_csv(IOBuffer("code,price\n7,1\n10,2.5\n"))
+```
+
+```@example io
+bytes = read(path)   # the Parquet file written above
+scan_parquet(bytes) |> collect
+```
+
 Note that `scan_csv` does not support `hive_partitioning`, and only `sink_csv` (not `write_csv`) supports compressed CSV output (`:gzip`, `:zstd`).
 
 ## IPC (Arrow / Feather)

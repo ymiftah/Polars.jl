@@ -18,7 +18,7 @@ function _with_cloud_options(f, storage_options::Union{Nothing, AbstractDict{<:A
 end
 
 """
-    scan_parquet(path::String;
+    scan_parquet(source;
                  n_rows::Union{Nothing,Integer}=nothing,
                  row_index_name::Union{Nothing,AbstractString}=nothing,
                  row_index_offset::Integer=0,
@@ -36,7 +36,8 @@ end
                  storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
 Lazily scans a parquet file, glob pattern, or directory of (optionally Hive-partitioned) parquet
-files, without reading it into memory.
+files, without reading it into memory. `source` is a path, or the contents of one file: a
+`Vector{UInt8}`, or an `IO`, which is read to its end right away.
 
 - `n_rows`: only scan the first `n_rows` rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
@@ -76,7 +77,7 @@ df = read_parquet("spark_output.parquet"; cast_policy = CastPolicy(datetime_nano
 ```
 """
 function scan_parquet(
-        path;
+        source;
         n_rows::Union{Nothing, Integer} = nothing,
         row_index_name::Union{Nothing, AbstractString} = nothing,
         row_index_offset::Integer = 0,
@@ -96,23 +97,30 @@ function scan_parquet(
     policy = cast_policy === nothing ? CastPolicy() :
         cast_policy isa CastPolicy ? cast_policy :
         _dict_to_cast_policy(cast_policy)
+    options = (
+        Nullable(n_rows), _str(row_index_name)..., row_index_offset, parallel, low_memory, rechunk, cache, glob,
+        use_statistics, allow_missing_columns, allow_extra_columns, _str(include_file_paths)...,
+        Nullable(hive_partitioning), Ref(_to_api_struct(policy)),
+    )
+    _check_source(source, storage_options)
+    if source isa InMemory
+        bytes = _bytes(source)
+        return LazyFrame(polars_lazy_frame_scan_parquet_buffer(bytes, length(bytes), options...))
+    end
     out = _with_cloud_options(storage_options) do cloud_options
-        polars_lazy_frame_scan_parquet(
-            _str(path)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, parallel, low_memory,
-            rechunk, cache, glob, use_statistics, allow_missing_columns, allow_extra_columns,
-            _str(include_file_paths)..., Nullable(hive_partitioning), Ref(_to_api_struct(policy)), cloud_options
-        )
+        polars_lazy_frame_scan_parquet(_str(source)..., options..., cloud_options)
     end
     return LazyFrame(out)
 end
 
 """
-    read_parquet(path::String; kwargs...)::DataFrame
+    read_parquet(source; kwargs...)::DataFrame
 
-Reads a dataframe stored in a parquet file, or a directory/glob of parquet files. Accepts the same
+Reads a dataframe stored in a parquet file, or a directory/glob of parquet files. `source` is a path, a
+`Vector{UInt8}` with the contents of a file, or an `IO` to read them from. Accepts the same
 keyword options as [`scan_parquet`](@ref) (`n_rows`, `row_index_name`, `hive_partitioning`, etc).
 """
-read_parquet(path; kwargs...) = collect(scan_parquet(path; kwargs...))
+read_parquet(source; kwargs...) = collect(scan_parquet(source; kwargs...))
 
 """
     _page_options(rows, data_page_size, statistics)
