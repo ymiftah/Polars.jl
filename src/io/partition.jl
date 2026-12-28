@@ -10,7 +10,7 @@ writes one file per distinct combination of `by`'s values, under directories nam
 `key=value/` beneath `base_path` (e.g. `base_path/year=2024/month=1/00000000.parquet`).
 
 - `by`: the partition key(s) -- a column name (`String`/`Symbol`), an [`Expr`](@ref) (e.g. a
-  derived key such as `Dt.year(col("d")) |> alias("year")`), or a vector of either. Must be
+  derived key such as `col("d") |> Dt.year |> alias("year")`), or a vector of either. Must be
   non-empty, and each key expression must be elementwise (no aggregations).
 - `include_key`: whether the partition key column(s) are also written into each file's contents,
   in addition to being encoded in the directory name (default `true`).
@@ -23,7 +23,7 @@ Passed as the `path` argument to [`sink_parquet`](@ref) in place of a plain path
 
 Note: it is an error if two partitions have the same directory. That happens on macOS and Windows, whose file
 systems usually ignore case, if two values of a key differ only in case, such as `"a"` and `"A"`. Partition by
-`Strings.lowercase(col("k")) |> alias("k_lower")` instead.
+`col("k") |> Strings.lowercase |> alias("k_lower")` instead.
 """
 struct PartitionByKey
     base_path::String
