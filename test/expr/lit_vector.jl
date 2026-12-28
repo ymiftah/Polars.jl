@@ -158,7 +158,7 @@ end
     @test_throws PolarsError select(df, filter(col("group"), col("group") == 0), "a")
 end
 
-# No Enum dtype, and an Array dtype can't be read, so those two cases are left out.
+# No Enum dtype, and an Array has the same Julia type as a List, so those two cases are left out.
 # py-polars: operations/test_scalar.py::test_null_literals
 @testset "dtype of null literals" begin
     df = DataFrame((; a = [1, 2]))

@@ -348,7 +348,7 @@ end
             (/, "a", [1.0, 1.0, 1.0, 1.0]), (mod, "a", [0, 0, 0, 0]), (+, "uint8", [3, 4, 7, 8]),
         ]
         r = select(df, op(col("a"), col(other)))
-        # an Array column cannot be read, so its dtype comes from the display and its values from explode
+        # the dtype comes from the display, as an Array has the same Julia type as a List
         @test occursin("array[$(op === (/) ? "f64" : "i64"), 2]", Polars.native_repr(r))
         @test collect(explode(r, "a")["a"]) == expected
     end

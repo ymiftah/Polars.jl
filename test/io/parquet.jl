@@ -16,7 +16,7 @@ _pq_roundtrips(df; kwargs...) = _pq_same(read_parquet(_pq_file(df; kwargs...)), 
 
 _pq_json(df) = (io = IOBuffer(); write_json(io, df); String(take!(io)))
 
-# Array columns can't be read into Julia, so they are compared as polars writes them to JSON.
+# Array columns are compared as polars writes them to JSON, as they have the same Julia type as List columns.
 function _pq_roundtrips_as_json(df; kwargs...)
     back = read_parquet(_pq_file(df; kwargs...))
     return native_repr(back) == native_repr(df) && _pq_json(back) == _pq_json(df)
