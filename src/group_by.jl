@@ -121,15 +121,20 @@ function groupby(df::LazyFrame, exprs::Vector; maintain_order::Bool = false)
 end
 
 """
-    agg(gb::LazyGroupBy, exprs...)::LazyFrame
-    agg(gb::GroupBy, exprs...)::DataFrame
+    agg(gb::LazyGroupBy, exprs...; named_exprs...)::LazyFrame
+    agg(gb::GroupBy, exprs...; named_exprs...)::DataFrame
 
 Group by and aggregate. Select a column with [`col`](@ref) and choose an aggregation. To
 aggregate all columns use `col("*")`.
+
+A keyword gives its name to an aggregation: `agg(group_by(df, "g"); total = col("x") |> sum)` is the
+same as `agg(group_by(df, "g"), col("x") |> sum |> alias("total"))`. As a keyword, a string or a
+`Symbol` is the name of a column, and any other value is a literal.
 """
-agg(gb::GroupBy, exprs...) = collect(agg(gb.group(lazy(gb.df), gb.by), exprs...))
-agg(gb::LazyGroupBy, exprs...) = agg(gb, collect(exprs)::Vector)
-function agg(gb::LazyGroupBy, exprs::Vector)
+agg(gb::GroupBy, exprs...; named_exprs...) =
+    collect(agg(gb.group(lazy(gb.df), gb.by), exprs...; named_exprs...))
+agg(gb::LazyGroupBy, exprs...; named_exprs...) = _agg(gb, Any[exprs..., _named_exprs(named_exprs)])
+function _agg(gb::LazyGroupBy, exprs::Vector)
     exprs = _expr_vector(exprs)
     return LazyFrame(polars_lazy_group_by_agg(gb, exprs, length(exprs)))
 end

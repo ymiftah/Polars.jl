@@ -6,21 +6,37 @@ function _select!(df::LazyFrame, exprs::Vector)
 end
 
 """
-    select(lf::LazyFrame, exprs...)::LazyFrame
-    select(df::DataFrame, exprs...)::DataFrame
+    _named_exprs(named)::Vector{Expr}
+
+The expressions that a verb gets as keywords, each with the keyword as its name.
+"""
+_named_exprs(named) = Expr[alias(_named_expr(value), String(name)) for (name, value) in named]
+_named_expr(value::Union{ColId, ExprLike, Series}) = _as_expr(value)
+_named_expr(value) = convert(Expr, value)
+
+"""
+    select(lf::LazyFrame, exprs...; named_exprs...)::LazyFrame
+    select(df::DataFrame, exprs...; named_exprs...)::DataFrame
 
 Select (and optionally rename, with [`alias`](@ref)) columns from the query. Columns can be
 selected with [`col`](@ref); to select all columns use `col("*")`.
 
 `exprs` may also be given as a single vector -- `select(df, [:a, :b])` is the same as
 `select(df, :a, :b)`.
+
+A keyword gives its name to an expression: `select(df, "a"; double = col("x") * 2)` is the same as
+`select(df, "a", col("x") * 2 |> alias("double"))`. These columns come after those of `exprs`.
+
+Note: as a keyword, a string or a `Symbol` is the name of a column, as it is in `exprs`, and any other
+value is a literal: `select(df; y = "x", one = 1)` has the column `x` under the name `y`, and a column
+`one` with the value 1.
 """
-select(df::LazyFrame, exprs...) = _select!(clone(df), exprs...)
-select(df::DataFrame, exprs...) = _select!(lazy(df), exprs...) |> collect
+select(df::LazyFrame, exprs...; named_exprs...) = _select!(clone(df), exprs..., _named_exprs(named_exprs))
+select(df::DataFrame, exprs...; named_exprs...) = collect(select(lazy(df), exprs...; named_exprs...))
 
 """
-    with_columns(lf::LazyFrame, exprs...)::LazyFrame
-    with_columns(df::DataFrame, exprs...)::DataFrame
+    with_columns(lf::LazyFrame, exprs...; named_exprs...)::LazyFrame
+    with_columns(df::DataFrame, exprs...; named_exprs...)::DataFrame
 
 Add or replace multiple columns, given as expressions, to `df`.
 
@@ -46,9 +62,17 @@ julia> with_columns(df, col("x") * 2 |> alias("2x"))
 
 `exprs` may also be given as a single vector -- `with_columns(df, [a, b])` is the same as
 `with_columns(df, a, b)`.
+
+A keyword gives its name to an expression: `with_columns(df; double = col("x") * 2)` is the same as
+`with_columns(df, col("x") * 2 |> alias("double"))`.
+
+Note: as a keyword, a string or a `Symbol` is the name of a column, as it is in `exprs`, and any other
+value is a literal: `with_columns(df; y = "x", one = 1)` adds a copy of the column `x` under the name
+`y`, and a column `one` with the value 1.
 """
-with_columns(df::LazyFrame, exprs...) = _with_columns!(clone(df), collect(exprs)::Vector)
-with_columns(df::DataFrame, exprs...) = _with_columns!(lazy(df), collect(exprs)::Vector) |> collect
+with_columns(df::LazyFrame, exprs...; named_exprs...) =
+    _with_columns!(clone(df), Any[exprs..., _named_exprs(named_exprs)])
+with_columns(df::DataFrame, exprs...; named_exprs...) = collect(with_columns(lazy(df), exprs...; named_exprs...))
 
 function _with_columns!(df::LazyFrame, exprs::Vector)
     exprs = _expr_vector(exprs)
