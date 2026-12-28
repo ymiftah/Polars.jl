@@ -129,18 +129,6 @@ function _page_options(rows, data_page_size, statistics)
     data_page_size === nothing || return data_page_size, statistics && data_page_size >= needed
     return needed > 1024^2 ? needed : nothing, statistics # 1024^2 is the default of polars
 end
-
-"""The most rows of `df` that `write_parquet` can put into one row group."""
-function _longest_row_group(df, row_group_size)
-    # The released libpolars 0.9.0 doesn't have the function, and `main` is used with it until the next
-    # release. Remove this then. A row group has less than twice the rows asked for, unless the frame starts
-    # with several short chunks: polars merges those, and writes any longer one as it is. The chunks can't
-    # be seen from here, so expect one of up to 10 million rows.
-    library = Libc.Libdl.dlopen(API.libpolars)
-    Libc.Libdl.dlsym(library, :polars_dataframe_longest_row_group; throw_error = false) === nothing &&
-        return min(size(df, 1), max(2 * row_group_size, 10_000_000))
-    return Int(polars_dataframe_longest_row_group(df, row_group_size))
-end
 # Without a `row_group_size`, a sink writes 122_880 rows at a time, or up to a third more.
 _sink_page_options(row_group_size, data_page_size, statistics) =
     _page_options(something(row_group_size, 163_840), data_page_size, statistics)
@@ -181,7 +169,7 @@ function write_parquet(
         row_group_size::Union{Nothing, Integer} = nothing,
         data_page_size::Union{Nothing, Integer} = nothing
     )
-    rows = _longest_row_group(df, something(row_group_size, 512^2))
+    rows = Int(polars_dataframe_longest_row_group(df, something(row_group_size, 512^2)))
     data_page_size, statistics = _page_options(rows, data_page_size, statistics)
     return _write_through(io) do user, callback
         polars_dataframe_write_parquet(
