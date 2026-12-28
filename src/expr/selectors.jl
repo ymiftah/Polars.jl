@@ -13,8 +13,7 @@
 #
 # `Selector` must be defined before `module Selectors` opens (part 2 does `using ..Polars:
 # Selector`, which resolves against the enclosing `Polars` module's namespace *as built so far* --
-# same file, sequential top-to-bottom evaluation, same trick `Structs`'s `using ..Polars:
-# _name_ptrs` already relies on for a name defined in a different, earlier-included file).
+# same file, sequential top-to-bottom evaluation).
 
 """
     Selector
@@ -41,10 +40,7 @@ operator methods below only ever get called with two real `Selector`s -- anythin
 a `MethodError` before this function runs), but stays fallible here so the C ABI's own invariant
 is still honored end to end."""
 function _combine_selectors(f, a::Selector, b::Selector)
-    out = Ref{Ptr{polars_expr_t}}()
-    err = f(a.expr, b.expr, out)
-    polars_error(err)
-    return Selector(Expr(out[]))
+    return Selector(Expr(f(a.expr, b.expr)))
 end
 
 """
@@ -123,8 +119,7 @@ and combined with `|`/`&`/`-`/`⊻`/`~`. For a function that takes column names 
 """
 module Selectors
 
-    using ..Polars: API, polars_expr_t, Expr, Selector, polars_error, _name_ptrs,
-        _plain_value_type_code
+    using ..Polars: API, Expr, Selector, _str, _names, _plain_value_type_code
     using Dates: DateTime, Nanosecond, Microsecond, Millisecond
 
     _wrap(ptr) = Selector(Expr(ptr))
@@ -269,10 +264,7 @@ module Selectors
     through it)."""
     function _dtype_one(value_type)
         value_types = API.polars_value_type_t[value_type]
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_selector_dtype_any_of(value_types, length(value_types), out)
-        polars_error(err)
-        return _wrap(out[])
+        return _wrap(API.polars_expr_selector_dtype_any_of(value_types, length(value_types)))
     end
 
     """
@@ -353,10 +345,7 @@ module Selectors
     """
     function by_dtype(dtypes...)
         value_types = API.polars_value_type_t[_by_dtype_value_type(dt) for dt in dtypes]
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_selector_dtype_any_of(value_types, length(value_types), out)
-        polars_error(err)
-        return _wrap(out[])
+        return _wrap(API.polars_expr_selector_dtype_any_of(value_types, length(value_types)))
     end
 
     """
@@ -367,13 +356,7 @@ module Selectors
     silently skipped. `by_name()` (no names) is a valid selector that matches zero columns.
     """
     function by_name(names::Vector{String}; strict::Bool = true)
-        out = Ref{Ptr{polars_expr_t}}()
-        owned, ptrs, lens = _name_ptrs(names)
-        err = GC.@preserve owned begin
-            API.polars_expr_selector_by_name(ptrs, lens, length(ptrs), strict, out)
-        end
-        polars_error(err)
-        return _wrap(out[])
+        return _wrap(API.polars_expr_selector_by_name(_names(names)..., strict))
     end
     by_name(names::AbstractString...; strict::Bool = true) =
         by_name(collect(String, names); strict)
@@ -399,10 +382,7 @@ module Selectors
     by_index(indices::Integer...; strict::Bool = true) = by_index(collect(Int, indices); strict)
 
     function _matches_kind(kind, pattern::AbstractString)
-        out = Ref{Ptr{polars_expr_t}}()
-        err = API.polars_expr_selector_matches(kind, pattern, ncodeunits(pattern), out)
-        polars_error(err)
-        return _wrap(out[])
+        return _wrap(API.polars_expr_selector_matches(kind, _str(pattern)...))
     end
 
     """

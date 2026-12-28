@@ -46,12 +46,13 @@ function _must_wait_as_task()
 end
 
 """
-    _collect_waiting(lf, engine, out)
+    _collect_waiting(lf, engine)
 
-Runs the query on a thread of Rust's, and lets other Julia tasks run until it is done.
+Does what `polars_lazy_frame_collect` does, but runs the query on a thread of Rust's, and lets other
+Julia tasks run until it is done.
 """
-function _collect_waiting(lf::LazyFrame, engine::API.polars_engine_t, out::Ref{Ptr{polars_dataframe_t}})
-    out[] = C_NULL
+function _collect_waiting(lf::LazyFrame, engine::Symbol)
+    out = Ref{Ptr{polars_dataframe_t}}(C_NULL)
     out_err = Ref{Ptr{polars_error_t}}(C_NULL)
     try
         # A Ctrl-C from meanwhile is raised at the end of `disable_sigint`.
@@ -64,7 +65,7 @@ function _collect_waiting(lf::LazyFrame, engine::API.polars_engine_t, out::Ref{P
         rethrow()
     end
     polars_error(out_err[])
-    return nothing
+    return out[]
 end
 
 """
@@ -208,12 +209,8 @@ function _copy_to_series(::Type{T}, values::Vector{Union{Missing, T}}) where {T}
     valid = Bool[!ismissing(value) for value in values]
     return _copy_to_series(T, T[coalesce(value, zero(T)) for value in values], valid)
 end
-function _copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T}
-    out = Ref{Ptr{polars_series_t}}()
-    err = polars_series_new_primitive(_plain_value_type_code(T), values, valid, length(values), out)
-    polars_error(err)
-    return out[]
-end
+_copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T} =
+    polars_series_new_primitive(_plain_value_type_code(T), values, valid, length(values))
 
 """An empty series of the type that `type` becomes in polars. `option` is where the caller got it."""
 _empty_series(type::Type, name = "return_type"; option = "return_type") =
@@ -278,10 +275,10 @@ function map_batches(
     )
     isempty(exprs) && throw(ArgumentError("map_batches needs at least one expression"))
     exprs = Expr[_as_expr(expr) for expr in exprs]
+    # Not left to `ccall`, which would raise the error of an empty handle after `udf` is registered below.
     expr_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
     # How Rust learns the dtype.
     empty_result = return_type === nothing ? nothing : _empty_series(return_type)
-    out = Ref{Ptr{polars_expr_t}}()
 
     udf = UDF(f)
     # Not in a `const`, which would keep the addresses of another process when precompiled.
@@ -298,15 +295,11 @@ function map_batches(
         @lock LIVE_UDFS_LOCK LIVE_UDFS[udf] = nothing
     end
     # From here on it is Rust that calls `release`, also if this fails.
-    GC.@preserve exprs empty_result udf begin
-        dtype_ptr = empty_result === nothing ? Ptr{polars_series_t}(C_NULL) : _handle_ptr(empty_result)
-        err = polars_expr_map_batches(
-            expr_ptrs, length(expr_ptrs), call, release, pointer_from_objref(udf), dtype_ptr,
-            elementwise, returns_scalar, out
-        )
-    end
-    polars_error(err)
-    return Expr(out[])
+    out = GC.@preserve exprs udf polars_expr_map_batches(
+        expr_ptrs, length(expr_ptrs), call, release, pointer_from_objref(udf),
+        something(empty_result, C_NULL), elementwise, returns_scalar
+    )
+    return Expr(out)
 end
 map_batches(f, expr; kwargs...) = map_batches(f, [_as_expr(expr)]; kwargs...)
 map_batches(f; kwargs...) = expr -> map_batches(f, expr; kwargs...)

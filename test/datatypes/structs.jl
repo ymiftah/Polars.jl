@@ -26,6 +26,9 @@ end
     @test renamed_multi[:s][1].a == 10
     @test renamed_multi[:s][1].b == 20
     @test renamed_multi[:s][1].c == 30
+    for names in ([:a, :b, :c], Any["a", :b, "c"], split("a b c")) # any vector of names
+        @test isequal(select(r, Structs.rename_fields(col("s"), names))[:s], renamed_multi[:s])
+    end
 
     # Renaming two fields to the same name errors at collect/select time
     @test_throws PolarsError select(r, Structs.rename_fields(col("s"), ["same", "same", "c"]))

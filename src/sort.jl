@@ -83,19 +83,7 @@ function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
     # by a prefix of the keys.
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
-    descending = _descending(rev, nexprs)
-
-    maintain_order = stable
-
-    GC.@preserve exprs begin
-        exprs_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
-        API.polars_lazy_frame_sort(
-            df, exprs_ptrs,
-            nexprs, descending,
-            nulls_last, maintain_order,
-        )
-    end
-
+    API.polars_lazy_frame_sort(df, exprs, nexprs, _descending(rev, nexprs), nulls_last, stable)
     return df
 end
 
@@ -136,16 +124,8 @@ function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable
     # the pre-flattening argument count, since it is also the ccall's array length.
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
-    descending = _descending(rev, nexprs)
-
-    maintain_order = stable
-
-    GC.@preserve exprs begin
-        exprs_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
-        f = bottom ? API.polars_lazy_frame_bottom_k : API.polars_lazy_frame_top_k
-        f(df, k, exprs_ptrs, nexprs, descending, maintain_order)
-    end
-
+    f = bottom ? API.polars_lazy_frame_bottom_k : API.polars_lazy_frame_top_k
+    f(df, k, exprs, nexprs, _descending(rev, nexprs), stable)
     return df
 end
 
@@ -168,7 +148,7 @@ slice(df::LazyFrame, offset::Integer, length::Integer) = _slice!(clone(df), offs
 slice(df::DataFrame, offset::Integer, length::Integer) = _slice!(lazy(df), offset, length) |> collect
 
 function _slice!(df::LazyFrame, offset::Integer, length::Integer)
-    API.polars_lazy_frame_slice(df, Int64(offset), length)
+    API.polars_lazy_frame_slice(df, offset, length)
     return df
 end
 

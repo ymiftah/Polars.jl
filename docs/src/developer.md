@@ -17,8 +17,8 @@ identical results.
 ## Error handling
 
 Fallible operations cross the FFI boundary through an out-parameter + error-pointer convention:
-every fallible `ccall` returns a `*const polars_error_t` (null on success) alongside the real
-result. On the Julia side, this is unwrapped into a single exception type — `PolarsError`, whose
+every fallible C function returns a `*const polars_error_t` (null on success) alongside the real
+result. The generated Julia bindings check it and throw a single exception type — `PolarsError`, whose
 `message` field is polars' own (Rust-side) error text, passed across the boundary unmodified.
 
 ## Distributing the native library

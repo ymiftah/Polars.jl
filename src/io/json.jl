@@ -7,12 +7,7 @@ counterpart -- plain JSON has no polars streaming reader upstream either, since 
 must be parsed before its shape is known. For a streamable, one-object-per-line format, see
 [`read_ndjson`](@ref)/[`scan_ndjson`](@ref).
 """
-function read_json(path::String)
-    out = Ref{Ptr{polars_dataframe_t}}()
-    err = polars_dataframe_read_json(path, ncodeunits(path), out)
-    polars_error(err)
-    return DataFrame(out[])
-end
+read_json(path::String) = DataFrame(polars_dataframe_read_json(_str(path)...))
 
 """
     scan_ndjson(path::String;
@@ -55,26 +50,14 @@ function scan_ndjson(
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    n_rows_ref = n_rows === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(n_rows))
-    row_index_name_arg = row_index_name === nothing ? Ptr{UInt8}(C_NULL) : row_index_name
-    row_index_name_len = row_index_name === nothing ? 0 : ncodeunits(row_index_name)
-    infer_schema_length_ref =
-        infer_schema_length === nothing ? Ptr{Csize_t}(C_NULL) : Ref(Csize_t(infer_schema_length))
-    include_file_paths_arg = include_file_paths === nothing ? Ptr{UInt8}(C_NULL) : include_file_paths
-    include_file_paths_len = include_file_paths === nothing ? 0 : ncodeunits(include_file_paths)
-
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    err = _with_cloud_options(storage_options) do cloud_options
-        GC.@preserve n_rows_ref infer_schema_length_ref begin
-            polars_lazy_frame_scan_ndjson(
-                path, ncodeunits(path), n_rows_ref, row_index_name_arg, row_index_name_len,
-                UInt32(row_index_offset), infer_schema_length_ref, ignore_errors, low_memory,
-                rechunk, include_file_paths_arg, include_file_paths_len, cloud_options, out
-            )
-        end
+    out = _with_cloud_options(storage_options) do cloud_options
+        polars_lazy_frame_scan_ndjson(
+            _str(path)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset,
+            Nullable(infer_schema_length), ignore_errors, low_memory, rechunk, _str(include_file_paths)...,
+            cloud_options
+        )
     end
-    polars_error(err)
-    return LazyFrame(out[])
+    return LazyFrame(out)
 end
 
 """
@@ -145,11 +128,9 @@ function sink_ndjson(
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
     return _overwriting(path) do path
-        out = Ref{Ptr{polars_lazy_frame_t}}()
-        err = _with_cloud_options(storage_options) do cloud_options
-            polars_lazy_frame_sink_ndjson(lf, path, ncodeunits(path), mkdir, maintain_order, cloud_options, out)
+        out = _with_cloud_options(storage_options) do cloud_options
+            polars_lazy_frame_sink_ndjson(lf, _str(path)..., mkdir, maintain_order, cloud_options)
         end
-        polars_error(err)
-        collect(LazyFrame(out[]); engine = :streaming)
+        collect(LazyFrame(out); engine = :streaming)
     end
 end

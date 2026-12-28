@@ -20,10 +20,7 @@ mutable struct Series{T} <: AbstractVector{T}
         # fixed-size list, see `src/arrow/schema.jl`) would otherwise leak `ptr` -- catch, destroy
         # the still-owned pointer, and rethrow the original error.
         try
-            schema_out = Ref{CArrowSchema}()
-            err = polars_series_schema(ptr, schema_out)
-            polars_error(err)
-            _, T, fmt = load_series_schema(schema_out[])
+            _, T, fmt = load_series_schema(polars_series_schema(ptr))
 
             len = polars_series_length(ptr)
             null_count = polars_series_null_count(ptr)
@@ -112,13 +109,7 @@ function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{Ma
         return missing
     end
 
-    T = nomissing(MT)
-    out = Ref{T}()
-
-    f = _series_getter(T)
-    err = f(series, index, out)
-    polars_error(err)
-    return out[]
+    return _series_getter(nomissing(MT))(series, index)
 end
 
 function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{MaybeMissing{Dates.TimeType}, Dates.TimeType, MaybeMissing{Dates.Period}, Dates.Period}}
@@ -131,12 +122,7 @@ function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{Ma
 
     T = nomissing(MT)
 
-    out = Ref{Ptr{polars_value_t}}()
-    err = polars_series_get(series, index, out)
-    polars_error(err)
-    value_at_index = Value{T}(out[], series)
-
-    return load_value(value_at_index)
+    return load_value(Value{T}(polars_series_get(series, index), series))
 end
 
 
@@ -162,10 +148,7 @@ function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{Ma
 
     T = nomissing(MT)
 
-    out = Ref{Ptr{polars_value_t}}()
-    err = polars_series_get(series, index, out)
-    polars_error(err)
-    value_at_index = Value{T}(out[], series)
+    value_at_index = Value{T}(polars_series_get(series, index), series)
 
     # `parse_format` wraps every nesting level in `MaybeMissing` (it cannot know a child's real
     # null count from the schema alone), while `load_value` builds the row from the *child

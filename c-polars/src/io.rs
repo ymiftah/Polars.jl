@@ -447,17 +447,13 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_ipc(
             ..Default::default()
         };
 
-        match LazyFrame::scan_ipc(
+        let lf = tri!(LazyFrame::scan_ipc(
             PlRefPath::new(path),
             IpcScanOptions::default(),
             unified_scan_args,
-        ) {
-            Ok(lf) => {
-                *out = make_lazy_frame(lf);
-                std::ptr::null()
-            }
-            Err(err) => make_error(err),
-        }
+        ));
+        *out = make_lazy_frame(lf);
+        std::ptr::null()
     })
 }
 

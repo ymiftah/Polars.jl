@@ -20,7 +20,7 @@ Regenerate after any change to `c-polars/src/*.rs`:
 
 ## Regeneration workflow
 
-**1. Edit Rust code** in `c-polars/src/*.rs`, following FFI conventions in the project's [CLAUDE.md](../CLAUDE.md) (outparam + error-pointer for fallible functions, `guard_error` on every fallible entry point that returns `*const polars_error_t`, no `.unwrap()` on reachable-from-input operations).
+**1. Edit Rust code** in `c-polars/src/*.rs`, following FFI conventions in the project's [CLAUDE.md](../CLAUDE.md) (outparam + error-pointer for fallible functions, `guard_error` on every fallible entry point that returns `*const polars_error_t`, no `.unwrap()` on reachable-from-input operations). For a function that builds an `Expr`, use `try_expr_fn!`, and for an enum that mirrors one of polars `c_enum!`: see `src/lib.rs`.
 
 **2. Regenerate the header and bindings:**
 
