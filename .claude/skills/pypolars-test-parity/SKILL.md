@@ -107,7 +107,7 @@ Julia test is derived from upstream, not from whatever the implementation happen
 | Property-based (`@given`/hypothesis) | no | doesn't port mechanically |
 | Exact upstream error-message text | no | our messages come from Rust and differ |
 | numpy/pandas/Arrow interop, `to_numpy` | no | not applicable |
-| `collect(engine="streaming")` | no | the engine is polars' own; that `engine = :streaming` reaches it is tested in `test/lazyframe/streaming.jl` |
+| `collect(engine="streaming")` | no | the engine is polars' own; `test/lazyframe/streaming.jl` checks that `engine = :streaming` reaches it, though only for a query with a Julia function in it |
 | Argument-type overload we don't have (e.g. passing a `pl.Series`/expression where our binding only accepts a literal) | no | py-polars-only API surface; note it under Step 8 as a divergence, don't force it into another row |
 
 ## Step 5 — wrong-dtype tests are process-abort checks here, not input validation
