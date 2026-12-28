@@ -38,7 +38,7 @@ module Structs
     overwritten in place (count/order unchanged); an alias with no matching field is appended as a
     new field instead.
     """
-    function with_fields(expr::ExprLike, fields::Expr...)
+    function with_fields(expr::ExprLike, fields::ExprLike...)
         return Expr(API.polars_expr_struct_with_fields(expr, collect(Expr, fields), length(fields)))
     end
 

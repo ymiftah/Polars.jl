@@ -141,11 +141,11 @@ Base.convert(::Type{Expr}, p::Dates.Nanosecond) =
 # literal in a coarser one would round the values of the column. A finer one is itself converted.
 function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
     try
-        return convert(Expr, _exact_period(Dates.Nanosecond, p))
+        return convert(Expr, Dates.Nanosecond(p))
     catch e
         e isa InexactError || rethrow()
     end
-    return cast_duration(convert(Expr, Dates.value(_exact_period(Dates.Microsecond, p))); time_unit = :us)
+    return cast_duration(convert(Expr, Dates.value(Dates.Microsecond(p))); time_unit = :us)
 end
 
 # From its digits, since there is no C function for a literal of this type. For the precision, see `_wiretype`.
@@ -218,11 +218,11 @@ end
 const _CalendarPeriod = Union{Dates.Month, Dates.Quarter, Dates.Year, Dates.CompoundPeriod}
 Base.:+(a::ExprLike, p::_CalendarPeriod) = _move(a, p)
 Base.:+(p::_CalendarPeriod, a::ExprLike) = _move(a, p)
-Base.:-(a::ExprLike, p::_CalendarPeriod) = _move(a, -p)
-_move(a, p::Dates.FixedPeriod) = a + p
-_move(a, p::Dates.Period) = Dt.offset_by(a, _duration_string(p))
+Base.:-(a::ExprLike, p::_CalendarPeriod) = _move(a, p, -)
+_move(a, p::Dates.FixedPeriod, sign = +) = sign(a, p)
+_move(a, p::Dates.Period, sign = +) = Dt.offset_by(a, _duration_string(sign(p)))
 # One after the other, the longest first, as Julia does.
-_move(a, p::Dates.CompoundPeriod) = foldl(_move, p.periods; init = a)
+_move(a, p::Dates.CompoundPeriod, sign = +) = foldl((a, p) -> _move(a, p, sign), p.periods; init = convert(Expr, a))
 
 Base.xor(a, b::ExprLike) = xor(convert(Expr, a), convert(Expr, b))
 Base.xor(a::ExprLike, b::ExprLike) = xor(convert(Expr, a), convert(Expr, b))
@@ -510,7 +510,7 @@ function cast(
     return Expr((strict ? API.polars_expr_strict_cast : API.polars_expr_cast)(expr, value_type))
 end
 cast(dtype; kwargs...) = expr -> cast(expr, dtype; kwargs...)
-_cast_decimal(expr, ::Type{<:Decimal{P, S}}) where {P, S} = cast_decimal(expr, P, S)
+_cast_decimal(expr, ::Type{<:Decimal{P, S}}) where {P, S} = cast_decimal(expr, P, _decimal_scale(S))
 _cast_decimal(expr, dtype) = error("could not cast to type $dtype, which has no precision and scale")
 
 """

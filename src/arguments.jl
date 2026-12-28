@@ -76,16 +76,8 @@ _duration_unit(::Dates.Nanosecond) = "ns"
 """The length of `x` as one number, or an error with `problem` if it has months, which differ in length."""
 function _total(x::Dates.CompoundPeriod, problem)
     all(p -> p isa Dates.FixedPeriod, x.periods) || throw(ArgumentError("`$x` $problem"))
-    return sum(p -> _exact_period(Dates.Nanosecond, p), x.periods; init = Dates.Nanosecond(0))
+    return sum(p -> Dates.Nanosecond(p), x.periods; init = Dates.Nanosecond(0))
 end
-
-"""
-    _exact_period(P, p::Period)::P
-
-`P(p)` for a finer `P`, but raises an `InexactError` where `P(p)` silently wraps around.
-"""
-_exact_period(::Type{P}, p::T) where {P <: Dates.FixedPeriod, T <: Dates.FixedPeriod} =
-    P(Int64(Int128(Dates.value(p)) * Dates.value(convert(P, oneunit(T)))))
 
 """
     Nullable(value)

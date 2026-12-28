@@ -479,7 +479,7 @@ timezone-aware one (which needs the TimeZones extension).
 function _bulk_readable(schema::CArrowSchema)
     schema.dictionary == C_NULL || return false
     fmt = unsafe_string(schema.format)
-    startswith(fmt, "+") && return all(_bulk_readable, _children(schema))
+    (fmt in ("+l", "+L", "+s") || startswith(fmt, "+w:")) && return all(_bulk_readable, _children(schema))
     startswith(fmt, "ts") && return length(fmt) == 4 # "tsX:", nothing after the colon
     return fmt == "b" || fmt == "n" || _plain_type(fmt) !== nothing ||
         fmt in ("vu", "vz", "u", "U", "z", "Z", "tdD", "ttu", "ttn", "tDn", "tDu", "tDm")

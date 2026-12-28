@@ -357,9 +357,12 @@ end
             isdefined(owner, name) && getfield(owner, name) isa Function || continue
             f = getfield(owner, name)
             for m in methods(f, mod)
-                types = Base.unwrap_unionall(m.sig).parameters
-                length(types) >= 2 && types[2] === Polars.Expr || continue
-                hasmethod(f, Tuple{Polars.Selector, types[3:end]...}) || push!(missing_methods, m)
+                types = Base.unwrap_unionall(m.sig).parameters[2:end]
+                # one argument at a time, also of a function that takes any number of them
+                for (i, T) in enumerate(types)
+                    Base.unwrapva(T) === Polars.Expr || continue
+                    hasmethod(f, Tuple{types[1:(i - 1)]..., Polars.Selector, types[(i + 1):end]...}) || push!(missing_methods, m)
+                end
             end
         end
     end

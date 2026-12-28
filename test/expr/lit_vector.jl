@@ -105,6 +105,11 @@ end
     @test DataFrame((; dt = [offset]))[:dt][1] ==
         ZonedDateTime(DateTime(2019, 12, 31, 19, 30), tz"UTC")
     @test collect(select(DataFrame(NamedTuple()), lit(offset))[1]) == [offset]
+
+    # not in the range of nanoseconds
+    for year in (1600, 2300)
+        @test_throws InexactError lit(ZonedDateTime(DateTime(year), tz"UTC"))
+    end
 end
 
 # py-polars: datatypes/test_temporal.py::test_tz_aware_filter_lit

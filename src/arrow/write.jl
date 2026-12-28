@@ -63,8 +63,9 @@ end
 const _DECIMAL_DIGITS = 38
 _wiredecimal(::Type{<:Decimal{P, S}}) where {P, S} = _wiredecimal(S) # also without the third parameter
 _wiredecimal(::Type{<:Decimal}) = Any
-_wiredecimal(scale::Integer) = scale <= _DECIMAL_DIGITS ? Decimal{_DECIMAL_DIGITS, Int(scale), Int128} :
-    throw(ArgumentError("polars has decimals of up to $_DECIMAL_DIGITS digits, not $scale after the point"))
+_wiredecimal(scale::Integer) = Decimal{_DECIMAL_DIGITS, _decimal_scale(scale), Int128}
+_decimal_scale(scale) = 0 <= scale <= _DECIMAL_DIGITS ? Int(scale) :
+    throw(ArgumentError("a decimal in polars has 0 to $_DECIMAL_DIGITS digits after the point, not $scale"))
 
 """Whether Arrow.jl writes a `T` as a struct of its fields, i.e. nothing has given it an Arrow
 mapping of its own (as `ZonedDateTime` and `UUID`, both structs too, have)."""
@@ -82,7 +83,7 @@ _wirevalue(::Type{W}, x::W) where {W} = x
 _wirevalue(::Type{W}, x) where {W} = _wirenonmissing(nonmissingtype(W), x)
 _wirenonmissing(::Type{WireDateTime}, x::DateTime) = WireDateTime(x)
 _wirenonmissing(::Type{WireDateTime}, x::Date) = WireDateTime(DateTime(x))
-_wirenonmissing(::Type{P}, x::Period) where {P <: Period} = _exact_period(P, x)
+_wirenonmissing(::Type{P}, x::Period) where {P <: Period} = P(x)
 _wirenonmissing(::Type{String}, x::Union{Symbol, Char}) = string(x)
 _wirenonmissing(::Type{W}, x::Number) where {W <: Number} = convert(W, x)
 _wirenonmissing(::Type{String}, x::AbstractString) = String(x)

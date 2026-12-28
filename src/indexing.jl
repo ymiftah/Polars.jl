@@ -20,25 +20,29 @@ Base.getindex(df::DataFrame, ::Colon) = df
 Base.getindex(df::DataFrame, columns::Selector) = select(df, columns)
 Base.getindex(df::DataFrame, columns::AbstractVector) = select(df, _exact_col.(names(df)[columns]))
 Base.getindex(df::DataFrame, columns::AbstractVector{<:ColId}) = select(df, _exact_col.(columns))
-Base.getindex(df::DataFrame, rows, columns::_Columns) = _rows(df[columns], rows)
+Base.getindex(df::DataFrame, rows, columns::_Columns) = _rows(df, rows, columns)
+# `Bool <: Integer`, but a single one is no position, as for an `Array`.
+Base.getindex(df::DataFrame, row::Bool, columns::_Columns) = _rows(df, row, columns)
 function Base.getindex(df::DataFrame, row::Integer, columns::_Columns)
-    df = df[columns]
     1 <= row <= size(df, 1) || throw(BoundsError(df, (row, :)))
+    df = df[columns]
     return NamedTuple(Symbol(name) => df[name][row] for name in names(df))
 end
 
-_rows(df, ::Colon) = df
-function _rows(df, rows::AbstractVector{<:Integer})
-    n = size(df, 1)
-    checkbounds(Bool, 1:n, rows) || throw(BoundsError(df, (rows, :)))
+_rows(df, ::Colon, columns) = df[columns]
+function _rows(df, rows::AbstractVector{<:Integer}, columns)
+    # Before the columns are selected: without any, polars has no rows either.
+    checkbounds(Bool, 1:size(df, 1), rows) || throw(BoundsError(df, (rows, :)))
+    df = df[columns]
+    size(df, 2) == 0 && return df
     eltype(rows) <: Bool && return filter(df, lit(rows))
     rows isa AbstractUnitRange && return slice(df, first(rows) - 1, length(rows))
     return select(df, gather(col("*"), lit(Int64.(rows) .- 1)))
 end
-_rows(df, rows::AbstractVector{Union{Missing, Bool}}) = throw(
+_rows(df, rows::AbstractVector{Union{Missing, Bool}}, columns) = throw(
     ArgumentError("can't select rows by a vector with `missing` in it: use `coalesce.(rows, false)`, or `filter`")
 )
-_rows(df, rows) = throw(ArgumentError("can't select rows by a value of type `$(typeof(rows))`"))
+_rows(df, rows, columns) = throw(ArgumentError("can't select rows by a value of type `$(typeof(rows))`"))
 
 Base.axes(df::DataFrame) = map(Base.OneTo, size(df))
 Base.axes(df::DataFrame, dim::Integer) = axes(df)[dim]

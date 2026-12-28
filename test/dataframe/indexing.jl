@@ -11,6 +11,7 @@
         )
         @test isequal(rows(df[r, :]), map(column -> column[r], table))
         @test isequal(rows(df[r, ["c", "a"]]), map(column -> column[r], table[(:c, :a)]))
+        @test isempty(names(df[r, String[]]))
     end
     @test isequal(rows(df[df[:a] .> 2, :]), map(column -> column[3:4], table))
     @test isequal(rows(df[begin:2, :]), map(column -> column[1:2], table))
@@ -30,9 +31,14 @@
     @test isequal(df[4, :], (a = 4, b = missing, c = 3.5))
     @test df[end, ["c"]] === (c = 3.5,)
     @test df[1, Selectors.numeric()] === (a = 1, c = 0.5)
+    @test df[4, String[]] === NamedTuple()
 
     for r in (0, 5, 0:2, 3:5, [1, 5], [0], [true], trues(5))
         @test_throws BoundsError df[r, :]
+        @test_throws BoundsError df[r, String[]]
+    end
+    for row in (true, false), columns in (:, ["a"], "a")
+        @test_throws ArgumentError df[row, columns]
     end
     @test_throws BoundsError df[:, [1, 4]]
     @test_throws PolarsError df[:, ["a", "nope"]]

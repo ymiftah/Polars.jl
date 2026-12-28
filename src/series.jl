@@ -101,7 +101,7 @@ _series_getter(::Type{UInt64}) = API.polars_series_get_u64
 _series_getter(::Type{Float32}) = API.polars_series_get_f32
 _series_getter(::Type{Float64}) = API.polars_series_get_f64
 
-function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{MaybeMissing{Integer}, MaybeMissing{AbstractFloat}}}
+function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Integer}, MaybeMissing{AbstractFloat}}}
     checkbounds(series, index)
     index = index - 1
 
@@ -112,7 +112,7 @@ function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{Ma
     return _series_getter(nomissing(MT))(series, index)
 end
 
-function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{MaybeMissing{Dates.TimeType}, Dates.TimeType, MaybeMissing{Dates.Period}, Dates.Period}}
+function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Dates.TimeType}, Dates.TimeType, MaybeMissing{Dates.Period}, Dates.Period}}
     checkbounds(series, index)
     index = index - 1
 
@@ -126,7 +126,7 @@ function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{Ma
 end
 
 
-Base.getindex(series::Series{MT}, index::Integer) where {MT <: MaybeMissing{BulkOnlyType}} =
+Base.getindex(series::Series{MT}, index::Int) where {MT <: MaybeMissing{BulkOnlyType}} =
     only(collect(series[index:index]))
 
 _has_bulk_only_field(::Type) = false
@@ -134,7 +134,7 @@ _has_bulk_only_field(::Type) = false
 Base.@assume_effects :foldable _has_bulk_only_field(::Type{NT}) where {NT <: NamedTuple} =
     any(T -> (F = nomissing(T); F <: BulkOnlyType || _has_bulk_only_field(F)), fieldtypes(NT))
 
-function Base.getindex(series::Series{MT}, index::Integer) where {MT <: Union{MaybeMissing{Vector}, MaybeMissing{String}, MaybeMissing{NamedTuple}}}
+function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Vector}, MaybeMissing{String}, MaybeMissing{NamedTuple}}}
     checkbounds(series, index)
     if startswith(series.fmt, "+w") || _has_bulk_only_field(nomissing(MT))
         row = _read_nested(series[index:index])
@@ -160,7 +160,7 @@ end
 
 # The Null dtype (produced by e.g. `lit(missing)`/`cast(expr, Missing)`) has no data/validity
 # buffers at all -- every element is unconditionally null, so there's nothing to fetch from Rust.
-function Base.getindex(series::Series{Missing}, index::Integer)
+function Base.getindex(series::Series{Missing}, index::Int)
     checkbounds(series, index)
     return missing
 end

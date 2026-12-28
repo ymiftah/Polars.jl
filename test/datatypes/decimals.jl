@@ -432,8 +432,12 @@ end
     @test column(Any[1, dec"1.5", missing, big(2) |> Int])[[1, 2, 4]] == ["1.0", "1.5", "2.0"]
     @test column([DataDecimals.DecimalValue(1, 3), DataDecimals.DecimalValue(1, 2)]) == ["0.001", "0.010"]
     @test isempty(column(Decimal{10, 2}[])) && isequal(column(Union{Missing, Decimal64{2}}[missing]), [missing])
-    @test_throws "up to 38 digits" DataFrame((; x = [DataDecimals.Decimal256{40}("1.5")]))
-    @test_throws "up to 38 digits" lit(DataDecimals.Decimal256{40}("1.5"))
+    @test_throws "0 to 38 digits" DataFrame((; x = [DataDecimals.Decimal256{40}("1.5")]))
+    @test_throws "0 to 38 digits" lit(DataDecimals.Decimal256{40}("1.5"))
+    negative = DataDecimals.Decimal{5, -2, Int64}
+    @test_throws "0 to 38 digits" DataFrame((; x = negative[]))
+    @test_throws "0 to 38 digits" cast(col("x"), negative)
+    @test_throws "0 to 38 digits" map_batches(identity, col("x"); return_type = negative)
     @test_throws OverflowError DataFrame((; x = [typemax(DataDecimals.Decimal256{2})]))
     @test_throws OverflowError lit(typemax(DataDecimals.Decimal256{2}))
     @test_throws "has no precision and scale" cast(x, Decimal)

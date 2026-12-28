@@ -57,7 +57,7 @@ end
 @testset "months and years are added to dates as in Julia" begin
     d = [Date(2024, 1, 31), Date(2024, 2, 29), Date(2023, 12, 31)]
     df = DataFrame((; d, t = DateTime.(d) .+ Hour(5)))
-    for p in (Month(1), Month(-1), Quarter(1), Year(1), Month(1) + Day(1), Year(1) - Day(1), Month(1) + Week(1) + Day(2))
+    for p in (Month(1), Month(-1), Quarter(1), Year(1), Month(1) + Day(1), Year(1) - Day(1), Month(1) + Week(1) + Day(2), Dates.CompoundPeriod())
         for name in (:d, :t)
             column = collect(df[name])
             @test collect(select(df, col(name) + p)[1]) == column .+ p
@@ -67,5 +67,7 @@ end
     end
     @test collect(select(df, col("t") + (Hour(1) + Minute(30)))[1]) == collect(df[:t]) .+ Minute(90)
     @test collect(select(df, Selectors.date() + Month(1))[1]) == d .+ Month(1)
+    @test Selectors.date() + Dates.CompoundPeriod() isa Polars.Expr
+    @test Selectors.date() - Dates.CompoundPeriod() isa Polars.Expr
     @test_throws PolarsError select(DataFrame((; x = ["a"])), col("x") + Month(1))
 end

@@ -424,3 +424,24 @@ end
         @test_throws MethodError Polars.Series(values)
     end
 end
+
+@testset "a nested Arrow type that can't be read in bulk is recognized" begin
+    # polars has no such type so far, so the schemas are made by hand: a List of `format` of Int64.
+    function readable(format)
+        schema(format, children) = Polars.API.ArrowSchema(
+            Base.unsafe_convert(Cstring, format), Cstring(C_NULL), Cstring(C_NULL), 0, length(children),
+            isempty(children) ? C_NULL : pointer(children), C_NULL, C_NULL, C_NULL
+        )
+        GC.@preserve format begin
+            leaf = Ref(schema("l", []))
+            leaves = [Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, leaf)]
+            GC.@preserve leaf leaves begin
+                inner = Ref(schema(format, leaves))
+                inners = [Base.unsafe_convert(Ptr{Polars.API.ArrowSchema}, inner)]
+                return GC.@preserve inner inners Polars._bulk_readable(schema("+L", inners))
+            end
+        end
+    end
+    @test all(readable, ["+l", "+L", "+w:2", "+s"])
+    @test !any(readable, ["+m", "+vl", "+vL", "+r", "+ud:0", "+us:0"])
+end
