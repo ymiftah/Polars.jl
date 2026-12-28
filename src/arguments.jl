@@ -14,6 +14,7 @@
 # | a length of time                    | `_str(_duration_string(x))...` | pointer, length of `"2d"` |
 # | a number or a Bool, or `nothing`    | `Nullable(x)`  | pointer to it                 |
 # | a handle, or `nothing`              | `something(x, C_NULL)` | the handle            |
+# | a path, or a file in memory         | `_source(x)...` | pointer, length of the path; pointer, length of the bytes |
 #
 # Only a pointer that is made by hand (`pointer`, `unsafe_convert`, `pointer_from_objref`) still has to be
 # under `GC.@preserve` until the call has returned.
@@ -26,6 +27,39 @@ The two C arguments of a string. `nothing` is a null pointer, and an empty strin
 _str(::Nothing) = (Ptr{UInt8}(C_NULL), 0)
 _str(s::String) = (s, ncodeunits(s)) # not `length`, which counts characters
 _str(s::AbstractString) = _str(String(s)) # whose length can be another one, if it isn't in UTF-8
+
+"""What a file can be read from instead of a path: its bytes, or an `IO` that gives them."""
+const InMemory = Union{IO, AbstractVector{UInt8}}
+
+_bytes(io::IO) = read(io)
+_bytes(bytes::Vector{UInt8}) = bytes
+_bytes(bytes::AbstractVector{UInt8}) = Vector{UInt8}(bytes)
+
+"""
+    _source(source) -> (path, its length in bytes, bytes, their number)
+
+The four C arguments of a file to read: a path, with a null pointer for the bytes, or the bytes of a file
+in memory, with a null pointer for the path. An `IO` is read to its end.
+"""
+_source(path) = (_str(path)..., Ptr{UInt8}(C_NULL), 0)
+_source(source::InMemory) = (bytes = _bytes(source); (Ptr{UInt8}(C_NULL), 0, bytes, length(bytes)))
+
+"""
+    _check_source(source, storage_options)
+
+Fails for what can't be meant: `storage_options` for a file in memory, and text in the place of a path.
+"""
+function _check_source(source, storage_options)
+    source isa InMemory && storage_options !== nothing &&
+        throw(ArgumentError("storage_options are for a path, not for a file in memory"))
+    source isa AbstractString && occursin('\n', source) && throw(
+        ArgumentError(
+            "a string is the path of a file, and this one has several lines. " *
+                "To read the text itself, pass `IOBuffer(text)` or `codeunits(text)`"
+        )
+    )
+    return nothing
+end
 
 """
     _names(columns) -> (names, lengths in bytes, number of names)
@@ -141,6 +175,11 @@ Base.cconvert(::Type{polars_csv_compression_t}, compression::Symbol) = _enum_loo
     :uncompressed => API.PolarsCsvCompressionUncompressed,
     :gzip => API.PolarsCsvCompressionGzip,
     :zstd => API.PolarsCsvCompressionZstd,
+)
+Base.cconvert(::Type{polars_csv_encoding_t}, encoding::Symbol) = _enum_lookup(
+    encoding, "encoding",
+    :utf8 => API.PolarsCsvEncodingUtf8,
+    :utf8_lossy => API.PolarsCsvEncodingUtf8Lossy,
 )
 Base.cconvert(::Type{polars_engine_t}, engine::Symbol) = _enum_lookup(
     engine, "engine",

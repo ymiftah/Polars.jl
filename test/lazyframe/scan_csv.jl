@@ -414,3 +414,44 @@ end
         @test isequal(collect(scan_csv(path; kw...)), want)
     end
 end
+
+# py-polars: io/test_lazy_csv.py::test_scan_csv_schema_new_columns_dtypes, ::test_scan_csv_new_columns_28343
+# py-polars: io/test_csv.py::test_csv_float_parsing (new_columns without a header)
+@testset "scan_csv: new_columns" begin
+    dir = foods_dir()
+    @testset "$name" for name in ("foods1.csv", "foods*.csv")
+        path = joinpath(dir, name)
+        new_columns = ["category", "calories", "fats", "sugars"]
+        # the types are given under the new names
+        df = read_csv(path; new_columns, schema_overrides = Dict("calories" => String, "sugars" => Int8))
+        @test names(df) == new_columns
+        @test Polars.schema(df).types == (String, String, Float64, Int8)
+        lf = scan_csv(path; new_columns = [:colw, :colx, :coly, :colz])
+        @test Polars.collect_schema(lf).names == (:colw, :colx, :coly, :colz)
+        @test column_values(collect(select(lf, "colz", "colx"))) == column_values(select(df, "sugars", cast(col("calories"), Int64)))
+        # fewer names than columns: the others keep theirs
+        @test names(read_csv(path; new_columns = ["category", "kcal"])) == ["category", "kcal", "fats_g", "sugars_g"]
+        @test names(read_csv(path; new_columns = String[])) == ["category", "calories", "fats_g", "sugars_g"]
+        @test_throws PolarsError read_csv(path; new_columns = ["category", "calories", "c3", "c4", "c5"])
+    end
+    csv_file(text) = (path = tempname(); write(path, text); path)
+    path = csv_file("0,0\n1,2,3,4\n")
+    df = read_csv(path; has_header = false, new_columns = ["x", "y", "z", "t"])
+    @test names(df) == ["x", "y", "z", "t"]
+    @test isequal(column_values(df), [[0, 1], [0, 2], [missing, 3], [missing, 4]])
+    df = read_csv(csv_file("1,2,3\n"); has_header = false, new_columns = ["é", "日本"], row_index_name = "i")
+    @test names(df) == ["i", "é", "日本", "column_3"]
+    @test_throws PolarsError collect(scan_csv("/non-existent"; new_columns = ["a", "b"]))
+end
+
+# py-polars: io/test_lazy_csv.py::test_invalid_utf8
+@testset "scan_csv: encoding" begin
+    path = tempname()
+    write(path, UInt8[codeunits("a,b\n1,caf"); 0xe9; codeunits("\n2,x\n")])
+    @test_throws PolarsError read_csv(path)
+    @test_throws PolarsError read_csv(path; encoding = :utf8)
+    for df in (read_csv(path; encoding = :utf8_lossy), collect(scan_csv(path; encoding = :utf8_lossy)))
+        @test collect(df[:b]) == ["caf\ufffd", "x"]
+    end
+    @test_throws ErrorException read_csv(path; encoding = :latin1)
+end

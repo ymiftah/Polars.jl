@@ -282,6 +282,76 @@ pub unsafe extern "C" fn polars_dataframe_read_json(
     })
 }
 
+/// [`polars_dataframe_read_json`] with options. If `path` is null, the file is the `datalen` bytes in
+/// memory at `data`. `infer_schema_length` is how many of the first objects give the schema, null for
+/// all of them. `schema` and `schema_overrides` are frames whose columns have the names and types to
+/// read the file as, or null: the first for all of its columns, the second for some of them. Their
+/// rows don't matter.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_read_json_with_options(
+    path: *const u8,
+    pathlen: usize,
+    data: *const u8,
+    datalen: usize,
+    infer_schema_length: *const usize,
+    schema: *const polars_dataframe_t,
+    schema_overrides: *const polars_dataframe_t,
+    out: *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let infer_schema_len = match infer_schema_length.as_ref().copied() {
+            Some(n) => Some(tri!(NonZeroUsize::new(n).ok_or_else(|| {
+                PolarsError::InvalidOperation("infer_schema_length must be positive".into())
+            }))),
+            None => None,
+        };
+        let schema = schema.as_ref().map(|df| df.inner.schema().clone());
+        let schema_overrides = schema_overrides
+            .as_ref()
+            .map(|df| df.inner.schema().clone());
+        let df = if path.is_null() {
+            let bytes: &[u8] = if data.is_null() {
+                &[]
+            } else {
+                std::slice::from_raw_parts(data, datalen)
+            };
+            read_json(
+                std::io::Cursor::new(bytes),
+                infer_schema_len,
+                schema,
+                &schema_overrides,
+            )
+        } else {
+            let path = tri!(read_str(path, pathlen));
+            let file = tri!(std::fs::File::open(path).map_err(|e| PolarsError::IO {
+                error: Arc::new(e),
+                msg: Some(format!("failed to open {path}").into()),
+            }));
+            read_json(file, infer_schema_len, schema, &schema_overrides)
+        };
+        *out = make_dataframe(tri!(df));
+        std::ptr::null()
+    })
+}
+
+fn read_json<R: polars::io::mmap::MmapBytesReader>(
+    reader: R,
+    infer_schema_len: Option<NonZeroUsize>,
+    schema: Option<SchemaRef>,
+    schema_overrides: &Option<SchemaRef>,
+) -> PolarsResult<DataFrame> {
+    let mut reader = JsonReader::new(reader)
+        .with_json_format(JsonFormat::Json)
+        .infer_schema_len(infer_schema_len);
+    if let Some(schema) = schema {
+        reader = reader.with_schema(schema);
+    }
+    if let Some(schema) = schema_overrides {
+        reader = reader.with_schema_overwrite(schema);
+    }
+    reader.finish()
+}
+
 /// Reads a newline-delimited JSON file (upstream's `JsonFormat::JsonLines`) from `path` into a
 /// `DataFrame`. `infer_schema_length` (null = default 100 rows, matching upstream) caps how many
 /// leading rows are scanned to infer the schema; `ignore_errors` turns a per-row parse mismatch

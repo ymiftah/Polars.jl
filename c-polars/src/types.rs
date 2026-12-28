@@ -228,6 +228,13 @@ pub enum polars_parquet_compression_t {
 }
 
 c_enum! {
+    pub enum polars_csv_encoding_t => CsvEncoding, pub(crate) fn to_csv_encoding {
+        PolarsCsvEncodingUtf8 => Utf8,
+        PolarsCsvEncodingUtf8Lossy => LossyUtf8,
+    }
+}
+
+c_enum! {
     pub enum polars_parquet_parallel_strategy_t => ParallelStrategy, pub(crate) fn to_parallel_strategy {
         PolarsParquetParallelAuto => Auto,
         PolarsParquetParallelNone => None,
