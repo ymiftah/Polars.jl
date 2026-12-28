@@ -141,71 +141,34 @@ impl polars_time_unit_t {
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_closed_window_t {
-    PolarsClosedWindowLeft,
-    PolarsClosedWindowRight,
-    PolarsClosedWindowBoth,
-    PolarsClosedWindowNone,
-}
-
-impl polars_closed_window_t {
-    pub fn to_closed_window(&self) -> ClosedWindow {
-        match self {
-            polars_closed_window_t::PolarsClosedWindowLeft => ClosedWindow::Left,
-            polars_closed_window_t::PolarsClosedWindowRight => ClosedWindow::Right,
-            polars_closed_window_t::PolarsClosedWindowBoth => ClosedWindow::Both,
-            polars_closed_window_t::PolarsClosedWindowNone => ClosedWindow::None,
-        }
+c_enum! {
+    pub enum polars_closed_window_t => ClosedWindow, pub fn to_closed_window {
+        PolarsClosedWindowLeft => Left,
+        PolarsClosedWindowRight => Right,
+        PolarsClosedWindowBoth => Both,
+        PolarsClosedWindowNone => None,
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_label_t {
-    PolarsLabelLeft,
-    PolarsLabelRight,
-    PolarsLabelDataPoint,
-}
-
-impl polars_label_t {
-    pub fn to_label(&self) -> Label {
-        match self {
-            polars_label_t::PolarsLabelLeft => Label::Left,
-            polars_label_t::PolarsLabelRight => Label::Right,
-            polars_label_t::PolarsLabelDataPoint => Label::DataPoint,
-        }
+c_enum! {
+    pub enum polars_label_t => Label, pub fn to_label {
+        PolarsLabelLeft => Left,
+        PolarsLabelRight => Right,
+        PolarsLabelDataPoint => DataPoint,
     }
 }
 
-#[repr(C)]
-#[allow(dead_code)]
-pub enum polars_start_by_t {
-    PolarsStartByWindowBound,
-    PolarsStartByDataPoint,
-    PolarsStartByMonday,
-    PolarsStartByTuesday,
-    PolarsStartByWednesday,
-    PolarsStartByThursday,
-    PolarsStartByFriday,
-    PolarsStartBySaturday,
-    PolarsStartBySunday,
-}
-
-impl polars_start_by_t {
-    pub fn to_start_by(&self) -> StartBy {
-        match self {
-            polars_start_by_t::PolarsStartByWindowBound => StartBy::WindowBound,
-            polars_start_by_t::PolarsStartByDataPoint => StartBy::DataPoint,
-            polars_start_by_t::PolarsStartByMonday => StartBy::Monday,
-            polars_start_by_t::PolarsStartByTuesday => StartBy::Tuesday,
-            polars_start_by_t::PolarsStartByWednesday => StartBy::Wednesday,
-            polars_start_by_t::PolarsStartByThursday => StartBy::Thursday,
-            polars_start_by_t::PolarsStartByFriday => StartBy::Friday,
-            polars_start_by_t::PolarsStartBySaturday => StartBy::Saturday,
-            polars_start_by_t::PolarsStartBySunday => StartBy::Sunday,
-        }
+c_enum! {
+    pub enum polars_start_by_t => StartBy, pub fn to_start_by {
+        PolarsStartByWindowBound => WindowBound,
+        PolarsStartByDataPoint => DataPoint,
+        PolarsStartByMonday => Monday,
+        PolarsStartByTuesday => Tuesday,
+        PolarsStartByWednesday => Wednesday,
+        PolarsStartByThursday => Thursday,
+        PolarsStartByFriday => Friday,
+        PolarsStartBySaturday => Saturday,
+        PolarsStartBySunday => Sunday,
     }
 }
 
@@ -326,10 +289,8 @@ pub unsafe extern "C" fn polars_value_string_get(
             return make_error(format!("expected a string value, got {:?}", (*value).inner));
         };
         // write_all, not write: a single write() may report a short count and silently drop the tail.
-        match w.write_all(s.as_bytes()) {
-            Ok(()) => std::ptr::null(),
-            Err(err) => make_error(err),
-        }
+        tri!(w.write_all(s.as_bytes()));
+        std::ptr::null()
     })
 }
 
@@ -417,10 +378,8 @@ pub unsafe extern "C" fn polars_value_binary_get(
             other => return make_error(format!("expected a binary value, got {other:?}")),
         };
         // write_all, not write: a single write() may report a short count and silently drop the tail.
-        match w.write_all(s) {
-            Ok(()) => std::ptr::null(),
-            Err(err) => make_error(err),
-        }
+        tri!(w.write_all(s));
+        std::ptr::null()
     })
 }
 

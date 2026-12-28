@@ -32,8 +32,9 @@
 # The Julia half of CLAUDE.md's "Workflow: adding a wrapped operation":
 #
 #   1. Write the Rust `extern "C"` shim in the matching `c-polars/src/*.rs`. For the two simple
-#      shapes that is one line invoking a `gen_impl_expr*!` macro there; anything else is a
-#      hand-written `pub unsafe extern "C" fn`.
+#      shapes that is one line invoking a `gen_impl_expr*!` macro there. Anything else that builds
+#      an `Expr` is a `try_expr_fn!` (see `c-polars/src/lib.rs`), and only the rest a hand-written
+#      `pub unsafe extern "C" fn`.
 #   2. Regenerate: `c-polars/regen_header.sh`, then `julia --project=gen gen/generate.jl`, then
 #      `runic -i src/api/generated.jl`. Until that runs there is no `API.polars_<your_fn>` binding,
 #      and every macro below fails at expansion with "no binding `API....`".
