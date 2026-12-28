@@ -139,6 +139,18 @@ within the `Vector`'s current storage (shrinking and then growing again, say `em
 `Vector` over memory Julia does not own (from `unsafe_wrap`, or `Mmap`), because a finalizer on it
 could free that memory while polars still reads it.
 
+## Start-up time
+
+Most of the time of a first query is Julia compiling this package. `src/workload.jl` has what most
+sessions begin with, and runs when the package is precompiled, so that its code is compiled only once. Add
+a call there if it is slow the first time, common, and in the released library: until the next release the
+package is precompiled with that one.
+
+Code that has the columns of a table in a type can't be compiled in advance, because every table has
+others. That is why the names and types of columns are vectors internally (`_names_and_types`), and only
+`Tables.schema` and `collect_schema` return a `Tables.Schema`, which has them as type parameters.
+To see what a script still compiles, run it with `julia --trace-compile=stderr --trace-compile-timing`.
+
 ## I/O internals
 
 A `write_*`/`sink_*` call onto an existing file writes a new file next to it and moves that over the

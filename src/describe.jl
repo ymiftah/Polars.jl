@@ -12,15 +12,14 @@ for columns whose dtype has no natural ordering (e.g. `List`/`Struct`) and `Cate
 columns, or with one named `"statistic"`, is an error.
 """
 function describe(df::DataFrame; percentiles::AbstractVector{<:Real} = [0.25, 0.5, 0.75])
-    sch = schema(df)
-    names_ = string.(sch.names)
+    names_, types = names(df), last(_names_and_types(df))
     "statistic" in names_ && throw(
         ArgumentError("cannot describe a frame that has a column named \"statistic\", rename it first")
     )
     isempty(names_) && throw(ArgumentError("cannot describe a frame that has no columns"))
     # Categoricals are `String`s in Julia, but have no order that says anything about the values.
     categoricals = names(select(df, Selectors.categorical()))
-    types_ = map(names_, sch.types) do name, T
+    types_ = map(names_, types) do name, T
         name in categoricals ? Any : nomissing(T)
     end
 

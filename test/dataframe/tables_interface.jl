@@ -18,7 +18,7 @@ end
     @test df.column_names === nothing # nothing computed until asked
 
     @test Tables.columnnames(df) == (:a, :b, :c)
-    @test df.column_names == (:a, :b, :c) # ... and memoized from then on
+    @test df.column_names == [:a, :b, :c] # ... and memoized from then on
     @test Tables.columnnames(df) == (:a, :b, :c) # second read is served from the cache
     @test names(df) == ["a", "b", "c"]
 
@@ -44,4 +44,18 @@ end
     # a missing column still raises, whichever spelling is used
     @test_throws PolarsError df["nope"]
     @test_throws PolarsError df[:nope]
+end
+
+@testset "tables with other columns share the compiled code" begin
+    # A schema with the names and types as type parameters would have Julia compile everything that takes it anew.
+    one, other = DataFrame((; a = [1])), DataFrame((; b = ["x"], c = [1.5]))
+    @test typeof(Tables.columns(one)) == typeof(Tables.columns(other))
+    @test typeof(Polars._TextTable(one)) == typeof(Polars._TextTable(other))
+    @test Tables.schema(Polars._TextTable(other)) == Tables.Schema([:b, :c], [String, Float64], stored = true)
+    # the public one has them
+    @test Tables.schema(other) isa Tables.Schema{(:b, :c), Tuple{String, Float64}}
+end
+
+@testset "what is run when the package is precompiled raises no error" begin
+    @test Polars._workload() === nothing
 end

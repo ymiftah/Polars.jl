@@ -53,7 +53,7 @@ Base.eltype(::Type{<:GroupBy}) = Pair{<:NamedTuple, DataFrame}
 function Base.iterate(gb::GroupBy)
     # The number of each row is a column next to the keys, not one of the frame, where a key like
     # `Selectors.integer()` would pick it up. The schema has the names without computing the keys.
-    key_names = String[String(name) for name in collect_schema(select(lazy(gb.df), gb.by...)).names]
+    key_names = String.(first(_names_and_types(select(lazy(gb.df), gb.by...))))
     row = _unused_name(key_names)
     numbered = select(lazy(gb.df), gb.by..., alias(int_range(0, len()), row))
     by = Expr[_plain_col(name) for name in key_names]

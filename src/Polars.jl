@@ -189,19 +189,17 @@ export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
 __init__() = atexit(_wait_for_queries_at_exit)
 
 # Precompilation to reduce TTFX.
+include("./workload.jl")
 PrecompileTools.@compile_workload begin
-    df = DataFrame(
-        (;
-            a = [1, 2, 3], b = ["x", "y", "z"], c = [1.5, missing, 2.5], d = [true, false, true],
-            t = [Dates.DateTime(2024), missing, Dates.DateTime(2025)], l = [[1], [2, 3], Int[]],
-        )
-    )
-    lf = lazy(df)
-    lf = select(lf, col("a"), col("b"))
-    lf = filter(lf, col("a") > 1)
-    out = collect(lf)
-    collect(out["a"])
-    collect(out["b"])
+    try
+        _workload()
+    catch e
+        # Such as without a writable temporary directory. That is no reason not to load.
+        @warn "Polars.jl could not be precompiled in full, so the first calls will be slower." exception = e
+    end
 end
+# What the workload has no part of: a terminal, and the end of the process.
+precompile(show, (IOContext{Base.TTY}, MIME"text/plain", DataFrame))
+precompile(_wait_for_queries_at_exit, (Int32,))
 
 end # module Polars

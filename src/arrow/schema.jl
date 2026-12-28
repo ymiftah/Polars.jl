@@ -190,7 +190,10 @@ function _column_type(schema::CArrowSchema)
 end
 
 """
-    Internal API
+    load_dataframe_schema(schema::CArrowSchema)::Tuple{Vector{Symbol}, Vector{Type}}
+
+The names and types of the columns. Not a `Tables.Schema`, which has them as type parameters: Julia would
+compile whatever takes one anew for every table with other columns.
 
 !!! warning
     The schema should not be used afterwards as it is freed within
@@ -210,7 +213,7 @@ function load_dataframe_schema(schema::CArrowSchema)
             error("invalid polars schema: expected the name \"polars.dataframe\", got \"$name\"")
 
         columns = _children(schema)
-        return Tables.Schema([unsafe_string(c.name) for c in columns], [_column_type(c) for c in columns])
+        return Symbol[Symbol(unsafe_string(c.name)) for c in columns], Type[_column_type(c) for c in columns]
     finally
         _release_imported_schema(schema)
     end
