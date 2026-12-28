@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "c-polars"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "either",
  "polars",
@@ -1987,6 +1987,7 @@ version = "0.55.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a3eeac77f1380bc8ba40ae9a9512911697952dfd3cfa48013f98a477e7ec6771"
 dependencies = [
+ "aho-corasick",
  "argminmax",
  "base64",
  "bytemuck",
