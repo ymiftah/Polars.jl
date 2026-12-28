@@ -193,6 +193,23 @@ end
     @test r_allow_eq[:bid] == [99.0]
     r_no_allow_eq = join_asof(exact, quotes_exact, "time"; allow_eq = false)
     @test isequal(collect(r_no_allow_eq[:bid]), [missing])
+    asofs = (
+        (a, b, on) -> join_asof(a, b, on), (a, b, on) -> join_asof(a, b, on, on),
+        (a, b, on) -> collect(join_asof(lazy(a), lazy(b), on)), (a, b, on) -> collect(join_asof(lazy(a), lazy(b), on, on)),
+    )
+    for asof in asofs
+        @test asof(exact, quotes_exact, "time")[:bid] == [99.0]
+        @test_throws PolarsError asof(DataFrame((; t = [2, 1])), DataFrame((; t = [1, 2])), "t")
+    end
+
+    # the same with a number as tolerance, which is another entry point of polars
+    numbers = DataFrame((; t = [2, 1]))
+    values = DataFrame((; t = [1, 2], v = [10, 20]))
+    near(; options...) = collect(join_asof(sort(numbers, "t"), values, "t"; tolerance = 1, options...)[:v])
+    @test near() == [10, 20]
+    @test isequal(near(; allow_eq = false), [missing, 10])
+    @test_throws PolarsError join_asof(numbers, values, "t"; tolerance = 1)
+    @test size(join_asof(numbers, values, "t"; tolerance = 1, check_sortedness = false)) == (2, 2)
 
     # suffix: default "_right" on a colliding non-key column name
     a_collide = DataFrame((; time = [DateTime(2024, 1, 1, 9, 0, 1)], bid = [1.0]))

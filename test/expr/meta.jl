@@ -92,6 +92,7 @@ end
 @testset "Meta.undo_aliases: after keep_name, suffix and a window" begin
     same(a, b) = M.tree_format(a) == M.tree_format(b)
     @test !same(col("foo"), col("bar"))
+    @test !occursin("graph {", M.tree_format(col("foo"))) && occursin("graph {", M.show_graph(col("foo")))
     @test same(M.undo_aliases(alias(col("foo"), "bar")), col("foo"))
     expr = over(Polars.sum(col("foo")), "bar")
     @test same(M.undo_aliases(keep_name(expr)), expr)

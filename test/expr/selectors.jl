@@ -13,6 +13,7 @@ const S = Selectors
 
     # strict (default): a missing name raises
     @test_throws PolarsError select(df, S.by_name("a", "nonexistent"))
+    @test_throws PolarsError select(df, S.by_name(["a", "nonexistent"]))
     @test_throws PolarsError select(df, S.by_name("a", "nonexistent"; strict = true))
 
     # non-strict: a missing name is silently skipped
@@ -81,6 +82,7 @@ end
 
     # strict (default): an out-of-range index raises
     @test_throws PolarsError select(df, S.by_index(99))
+    @test_throws PolarsError select(df, S.by_index([99]))
 
     # non-strict: an out-of-range index is silently skipped
     @test names(select(df, S.by_index(99; strict = false))) == String[]

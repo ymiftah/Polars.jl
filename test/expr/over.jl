@@ -50,6 +50,12 @@ over_lists(v) = [collect(x) for x in v]
 end
 
 @testset "over: first and last, with order_by" begin
+    first_by_i(; options...) = collect(
+        select(DataFrame((; g = [1, 1, 1], i = [2, missing, 1], v = [1, 2, 3])), over(first(col("v")), "g"; order_by = "i", options...))[1]
+    )
+    @test first_by_i() == [2, 2, 2]
+    @test first_by_i(; nulls_last = true) == [3, 3, 3]
+
     # py-polars: operations/test_over.py::test_nulls_last_over_24989
     n = missing
     lf = lazy(DataFrame((; a = [1, 1, 2], b = [4, 5, 6], c = [n, 7, 8], i = [1, n, 2])))

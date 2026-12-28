@@ -40,6 +40,7 @@ end
     )
     @test r[:log2] ≈ log2.([1.0, 4.0, 9.0])
     @test r[:sqrt] ≈ [1.0, 2.0, 3.0]
+    @test isequal(collect(select(DataFrame((; x = [-8.0, 0.0, missing])), cbrt(col("x")))[:x]), [-2.0, 0.0, missing])
     @test r[:sign] == [-1.0, 0.0, 1.0]
 end
 

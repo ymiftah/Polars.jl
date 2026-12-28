@@ -248,6 +248,12 @@ end
     end
 end
 
+# py-polars: operations/namespaces/temporal/test_datetime.py::test_is_leap_year
+@testset "Dt.is_leap_year" begin
+    df = DataFrame((; a = Date.([1900, 2000, 2023, 2024])))
+    @test _dt_values(df, Dt.is_leap_year(col("a"))) == [false, true, false, true]
+end
+
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_duration_extract_times
 @testset "Dt.total_* of the difference of two Datetimes" begin
     df = DataFrame((; a = [DateTime(2022, 1, 2)], b = [DateTime(2022, 1, 1)]))

@@ -115,3 +115,9 @@ end
         @test collect(out[:literal]) == [expected]
     end
 end
+
+@testset "a missing value is shown in gray, unlike the text \"missing\"" begin
+    df = DataFrame((; a = [1, missing], b = ["x", "missing"]))
+    shown = sprint(show, MIME("text/plain"), df; context = :color => true)
+    @test endswith(shown, "\e[90m missing \e[0m missing\n")
+end

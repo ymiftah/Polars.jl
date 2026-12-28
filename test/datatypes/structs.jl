@@ -98,6 +98,10 @@ end
     @test r2[1].a == Date(2024, 1, 1)
     @test ismissing(r2[2].a)
 
+    # the same guard for bytes
+    df = DataFrame((; b = [UInt8[1, 2], missing], i = [1, 2]))
+    @test isequal(collect(select(df, as_struct("b", "i"))[1]), [(b = UInt8[1, 2], i = 1), (b = missing, i = 2)])
+
     time_nt = NamedTuple{(:a, :b), Tuple{Union{Dates.Time, Missing}, Int}}
     df3 = DataFrame((; s = time_nt[(a = Dates.Time(1, 2, 3), b = 1), (a = missing, b = 2)]))
     r3 = collect(df3[:s])

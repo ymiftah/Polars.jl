@@ -138,6 +138,7 @@ end
     int8 = Selectors.as_expr(Selectors.by_dtype(Int8))
     negative = with_columns(df, fill_null(int8, -1))
     @test collect(negative[:a]) == [-1, 2, -1]
+    @test eltype(select(df, fill_null(int8, -3_000_000_000))[1]) == Int64
     wide = with_columns(df, fill_null(int8, -1000))
     @test collect(wide[:a]) == [-1, 2, -1000]
     @test eltype(negative[:a]) == Int8

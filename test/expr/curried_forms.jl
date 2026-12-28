@@ -163,6 +163,11 @@ end
     r_direct2 = select(df2, alias(Strings.to_datetime(col("d")), "dt"))
     r_curried2 = select(df2, alias(col("d") |> Strings.to_datetime(), "dt"))
     @test collect(r_direct2[:dt]) == collect(r_curried2[:dt])
+
+    # the defaults are strict and exact
+    for parse in (Strings.to_date, Strings.to_datetime), value in ("nothing", "2024-01-15x")
+        @test_throws PolarsError select(DataFrame((; d = [value])), col("d") |> parse(; format = "%Y-%m-%d"))
+    end
 end
 
 @testset "curried Dt: truncate / round / offset_by / strftime" begin
@@ -218,6 +223,28 @@ end
                 ),
             )
             @test isequal(vec(c), vec(d))
+        end
+    end
+
+    @testset "ewm_*, sort_by, arg_sort and replace_n: the same defaults" begin
+        gaps = DataFrame((; x = [1.0, missing, 3.0, 2.0], i = [2, missing, 1, 3], s = ["a", "1", "a.b", "."]))
+        for (c, d, expected) in (
+                (ewm_mean(; alpha = 0.5), e -> ewm_mean(e; alpha = 0.5), [1.0, missing, 7 / 3, 15 / 7]),
+                (ewm_std(; alpha = 0.5), e -> ewm_std(e; alpha = 0.5), [missing, missing, sqrt(2), sqrt(5 / 7)]),
+                (ewm_std(; alpha = 0.5, bias = true), e -> ewm_std(e; alpha = 0.5, bias = true), [0.0, missing, sqrt(8 / 9), sqrt(20 / 49)]),
+                (ewm_var(; alpha = 0.5, bias = true), e -> ewm_var(e; alpha = 0.5, bias = true), [0.0, missing, 8 / 9, 20 / 49]),
+                (ewm_var(; alpha = 0.5), e -> ewm_var(e; alpha = 0.5), [missing, missing, 2.0, 5 / 7]),
+            )
+            @test approx_or_missing(collect(select(gaps, col("x") |> c)[1]), expected)
+            @test approx_or_missing(collect(select(gaps, d(col("x")))[1]), expected)
+        end
+        for (c, d, expected) in (
+                (col("x") |> sort_by("i"), sort_by(col("x"), "i"), [missing, 3.0, 1.0, 2.0]),
+                (col("i") |> arg_sort(), arg_sort(col("i")), [1, 2, 0, 3]),
+                (col("s") |> Strings.replace_n(".", "-", 1), Strings.replace_n(col("s"), ".", "-", 1), ["-", "-", "-.b", "-"]),
+            )
+            @test isequal(collect(select(gaps, c)[1]), expected)
+            @test isequal(collect(select(gaps, d)[1]), expected)
         end
     end
 

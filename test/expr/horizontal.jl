@@ -12,7 +12,7 @@
 
     # ignore_nulls=true: nulls are skipped rather than poisoning the row
     r_ignore = select(df, alias(concat_str(col("a"), col("b"), col("c"); ignore_nulls = true), "r"))
-    @test r_ignore[:r][1] == "x11.5"
+    @test r_ignore[:r] == ["x11.5", "y2", "33.5"]
 
     # a unicode separator exercises the `ncodeunits`-not-`length` string-marshalling convention
     r_unicode = select(df, alias(concat_str(col("a"), col("b"); separator = "→", ignore_nulls = true), "r"))

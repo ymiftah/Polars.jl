@@ -35,7 +35,7 @@ end
     @test isequal(collect(r[:b]), ["x", "x", missing, missing, "z"])
 end
 
-# py-polars: functions/test_when_then.py::test_when_then_supertype_15975
+# py-polars: functions/test_when_then.py::test_type_coercion_when_then_otherwise_2806, ::test_when_then_supertype_15975
 # py-polars: functions/test_when_then.py::test_when_then_supertype_15975_comment
 @testset "when: supertype of the branches" begin
     f = DataFrame((; a = Float32[1, 2, 3]))

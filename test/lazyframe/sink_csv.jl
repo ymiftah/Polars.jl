@@ -53,6 +53,12 @@ end
         @test occursin("2024/01/01", read(path, String))
     end
 
+    @testset "float_precision" begin
+        path = joinpath(dir, "float.csv")
+        sink_csv(DataFrame((; a = [1.23456])), path; float_precision = 2)
+        @test read(path, String) == "a\n1.23\n"
+    end
+
     @testset "maintain_order=false still writes every row" begin
         path_unordered = joinpath(dir, "unordered.csv")
         sink_csv(df, path_unordered; maintain_order = false)

@@ -68,6 +68,9 @@ end
         @test _magic(path, compression)
         @test collect(scan_csv(path)) == df
     end
+    long = DataFrame((; x = 1:5000))
+    size_with(level) = (path = _tmpfile("x"); sink_csv(long, path; compression = :gzip, compression_level = level); filesize(path))
+    @test size_with(9) < size_with(1)
 end
 
 # py-polars: io/test_sink.py::test_write_uncommon_file_suffix_raise, ::test_write_intended_compression

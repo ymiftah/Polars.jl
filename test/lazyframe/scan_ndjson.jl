@@ -39,6 +39,10 @@ end
         write(path, "{\"a\":1}\n{\"a\":2}\n{\"a\":\"not_a_number\"}\n")
         df_full = read_ndjson(path; infer_schema_length = nothing)
         @test collect(df_full[:a]) == ["1", "2", "not_a_number"]
+
+        # the default is a hundred rows
+        write(path, "{\"a\":1}\n"^100 * "{\"a\":\"x\"}\n")
+        @test_throws PolarsError read_ndjson(path)
     end
 
     @testset "low_memory / rechunk accepted without error" begin

@@ -76,6 +76,9 @@ end
     write_csv(link, select(df, col("x") * 2))
     @test islink(link)
     @test read(path, String) == "x\n2\n4\n"
+
+    withenv(() -> write_csv("~/f", df), "HOME" => dir)
+    @test read(path, String) == "x\n1\n2\n"
 end
 
 @testset "a write that fails leaves nothing behind" begin
@@ -107,6 +110,14 @@ end
             sleep(0.01)
             @test isempty(readdir(dir))
         end
+        # neither does one into a directory that is there already, or to a file
+        existing = mktempdir()
+        @test_throws PolarsError sink_parquet(keyed, PartitionByKey(existing; by = "g"))
+        @test isempty(readdir(existing))
+        file = joinpath(existing, "f")
+        write(file, "contents")
+        @test_throws PolarsError sink_parquet(lazy(DataFrame((; g = [1]))), PartitionByKey(file; by = "g"))
+        @test read(file, String) == "contents"
         sink_parquet(with_columns(good, alias(col("x") % 3, "g")), PartitionByKey(joinpath(dir, "a", "b"); by = "g"))
         @test sort(readdir(joinpath(dir, "a", "b"))) == ["g=0", "g=1", "g=2"]
         @test readdir(dir) == ["a"]

@@ -262,6 +262,11 @@ end
     # a `Dict` is a list of key/value pairs here, where a Python dict is a struct
     @test eltype(df[:info]) <: AbstractVector
     @test [Dict(p.key => p.value for p in x) for x in df[:info]] == [r.info for r in data]
+
+    # the type of the keys is that of the ones that are there
+    loose = Dict{Any, Any}("a" => 1)
+    @test [Dict(p.key => p.value for p in x) for x in DataFrame((; d = [loose]))[:d]] == [loose]
+    @test_throws ArgumentError DataFrame((; d = [Dict{Any, Int}("a" => 1, 2 => 1)]))
     # py-polars: constructors/test_constructors.py::test_init_structured_objects_nested
     struct_rows = [
         (x = 100, y = (a = "hello", b = 800, c = (d = DateTime(2023, 4, 12, 10, 30), e = -10.5, f = "world"))),

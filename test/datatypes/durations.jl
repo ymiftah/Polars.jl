@@ -253,6 +253,9 @@ end
         @test collect(r[:a]) ≈ expected
         s = select(df, alias(total(duration(; microseconds = values[2]); fractional = true), "a"))
         @test collect(s[:a]) ≈ expected[2:2]
+        for (e, T) in (total(duration(; microseconds = 1)) => Int64, total(duration(; microseconds = 1); fractional = true) => Float64)
+            @test eltype(select(df, e)[1]) == T
+        end
     end
 end
 

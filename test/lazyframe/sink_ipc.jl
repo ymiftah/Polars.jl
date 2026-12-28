@@ -98,6 +98,12 @@ end
             @test df2[:x] == df[:x]
             @test df2[:y] == df[:y]
         end
+        text = DataFrame((; s = ["abcdefghij"^3 * string(i) for i in 1:5000]))
+        for write_ in ((path; options...) -> sink_ipc(text, path; options...), (path; options...) -> open(io -> write_ipc(io, text; options...), path, "w"))
+            size_with(; options...) = (path = tempname(); write_(path; options...); filesize(path))
+            @test size_with(; compression = :zstd) < size_with(; compression = :lz4) < size_with(; compression = :uncompressed)
+            @test size_with(; compression = :zstd, compression_level = 1) != size_with(; compression = :zstd, compression_level = 22)
+        end
     end
 
     @testset "sink_ipc compression_level tunes zstd output size" begin

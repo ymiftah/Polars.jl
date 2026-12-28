@@ -29,17 +29,28 @@ end
     df = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [1, 2, 10, 20, 30]))
     dir = mktempdir()
 
-    @testset "compression/statistics/row_group_size passthrough" begin
-        path = joinpath(dir, "opts.parquet")
-        sink_parquet(
-            df, path; compression = :gzip, compression_level = 4, statistics = false,
-            row_group_size = 2
+    @testset "options that show in the size of the file: $name" for (name, file) in (
+            "one file" => dir -> joinpath(dir, "x.parquet"),
+            "partitioned" => dir -> PartitionByKey(dir; by = "k"),
         )
-        @test read_parquet(path)[:x] == df[:x]
+        text = DataFrame((; k = fill("a", 5000), s = ["abcdefghij"^3 * string(i) for i in 1:5000]))
+        function size_with(; options...)
+            dir = mktempdir()
+            sink_parquet(text, file(dir); options...)
+            return only(filesize(joinpath(root, f)) for (root, _, files) in walkdir(dir) for f in files)
+        end
+        plain = size_with(; compression = :uncompressed)
+        zstd = size_with(; compression = :zstd, compression_level = 1)
+        @test zstd < size_with(; compression = :snappy) < plain
+        @test size_with(; compression = :zstd, compression_level = 22) != zstd
+        @test size_with(; compression = :uncompressed, statistics = false) < plain
+        big_pages = (; compression = :uncompressed, data_page_size = 1024^2)
+        @test size_with(; big_pages..., statistics = false) < size_with(; big_pages...)
+        @test size_with(; compression = :uncompressed, row_group_size = 100) > plain
     end
 
     @testset "compression round-trips" begin
-        for c in (:zstd, :lz4_raw)
+        for c in (:zstd, :lz4_raw, :gzip, :brotli)
             path = joinpath(dir, "c_$c.parquet")
             sink_parquet(df, path; compression = c)
             df2 = read_parquet(path)

@@ -40,6 +40,8 @@ end
         @test occursin("datetime[$unit, Europe/Amsterdam]", Polars.native_repr(r))
     end
 
+    @test _col1(Dt.microsecond(datetime(2020, 1, 1))) == [0]
+
     amb(; kw...) = datetime(2018, 10, 28; hour = 2, minute = 30, time_zone = "Europe/Brussels", kw...)
     @test_throws PolarsError select(one, amb())
     @test _col1(amb(ambiguous = "earliest")) == [ZonedDateTime(DateTime(2018, 10, 28, 2, 30), tz"Europe/Brussels", 1)]

@@ -13,6 +13,11 @@
     r_wr = select(df, alias(sample_n(col("x"), 30; with_replacement = true, seed = 1), "s"))
     @test length(r_wr[:s]) == 30
 
+    for seed in 0:4
+        @test issorted(select(df, sample_n(col("x"), 15; seed))[:x])
+        @test !issorted(select(df, sample_n(col("x"), 15; shuffle = true, seed))[:x])
+    end
+
     # py-polars: operations/test_random.py::test_sample_series
     @test_throws PolarsError select(df, sample_n(col("x"), 30; seed = 0))
 end

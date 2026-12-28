@@ -26,14 +26,17 @@
     @test by_category["b"] == 60
 end
 
-@testset "scan_csv options" begin
+# polars has another entry point for `schema_overrides`; one of a column that isn't in the file changes nothing
+@testset "scan_csv options, $name" for (name, overrides) in ("no schema_overrides" => Dict{String, DataType}(), "with schema_overrides" => Dict("nope" => String))
+    scan_(path; options...) = scan_csv(path; schema_overrides = overrides, options...)
+    read_(path; options...) = collect(scan_(path; options...))
     dir = mktempdir()
 
     @testset "n_rows / row_index_name / row_index_offset" begin
         path = joinpath(dir, "basic.csv")
         write_csv(path, DataFrame((; a = [1, 2, 3])))
-        @test size(read_csv(path; n_rows = 2)) == (2, 1)
-        idx = read_csv(path; row_index_name = "idx", row_index_offset = 10)
+        @test size(read_(path; n_rows = 2)) == (2, 1)
+        idx = read_(path; row_index_name = "idx", row_index_offset = 10)
         @test Tables.columnnames(idx)[1] == :idx
         @test Vector(idx[:idx]) == [10, 11, 12]
     end
@@ -41,46 +44,46 @@ end
     @testset "separator / quote_char / comment_prefix" begin
         path = joinpath(dir, "opts.csv")
         write(path, "# a comment\na;b\n1;\"has;semicolon\"\n2;plain\n")
-        df = read_csv(path; separator = ';', comment_prefix = "#")
+        df = read_(path; separator = ';', comment_prefix = "#")
         @test collect(df[:b]) == ["has;semicolon", "plain"]
 
         no_quote_path = joinpath(dir, "noquote.csv")
         write(no_quote_path, "a\n\"literal\"\n")
-        df2 = read_csv(no_quote_path; quote_char = nothing)
+        df2 = read_(no_quote_path; quote_char = nothing)
         @test collect(df2[:a]) == ["\"literal\""]
     end
 
     @testset "skip_rows / has_header" begin
         path = joinpath(dir, "skip.csv")
         write(path, "junk\na,b\n1,2\n")
-        df = read_csv(path; skip_rows = 1)
+        df = read_(path; skip_rows = 1)
         @test Tables.columnnames(df) == (:a, :b)
 
         path2 = joinpath(dir, "noheader.csv")
         write(path2, "1,x\n2,y\n")
-        df2 = read_csv(path2; has_header = false)
+        df2 = read_(path2; has_header = false)
         @test collect(df2[Symbol("column_1")]) == [1, 2]
     end
 
     @testset "null_value / missing_is_null" begin
         path = joinpath(dir, "nulls.csv")
         write(path, "a,b\n1,NA\n2,20\n")
-        df = read_csv(path; null_value = "NA")
+        df = read_(path; null_value = "NA")
         @test isequal(collect(df[:b]), [missing, 20])
 
         # missing_is_null: default true means an empty field is null; false keeps it as ""
         empty_path = joinpath(dir, "empty_field.csv")
         write(empty_path, "a,b\n1,\n2,x\n")
-        default_df = read_csv(empty_path)
+        default_df = read_(empty_path)
         @test isequal(collect(default_df[:b]), [missing, "x"])
-        kept_df = read_csv(empty_path; missing_is_null = false)
+        kept_df = read_(empty_path; missing_is_null = false)
         @test collect(kept_df[:b]) == ["", "x"]
     end
 
     @testset "skip_rows_after_header" begin
         path = joinpath(dir, "skip_after_header.csv")
         write(path, "a,b\n1,x\n2,y\n3,z\n")
-        df = read_csv(path; skip_rows_after_header = 1)
+        df = read_(path; skip_rows_after_header = 1)
         @test collect(df[:a]) == [2, 3]
         @test collect(df[:b]) == ["y", "z"]
     end
@@ -88,8 +91,8 @@ end
     @testset "truncate_ragged_lines" begin
         path = joinpath(dir, "ragged.csv")
         write(path, "a,b\n1,2,3\n4,5\n")
-        @test_throws Exception collect(scan_csv(path))
-        df = read_csv(path; truncate_ragged_lines = true)
+        @test_throws Exception collect(scan_(path))
+        df = read_(path; truncate_ragged_lines = true)
         @test collect(df[:a]) == [1, 4]
         @test collect(df[:b]) == [2, 5]
     end
@@ -100,24 +103,32 @@ end
         # scanning the full file (infer_schema_length = nothing) infers String correctly
         path = joinpath(dir, "infer.csv")
         write(path, "a\n1\n2\nnot_a_number\n")
-        df_full = read_csv(path; infer_schema_length = nothing)
+        df_full = read_(path; infer_schema_length = nothing)
         @test collect(df_full[:a]) == ["1", "2", "not_a_number"]
+        @test_throws PolarsError read_(path; infer_schema_length = 1)
+        @test isequal(collect(read_(path; infer_schema_length = 1, ignore_errors = true)[:a]), [1, 2, missing])
+
+        # the default is a hundred rows
+        write(path, "a\n" * "1\n"^100 * "x\n")
+        @test_throws PolarsError read_(path)
     end
 
     @testset "try_parse_dates" begin
         path = joinpath(dir, "dates.csv")
         write(path, "d\n2024-01-01\n2024-01-02\n")
-        df = read_csv(path; try_parse_dates = true)
+        df = read_(path; try_parse_dates = true)
         @test eltype(df[:d]) == Date
+        @test eltype(read_(path)[:d]) == String
     end
 
     @testset "allow_missing_columns" begin
         multi = mkpath(joinpath(dir, "multi"))
         write_csv(joinpath(multi, "f1.csv"), DataFrame((; x = [1, 2], y = [3, 4])))
         write_csv(joinpath(multi, "f2.csv"), DataFrame((; x = [5, 6])))
-        @test_throws Exception collect(scan_csv(joinpath(multi, "*.csv")))
-        df = read_csv(joinpath(multi, "*.csv"); allow_missing_columns = true)
+        @test_throws Exception collect(scan_(joinpath(multi, "*.csv")))
+        df = read_(joinpath(multi, "*.csv"); allow_missing_columns = true)
         @test size(df) == (4, 2)
+        @test_throws PolarsError read_(joinpath(multi, "*.csv"); allow_missing_columns = true, glob = false)
     end
 end
 

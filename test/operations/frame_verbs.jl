@@ -222,6 +222,9 @@ end
     df_overflow = DataFrame((; a = [300]))
     r_nonstrict = cast(df_overflow, Dict("a" => UInt8))
     @test ismissing(r_nonstrict[:a][1])
+    for types in (Dict("a" => UInt8), UInt8)
+        @test ismissing(collect(cast(lazy(select(df_overflow, "a")), types))[:a][1])
+    end
     # strict=true raises instead
     @test_throws PolarsError cast(df_overflow, Dict("a" => UInt8); strict = true)
 
@@ -736,6 +739,8 @@ end
     end
     @test names(drop(df, "a")) == String[]
     @test_throws PolarsError drop(df, "b")
+    @test_throws PolarsError drop(df, ["b"])
+    @test_throws PolarsError collect(drop(lf, ["d"]))
     @test names(drop(df, "a"; strict = false)) == String[]
     @test names(drop(df, "b"; strict = false)) == ["a"]
 end
@@ -785,6 +790,9 @@ end
     @test (collect(r[:x]), collect(r[:y])) == ([2], [1])
     mapping = ("b" => "a", "y" => "x", "a" => "b", "x" => "y")
     @test_throws PolarsError collect(rename(lf, mapping...))
+    @test_throws PolarsError rename(collect(lf), "a" => "b")
+    @test_throws PolarsError rename(collect(lf), ["a"], ["b"])
+    @test_throws PolarsError collect(rename(lf, ["a"], ["b"]))
     r = collect(rename(lf, mapping...; strict = false))
     @test (collect(r[:x]), collect(r[:y])) == ([2], [1])
 end

@@ -540,7 +540,15 @@ end
         @test length(out) == 2 && allunique(out) && issubset(out, 1:4)
     end
 
-    @test lvals(DataFrame((; x = [[1]])), Lists.sample_fraction(col("x"), 2; with_replacement = true)) == [[1, 1]]
+    for twice in (Lists.sample_n, Lists.sample_fraction)
+        @test lvals(DataFrame((; x = [[1]])), twice(col("x"), 2; with_replacement = true)) == [[1, 1]]
+    end
+    twenty = DataFrame((; x = [collect(1:20)]))
+    for (sample, n) in ((Lists.sample_n, 20), (Lists.sample_fraction, 1.0))
+        @test only(lvals(twenty, sample(col("x"), n; seed = 0))) == 1:20
+        shuffled = only(lvals(twenty, sample(col("x"), n; shuffle = true, seed = 0)))
+        @test shuffled != 1:20 && sort(shuffled) == 1:20
+    end
 end
 
 # py-polars: operations/namespaces/list/test_set_operations.py::test_list_set_oob, ::test_list_set_operations

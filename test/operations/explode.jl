@@ -22,6 +22,10 @@ ex_flat(values; kw...) = collect(select(DataFrame((; a = values)), flatten(col("
         @test ex_dtypes(out) == ["i32"]
         @test isequal(collect(out["a"]), fill(missing, length(input)))
     end
+    df = DataFrame((; a = [[1], Int[]]))
+    for out in (explode(df, "a"), explode(df, ["a"]), collect(explode(lazy(df), "a")), collect(explode(lazy(df), ["a"])))
+        @test isequal(collect(out["a"]), [1, missing])
+    end
 
     df = DataFrame((; a = Union{Missing, Vector{Int}}[[1, 2, 3], missing, [4, 5, 6], []], b = [1, 2, 3, 4]))
     for (empty_as_null, keep_nulls, a, b) in (
