@@ -152,11 +152,9 @@ include("./verbs.jl")
 
 include("./expr/struct.jl")
 
-# `expr/selectors.jl` must follow `expr/expr.jl`: it adds an `_as_expr` method for the `Selector` type
-# it defines, extending the function that `expr/expr.jl` first declares -- see that file's own header
-# comment for why the method lives in a different file from `_as_expr`'s others.
 include("./expr/selectors.jl")
 include("./expr/meta.jl")
+include("./indexing.jl")
 
 include("./join.jl")
 include("./reshape.jl")

@@ -1,5 +1,5 @@
 module Structs
-    using ..Polars: @wrap_expr_method, API, ColId, Expr, _names
+    using ..Polars: @wrap_expr_method, API, ColId, Expr, ExprLike, _names
 
     """
         field_by_name(expr::Polars.Expr, name::String)::Polars.Expr
@@ -38,7 +38,7 @@ module Structs
     overwritten in place (count/order unchanged); an alias with no matching field is appended as a
     new field instead.
     """
-    function with_fields(expr::Expr, fields::Expr...)
+    function with_fields(expr::ExprLike, fields::Expr...)
         return Expr(API.polars_expr_struct_with_fields(expr, collect(Expr, fields), length(fields)))
     end
 

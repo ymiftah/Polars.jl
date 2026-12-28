@@ -108,8 +108,30 @@ no names is the equivalent), but rounds out the algebra here since the underlyin
 already backs every other combinator. Like `Selectors.all`, it collides with a `Base` export
 (`Base.empty`), so it's reachable only as `Selectors.empty()`, never via `using Polars.Selectors`.
 
-!!! warning "Mixing a `Selector` with a plain `Expr` is a `MethodError`"
-    `Selectors.numeric() | col("x")` has genuinely ambiguous intent — does `col("x")` mean "the column named x" or "select by name x"? No method exists for the mixed case, in either argument order, on purpose: combine two `Selector`s (e.g. `Selectors.numeric() | Selectors.by_name("x")`), not a `Selector` and a bare `Expr`.
+## Computing with the selected columns
+
+Anywhere else, a selector is the expression for the columns it selects, and what is computed from it is
+computed for each of them:
+
+```@example selectors
+select(df, Selectors.numeric() * 2)
+```
+
+```@example selectors
+select(df, (Selectors.numeric() - mean(Selectors.numeric())) / std(Selectors.numeric()))
+```
+
+`|`, `&`, `-`, `⊻` and `~` of two selectors make another selector. To apply them to the values instead,
+turn one into an expression with `Selectors.as_expr`:
+
+```@example selectors
+select(df, ~Selectors.as_expr(Selectors.boolean()))
+```
+
+!!! note "`|`, `&` and `⊻` of a selector and a plain column are an `ArgumentError`"
+    `Selectors.numeric() | col("x")` could mean the numeric columns and `x`, or the logical "or" of
+    their values. Write `Selectors.numeric() | Selectors.by_name("x")` for the first, and
+    `Selectors.as_expr(Selectors.boolean()) | col("x")` for the second.
 
 ## Scope
 

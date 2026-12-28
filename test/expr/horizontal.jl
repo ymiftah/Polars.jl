@@ -48,7 +48,7 @@ end
 @testset "format: bad placeholders and arguments" begin
     df = DataFrame((; x = [1, 2]))
     @test_throws PolarsError select(df, format("{} {}", lit(1)))
-    @test_throws MethodError format("{}", 1)
+    @test_throws "Use `lit`" format("{}", 1)
 end
 
 @testset "concat_arr: builds an Array-dtype plan; materializing it is not yet supported (py-polars functions/as_datatype/test_concat_arr.py)" begin
@@ -127,7 +127,7 @@ end
         @test vals(df, min_horizontal(inputs...)) == low
         @test vals(df, max_horizontal(inputs...)) == high
     end
-    @test_throws MethodError min_horizontal("a", 3)
+    @test_throws "Use `lit`" min_horizontal("a", 3)
 end
 
 # py-polars: operations/aggregation/test_horizontal.py::test_sum_null_dtype

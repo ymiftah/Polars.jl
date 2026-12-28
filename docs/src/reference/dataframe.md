@@ -50,7 +50,18 @@ A single cell is `df[row, col]`:
 df[2, :x]
 ```
 
+A range or vector of rows, or of columns, gives another `DataFrame`:
+
+```@example dataframe
+df[2:end, :]
+```
+
+```@example dataframe
+df[[3, 1], [:x]]
+```
+
 ```@docs
+Base.getindex(::DataFrame, ::Colon)
 Base.names
 get_column
 Polars.item
@@ -243,8 +254,8 @@ rolling
 
 `group_by_dynamic` buckets rows into fixed, non-overlapping (by default) windows — e.g. "daily
 total per store". `rolling` computes a sliding window *per row* instead — e.g. "trailing 7-day
-total as of each row's own timestamp". Both window sizes are duration strings (`"1d"`, `"4h"`,
-`"30m"`, ...). The [Time-Series Analytics](@ref) tutorial covers this pair in depth.
+total as of each row's own timestamp". Both window sizes are strings such as `"1d"`, `"4h"` or
+`"30m"`, or a `Dates.Period` such as `Day(1)`. The [Time-Series Analytics](@ref) tutorial covers this pair in depth.
 
 ### Gap-filling to a regular grid
 

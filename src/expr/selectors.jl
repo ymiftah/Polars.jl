@@ -1,44 +1,13 @@
-# This file has two parts, in this order (the ordering is load-bearing -- see below):
+# What `|`, `&`, `-`, `⊻` and `~` do with `Selector`s, and `module Selectors`, the functions that make them.
+# These are used qualified (`Selectors.numeric()`), as `cs.numeric()` is in py-polars, since `string`, `float`,
+# `all`, `time` and `contains` are names of `Base` too.
 #
-#   1. Top-level code (this section, directly in `module Polars`, mirroring how `Expr` itself is
-#      defined top-level in `expr/expr.jl`): the `Selector` type, its `_as_expr` method (easy to
-#      miss since `_as_expr`'s other methods live in `expr/expr.jl`, a different file -- this is
-#      the one that lets a bare `Selector` flow straight into `select`/`with_columns`/`filter`/...
-#      exactly like an `Expr`), and the `|`/`&`/`-`/`xor` combinator operators.
-#   2. `module Selectors` (below): the namespace of constructor functions (`all`, `numeric`,
-#      `by_name`, ...) that build `Selector` values, mirroring the `Structs`/`Dt`/`Lists`/`Strings`
-#      namespace-submodule pattern -- qualified-use only (`Selectors.numeric()`), matching
-#      py-polars' own `import polars.selectors as cs` convention and avoiding clashes with
-#      `string`/`float`/`all`/`time`/`contains` (all real `Base` exports).
-#
-# `Selector` must be defined before `module Selectors` opens (part 2 does `using ..Polars:
-# Selector`, which resolves against the enclosing `Polars` module's namespace *as built so far* --
-# same file, sequential top-to-bottom evaluation).
-
-"""
-    Selector
-
-A column selector.
-
-!!! note "Mixing a `Selector` with a plain `Expr` via `|`/`&`/`-`/`xor` is a `MethodError`, not a promotion"
-    `numeric() | col("x")` has genuinely ambiguous intent (does `col("x")` mean "the column named
-    x" or "select by name x"?), so no method exists for it in either argument order -- this is
-    deliberate, not an oversight. Combine two `Selector`s, or convert one side to a `Selector`
-    yourself first (e.g. `Selectors.by_name("x")` instead of `col("x")`).
-"""
-struct Selector
-    expr::Expr
-end
-
-_as_expr(s::Selector) = s.expr
+# The type itself is defined next to `Expr`, in expr.jl, as every function on expressions takes one.
 
 """Builds the `Selector` produced by combining `a`/`b` through the raw `f`
 (`polars_expr_selector_union`/`_intersect`/`_difference`/`_exclusive_or`), which fail with a
 `PolarsError` (not a crash) if either side is not actually a `Selector`-backed `Expr` -- see
-`expect_selector` on the Rust side. That path is normally unreachable from pure Julia (the
-operator methods below only ever get called with two real `Selector`s -- anything else is already
-a `MethodError` before this function runs), but stays fallible here so the C ABI's own invariant
-is still honored end to end."""
+`expect_selector` on the Rust side. That can't happen here, where both are real `Selector`s."""
 function _combine_selectors(f, a::Selector, b::Selector)
     return Selector(Expr(f(a.expr, b.expr)))
 end
@@ -83,6 +52,24 @@ non-numeric column.
 Base.:~(selector::Selector) = Selectors.all() - selector
 Base.:!(selector::Selector) = ~selector
 
+# With an expression, these are the logical operators, as for two expressions. But next to a selector, a
+# plain column could just as well be meant as one more column to select, or as the only one to keep.
+for (op, symbol) in ((:|, "|"), (:&, "&"), (:xor, "⊻"))
+    @eval Base.$op(a::Selector, b::Expr) = $op(a.expr, _not_a_column(b, $symbol))
+    @eval Base.$op(a::Expr, b::Selector) = $op(_not_a_column(a, $symbol), b.expr)
+end
+
+function _not_a_column(expr::Expr, symbol)
+    API.polars_expr_meta_is_column(expr) || return expr
+    name = repr(Meta.output_name(expr))
+    throw(
+        ArgumentError(
+            "`$symbol` of a selector and `col($name)` is ambiguous: write `Selectors.by_name($name)` to " *
+                "combine the two selections, or `Selectors.as_expr(selector)` to compute with the values"
+        )
+    )
+end
+
 """
     Selectors
 
@@ -91,10 +78,13 @@ and avoiding clobbering `Base.all`/`string`/`float`/`time`/`contains`, which sev
 would otherwise collide with.
 
 Every function here (except [`as_expr`](@ref Selectors.as_expr)) returns a [`Selector`](@ref), which
-can be passed to any function on frames that takes expressions (`select`, `with_columns`, `sort`, ...)
-and combined with `|`/`&`/`-`/`⊻`/`~`. For a function that takes column names (`drop`, `unique`, ...), pass
-`names(select(df, selector))`. To compute with the selected columns, turn it into an expression first:
-`as_expr(numeric()) * 2`.
+can be used in place of an expression: passed to a function on frames (`select`, `with_columns`, `sort`,
+...), or computed with, which is done for every selected column, as in `numeric() * 2` or
+`numeric() - mean(numeric())`. For a function that takes column names (`drop`, `unique`, ...), pass
+`names(select(df, selector))`.
+
+`|`, `&`, `-`, `⊻` and `~` combine two selectors into another one. To apply one of these to the values
+instead, use [`as_expr`](@ref Selectors.as_expr): `as_expr(integer()) - as_expr(integer())`.
 
 | Function | Selects |
 |---|---|
@@ -127,9 +117,9 @@ module Selectors
     """
         as_expr(selector::Polars.Selector)::Polars.Expr
 
-    Turns `selector` into an expression, to use it where only an expression will do: with an operator,
-    or as the argument of a function on expressions. What is computed from it is computed for every
-    selected column, e.g. `select(df, Polars.sum(Selectors.as_expr(Selectors.numeric())))`.
+    Materialize the `selector` as a normal expression. This ensures that the operators `|`, `&`, `⊻`, `~`
+    and `-` are applied on the data and not on the selector sets: `~as_expr(boolean())` negates the
+    values of the boolean columns, while `~boolean()` selects all other columns.
     """
     as_expr(selector::Selector) = selector.expr
 

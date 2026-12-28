@@ -89,8 +89,6 @@ end
 # py-polars: expr/test_literal.py::test_literal_datetime_timezone_utc_offset
 @testset "time-zone-aware literals, built from a naive one" begin
     naive = DateTime(2020, 1, 1)
-    # there is no `ZonedDateTime` literal
-    @test_throws MethodError lit(ZonedDateTime(naive, tz"UTC"))
     for tz in ("Asia/Kabul", "Europe/Paris", "UTC")
         value = ZonedDateTime(naive, TimeZone(tz))
         df1 = DataFrame((; dt = [value]))
@@ -99,12 +97,28 @@ end
         @test collect(df1[:dt]) == [value]
         @test collect(df2[:dt]) == [value]
         @test timezone(df2[:dt][1]) == TimeZone(tz)
+        @test collect(select(df1, alias(lit(value), "dt"))[:dt]) == [value]
     end
 
     # polars has no time zones with a fixed offset from UTC
     offset = ZonedDateTime(naive, FixedTimeZone("UTC+04:30"))
     @test DataFrame((; dt = [offset]))[:dt][1] ==
         ZonedDateTime(DateTime(2019, 12, 31, 19, 30), tz"UTC")
+    @test collect(select(DataFrame(NamedTuple()), lit(offset))[1]) == [offset]
+end
+
+# py-polars: datatypes/test_temporal.py::test_tz_aware_filter_lit
+@testset "a `ZonedDateTime` next to a column" begin
+    zoned = [ZonedDateTime(DateTime(2024, 3, 30, 12), tz"Europe/Paris") + Day(i) for i in 0:2] # a day of 23 hours
+    df = DataFrame((; t = [zoned; missing], i = 1:4))
+    rows(e) = collect(filter(df, e)[:i])
+    @test rows(col("t") > zoned[2]) == [3]
+    @test rows(zoned[2] >= col("t")) == [1, 2]
+    @test rows(col("t") == zoned[2]) == [2]
+    @test rows(is_in(col("t"), zoned[2:3])) == [2, 3]
+    @test collect(select(df, fill_null(col("t"), zoned[1]))[:t]) == [zoned; zoned[1]]
+    # polars doesn't compare columns of two time zones either
+    @test_throws PolarsError rows(col("t") > astimezone(zoned[2], tz"UTC"))
 end
 
 # py-polars: functions/test_lit.py::test_lit_ambiguous_datetimes_11379

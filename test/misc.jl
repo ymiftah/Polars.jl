@@ -38,5 +38,5 @@ end
     end
     @test err isa ArgumentError
     @test contains(err.msg, "already materialized")
-    @test contains(err.msg, "Tables.columns")
+    @test contains(err.msg, "df[name] for name in names(df)")
 end

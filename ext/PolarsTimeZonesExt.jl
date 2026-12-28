@@ -32,6 +32,12 @@ function Polars._wirecolumn(v::AbstractVector{T}) where {T <: Union{Missing, Zon
         Union{Missing, W}[x === missing ? missing : utc(x) for x in values] : W[utc(x) for x in values]
 end
 
+# The instant, as for a `DateTime`, in the zone of `z`.
+Base.convert(::Type{Polars.Expr}, z::ZonedDateTime) = Polars.cast_datetime(
+    convert(Polars.Expr, Dates.value(Dates.Nanosecond(DateTime(z, UTC) - DateTime(1970))));
+    time_unit = :ns, time_zone = _zone_name(timezone(z))
+)
+
 # For `map_batches` and `map_elements`. The zone is part of a column's type in polars.
 Polars._empty_nullable_series(::Type{ZonedDateTime}, name, option) = throw(
     ArgumentError(

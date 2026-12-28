@@ -1,5 +1,5 @@
 module Lists
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, implode, API, Expr, _names
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, implode, API, Expr, ExprLike, _names
 
     @wrap_simple_ops begin
         gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::lengths, "Length of each list in `expr` (`null` list entries count, and a `null` list itself gives a `null` length -- an empty list gives `0`).")
@@ -63,9 +63,9 @@ module Lists
     datatype is deprecated`).
     """
     @wrap_expr_method gather(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_gather
-    gather(expr::Expr, index::AbstractVector{<:Union{Missing, Integer}}; kw...) =
+    gather(expr::ExprLike, index::AbstractVector{<:Union{Missing, Integer}}; kw...) =
         gather(expr, implode(convert(Expr, index)); kw...)
-    gather(expr::Expr, index::Integer; kw...) = gather(expr, [index]; kw...)
+    gather(expr::ExprLike, index::Integer; kw...) = gather(expr, [index]; kw...)
 
     @wrap_expr_method gather_every(expr::Expr, n::Expr; offset::Expr = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)."
 
@@ -165,7 +165,7 @@ module Lists
     `names[i]`. `length(names)` fixes the field count (and so the schema) -- a row whose list is
     shorter gets `missing` for the missing trailing fields; the extra elements of a longer one are dropped.
     """
-    to_struct(expr::Expr, names::Vector{String}) = Expr(API.polars_expr_list_to_struct(expr, _names(names)...))
+    to_struct(expr::ExprLike, names::Vector{String}) = Expr(API.polars_expr_list_to_struct(expr, _names(names)...))
     export to_struct
 
     # `get`/`contains`/`head` are intentionally not exported -- they collide with

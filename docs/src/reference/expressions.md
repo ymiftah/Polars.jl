@@ -280,7 +280,7 @@ select(
 upstream).
 
 !!! note "`log` takes the base first"
-    `log(base, x)` matches `Base.log`'s own argument order (`log(2, 8) == 3`), **not** polars'
+    `log(x)` is the natural logarithm. `log(base, x)` matches `Base.log`'s own argument order (`log(2, 8) == 3`), **not** polars'
     `Expr.log(base)`, which takes the value first. Since both arguments are expressions, a flipped
     call is silently wrong rather than an error -- write `log(lit(2), col("x"))` for log base 2.
 

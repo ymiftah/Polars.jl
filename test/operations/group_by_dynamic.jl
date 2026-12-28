@@ -99,8 +99,8 @@ end
     end
     # there is one index column, for both kinds of frames
     for frame in (df, lazy(df))
-        @test_throws MethodError group_by_dynamic(frame, ["time"]; every = "6h")
-        @test_throws MethodError rolling(frame, ["time"]; period = "3h")
+        @test_throws "expected a column" group_by_dynamic(frame, ["time"]; every = "6h")
+        @test_throws "expected a column" rolling(frame, ["time"]; period = "3h")
     end
     # a window can be empty
     before = [collect(group["value"]) for (_, group) in rolling(head(df, 4), "time"; period = "2h", closed = :left)]

@@ -64,7 +64,11 @@ Known gaps and sharp edges in Polars.jl worth skimming before you hit them.
 - **A `DateTime` holds whole milliseconds.** The microseconds and nanoseconds of a column are rounded
   down when it is read into Julia. `Dt.timestamp` gives them as integers.
 
-- **A `lit(dt::DateTime)` literal only covers the years 1678–2262.** It is built at nanosecond
+- **polars doesn't compare a column with a value of another time zone.** `col("t") > z` with a
+  `ZonedDateTime` raises an error if `z` isn't in the zone of the column. Convert it with `astimezone`, or
+  the column with `Dt.convert_time_zone`.
+
+- **A `lit(dt::DateTime)` literal only covers the years 1678–2262**, and so does one of a `ZonedDateTime`. It is built at nanosecond
   resolution, so that comparing it with a column of any resolution is exact, and
   `lit(DateTime(2300, 1, 1))` raises `InexactError` rather than silently producing a wrong value. A
   `DateTime` *column* is stored at microsecond resolution and has no such limit in practice (it

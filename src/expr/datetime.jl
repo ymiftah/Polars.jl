@@ -1,5 +1,6 @@
 module Dt
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, cast, floor_div
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, _duration_string, cast, floor_div
+    using Dates: Period, CompoundPeriod
 
     @wrap_simple_ops begin
         gen_impl_expr_dt!(polars_expr_dt_year, DateLikeNameSpace::year, "Extracts the year component of each Date/Datetime value in `expr`.")
@@ -25,9 +26,13 @@ module Dt
         gen_impl_expr_dt!(polars_expr_dt_base_utc_offset, DateLikeNameSpace::base_utc_offset, "The base (non-DST) UTC offset of each Datetime value in `expr`, as a `Dates.Millisecond`-valued Duration. Requires a time-zone-aware Datetime; see [`replace_time_zone`](@ref).")
         gen_impl_expr_dt!(polars_expr_dt_dst_offset, DateLikeNameSpace::dst_offset, "The additional daylight-saving-time UTC offset of each Datetime value in `expr` (zero outside DST), as a `Dates.Millisecond`-valued Duration. Requires a time-zone-aware Datetime; see [`replace_time_zone`](@ref).")
 
-        gen_impl_expr_binary_dt!(polars_expr_dt_truncate, DateLikeNameSpace::truncate, "Truncates each Date/Datetime value of `a` down to the start of the enclosing interval named by the duration string `b` (e.g. `\"1h\"` zeroes out minutes/seconds)."; curried = true)
-        gen_impl_expr_binary_dt!(polars_expr_dt_round, DateLikeNameSpace::round, "Rounds each Date/Datetime value of `a` to the nearest interval named by the duration string `b`, rather than always truncating down like [`truncate`](@ref)."; curried = true)
-        gen_impl_expr_binary_dt!(polars_expr_dt_offset_by, DateLikeNameSpace::offset_by, "Shifts each Date/Datetime value of `a` by the (possibly signed) duration string `b` (e.g. `\"+1d\"`, `\"-2h\"`)."; curried = true)
+        gen_impl_expr_binary_dt!(polars_expr_dt_truncate, DateLikeNameSpace::truncate, "Truncates each Date/Datetime value of `a` down to the start of the enclosing interval named by `b`, a duration string or a `Dates.Period` (e.g. `\"1h\"` or `Hour(1)` zeroes out minutes/seconds)."; curried = true)
+        gen_impl_expr_binary_dt!(polars_expr_dt_round, DateLikeNameSpace::round, "Rounds each Date/Datetime value of `a` to the nearest interval named by `b`, a duration string or a `Dates.Period`, rather than always truncating down like [`truncate`](@ref)."; curried = true)
+        gen_impl_expr_binary_dt!(polars_expr_dt_offset_by, DateLikeNameSpace::offset_by, "Shifts each Date/Datetime value of `a` by `b`, a (possibly signed) duration string or a `Dates.Period` (e.g. `\"+1d\"`, `\"-2h\"`, `Month(1)`)."; curried = true)
+    end
+
+    for f in (:truncate, :round, :offset_by)
+        @eval $f(a::ExprLike, b::Union{Period, CompoundPeriod}) = $f(a, _duration_string(b))
     end
 
     """
@@ -49,7 +54,7 @@ module Dt
     `to_string`) -- a plain alias sharing the same `polars_expr_dt_strftime` C binding rather than
     a second identical shim.
     """
-    to_string(expr::Expr, format::AbstractString) = strftime(expr, format)
+    to_string(expr::ExprLike, format::AbstractString) = strftime(expr, format)
     @curry to_string(format::AbstractString)
 
     export to_string
@@ -92,9 +97,9 @@ module Dt
     Combines a Date/Datetime `expr` with a Time `time`, producing a new Datetime at the given
     `time_unit` (one of `:ns`, `:us` (default), `:ms`).
     """
-    combine(expr::Expr, time::Expr; time_unit::Symbol = :us) =
+    combine(expr::ExprLike, time::ExprLike; time_unit::Symbol = :us) =
         Expr(API.polars_expr_dt_combine(expr, time, time_unit))
-    @curry combine(time::Expr; time_unit::Symbol = :us)
+    @curry combine(time::ExprLike; time_unit::Symbol = :us)
 
     export combine
 
@@ -108,7 +113,7 @@ module Dt
     millisecond timestamp by (floored) integer division, matching whole seconds/days since the
     epoch.
     """
-    function epoch(expr::Expr, time_unit::Symbol = :us)
+    function epoch(expr::ExprLike, time_unit::Symbol = :us)
         if time_unit in (:ns, :us, :ms)
             return timestamp(expr; time_unit)
         elseif time_unit == :s
@@ -129,7 +134,7 @@ module Dt
     !!! warning "Unavailable in this build"
         See [Developer](@ref) for why, and how to enable it.
     """
-    function month_start(::Expr)
+    function month_start(::ExprLike)
         return error(
             "Dt.month_start is unavailable in this build: polars' `month_start` requires " *
                 "the `month_start` Cargo feature, which c-polars does not currently enable. " *
@@ -143,7 +148,7 @@ module Dt
     !!! warning "Unavailable in this build"
         See [Developer](@ref) for why, and how to enable it.
     """
-    function month_end(::Expr)
+    function month_end(::ExprLike)
         return error(
             "Dt.month_end is unavailable in this build: polars' `month_end` requires " *
                 "the `month_end` Cargo feature, which c-polars does not currently enable. " *

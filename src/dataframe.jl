@@ -152,12 +152,12 @@ this method the call falls through to `Base`'s generic iteration path and report
 about `length`, which names neither the problem nor the fix.
 
 To get a `Vector` of one column use `collect(df[name])`; to run a query use
-`collect(lazy(df))`; to iterate the columns use `Tables.columns(df)`.
+`collect(lazy(df))`; to iterate the columns use `(df[name] for name in names(df))`.
 """
 Base.collect(df::DataFrame) = throw(
     ArgumentError(
         "a DataFrame is already materialized -- there is nothing to collect. Use " *
-            "`collect(df[name])` for one column as a Vector, `Tables.columns(df)` to iterate " *
+            "`collect(df[name])` for one column as a Vector, `df[name] for name in names(df)` to iterate " *
             "the columns, or `collect(lazy(df))` to run a query."
     )
 )

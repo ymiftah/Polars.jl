@@ -11,7 +11,24 @@ mutable struct Expr
     Expr(ptr) = _own_handle!(polars_expr_destroy, new(ptr))
 end
 
+"""
+    Selector
+
+A column selector, made by a function of [`Selectors`](@ref).
+
+`|`, `&`, `-`, `⊻` and `~` combine selectors into another one. Anywhere else, a selector is the
+expression for the columns it selects, so that what is computed from it is computed for every one of
+them: `Selectors.numeric() * 2`, `sum(Selectors.numeric())`.
+"""
+struct Selector
+    expr::Expr
+end
+
+"""What a function on expressions takes, for its first argument at least. `ccall` accepts either one."""
+const ExprLike = Union{Expr, Selector}
+
 Base.unsafe_convert(::Type{Ptr{polars_expr_t}}, expr::Expr) = _handle_ptr(expr)
+Base.unsafe_convert(::Type{Ptr{polars_expr_t}}, selector::Selector) = _handle_ptr(selector.expr)
 Base.deepcopy_internal(expr::Expr, ::IdDict) = expr # see handles.jl
 
 # `Expr` has no iteration protocol, so without this method it would hit Base's generic
@@ -20,8 +37,9 @@ Base.deepcopy_internal(expr::Expr, ::IdDict) = expr # see handles.jl
 # `Ref` marks `Expr` as a scalar for broadcasting purposes -- the same idiom
 # `AbstractString`/`Symbol`/`Missing` use -- so it participates as-is instead of being iterated.
 # Refer to https://docs.julialang.org/en/v1/manual/interfaces/#man-interfaces-broadcasting
-Base.Broadcast.broadcastable(expr::Expr) = Ref(expr)
+Base.Broadcast.broadcastable(expr::ExprLike) = Ref(expr)
 
+Base.convert(::Type{Expr}, selector::Selector) = selector.expr
 Base.convert(::Type{Expr}, ::Colon) = col("*")
 function Base.convert(::Type{Expr}, v::Int32)
     out = polars_expr_literal_i32(v)
@@ -50,7 +68,7 @@ _choice(v::Int64) = v >= 0 ? _untyped_literal(v) :
 Converts values of which an operation picks one per row. Integers among them must not change the type
 of the columns, which for a UInt64 column would be to an inexact Float64.
 """
-_choices(values) = any(v -> v isa Expr, values) ?
+_choices(values) = any(v -> v isa ExprLike, values) ?
     Expr[_choice(v) for v in values] :
     Expr[convert(Expr, v) for v in values]
 function Base.convert(::Type{Expr}, v::UInt32)
@@ -87,6 +105,7 @@ function Base.convert(::Type{Expr}, s::String)
     return Expr(polars_expr_literal_utf8(_str(s)...))
 end
 Base.convert(::Type{Expr}, s::AbstractString) = convert(Expr, String(s))
+Base.convert(::Type{Expr}, c::AbstractChar) = convert(Expr, string(c)) # as a column of them is sent
 Base.convert(::Type{Expr}, v::AbstractVector) = convert(Expr, DataFrame((; literal = collect(v)))[:literal])
 Base.convert(::Type{Expr}, series::Series) = Expr(API.polars_expr_lit_series(series))
 
@@ -129,13 +148,20 @@ function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
     return cast_duration(convert(Expr, Dates.value(_exact_period(Dates.Microsecond, p))); time_unit = :us)
 end
 
-"""
-    _exact_period(P, p::Period)::P
+Base.convert(::Type{Expr}, p::Dates.CompoundPeriod) =
+    convert(Expr, _total(p, "can't be a value, as months and years differ in length. Add it to a column of dates instead"))
 
-`P(p)` for a finer `P`, but raises an `InexactError` where `P(p)` silently wraps around.
-"""
-_exact_period(::Type{P}, p::T) where {P <: Dates.FixedPeriod, T <: Dates.FixedPeriod} =
-    P(Int64(Int128(Dates.value(p)) * Dates.value(convert(P, oneunit(T)))))
+# Anything else. A `MethodError` would only say that there is no such method of `convert`.
+Base.convert(::Type{Expr}, x::Expr) = x
+Base.convert(::Type{Expr}, x) =
+    throw(ArgumentError("a value of type `$(typeof(x))` can't be used in an expression$(_instead_of(x))"))
+
+_instead_of(x) = ""
+_instead_of(::Nothing) = ": use `missing` for a null, and `is_null` to find these"
+_instead_of(x::Symbol) = ": use `col($(repr(x)))` for the column, or $(repr(string(x))) for the string"
+_instead_of(::Real) = ": convert it to a type that polars has first, such as `Int64` or `Float64`"
+_instead_of(::Dates.Period) = ", as months and years differ in length. Add it to a column of dates instead"
+_instead_of(::Function) = ": use `map_batches` or `map_elements` to call it on a column"
 
 # Derived comparison DSL primitives -- polars' C ABI only wraps `eq`/`lt`/`gt` directly (see
 # `@wrap_simple_ops` below); `<=`/`>=`/`!=` compose them with `not`, which preserves polars' null
@@ -156,14 +182,14 @@ Elementwise `a < b` -- the named-function form of the `<` operator. Call it qual
 See also [the polars documentation](https://docs.rs/polars/latest/polars/prelude/enum.Expr.html#method.lt).
 """
 Base.lt(a::Expr, b::Expr) = Expr(API.polars_expr_lt(a, b)) # `Base` doesn't export it, so `@wrap_simple_ops` can't make it
-Base.lt(a::Expr, b) = Base.lt(a, convert(Expr, b))
+Base.lt(a::ExprLike, b) = Base.lt(convert(Expr, a), convert(Expr, b))
 
-# For each `op`, this generates:
-#   - `(Expr, Expr)`      -- the plain case, dispatches straight to `dsl`
-#   - `(Expr, Any)` / `(Any, Expr)`  -- `convert`s the literal side to an `Expr` first
-#   - `(Expr, Missing)` / `(Missing, Expr)`  -- strictly more specific than Base's own
+# For each `op`, this generates (with an `E` for `ExprLike`):
+#   - `(E, E)`      -- the plain case. Two selectors have their own `|`, `&` and `-`, see selectors.jl
+#   - `(E, Any)` / `(Any, E)`  -- `convert`s the literal side to an `Expr` first
+#   - `(E, Missing)` / `(Missing, E)`  -- strictly more specific than Base's own
 #     `missing.jl` fallbacks (e.g. `==(::Any, ::Missing) = missing`), which would otherwise tie
-#     with the `(Expr, Any)` method above and make `col("x") == missing` raise a `MethodError:
+#     with the `(E, Any)` method above and make `col("x") == missing` raise a `MethodError:
 #     ambiguous`. These route `missing` through `convert(Expr, missing)` -- a real DSL null
 #     literal -- so it participates in the DSL's own null-propagation instead of Julia's.
 for (op, dsl) in (
@@ -174,29 +200,40 @@ for (op, dsl) in (
         (:&, :and), (:|, :or),
     )
     @eval begin
-        Base.$op(a::Expr, b::Expr) = $dsl(a, b)
-        Base.$op(a::Expr, b) = $dsl(a, convert(Expr, b))
-        Base.$op(a, b::Expr) = $dsl(convert(Expr, a), b)
-        Base.$op(a::Expr, ::Missing) = $dsl(a, convert(Expr, missing))
-        Base.$op(::Missing, b::Expr) = $dsl(convert(Expr, missing), b)
+        Base.$op(a::ExprLike, b::ExprLike) = $dsl(convert(Expr, a), convert(Expr, b))
+        Base.$op(a::ExprLike, b) = $dsl(convert(Expr, a), convert(Expr, b))
+        Base.$op(a, b::ExprLike) = $dsl(convert(Expr, a), convert(Expr, b))
+        Base.$op(a::ExprLike, ::Missing) = $dsl(convert(Expr, a), convert(Expr, missing))
+        Base.$op(::Missing, b::ExprLike) = $dsl(convert(Expr, missing), convert(Expr, b))
     end
 end
 
-Base.xor(a, b::Expr) = xor(convert(Expr, a), b)
+# Months and years have no fixed length, so they can't be a `Duration` value: polars moves the dates by them.
+const _CalendarPeriod = Union{Dates.Month, Dates.Quarter, Dates.Year, Dates.CompoundPeriod}
+Base.:+(a::ExprLike, p::_CalendarPeriod) = _move(a, p)
+Base.:+(p::_CalendarPeriod, a::ExprLike) = _move(a, p)
+Base.:-(a::ExprLike, p::_CalendarPeriod) = _move(a, -p)
+_move(a, p::Dates.FixedPeriod) = a + p
+_move(a, p::Dates.Period) = Dt.offset_by(a, _duration_string(p))
+# One after the other, the longest first, as Julia does.
+_move(a, p::Dates.CompoundPeriod) = foldl(_move, p.periods; init = a)
+
+Base.xor(a, b::ExprLike) = xor(convert(Expr, a), convert(Expr, b))
+Base.xor(a::ExprLike, b::ExprLike) = xor(convert(Expr, a), convert(Expr, b))
 
 # Julia rewrites a literal negative exponent, `x^-1`, to a call of `inv`, which an `Expr` hasn't got.
-Base.literal_pow(::typeof(^), x::Expr, ::Val{p}) where {p} = x^p
+Base.literal_pow(::typeof(^), x::ExprLike, ::Val{p}) where {p} = x^p
 
 """
     -(expr::Polars.Expr)::Polars.Expr
 
 Unary negation.
 """
-Base.:-(expr::Expr) = Expr(API.polars_expr_neg(expr))
+Base.:-(expr::ExprLike) = Expr(API.polars_expr_neg(expr))
 # Not equivalent to `0 - expr`: on an unsigned-integer column, `0 - expr` silently
 # wraps (e.g. `UInt8` `0-1` gives `0xff`) where this raises instead, matching upstream's own
 # per-dtype overflow validation.
-Base.:+(expr::Expr) = expr
+Base.:+(expr::ExprLike) = convert(Expr, expr)
 
 """
     /(a::Polars.Expr, b)::Polars.Expr
@@ -260,8 +297,9 @@ function _rounded_away(a::Expr, b::Expr)
 end
 
 for f in (:fld, :mod, :div, :rem)
-    @eval Base.$f(a::Expr, b) = $f(a, convert(Expr, b))
-    @eval Base.$f(a, b::Expr) = $f(convert(Expr, a), b)
+    @eval Base.$f(a::ExprLike, b) = $f(convert(Expr, a), convert(Expr, b))
+    @eval Base.$f(a, b::ExprLike) = $f(convert(Expr, a), convert(Expr, b))
+    @eval Base.$f(a::ExprLike, b::ExprLike) = $f(convert(Expr, a), convert(Expr, b))
 end
 
 const floor_div = fld
@@ -301,14 +339,18 @@ repeating its own `ex -> ex isa String ? col(ex) : ex` inline.
 
 A `Series` is a column by itself.
 
-Exhaustive over the accepted input shapes (no generic fallback method): passing anything
-else raises a clear `MethodError` right at the coercion site rather than deferring to a more
-confusing failure further downstream (e.g. inside a later `convert(Vector{Expr}, ...)`).
+Anything else is an `ArgumentError`.
 """
 _as_expr(x::AbstractString) = col(String(x))
 _as_expr(x::Symbol) = col(String(x))
-_as_expr(x::Expr) = x
+_as_expr(x::ExprLike) = convert(Expr, x)
 _as_expr(x::Series) = convert(Expr, x)
+_as_expr(x) = throw(
+    ArgumentError(
+        "expected a column, given by its name, an expression or a selector, not a value of type `$(typeof(x))`. " *
+            "Use `lit` for a column of a single value"
+    )
+)
 
 """
     nth(n::Int64)::Polars.Expr
@@ -520,7 +562,7 @@ Ternary conditional expression: evaluates to `then` for rows where `cond` is `tr
 `otherwise` otherwise. `then`/`otherwise` may be `Polars.Expr`s or literal scalars (promoted
 via [`lit`](@ref)).
 """
-function when(cond::Expr, then, otherwise)
+function when(cond::ExprLike, then, otherwise)
     then, otherwise = _choices((then, otherwise))
     out = API.polars_expr_when_then_otherwise(cond, then, otherwise)
     return Expr(out)
@@ -677,7 +719,7 @@ Note: an `Array` column cannot be read into Julia yet. Building and collecting t
 indexing the resulting `DataFrame` with the column raises an error, and [`schema`](@ref) gives `Any`
 as its type. [`explode`](@ref) the column to get its elements as rows.
 """
-function Base.reshape(expr::Expr, dims::Integer...)
+function Base.reshape(expr::ExprLike, dims::Integer...)
     isempty(dims) && throw(ArgumentError("reshape needs at least one dimension"))
     return Expr(API.polars_expr_reshape(expr, collect(Int64, dims), length(dims)))
 end
@@ -701,7 +743,7 @@ needs this extra keyword, dispatching between polars' own `Expr::unique`/`Expr::
     exported `Base` name, so this is `Base.unique(...)`, not a plain `function unique(...)` -- see
     the matching note on [`tail`](@ref)'s definition for why that distinction matters.
 """
-Base.unique(expr::Expr; maintain_order::Bool = false) =
+Base.unique(expr::ExprLike; maintain_order::Bool = false) =
     Expr(maintain_order ? API.polars_expr_unique_stable(expr) : API.polars_expr_unique(expr))
 
 @wrap_expr_method flatten(expr::Expr; empty_as_null::Bool = true, keep_nulls::Bool = true) polars_expr_flatten "Explodes a `List`-typed `expr` back into one row per element -- the expression-level inverse of [`implode`](@ref). `empty_as_null`: an empty list produces one `null` row when `true` (default), rather than disappearing. `keep_nulls`: a `null` list entry produces one `null` row when `true` (default), rather than disappearing."
@@ -739,17 +781,24 @@ logarithm, use `lit(ℯ)`.
     (`log(2, 8) == 3`). Both arguments are expressions, so writing them the other way round
     produces a different number rather than an error.
 """
-function Base.log(base::Expr, x::Expr)
+function Base.log(base::ExprLike, x::ExprLike)
     out = API.polars_expr_log(x, base)
     return Expr(out)
 end
+
+"""
+    log(expr::Polars.Expr)::Polars.Expr
+
+Compute the natural logarithm of `expr`.
+"""
+Base.log(expr::ExprLike) = log(convert(Expr, ℯ), expr)
 
 """
     log10(expr::Polars.Expr)::Polars.Expr
 
 Base-10 logarithm of each value of `expr`.
 """
-Base.log10(expr::Expr) = log(convert(Expr, 10), expr)
+Base.log10(expr::ExprLike) = log(convert(Expr, 10), expr)
 
 """
     has_nulls(expr::Polars.Expr)::Polars.Expr
@@ -757,14 +806,14 @@ Base.log10(expr::Expr) = log(convert(Expr, 10), expr)
 Whether `expr` contains any `null` value, one result per group (or a single overall value outside
 a `group_by`).
 """
-has_nulls(expr::Expr) = null_count(expr) > 0
+has_nulls(expr::ExprLike) = null_count(expr) > 0
 export has_nulls
 
 # `is_in` checks against a list, so a vector becomes a single one. `convert(Expr, ::AbstractVector)` has a row
 # for each value instead.
-is_in(expr::Expr, other::AbstractVector) = is_in(expr, implode(convert(Expr, other)))
+is_in(expr::ExprLike, other::AbstractVector) = is_in(expr, implode(convert(Expr, other)))
 is_in(other::AbstractSet) = is_in(collect(other))
-is_in(expr::Expr, other::AbstractSet) = is_in(expr, collect(other))
+is_in(expr::ExprLike, other::AbstractSet) = is_in(expr, collect(other))
 
 # `log`/`rem` (and, elsewhere, `replace`/`diff`/`round`) deliberately get no curry at all. It isn't
 # a dispatch-ambiguity concern, Julia always prefers Base's own concrete-type methods (e.g.
@@ -780,7 +829,7 @@ is_in(expr::Expr, other::AbstractSet) = is_in(expr, collect(other))
 # all, so it isn't worth doing either.
 
 # See `_choices`: the value fills in for a null, so it doesn't change the column's type.
-fill_null(expr::Expr, value::Int64) = fill_null(expr, _choice(value))
+fill_null(expr::ExprLike, value::Int64) = fill_null(expr, _choice(value))
 
 """
     fill_null(expr::Polars.Expr; strategy::Symbol, limit::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -815,7 +864,7 @@ how many consecutive nulls a single value may fill (`nothing` for unlimited). Sh
 !!! note "Has a curried form"
     The keyword-only method above, for `|>` pipelines.
 """
-forward_fill(expr::Expr; limit::Union{Nothing, Integer} = nothing) = fill_null(expr; strategy = :forward, limit)
+forward_fill(expr::ExprLike; limit::Union{Nothing, Integer} = nothing) = fill_null(expr; strategy = :forward, limit)
 @curry forward_fill(; limit::Union{Nothing, Integer} = nothing)
 
 """
@@ -829,14 +878,14 @@ how many consecutive nulls a single value may fill (`nothing` for unlimited). Sh
 !!! note "Has a curried form"
     The keyword-only method above, for `|>` pipelines.
 """
-backward_fill(expr::Expr; limit::Union{Nothing, Integer} = nothing) = fill_null(expr; strategy = :backward, limit)
+backward_fill(expr::ExprLike; limit::Union{Nothing, Integer} = nothing) = fill_null(expr; strategy = :backward, limit)
 @curry backward_fill(; limit::Union{Nothing, Integer} = nothing)
 
 export forward_fill, backward_fill
 
 @wrap_expr_method shift_and_fill(expr::Expr, n::Expr, fill_value::Expr) polars_expr_shift_and_fill "Like [`shift`](@ref), but the positions vacated by the shift are filled with `fill_value` instead of `missing`."
 # See `_choices`: the value fills in for a null, so it doesn't change the column's type.
-shift_and_fill(expr::Expr, n, fill_value::Int64) = shift_and_fill(expr, convert(Expr, n), _choice(fill_value))
+shift_and_fill(expr::ExprLike, n, fill_value::Int64) = shift_and_fill(expr, convert(Expr, n), _choice(fill_value))
 export shift_and_fill
 
 """
@@ -890,7 +939,7 @@ list-typed expressions built via [`implode`](@ref) for multi-value mappings). Va
 Like [`replace`](@ref), but values not found in `old` take the value `default`. If that is not given,
 finding one raises an error when the query runs; pass `default = missing` to make them `null`.
 """
-function replace_strict(expr::Expr, old, new; default = nothing)
+function replace_strict(expr::ExprLike, old, new; default = nothing)
     old = convert(Expr, old)
     new = convert(Expr, new)
     default = default === nothing ? C_NULL : convert(Expr, default)
@@ -929,7 +978,7 @@ returns, per row, the sum of `x` within that row's `g` group.
 Without any `partition_by`, the whole frame is one group.
 """
 function over(
-        expr::Expr, partition_by...;
+        expr::ExprLike, partition_by...;
         mapping_strategy::Symbol = :group_to_rows,
         order_by = nothing,
         descending::Bool = false,
@@ -965,7 +1014,7 @@ own values -- typically used inside [`over`](@ref)/[`agg`](@ref) for "most recen
 "top N per group", etc. `rev` is either a single `Bool` (applied to every `by` expression) or a
 `Vector{Bool}` the same length as `by`.
 """
-function sort_by(expr::Expr, by...; rev = false, nulls_last::Bool = false, maintain_order::Bool = false)
+function sort_by(expr::ExprLike, by...; rev = false, nulls_last::Bool = false, maintain_order::Bool = false)
     by = _expr_vector(by)
     n_by = length(by)
     return Expr(API.polars_expr_sort_by(expr, by, n_by, _descending(rev, n_by), nulls_last, maintain_order))
@@ -1015,7 +1064,7 @@ accepts anything `_as_expr` does (an `Expr`, a [`Selector`](@ref), or a column-n
 Distinct from `filter` on a `LazyFrame`/`DataFrame`, which filters a whole frame's rows -- this
 filters one expression's values without touching the rest of the row.
 """
-function Base.filter(expr::Expr, predicate)
+function Base.filter(expr::ExprLike, predicate)
     predicate = _as_expr(predicate)
     return Expr(API.polars_expr_filter(expr, predicate))
 end
@@ -1024,7 +1073,7 @@ end
 # String})` (character-filtering a string) -- both match equally well, since the generic method
 # above accepts `predicate::Any`. Mirrors `Base.filter(df::LazyFrame,
 # ::Union{SubString{String},String})` in src/select.jl, same reasoning.
-Base.filter(expr::Expr, predicate::Union{SubString{String}, String}) =
+Base.filter(expr::ExprLike, predicate::Union{SubString{String}, String}) =
     Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
 
 """
@@ -1034,7 +1083,7 @@ Sorts `expr`'s own values, as opposed to [`sort_by`](@ref) (sorts by a different
 a `LazyFrame`/`DataFrame` (sorts whole rows).
 """
 function Base.sort(
-        expr::Expr;
+        expr::ExprLike;
         rev::Bool = false, nulls_last::Bool = false, multithreaded::Bool = true
     )
     # polars rejects `maintain_order = true` here, where equal values can't be told apart anyway.
@@ -1070,7 +1119,7 @@ Returns the last `n` values of `expr`'s result (default: polars' own default of 
 Alias for [`head`](@ref) (matching upstream, where `Expr.limit` is itself just an alias for
 `Expr.head`).
 """
-limit(expr::Expr, n::Union{Nothing, Integer} = nothing) = head(expr, n)
+limit(expr::ExprLike, n::Union{Nothing, Integer} = nothing) = head(expr, n)
 
 export limit
 # `head`/`tail` are already exported centrally in src/Polars.jl (shared with the
@@ -1110,7 +1159,7 @@ Returns the `k` rows of `expr` with the largest values of `by` (columns or expre
 `rev` is either a single `Bool` (applied to every `by` expression) or a `Vector{Bool}` the same
 length as `by`.
 """
-function top_k_by(expr::Expr, k, by...; rev = false)
+function top_k_by(expr::ExprLike, k, by...; rev = false)
     k = convert(Expr, k)
     by = _expr_vector(by)
     n_by = length(by)
@@ -1125,7 +1174,7 @@ export top_k_by
 Returns the `k` rows of `expr` with the smallest values of `by` (columns or expressions) -- the
 complement of [`top_k_by`](@ref).
 """
-function bottom_k_by(expr::Expr, k, by...; rev = false)
+function bottom_k_by(expr::ExprLike, k, by...; rev = false)
     k = convert(Expr, k)
     by = _expr_vector(by)
     n_by = length(by)
@@ -1158,7 +1207,7 @@ expression, a column name (`String` or `Symbol`), or a plain value to fall back 
 
 Note: a string is a column name here. Wrap it in [`lit`](@ref) to fall back to the string itself.
 """
-function Base.coalesce(first::Expr, rest...)
+function Base.coalesce(first::ExprLike, rest...)
     rest = map(x -> x isa Union{Selector, AbstractString, Symbol} ? _as_expr(x) : x, rest)
     exprs = _choices((first, rest...))
     return Expr(API.polars_expr_coalesce(exprs, length(exprs)))

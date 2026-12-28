@@ -123,20 +123,20 @@ function pivot(
 end
 
 """
-    upsample(df::DataFrame, time_column::String; by::Vector{String}=String[], every::AbstractString,
+    upsample(df::DataFrame, time_column::String; by::Vector{String}=String[], every,
              stable::Bool=true)::DataFrame
 
 Upsamples `df` to a regular `every`-spaced grid along `time_column` (a duration string like
-`"1h"`/`"1d"`; `time_column` must already be sorted within each `by` group). Newly-inserted rows
+`"1h"`, or a `Dates.Period` like `Hour(1)`; `time_column` must already be sorted within each `by` group). Newly-inserted rows
 have `missing` in every column except `time_column`/`by`. If `by` is given, upsampling happens
 independently per group. If `stable` is `true` (default), the original row order is maintained
 when `by` is given (at some extra cost); if `false`, order is not guaranteed.
 """
 function upsample(
-        df::DataFrame, time_column::ColId; by::Vector{<:ColId} = String[], every::AbstractString,
+        df::DataFrame, time_column::ColId; by::Vector{<:ColId} = String[], every::DurationLike,
         stable::Bool = true
     )
-    out = polars_dataframe_upsample(df, _names(by)..., _str(String(time_column))..., _str(every)..., stable)
+    out = polars_dataframe_upsample(df, _names(by)..., _str(String(time_column))..., _str(_duration_string(every))..., stable)
     return DataFrame(out)
 end
 

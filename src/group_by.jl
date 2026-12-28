@@ -147,9 +147,9 @@ windows; unlike an ordinary group-by, a row can be a member of multiple groups. 
 
 - `index_column`: time-indexed column (as `String` or `Expr`), e.g. `"timestamp"`
 - `group_by`: optional extra grouping keys (as `String`s or `Expr`s), e.g. `["store"]`
-- `every`: time window size (string, e.g. `"1d"`, `"2h"`)
-- `period`: repeat interval (defaults to `every`); string like `"1d"`
-- `offset`: time offset for window boundaries; string like `"0ns"` or `"1h"`
+- `every`: time window size, as a string or a `Dates.Period`, e.g. `"2h"` or `Hour(2)`
+- `period`: repeat interval (defaults to `every`), given the same way
+- `offset`: time offset for window boundaries, given the same way
 - `closed`: window closure `:left` (default), `:right`, `:both`, or `:none`
 - `label`: which timestamp to label the window `:left` (default), `:right`, or `:data_point`
 - `include_boundaries`: whether to label boundaries (default `false`)
@@ -171,7 +171,8 @@ function group_by_dynamic(
     )
     index_expr = _as_expr(index_column)
     group_by = _expr_vector(group_by)
-    period = something(period, every)
+    every, offset = _duration_string(every), _duration_string(offset)
+    period = period === nothing ? every : _duration_string(period)
     out = polars_lazy_frame_group_by_dynamic(
         df, index_expr, group_by, length(group_by), _str(every)..., _str(period)..., _str(offset)...,
         label, include_boundaries, closed, start_by
@@ -191,9 +192,10 @@ constant intervals; for constant intervals use `group_by_dynamic`. Returns a [`L
 
 - `index_column`: time-indexed column (as `String` or `Expr`), e.g. `"timestamp"`
 - `group_by`: optional extra grouping keys (as `String`s or `Expr`s), e.g. `["store"]`
-- `period`: rolling window size (string, e.g. `"7d"`, `"1h"`)
-- `offset`: where each window starts, relative to the row's own value; string like `"0ns"` or
-  `"-1d"`. The default is minus `period`: the window ends at the row, i.e. it is `(t - period, t]` for
+- `period`: rolling window size, as a string or a `Dates.Period`, e.g. `"7d"` or `Day(7)`, or `"2i"` for
+  an integer index column
+- `offset`: where each window starts, relative to the row's own value, e.g. `"0ns"` or
+  `Day(-1)`. The default is minus `period`: the window ends at the row, i.e. it is `(t - period, t]` for
   a row at `t`. With `"0ns"` it is `(t, t + period]` instead, which leaves the row itself out.
 - `closed`: window closure `:left`, `:right` (default), `:both`, or `:none`
 """
@@ -209,7 +211,9 @@ function rolling(
     )
     index_expr = _as_expr(index_column)
     group_by = _expr_vector(group_by)
-    offset = something(offset, startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period")
+    period = _duration_string(period)
+    offset = offset !== nothing ? _duration_string(offset) :
+        startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period"
     out = polars_lazy_frame_rolling(
         df, index_expr, group_by, length(group_by), _str(period)..., _str(offset)..., closed
     )
