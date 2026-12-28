@@ -242,6 +242,10 @@ end
                 (col("x") |> sort_by("i"), sort_by(col("x"), "i"), [missing, 3.0, 1.0, 2.0]),
                 (col("i") |> arg_sort(), arg_sort(col("i")), [1, 2, 0, 3]),
                 (col("s") |> Strings.replace_n(".", "-", 1), Strings.replace_n(col("s"), ".", "-", 1), ["-", "-", "-.b", "-"]),
+                (
+                    col("s") |> Strings.replace_n(".", "-", 1; literal = true), Strings.replace_n(col("s"), ".", "-", 1; literal = true),
+                    ["a", "1", "a-b", "-"],
+                ),
             )
             @test isequal(collect(select(gaps, c)[1]), expected)
             @test isequal(collect(select(gaps, d)[1]), expected)

@@ -2,6 +2,11 @@
 _counts(r, name, count = :count) = [(v[Symbol(name)], v[count]) for v in r[Symbol(name)]]
 # py-polars: operations/test_value_counts.py::test_value_counts, ::test_value_counts_expr
 @testset "value_counts: counts, proportions and sorting" begin
+    # the counts aren't sorted by default, so the plan does without the sort before them
+    sorted = sort(lazy(DataFrame((; a = [1, 1, 2]))), "a")
+    @test !occursin("SORT", explain(select(sorted, value_counts(col("a")))))
+    @test occursin("SORT", explain(select(sorted, value_counts(col("a"); sort = true))))
+
     r = select(DataFrame((; a = [1, 2, 2, 3])), value_counts(col("a")))
     @test sort(_counts(r, "a")) == [(1, 1), (2, 2), (3, 1)]
     @test nonmissingtype(fieldtype(nonmissingtype(eltype(r[:a])), :count)) == UInt32

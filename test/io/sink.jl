@@ -41,6 +41,19 @@ end
     end
 end
 
+@testset "the sinks keep the order of the rows by default" begin
+    # with fewer frames than this, the rows often stay in order by chance
+    lf = with_columns(concat([lazy(DataFrame((; a = 1:7))) for _ in 1:1000]), alias(lit("x"), "k"))
+    for (scan, sink) in _SINKS
+        path = _tmpfile()
+        sink(lf, path)
+        @test collect(collect(scan(path))[:a]) == repeat(1:7, 1000)
+    end
+    dir = mktempdir()
+    sink_parquet(lf, PartitionByKey(dir; by = "k"))
+    @test collect(read_parquet(joinpath(dir, "k=x", "*.parquet"))[:a]) == repeat(1:7, 1000)
+end
+
 # py-polars: io/test_sink.py::test_sink_empty
 @testset "sink of an empty result" begin
     none = DataFrame((; col1 = String[]))

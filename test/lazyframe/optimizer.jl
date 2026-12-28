@@ -4,6 +4,29 @@
 _opt_cols(df::DataFrame) = NamedTuple(Symbol(n) => collect(df[n]) for n in names(df))
 _opt_cols(lf::Polars.LazyFrame) = _opt_cols(collect(lf))
 
+# Without these options the rows can come out in the same order all the same, but the plan tells.
+@testset "$name: the plan shows $option, by default $default" for (name, query, option, default) in (
+        ("unique of names", (lf; options...) -> unique(lf, "a"; options...), :maintain_order, false),
+        ("unique of a vector", (lf; options...) -> unique(lf, ["a"]; options...), :maintain_order, false),
+        ("unique of all", (lf; options...) -> unique(lf; options...), :maintain_order, false),
+        ("group_by", (lf; options...) -> agg(group_by(lf, "a"; options...), sum(col("b"))), :maintain_order, false),
+        ("sort", (lf; options...) -> sort(lf, "a"; options...), :stable, true),
+        ("top_k", (lf; options...) -> top_k(lf, 2, "a"; options...), :stable, true),
+        ("bottom_k", (lf; options...) -> bottom_k(lf, 2, "a"; options...), :stable, true),
+        ("sort_by", (lf; options...) -> select(lf, sort_by(col("a"), "b"; options...)), :maintain_order, false),
+        ("curried sort_by", (lf; options...) -> select(lf, col("a") |> sort_by("b"; options...)), :maintain_order, false),
+    )
+    lf = lazy(DataFrame((; a = [1, 2, 1], b = [1, 2, 3])))
+    shown(; options...) = occursin("maintain_order: true", explain(query(lf; options...)))
+    @test shown() == default
+    @test shown(; (option => true,)...) && !shown(; (option => false,)...)
+end
+
+@testset "unique of an expression: the plan shows maintain_order, by default false" begin
+    shown(e) = occursin("unique_stable", explain(select(lazy(DataFrame((; a = [1]))), e)))
+    @test !shown(unique(col("a"))) && shown(unique(col("a"); maintain_order = true))
+end
+
 @testset "common subexpressions of a map_elements" begin
     # py-polars: lazyframe/test_cse.py::test_csee_python_function
     expr = map_elements(x -> 2x + 1, col("a"); return_type = Int64)

@@ -467,3 +467,9 @@ end
     write_parquet(parquet, df)
     @test isequal(collect(read_parquet(parquet)[:a]), collect(df[:a]))
 end
+
+@testset "collect of a series is a copy" begin
+    s = Series("a", [1, 2, 3])
+    collect(s)[1] = 99
+    @test collect(s) == [1, 2, 3]
+end
