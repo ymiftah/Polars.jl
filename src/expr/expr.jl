@@ -566,31 +566,55 @@ read as `String`s. Cast it to `String` first for the functions of `Strings`.
 @wrap_expr_method cast_categorical(expr::Expr) polars_expr_cast_categorical
 
 """
-    when(cond::Polars.Expr, then, otherwise)::Polars.Expr
+    when(cond, then)::Polars.Expr
+    when(cond, then, otherwise)::Polars.Expr
 
-Ternary conditional expression: evaluates to `then` for rows where `cond` is `true`, and to
-`otherwise` otherwise. `then`/`otherwise` may be `Polars.Expr`s or literal scalars (promoted
-via [`lit`](@ref)).
+Start a `when-then-otherwise` expression: evaluates to `then` for rows where `cond` is `true`, and to
+`otherwise` for the other rows, or to `missing` if there is no `otherwise`. `then` and `otherwise` are
+expressions or plain values (as with [`lit`](@ref)). `cond` is an expression, or the name of a Boolean
+column.
+
+Note: a string in the place of `then` or `otherwise` is that string, and not the name of a column:
+`when(col("x") > 0, "positive", "other")`. Use [`col`](@ref) for a column.
 """
-function when(cond::ExprLike, then, otherwise)
+function when(cond::Union{ExprLike, ColId}, then, otherwise = missing)
     then, otherwise = _choices((then, otherwise))
-    out = API.polars_expr_when_then_otherwise(cond, then, otherwise)
+    out = API.polars_expr_when_then_otherwise(_condition(cond), then, otherwise)
     return Expr(out)
 end
+when(::Union{ExprLike, ColId}) = throw(
+    ArgumentError(
+        "when needs the value for the rows where the condition holds: when(cond, then) or " *
+            "when(cond, then, otherwise). For several conditions, it is " *
+            "when(cond1 => then1, cond2 => then2; otherwise = value)"
+    )
+)
+
+_condition(cond::ColId) = _as_expr(cond)
+_condition(cond) = convert(Expr, cond)
 
 """
-    when(pairs::Pair...; otherwise)::Polars.Expr
+    when(pairs::Pair...; otherwise = missing)::Polars.Expr
 
-Chained conditional expression. Evaluates each `cond => value` pair in order and takes the first
-`value` whose `cond` is `true`, falling back to `otherwise` if none match. `cond`s must be `Polars.Expr`s; `value`s and `otherwise` may be `Polars.Expr`s or
-literal scalars (promoted via [`lit`](@ref)).
+Chained `when-then-otherwise` expression. Evaluates each `cond => value` pair in order and takes the
+first `value` whose `cond` is `true`, falling back to `otherwise` if none match, or to `missing` if
+there is no `otherwise`. Each `cond` is an expression or the name of a Boolean column; each `value` and
+`otherwise` are expressions or plain values (as with [`lit`](@ref)).
 
 ```julia
 when(col("x") == 1 => "one", col("x") == 2 => "two"; otherwise = "other")
 ```
+
+Note: a string in the place of a `value` or of `otherwise` is that string, and not the name of a column.
 """
-function when(pairs::Pair...; otherwise)
-    conds = Expr[convert(Expr, first(p)) for p in pairs]
+function when(pairs::Pair...; otherwise = missing)
+    isempty(pairs) && otherwise === missing && throw(
+        ArgumentError(
+            "when needs a condition and a value: when(cond, then), when(cond, then, otherwise) or " *
+                "when(cond1 => then1, cond2 => then2; otherwise = value)"
+        )
+    )
+    conds = Expr[_condition(first(p)) for p in pairs]
     vals = _choices((map(last, pairs)..., otherwise))
     otherwise = pop!(vals)
     return Expr(API.polars_expr_when_then(conds, vals, length(conds), otherwise))

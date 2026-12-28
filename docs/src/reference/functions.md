@@ -40,6 +40,16 @@ df_cond = DataFrame((; x = [1, 2, 3, 4], y = [true, false, true, false]))
 select(df_cond, when(col("y"), "yes", "no") |> alias("flag"))
 ```
 
+Without a value for the other rows, these are `missing`. Several conditions are given as pairs, of which the first that holds counts:
+
+```@example functions
+select(
+    df_cond,
+    when(col("x") > 2, col("x") * 10) |> alias("large"),
+    when(col("x") == 1 => "one", col("x") == 2 => "two") |> alias("name"),
+)
+```
+
 For casting functions (`cast`, `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`), see [Casting](@ref casting).
 
 ## Horizontal reductions
