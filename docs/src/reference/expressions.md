@@ -1,12 +1,11 @@
 # Expressions
 
-An `Expr` is an unevaluated column computation — the building block of every polars query.
-Expressions are only run when they appear in `select`, `with_columns`, `filter`, or `agg`; until
-then, they're just plans describing what to compute. For expressions that *construct* a column
-reference or literal from scratch (`col`, `lit`, `when`, ...), see [Functions](@ref).
+An `Expr` is a lazy column computation evaluated inside a context such as `select`, `with_columns`, `filter`, or `agg`. Expressions are composed left-to-right with `|>`, mirroring Python and Rust Polars' method chaining.
+
+For functions that construct an expression from scratch (`col`, `lit`, `when`, horizontal reductions, ranges), see [Functions](@ref).
 
 ```@setup expressions
-using Polars, Dates
+using Polars, Chain, Dates
 df = DataFrame((; x = [1, 2, 3, 4], y = [true, false, true, false]))
 ```
 
@@ -14,9 +13,9 @@ df = DataFrame((; x = [1, 2, 3, 4], y = [true, false, true, false]))
 Polars.Expr
 ```
 
-## Aggregation
+## [Aggregation](@id expr-aggregation)
 
-These collapse a column to a single value per group (or one value total for the whole dataframe).
+Functions that reduce a column (or group) to a single summary value.
 
 ```@docs
 sum
@@ -45,32 +44,43 @@ value_counts
 ```
 
 ```@example expressions
-select(df, sum(col("x")) |> alias("sum"), mean(col("x")) |> alias("mean"), std(col("x")) |> alias("std"))
-```
-
-```@example expressions
-dfagg = DataFrame((; x = [3, 1, 4, 2]))
 select(
-    dfagg,
-    min(col("x")) |> alias("min"), max(col("x")) |> alias("max"),
-    arg_min(col("x")) |> alias("arg_min"), arg_max(col("x")) |> alias("arg_max"),
-    count(col("x")) |> alias("count"), n_unique(col("x")) |> alias("n_unique"),
-    first(col("x")) |> alias("first"), last(col("x")) |> alias("last"),
+    df,
+    col("x") |> sum |> alias("sum"),
+    col("x") |> mean |> alias("mean"),
+    col("x") |> std |> alias("std"),
 )
 ```
 
-Unlike `min`/`max`, which ignore `NaN` (it never wins the comparison), `nan_min`/`nan_max`
-propagate it — if any value in the group is `NaN`, the result is `NaN`:
-
 ```@example expressions
-dfnan = DataFrame((; x = [1.0, NaN, 3.0]))
-select(dfnan, min(col("x")) |> alias("min"), nan_min(col("x")) |> alias("nan_min"), max(col("x")) |> alias("max"), nan_max(col("x")) |> alias("nan_max"))
+df_agg = DataFrame((; x = [3, 1, 4, 2]))
+select(
+    df_agg,
+    col("x") |> min |> alias("min"),
+    col("x") |> max |> alias("max"),
+    col("x") |> arg_min |> alias("arg_min"),
+    col("x") |> arg_max |> alias("arg_max"),
+    col("x") |> count |> alias("count"),
+    col("x") |> n_unique |> alias("n_unique"),
+    col("x") |> first |> alias("first"),
+    col("x") |> last |> alias("last"),
+)
 ```
 
-`cov`/`cor` take two columns rather than one; `cor` is the Pearson correlation coefficient (a
-constant column gives `NaN` rather than an error). `spearman_rank_corr` measures monotonic rather
-than strictly linear association, so a curved-but-monotonic relationship can score `1.0` there
-even though its Pearson correlation is lower:
+Unlike `min` and `max`, which ignore `NaN`, `nan_min` and `nan_max` propagate `NaN`:
+
+```@example expressions
+df_nan = DataFrame((; x = [1.0, NaN, 3.0]))
+select(
+    df_nan,
+    col("x") |> min |> alias("min"),
+    col("x") |> nan_min |> alias("nan_min"),
+    col("x") |> max |> alias("max"),
+    col("x") |> nan_max |> alias("nan_max"),
+)
+```
+
+Pairwise reductions (`cov`, `cor`, `spearman_rank_corr`) take two expressions:
 
 ```@example expressions
 df_corr = DataFrame((; x = [1.0, 2.0, 3.0, 4.0], y = [1.0, 8.0, 27.0, 64.0]))
@@ -82,37 +92,39 @@ select(
 )
 ```
 
-`value_counts(expr; sort=false, parallel=false, name="count", normalize=false)` counts occurrences
-of each unique value, returning a **Struct** column — a value/count pair per row, with the count
-field named `name`. Unpack it with `Structs.field_by_name` (see [`struct`](@ref expr-struct)):
+`value_counts` returns a `Struct` column of value/count pairs that can be unpacked with `Structs.field_by_name`:
 
 ```@example expressions
-df5 = DataFrame((; g = ["a", "a", "b", "b", "b"]))
-counts = select(df5, value_counts(col("g"); sort = true) |> alias("vc"))
-select(counts, Structs.field_by_name(col("vc"), "g"), Structs.field_by_name(col("vc"), "count"))
+df_vc = DataFrame((; g = ["a", "a", "b", "b", "b"]))
+counts = select(df_vc, col("g") |> value_counts(; sort = true) |> alias("vc"))
+select(
+    counts,
+    col("vc") |> Structs.field_by_name("g"),
+    col("vc") |> Structs.field_by_name("count"),
+)
 ```
 
-`skew` and `Polars.kurtosis` measure the shape of a column's distribution; a constant
-(zero-variance) column gives `NaN` for kurtosis rather than an error. With StatsBase.jl loaded,
-the bare `kurtosis(expr)`/`skewness(expr)` also work.
+Distribution shape statistics (`skew`, `Polars.kurtosis`; bare `kurtosis` and `skewness` also work when StatsBase.jl is loaded):
 
 ```@example expressions
 df_shape = DataFrame((; x = [1, 2, 3, 2, 2, 3, 0]))
 select(
     df_shape,
-    skew(col("x")) |> alias("skew"),
-    Polars.kurtosis(col("x")) |> alias("kurtosis"),
+    col("x") |> skew |> alias("skew"),
+    col("x") |> Polars.kurtosis |> alias("kurtosis"),
 )
 ```
 
-`unique` (distinct values of a column) is documented once, on the [DataFrame](@ref) page (it shares
-a name with the frame-level row-dedup verb) — inside `agg`, per-group results are automatically
-collected into a `List` (see [`list`](@ref expr-list)) so the aggregation still produces one row
-per group:
+`unique` (documented on [DataFrame](@ref)) also works on expressions. Inside `agg`, distinct values per group are collected into a `List`:
 
 ```@example expressions
-dfu = DataFrame((; g = ["a", "a", "b"], x = [1, 1, 2]))
-collect(agg(group_by(lazy(dfu), "g"), unique(col("x")) |> alias("distinct_x")))
+df_u = DataFrame((; g = ["a", "a", "b"], x = [1, 1, 2]))
+@chain df_u begin
+    lazy
+    group_by("g"; maintain_order = true)
+    agg(col("x") |> unique |> alias("distinct_x"))
+    collect
+end
 ```
 
 ## Boolean
@@ -136,47 +148,45 @@ xor
 and
 ```
 
-`is_finite`/`is_infinite`/`is_nan`/`is_null`/`is_not_null` are row-wise boolean flags; `not` negates
-a boolean expression, matching polars' three-valued logic (`not` of `null` is `null`, not `true`):
-
 ```@example expressions
-dfflags = DataFrame((; x = Union{Float64, Missing}[1.0, NaN, Inf, missing]))
+df_flags = DataFrame((; x = Union{Float64, Missing}[1.0, NaN, Inf, missing]))
 select(
-    dfflags,
-    col("x"), is_finite(col("x")) |> alias("finite"), is_infinite(col("x")) |> alias("infinite"),
-    is_nan(col("x")) |> alias("nan"), is_null(col("x")) |> alias("null"), is_not_null(col("x")) |> alias("not_null"),
+    df_flags,
+    col("x"),
+    col("x") |> is_finite |> alias("finite"),
+    col("x") |> is_infinite |> alias("infinite"),
+    col("x") |> is_nan |> alias("nan"),
+    col("x") |> is_null |> alias("null"),
+    col("x") |> is_not_null |> alias("not_null"),
 )
 ```
 
 ```@example expressions
-select(df, !col("y") |> alias("not_y"))
+select(df, col("y") |> not |> alias("not_y"))
 ```
-
-`is_duplicated`/`is_unique` are row-wise flags — the expression-level companion to `unique` (see
-[DataFrame](@ref)):
 
 ```@example expressions
-df7 = DataFrame((; x = [1, 1, 2, 3, 3, 3]))
-select(df7, col("x"), is_duplicated(col("x")) |> alias("dup"), is_unique(col("x")) |> alias("uniq"))
+df_dup = DataFrame((; x = [1, 1, 2, 3, 3, 3]))
+select(
+    df_dup,
+    col("x"),
+    col("x") |> is_duplicated |> alias("dup"),
+    col("x") |> is_unique |> alias("uniq"),
+)
 ```
-
-`is_between(expr, lower, upper; closed=:both)` checks each value against a `[lower, upper]` range;
-`closed` controls which side(s) are inclusive:
 
 ```@example expressions
-dfbetween = DataFrame((; x = [1, 2, 3, 4, 5]))
-select(dfbetween, col("x"), is_between(col("x"), 2, 4) |> alias("between"))
+df_between = DataFrame((; x = [1, 2, 3, 4, 5]))
+select(
+    df_between,
+    col("x"),
+    col("x") |> is_between(2, 4) |> alias("between"),
+)
 ```
-
-`eq`/`Base.lt`/`gt`/`or`/`xor`/`and` are named-function equivalents of the comparison/logical
-operators (`.==`, `.>`, `.\|`, `.&`) — see [Named binary functions](@ref) below for when to reach
-for them over the operator form. `Selectors` (see [Selectors](@ref)) also overload `\|`/`&`/`-`/
-`xor` for set algebra over *columns matched*, rather than *row values* — the `xor` docstring above
-covers both meanings.
 
 ## Computation
 
-Math, rounding, and other elementwise numeric transforms.
+Math, rounding, null handling, cumulative, rolling, and exponentially-weighted operations.
 
 ```@docs
 Base.abs
@@ -248,155 +258,145 @@ Base.coalesce
 ```
 
 ```@example expressions
-select(df, ((col("x") + 1) * 2) |> alias("plus_one_times_two"), (col("x") ^ 2) |> alias("squared"))
-```
-
-The named unary/binary functions work the same as their operator forms:
-
-```@example expressions
-dfmath = DataFrame((; x = [-4.0, 9.0, 2.5]))
 select(
-    dfmath,
-    abs(col("x")) |> alias("abs"), floor(col("x")) |> alias("floor"), ceil(col("x")) |> alias("ceil"),
-    sqrt(abs(col("x"))) |> alias("sqrt"), exp(col("x")) |> alias("exp"), sign(col("x")) |> alias("sign"),
+    df,
+    ((col("x") + 1) * 2) |> alias("plus_one_times_two"),
+    (col("x") ^ 2) |> alias("squared"),
 )
 ```
 
 ```@example expressions
-select(dfmath, pow(col("x"), lit(2.0)) |> alias("squared"), log(lit(2.0), abs(col("x"))) |> alias("log2"), rem(col("x"), lit(3.0)) |> alias("rem3"))
-```
-
-```@example expressions
-dftrig = DataFrame((; theta = [0.0, pi / 2, pi]))
+df_math = DataFrame((; x = [-4.0, 9.0, 2.5]))
 select(
-    dftrig,
-    cos(col("theta")) |> alias("cos"), sin(col("theta")) |> alias("sin"), tan(col("theta")) |> alias("tan"),
-    cosh(col("theta")) |> alias("cosh"), sinh(col("theta")) |> alias("sinh"), tanh(col("theta")) |> alias("tanh"),
+    df_math,
+    col("x") |> abs |> alias("abs"),
+    col("x") |> floor |> alias("floor"),
+    col("x") |> ceil |> alias("ceil"),
+    col("x") |> abs |> sqrt |> alias("sqrt"),
+    col("x") |> exp |> alias("exp"),
+    col("x") |> sign |> alias("sign"),
 )
 ```
 
-`arccos`/`degrees`/`radians` round out the trigonometry family; `log10`/`log1p` round out `log`
-(`log10` is pure Julia composition over the binary `log` -- there is no dedicated `Expr::log10`
-upstream).
-
-!!! note "`log` takes the base first"
-    `log(base, x)` matches `Base.log`'s own argument order (`log(2, 8) == 3`), **not** polars'
-    `Expr.log(base)`, which takes the value first. Since both arguments are expressions, a flipped
-    call is silently wrong rather than an error -- write `log(lit(2), col("x"))` for log base 2.
-
 ```@example expressions
-dfmath2 = DataFrame((; x = [1.0, 100.0], theta = [1.0, 0.0]))
 select(
-    dfmath2,
-    arccos(col("theta")) |> alias("arccos"), degrees(col("theta")) |> alias("degrees"), radians(col("theta")) |> alias("radians"),
-    log10(col("x")) |> alias("log10"), log1p(col("x")) |> alias("log1p"),
+    df_math,
+    pow(col("x"), lit(2.0)) |> alias("squared"),
+    log(lit(2.0), col("x") |> abs) |> alias("log2"),
+    rem(col("x"), lit(3.0)) |> alias("rem3"),
 )
 ```
 
-`null_count` counts nulls the way `count` counts non-nulls:
-
 ```@example expressions
-dfflags2 = DataFrame((; x = Union{Float64, Missing}[1.0, NaN, Inf, missing]))
-select(dfflags2, null_count(col("x")) |> alias("nulls"), drop_nans(col("x")) |> alias("no_nans"))
-```
-
-`fill_nan` replaces `NaN` values, the `NaN`-specific counterpart to `fill_null`:
-
-```@example expressions
-dfnan2 = DataFrame((; x = [1.0, NaN, 3.0]))
-select(dfnan2, fill_nan(col("x"), lit(0.0)) |> alias("filled"))
-```
-
-`shift`/`pct_change` look back (or, with a negative argument, ahead) within the column:
-
-```@example expressions
-dfshift = DataFrame((; x = [10, 20, 30]))
-select(dfshift, shift(col("x"), lit(1)) |> alias("shifted"), pct_change(col("x"), lit(1)) |> alias("pct_change"))
-```
-
-`coalesce(exprs...)` returns the first non-null value among `exprs`, evaluated left to right:
-
-```@example expressions
-df11 = DataFrame((; a = [missing, 2, missing], b = [1, missing, missing], c = [9, 9, 9]))
-select(df11, coalesce(col("a"), col("b"), col("c")) |> alias("first_non_null"))
-```
-
-`interpolate(expr; method=:linear)` fills `null`s by interpolating between the surrounding non-null
-values (`:linear` or `:nearest`); pairs naturally with `upsample` (see [DataFrame](@ref)):
-
-```@example expressions
-df12 = DataFrame((; x = [missing, 1.0, missing, missing, 4.0, missing]))
-select(df12, interpolate(col("x")) |> alias("linear"), interpolate(col("x"); method = :nearest) |> alias("nearest"))
-```
-
-`replace`/`replace_strict` replace values by an explicit old→new mapping, unlike `fill_null`'s
-fixed/strategy-based fill:
-
-```@example expressions
-df6 = DataFrame((; x = ["a", "b", "c", "d"]))
-select(df6, replace(col("x"), lit(["a", "c"]), lit(["A", "C"])) |> alias("r"))
-```
-
-```@example expressions
-select(df6, replace_strict(col("x"), lit("a"), lit("A"); default = lit("?")) |> alias("r"))
-```
-
-`replace_strict`'s strict counterpart raises an error rather than silently passing values through
-when `default` is omitted **and** the mapping doesn't cover every value in the column (matches
-upstream polars semantics).
-
-`fill_null` also has a keyword form (a fill *strategy* instead of a fixed value):
-
-```@example expressions
-dffs = DataFrame((; x = [1, missing, missing, 4]))
-select(dffs, fill_null(col("x"); strategy = :forward) |> alias("ffill"))
-```
-
-[`forward_fill`](@ref)/[`backward_fill`](@ref) are shorthands for the `:forward`/`:backward`
-strategies.
-
-`rolling_mean`/`rolling_sum`/`rolling_min`/`rolling_max`/`rolling_std`/`rolling_var` compute a
-moving-window statistic: the window at a given row covers that row and the `window_size - 1` rows
-before it. `min_samples` (default `window_size`) is how many non-null values the window needs
-before producing a result — the leading `min_samples - 1` rows are `null`. `center` labels each
-result at the middle of its window instead of the last row:
-
-```@example expressions
-dfroll = DataFrame((; x = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+df_trig = DataFrame((; theta = [0.0, pi / 2, pi]))
 select(
-    dfroll,
+    df_trig,
+    col("theta") |> cos |> alias("cos"),
+    col("theta") |> sin |> alias("sin"),
+    col("theta") |> tan |> alias("tan"),
+    col("theta") |> cosh |> alias("cosh"),
+    col("theta") |> sinh |> alias("sinh"),
+    col("theta") |> tanh |> alias("tanh"),
+)
+```
+
+!!! note "`log` argument order"
+    `log(base, x)` follows `Base.log` (`log(2, 8) == 3`), taking the base first rather than the value first. Write `log(lit(2), col("x"))` for $\log_2(x)$.
+
+```@example expressions
+df_math2 = DataFrame((; x = [1.0, 100.0], theta = [1.0, 0.0]))
+select(
+    df_math2,
+    col("theta") |> arccos |> alias("arccos"),
+    col("theta") |> degrees |> alias("degrees"),
+    col("theta") |> radians |> alias("radians"),
+    col("x") |> log10 |> alias("log10"),
+    col("x") |> log1p |> alias("log1p"),
+)
+```
+
+Missing values, `NaN`, and value replacement:
+
+```@example expressions
+df_null = DataFrame((; x = Union{Float64, Missing}[1.0, NaN, Inf, missing]))
+select(
+    df_null,
+    col("x") |> null_count |> alias("nulls"),
+    col("x") |> drop_nans |> alias("no_nans"),
+)
+```
+
+```@example expressions
+df_nan2 = DataFrame((; x = [1.0, NaN, 3.0]))
+select(df_nan2, col("x") |> fill_nan(0.0) |> alias("filled"))
+```
+
+```@example expressions
+df_fill = DataFrame((; x = [1, missing, missing, 4]))
+select(
+    df_fill,
+    col("x") |> fill_null(; strategy = :forward) |> alias("ffill"),
+    col("x") |> backward_fill |> alias("bfill"),
+)
+```
+
+```@example expressions
+df_interp = DataFrame((; x = [missing, 1.0, missing, missing, 4.0, missing]))
+select(
+    df_interp,
+    col("x") |> interpolate |> alias("linear"),
+    col("x") |> interpolate(; method = :nearest) |> alias("nearest"),
+)
+```
+
+```@example expressions
+df_rep = DataFrame((; x = ["a", "b", "c", "d"]))
+select(
+    df_rep,
+    replace(col("x"), lit(["a", "c"]), lit(["A", "C"])) |> alias("replaced"),
+    col("x") |> replace_strict("a", "A"; default = "?") |> alias("strict"),
+)
+```
+
+```@example expressions
+df_coal = DataFrame((; a = [missing, 2, missing], b = [1, missing, missing], c = [9, 9, 9]))
+select(df_coal, coalesce(col("a"), col("b"), col("c")) |> alias("first_non_null"))
+```
+
+Shifts, rolling windows, and exponentially-weighted moving statistics:
+
+```@example expressions
+df_shift = DataFrame((; x = [10, 20, 30]))
+select(
+    df_shift,
+    col("x") |> shift(1) |> alias("shifted"),
+    col("x") |> pct_change(1) |> alias("pct_change"),
+)
+```
+
+```@example expressions
+df_roll = DataFrame((; x = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+select(
+    df_roll,
     col("x"),
-    rolling_mean(col("x"), 3) |> alias("rolling_mean"),
-    rolling_mean(col("x"), 3; center = true) |> alias("centered"),
+    col("x") |> rolling_mean(3) |> alias("rolling_mean"),
+    col("x") |> rolling_mean(3; center = true) |> alias("centered"),
+    col("x") |> rolling_std(3) |> alias("std"),
+    col("x") |> rolling_var(3; ddof = 0) |> alias("var_pop"),
 )
 ```
 
-`rolling_std`/`rolling_var` also take `ddof` (the divisor for a window of length `N` is `N - ddof`,
-defaulting to `1`):
-
 ```@example expressions
-select(dfroll, rolling_std(col("x"), 3) |> alias("std"), rolling_var(col("x"), 3; ddof = 0) |> alias("var_pop"))
-```
-
-`ewm_mean`/`ewm_std`/`ewm_var` compute an exponentially-weighted moving statistic instead of a
-fixed window: each value's weight decays geometrically the further back it is. Exactly one of
-`com`, `span`, `half_life`, `alpha` selects the decay rate:
-
-```@example expressions
-dfewm = DataFrame((; x = [2.0, 5.0, 3.0]))
+df_ewm = DataFrame((; x = [2.0, 5.0, 3.0]))
 select(
-    dfewm,
+    df_ewm,
     col("x"),
-    ewm_mean(col("x"); alpha = 0.5) |> alias("ewm_mean"),
-    ewm_std(col("x"); alpha = 0.5) |> alias("ewm_std"),
+    col("x") |> ewm_mean(; alpha = 0.5) |> alias("ewm_mean"),
+    col("x") |> ewm_std(; alpha = 0.5) |> alias("ewm_std"),
 )
 ```
 
-`adjust` (default `true`) picks between the two weighting schemes -- see [`ewm_mean`](@ref)'s
-docstring for the exact recurrence used when `adjust = false`. `ewm_mean_by` (a separate,
-time-column-based decay) is not implemented.
-
-## Manipulation/selection
+## Manipulation and selection
 
 ```@docs
 implode
@@ -428,101 +428,59 @@ shuffle
 Base.reshape
 ```
 
-`filter`, `sort`, `head`/`tail` on an `Expr` are documented alongside their `LazyFrame`/`DataFrame`
-counterparts in [DataFrame](@ref) -- same name, different receiver type, same idea: `filter(col("x"),
-col("x") .> 0)` keeps only `col("x")`'s own values matching the predicate (as opposed to `filter`
-on a frame, which drops whole rows), and likewise `sort(col("x"))`/`head(col("x"), n)`/`tail(col("x"),
-n)` operate on `col("x")`'s values alone. These are the standard idioms inside `agg`/`over` for
-per-group computations that don't need a full row filter.
-
-`top_k_by(expr, k, by...)`/`bottom_k_by(expr, k, by...)` are the `by`-key counterparts to
-`top_k`/`bottom_k`, analogous to how `sort_by` relates to `sort` -- the `k` rows of `expr` with the
-largest/smallest values of `by`:
+`filter`, `sort`, `head`, and `tail` also have `Expr` methods (documented alongside their frame counterparts in [DataFrame](@ref)) for operating on an expression's own values inside `agg` or `over`.
 
 ```@example expressions
-df5 = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [3, 1, 10, 20, 5]))
-select(df5, top_k_by(col("x"), 2, col("x")) |> alias("top2"))
-```
-
-`get(expr, index)` is the scalar counterpart to `gather` (which takes a vector of indices) --
-`index` is 0-based and may be negative, and accepts anything `lit` does. `limit` is an alias for
-`head`. `slice(expr, offset, length)` slices `expr`'s own result (`offset` may be negative).
-
-`reverse` reverses row order; `flatten` is the expression-level inverse of `implode` — it explodes
-a `List`-typed column back into one row per element (see [`list`](@ref expr-list)):
-
-```@example expressions
-dfshape = DataFrame((; x = [10, 20, 30]))
-select(dfshape, reverse(col("x")) |> alias("reversed"))
+df_topk = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [3, 1, 10, 20, 5]))
+select(df_topk, col("x") |> top_k(2) |> alias("top2"))
 ```
 
 ```@example expressions
-imploded = select(dfshape, implode(col("x")) |> alias("x"))
-select(imploded, flatten(col("x")) |> alias("flattened"))
-```
-
-`over(expr, partition_by...)` broadcasts a per-group result back to all rows in the group; `rank`
-ranks within a group:
-
-```@example expressions
-df2 = DataFrame((; g = ["a", "a", "b", "b"], x = [1, 2, 3, 4]))
-select(df2, col("x"), over(sum(col("x")), "g") |> alias("group_sum"))
-```
-
-`sort_by(expr, by...)` sorts `expr`'s values according to a *different* expression/column than
-`expr` itself — typically used inside `agg`/`over` for "most recent row per group" or "top N per
-group" style queries:
-
-```@example expressions
-df3 = DataFrame((; g = ["a", "a", "b", "b", "b"], t = [2, 1, 3, 1, 2], x = [20, 10, 30, 5, 15]))
-select(df3, col("x") |> sort_by("t"; rev = true))
+df_shape2 = DataFrame((; x = [10, 20, 30]))
+select(df_shape2, col("x") |> reverse |> alias("reversed"))
 ```
 
 ```@example expressions
-with_columns(df3, (sum(col("x")) |> over("g")) |> alias("group_total"))
+imploded = select(df_shape2, col("x") |> implode |> alias("x"))
+select(imploded, col("x") |> flatten |> alias("flattened"))
 ```
 
-`sample_n`/`sample_frac` randomly sample values, both accepting a `seed` for reproducibility:
+Window evaluation (`over`) and sorting by another key (`sort_by`):
 
 ```@example expressions
-df4 = DataFrame((; x = collect(1:10)))
-select(df4, sample_n(col("x"), 3; seed = 42))
+df_win = DataFrame((; g = ["a", "a", "b", "b", "b"], t = [2, 1, 3, 1, 2], x = [20, 10, 30, 5, 15]))
+select(df_win, col("x") |> sort_by("t"; rev = true))
 ```
 
-`gather(expr, idx)` takes values by index; `gather_every(expr, n; offset)` takes every `n`th value.
+```@example expressions
+with_columns(df_win, col("x") |> sum |> over("g") |> alias("group_total"))
+```
 
-`gather`'s indices are **0-based**, and negative indices count from the end. `nth` and
-`Selectors.by_index` are 1-based instead, because they pick a column from a position written
-literally in the call, where Julia's own 1-based convention applies. `gather`'s `idx` is data
-rather than a literal — it usually comes from `arg_sort`, `arg_min` or `arg_max`, which return
-0-based positions — so `gather` shares their convention and `gather(x, arg_sort(y))` composes
-without an offset.
+Sampling and indexing (`gather` uses 0-based indices so it composes directly with `arg_sort`, `arg_min`, and `arg_max`):
+
+```@example expressions
+df_sample = DataFrame((; x = collect(1:10)))
+select(df_sample, col("x") |> sample_n(3; seed = 42))
+```
 
 ```@example expressions
 df_gather = DataFrame((; x = [10, 20, 30, 40]))
-select(df_gather, gather(col("x"), lit([0, -1])) |> alias("first_last"))
+select(
+    df_gather,
+    gather(col("x"), lit([0, -1])) |> alias("first_last"),
+    gather_every(col("x"), 2) |> alias("every_other"),
+)
+```
+
+Run-length encoding (`rle` and `rle_id`):
+
+```@example expressions
+df_rle = DataFrame((; x = [1, 1, 2, 2, 2, 3]))
+select(df_rle, col("x") |> rle)
 ```
 
 ```@example expressions
-select(df_gather, gather_every(col("x"), 2) |> alias("every_other"))
-```
-
-By default (`null_on_oob = false`), an out-of-bounds `gather` index raises rather than silently
-returning `missing`; pass `null_on_oob = true` to get `missing` for out-of-range positions instead.
-
-### Run-length encoding: `rle`/`rle_id`
-
-`rle` collapses consecutive runs of identical values into one row per run (a `Struct{len, value}`
-— see [Struct](@ref expr-struct)); `rle_id` instead keeps one row per input row, mapping each to a 0-indexed
-run ID that increments at every run boundary:
-
-```@example expressions
-df5 = DataFrame((; x = [1, 1, 2, 2, 2, 3]))
-select(df5, rle(col("x")))
-```
-
-```@example expressions
-select(df5, col("x"), rle_id(col("x")) |> alias("run_id"))
+select(df_rle, col("x"), col("x") |> rle_id |> alias("run_id"))
 ```
 
 ## Binning
@@ -533,30 +491,18 @@ qcut
 qcut_uniform
 ```
 
-`cut`/`qcut`/`qcut_uniform` bin continuous values into discrete, labelled categories -- a
-labelled Enum/Categorical column that [`cast_categorical`](@ref) columns already materialize as
-(plain `String`), so no extra step is needed to read the result back:
+With CategoricalArrays.jl loaded, bare `cut` also works.
 
 ```@example expressions
-dfcut = DataFrame((; x = [-2, -1, 0, 1, 2]))
-select(dfcut, col("x"), Polars.cut(col("x"), [-1.0, 1.0]) |> alias("cut"))
+df_cut = DataFrame((; x = [-2, -1, 0, 1, 2]))
+select(
+    df_cut,
+    col("x"),
+    col("x") |> Polars.cut([-1.0, 1.0]) |> alias("cut"),
+    col("x") |> qcut([0.25, 0.50]) |> alias("qcut"),
+    col("x") |> qcut_uniform(2; labels = ["low", "high"]) |> alias("qcut_uniform"),
+)
 ```
-
-`qcut` bins by quantile probability instead of an explicit breakpoint; `qcut_uniform` is the
-uniform-bin-count shorthand:
-
-```@example expressions
-select(dfcut, col("x"), qcut(col("x"), [0.25, 0.50]) |> alias("qcut"))
-```
-
-```@example expressions
-select(dfcut, col("x"), qcut_uniform(col("x"), 2; labels = ["low", "high"]) |> alias("qcut_uniform"))
-```
-
-With CategoricalArrays.jl loaded, the bare `cut(expr, breaks)` also works.
-
-`include_breaks` (returning a `Struct` of breakpoint and category together, instead of just the
-category) is not implemented for any of the three.
 
 ## Name
 
@@ -572,16 +518,13 @@ keep_name
 ```
 
 ```@example expressions
-dfk = DataFrame((; x = [1, 2, 3]))
-select(dfk, keep_name(alias(col("x"), "renamed")))
+df_name = DataFrame((; x = [1, 2, 3]))
+select(df_name, col("x") |> alias("renamed") |> keep_name)
 ```
 
-`prefix_fields`/`suffix_fields` rename every *field* of a Struct-typed expression, unlike
-`prefix`/`suffix`, which rename the expression's own output name:
-
 ```@example expressions
-dfs = DataFrame((; x = [(a = 1, b = 2)]))
-select(dfs, prefix_fields(col("x"), "p_"))
+df_struct = DataFrame((; x = [(a = 1, b = 2)]))
+select(df_struct, col("x") |> prefix_fields("p_"))
 ```
 
 ## [Casting](@id casting)
@@ -594,133 +537,103 @@ cast_decimal
 cast_categorical
 ```
 
-`cast(expr, dtype)` handles every plain, parameter-free dtype (`Bool`, `Int64`, `Float64`,
-`String`, ...); `cast_datetime`/`cast_duration`/`cast_categorical`/`cast_decimal` cover the
-dtypes that need extra parameters a single-type argument can't carry (time unit/zone, precision/
-scale).
+`cast` handles all plain Julia types as well as `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, and `Dates.Millisecond`. Use `cast_datetime`, `cast_duration`, `cast_decimal`, and `cast_categorical` when passing explicit Polars dtype parameters:
 
 ```@example expressions
-dfc = DataFrame((; ns = Int64[0, 3_600_000_000_000]))
-select(dfc, cast_duration(col("ns"); time_unit = :ns) |> alias("d"))
+df_cast = DataFrame((; ns = Int64[0, 3_600_000_000_000]))
+select(df_cast, col("ns") |> cast_duration(; time_unit = :ns) |> alias("d"))
 ```
 
 ## Named binary functions
 
-Every arithmetic/comparison/logical operator has a named-function equivalent. These matter when an
-expression is built programmatically — e.g. picking which comparison to apply from a variable
-instead of hardcoding an infix operator.
+Every arithmetic, comparison, and logical operator also has a named-function equivalent, useful when constructing expressions programmatically:
 
 | Function | Operator equivalent |
 |---|---|
-| `eq(a, b)` | `a .== b` |
-| `gt(a, b)` | `a .> b` |
-| `and(a, b)` | `a .& b` |
-| `or(a, b)` | `a .\| b` |
+| `eq(a, b)` | `a == b` |
+| `Base.lt(a, b)` | `a < b` |
+| `gt(a, b)` | `a > b` |
+| `and(a, b)` | `a & b` |
+| `or(a, b)` | `a \| b` |
+| `xor(a, b)` | `a ⊻ b` |
 | `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `pow(a, b)` | `+`, `-`, `*`, `^` |
 | `div(a, b)`, `rem(a, b)` | `÷`, `%` |
-| `/` *(pass the operator itself)* | `/` |
-| `xor(a, b)` | `a .⊻ b` |
-| `Base.lt(a, b)` | *(no infix operator; use `.>` and flip arguments)* |
+| `fld(a, b)`, `mod(a, b)` | *(floor division and remainder)* |
+| `/` | `/` |
 
 ```@example expressions
 comparisons = Dict("gt" => gt, "eq" => eq)
-op = comparisons["gt"] # picked at runtime, e.g. from user input
+op = comparisons["gt"]
 select(df, op(col("x"), lit(2)) |> alias("cmp"))
 ```
 
 ```@example expressions
-select(df, xor(col("y"), lit(true)) |> alias("not_y"))
+df_bin = DataFrame((; a = [1, 2, 3], b = [3, 2, 1]))
+select(
+    df_bin,
+    eq(col("a"), col("b")) |> alias("eq"),
+    Base.lt(col("a"), col("b")) |> alias("lt"),
+    and(col("a") > 1, col("b") > 1) |> alias("and"),
+    or(col("a") > 2, col("b") > 2) |> alias("or"),
+)
 ```
-
-```@example expressions
-dfbin = DataFrame((; a = [1, 2, 3], b = [3, 2, 1]))
-select(dfbin, eq(col("a"), col("b")) |> alias("eq"), and(col("a") .> 1, col("b") .> 1) |> alias("and"), or(col("a") .> 2, col("b") .> 2) |> alias("or"))
-```
-
-```@example expressions
-select(dfbin, add(col("a"), col("b")) |> alias("add"), sub(col("a"), col("b")) |> alias("sub"), mul(col("a"), col("b")) |> alias("mul"), div(col("a"), col("b")) |> alias("div"))
-```
-
-`<` has no `Expr` method — call `Base.lt` qualified, or use `.>` with the arguments flipped:
-
-```@example expressions
-select(df, Base.lt(col("x"), lit(3)))
-```
-
-The product aggregation is bound to plain `prod`, same as the rest of the [Aggregation](@ref)
-table above.
 
 ## Curried forms for pipe-based composition
 
-Most binary `Expr` functions — anything that takes an expression plus one or more extra arguments
-with no natural operator equivalent — have a curried (`Base.Fix2`-style) form: call it with just
-the extra arguments to get back a one-argument function, for `expr |> f(args...)` instead of
-`f(expr, args...)`. This reads naturally inside a `@chain` or a long `|>` pipeline, mirroring
-Python polars' fluent `.method(...)` chaining style.
+Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase`, ...) works with `|>` directly. In addition, most multi-argument and keyword `Expr` functions provide a curried form `f(args...; kwargs...)` returning a callable `expr -> f(expr, args...; kwargs...)` for left-to-right piping:
 
 | Function | Curried form |
 |---|---|
-| `is_in(expr, values)` | `is_in(values)` — a bare `Vector` is auto-wrapped in `implode(...)` (see `lit(::Vector)` below) |
-| `fill_null(expr, value)` | `fill_null(value)` |
-| `fill_nan(expr, value)` | `fill_nan(value)` |
-| `shift(expr, n)` | `shift(n)` |
-| `pct_change(expr, n)` | `pct_change(n)` |
-| `clip(expr, min, max)` | `clip(min, max)` |
-| `replace_strict(expr, old, new; default)` | `replace_strict(old, new; default)` |
-| `quantile(expr, q; method)` | `quantile(q; method)` |
-| `top_k(expr, k)` | `top_k(k)` |
-| `sample_n(expr, n; ...)` | `sample_n(n; ...)` |
-| `sample_frac(expr, frac; ...)` | `sample_frac(frac; ...)` |
-| `rolling_mean(expr, window_size; ...)` | `rolling_mean(window_size; ...)` — same for `rolling_sum`/`rolling_min`/`rolling_max`/`rolling_std`/`rolling_var` |
-| `ewm_mean(expr; com, span, half_life, alpha, adjust, min_samples, ignore_nulls)` | `ewm_mean(; com, span, half_life, alpha, adjust, min_samples, ignore_nulls)` — same for `ewm_std`/`ewm_var` (plus `bias`) |
-| `Polars.cut(expr, breaks; labels, left_closed)` | `Polars.cut(breaks; labels, left_closed)` |
-| `qcut(expr, probs; labels, left_closed, allow_duplicates)` | `qcut(probs; labels, left_closed, allow_duplicates)` |
-| `qcut_uniform(expr, n_bins; labels, left_closed, allow_duplicates)` | `qcut_uniform(n_bins; labels, left_closed, allow_duplicates)` |
-| `is_between(expr, lower, upper; closed)` | `is_between(lower, upper; closed)` |
-| `skew(expr; bias)` | `skew(; bias)` |
-| `Polars.kurtosis(expr; fisher, bias)` | `Polars.kurtosis(; fisher, bias)` |
-| `over(expr, partition_by...)` | `over(partition_by::String...)` |
-| `sort_by(expr, by...; ...)` | `sort_by(by::String...; ...)` |
-| `arg_sort(expr; descending, nulls_last)` | `arg_sort(; descending, nulls_last)` |
-| `rank(expr; method, descending)` | `rank(; method, descending)` |
-| `value_counts(expr; sort, parallel, name, normalize)` | `value_counts(; sort, parallel, name, normalize)` |
-| `interpolate(expr; method)` | `interpolate(; method)` |
-| `cum_sum`/`cum_prod`/`cum_min`/`cum_max`/`cum_count(expr; reverse)` | `cum_sum`/`cum_prod`/`cum_min`/`cum_max`/`cum_count(; reverse)` |
-| `Statistics.std(expr; ddof)`, `Statistics.var(expr; ddof)` | `std(; ddof)`, `var(; ddof)` |
+| `alias`, `prefix`, `suffix`, `prefix_fields`, `suffix_fields` | `alias(name)`, `prefix(p)`, `suffix(s)`, `prefix_fields(p)`, `suffix_fields(s)` |
+| `cast`, `cast_duration`, `cast_decimal` | `cast(dtype; kwargs...)`, `cast_duration(; time_unit)`, `cast_decimal(p, s)` |
+| `is_in(expr, values)` | `is_in(values)` (vectors/sets are auto-wrapped) |
+| `fill_null(expr, value)` / `fill_null(expr; strategy, limit)` | `fill_null(value)` / `fill_null(; strategy, limit)` |
+| `forward_fill`, `backward_fill`, `fill_nan` | `forward_fill(; limit)`, `backward_fill(; limit)`, `fill_nan(value)` |
+| `shift`, `pct_change`, `interpolate` | `shift(n)`, `pct_change(n)`, `interpolate(; method)` |
+| `clip`, `clip_min`, `clip_max` | `clip(min, max)`, `clip_min(min)`, `clip_max(max)` |
+| `replace_strict` | `replace_strict(old, new; default)` |
+| `is_between` | `is_between(lower, upper; closed)` |
+| `top_k`, `bottom_k` | `top_k(k)`, `bottom_k(k)` |
+| `sample_n`, `sample_frac` | `sample_n(n; ...)`, `sample_frac(frac; ...)` |
+| `rolling_mean`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile` | `rolling_mean(window_size; ...)`, `rolling_quantile(window_size, q; ...)`, ... |
+| `ewm_mean`, `ewm_std`, `ewm_var` | `ewm_mean(; alpha, ...)`, `ewm_std(; alpha, ...)`, `ewm_var(; alpha, ...)` |
+| `Polars.cut`, `qcut`, `qcut_uniform` | `Polars.cut(breaks; ...)`, `qcut(probs; ...)`, `qcut_uniform(n_bins; ...)` |
+| `skew`, `Polars.kurtosis`, `entropy` | `skew(; bias)`, `Polars.kurtosis(; fisher, bias)`, `entropy(; base, normalize)` |
+| `over(expr, partition_by...; ...)` | `over(partition_by...; ...)` (column names / vectors of names only) |
+| `sort_by(expr, by...; ...)` | `sort_by(by...; ...)` (column names / vectors of names only) |
+| `arg_sort`, `rank`, `value_counts` | `arg_sort(; ...)`, `rank(; ...)`, `value_counts(; ...)` |
+| `cum_sum`, `cum_prod`, `cum_min`, `cum_max`, `cum_count` | `cum_sum(; reverse)`, ... |
+| `map_batches`, `map_elements` | `map_batches(f; ...)`, `map_elements(f; ...)` |
 
 ```@example expressions
-df9 = DataFrame((; x = [1, 2, 3, 4, missing]))
-filter(df9, col("x") |> is_in([2, 4]))
+df_pipe = DataFrame((; x = [1, 2, 3, 4, missing]))
+filter(df_pipe, col("x") |> is_in([2, 4]))
 ```
 
 ```@example expressions
-select(df9, col("x") |> fill_null(0) |> clip(0, 3))
+select(df_pipe, col("x") |> fill_null(0) |> clip(0, 3))
 ```
-
-**`over`/`sort_by`'s curried forms only accept column-name `String`s, not `Expr`s** — passing an
-`Expr` is ambiguous with the non-curried form's own leading `expr` argument, and always resolves to
-that instead. For expression-valued partition/sort keys, call the non-curried
-`over(expr, partition_by...)` / `sort_by(expr, by...)` directly.
-
-**Deliberately not curried:** `log`, `rem`, `replace`, `diff`, `round` — call these in their full,
-non-curried form (`f(expr, args...)`). See [Developer](@ref) for why.
 
 ```@example expressions
-df13 = DataFrame((; g = ["a", "a", "b"], x = [3, 1, 2]))
-select(df13, col("x") |> arg_sort(descending = true) |> alias("order"), col("x") |> cum_max() |> alias("running_max"))
+df_order = DataFrame((; g = ["a", "a", "b"], x = [3, 1, 2]))
+select(
+    df_order,
+    col("x") |> arg_sort(; descending = true) |> alias("order"),
+    col("x") |> cum_max() |> alias("running_max"),
+)
 ```
 
-## `lit(::Vector)` for multi-value membership and replacement
+!!! note "Exceptions to currying"
+    - **`over` and `sort_by`** only accept column names (`String`, `Symbol`, or vectors of them) in their curried form to avoid ambiguity with the leading `expr` argument. For expression-valued keys, call `over(expr, key_expr)` or `sort_by(expr, key_expr)` directly.
+    - **`Base` and `Statistics` methods** (`log`, `rem`, `replace`, `diff`, `round`, `quantile`, `std`, `var`) do not define curried multi-argument or keyword forms to avoid type piracy (unary `col("x") |> std`, `col("x") |> var`, `col("x") |> round`, and `col("x") |> diff` still work with default arguments). Call them directly or with an anonymous function (`x -> std(x; ddof = 2)`).
 
-A plain Julia `Vector` can be wrapped in `lit(...)` to build a multi-value literal expression. The
-two functions that consume it have different conventions:
+## Multi-value literals
 
-- `is_in(expr, values)`: wrap the vector in `implode(lit(...))` — `is_in(col("x"), implode(lit([2,
-  4])))`. Polars emits a deprecation warning for the bare `is_in(col("x"), lit([2, 4]))` form, so
-  prefer the `implode`-wrapped one.
-- `replace(expr, old, new)`: use `lit([...])` directly, with no `implode` wrapping.
+Passing a `Vector` or `Set` directly to `is_in` automatically wraps it as a Polars list:
 
 ```@example expressions
-df8 = DataFrame((; x = [1, 2, 3, 4]))
-filter(df8, is_in(col("x"), implode(lit([2, 4]))))
+df_in = DataFrame((; x = [1, 2, 3, 4]))
+filter(df_in, col("x") |> is_in([2, 4]))
 ```
+
+When passing an explicit `lit([...])` expression to `is_in`, wrap it in `implode` (`lit([2, 4]) |> implode`) to avoid a Polars deprecation warning. `replace` takes `lit([...])` directly without `implode`.

@@ -1,6 +1,6 @@
 # [List](@id expr-list)
 
-The `Lists` namespace provides operations on list-typed columns (arise from `implode` within `group_by` + `agg`, or from anywhere a collection of per-row values is formed).
+The `Lists` namespace (matching Python Polars' `Expr.list`) provides operations on `List`-typed columns.
 
 ```@setup lists
 using Polars, Chain
@@ -25,51 +25,55 @@ Polars.Lists.contains
 Polars.Lists.join
 ```
 
-Each per-list aggregation reduces a `List` column to one scalar per row:
+Per-list aggregations reduce each row's list to a single scalar:
 
 ```@example lists
-lf = DataFrame((; xs = [[3, 1, 4], [1, 5, 9, 2]]))
+df = DataFrame((; xs = [[3, 1, 4], [1, 5, 9, 2]]))
 select(
-    lf,
-    Lists.lengths(col("xs")) |> alias("lengths"),
-    Lists.max(col("xs")) |> alias("max"), Lists.min(col("xs")) |> alias("min"),
-    Lists.arg_max(col("xs")) |> alias("arg_max"), Lists.arg_min(col("xs")) |> alias("arg_min"),
-    Lists.sum(col("xs")) |> alias("sum"), Lists.mean(col("xs")) |> alias("mean"),
-    Lists.first(col("xs")) |> alias("first"), Lists.last(col("xs")) |> alias("last"),
+    df,
+    col("xs") |> Lists.lengths |> alias("lengths"),
+    col("xs") |> Lists.max |> alias("max"),
+    col("xs") |> Lists.min |> alias("min"),
+    col("xs") |> Lists.arg_max |> alias("arg_max"),
+    col("xs") |> Lists.arg_min |> alias("arg_min"),
+    col("xs") |> Lists.sum |> alias("sum"),
+    col("xs") |> Lists.mean |> alias("mean"),
+    col("xs") |> Lists.first |> alias("first"),
+    col("xs") |> Lists.last |> alias("last"),
 )
 ```
 
-`Lists.reverse` reverses the element order *within* each list (row order is unchanged); `unique`
-and `unique_stable` both return the distinct elements of each list, differing only in whether
-first-occurrence order is preserved (more expensive) or not:
+Reversing and deduplicating elements within each list:
 
 ```@example lists
-select(lf, Lists.reverse(col("xs")) |> alias("reversed"))
+select(df, col("xs") |> Lists.reverse |> alias("reversed"))
 ```
 
 ```@example lists
-dfdup = DataFrame((; xs = [[3, 1, 3, 2]]))
-select(dfdup, Lists.unique(col("xs")) |> alias("unique"), Lists.unique_stable(col("xs")) |> alias("unique_stable"))
+df_dup = DataFrame((; xs = [[3, 1, 3, 2]]))
+select(
+    df_dup,
+    col("xs") |> Lists.unique |> alias("unique"),
+    col("xs") |> Lists.unique_stable |> alias("unique_stable"),
+)
 ```
 
-Example: distinct product IDs per store, collected via `implode` in a `group_by`:
+Combining `group_by` + `implode` with `Lists` operations:
 
 ```@example lists
-df = DataFrame((; store = ["a", "a", "b", "b"], product = [1, 2, 1, 3]))
-result = @chain df begin
+orders = DataFrame((; store = ["a", "a", "b", "b"], product = [1, 2, 1, 3]))
+result = @chain orders begin
     lazy
-    group_by("store")
-    agg(implode(col("product")))
-    with_columns(Lists.unique(col("product")) |> alias("unique_products"))
+    group_by("store"; maintain_order = true)
+    agg(col("product") |> implode)
+    with_columns(
+        col("product") |> Lists.unique_stable |> alias("unique_products"),
+        col("product") |> Lists.head(1) |> alias("first_product"),
+    )
     collect
 end
 ```
 
 ## Curried forms
 
-`Lists.head(n)`, `Lists.get(index; null_on_oob=false)`, and `Lists.contains(value; nulls_equal=true)`
-have curried forms for `|>` pipelines — see [Curried forms for pipe-based composition](@ref):
-
-```@example lists
-with_columns(result, col("unique_products") |> Lists.head(1) |> alias("first_product"))
-```
+`Lists.head`, `Lists.tail`, `Lists.shift`, `Lists.get`, `Lists.contains`, `Lists.count_matches`, `Lists.sort`, `Lists.join`, `Lists.slice`, `Lists.union`, `Lists.set_difference`, `Lists.set_intersection`, and `Lists.set_symmetric_difference` all provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary accessors (`Lists.lengths`, `Lists.sum`, `Lists.unique`, ...) work with `|>` directly.

@@ -1,0 +1,99 @@
+# IO
+
+Polars provides both eager (`read_*` / `write_*`) and lazy/streaming (`scan_*` / `sink_*`) I/O across Parquet, CSV, IPC (Arrow/Feather), JSON, and NDJSON, as well as direct cloud storage support.
+
+```@setup io-guide
+using Polars, Chain
+```
+
+| Format | Eager read | Lazy scan | Eager write | Streaming sink |
+|---|---|---|---|---|
+| Parquet | `read_parquet` | `scan_parquet` | `write_parquet` | `sink_parquet` |
+| CSV | `read_csv` | `scan_csv` | `write_csv` | `sink_csv` |
+| IPC / Feather | `read_ipc` | `scan_ipc` | `write_ipc` | `sink_ipc` |
+| NDJSON | `read_ndjson` | `scan_ndjson` | `write_ndjson` | `sink_ndjson` |
+| JSON | `read_json` | — | `write_json` | — |
+
+## Parquet
+
+Parquet is the recommended storage format for Polars: it is columnar, compressed, preserves exact schemas, and supports both projection and predicate pushdown during lazy scans.
+
+```@example io-guide
+df = DataFrame((;
+    id = [1, 2, 3, 4],
+    store = ["Downtown", "Downtown", "Riverside", "Uptown"],
+    amount = [10.0, 25.0, 15.0, 30.0],
+))
+
+path = tempname() * ".parquet"
+write_parquet(path, df)
+read_parquet(path)
+```
+
+### Lazy scanning
+
+Prefer `scan_parquet` over `read_parquet(...) |> lazy` when working with files on disk. Polars pushes column selections and filters straight into the Parquet reader so unnecessary columns and row groups are never read:
+
+```@example io-guide
+@chain scan_parquet(path) begin
+    filter(col("amount") > 12.0)
+    select("store", "amount")
+    collect
+end
+```
+
+`scan_parquet` also accepts glob patterns and directories of Hive-partitioned Parquet files.
+
+## CSV
+
+Read and write CSV files with `read_csv`, `scan_csv`, `write_csv`, and `sink_csv`. When automatic type inference is not what you want (for example, string codes with leading zeros), pass `schema_overrides`:
+
+```@example io-guide
+csv_path = tempname() * ".csv"
+write(csv_path, "code,price\n007,1.5\n010,2.5\n")
+
+read_csv(csv_path; schema_overrides = Dict("code" => String))
+```
+
+## Streaming writes (`sink_*`)
+
+Pair a lazy `scan_*` source with a `sink_*` function (`sink_parquet`, `sink_csv`, `sink_ipc`, `sink_ndjson`) to process and write datasets larger than RAM without materializing the full result in memory:
+
+```@example io-guide
+out_path = tempname() * ".parquet"
+
+@chain scan_parquet(path) begin
+    filter(col("amount") >= 15.0)
+    with_columns((col("amount") * 1.1) |> alias("with_tax"))
+    sink_parquet(out_path)
+end
+
+read_parquet(out_path)
+```
+
+### Hive-partitioned Parquet sinks
+
+Pass a [`PartitionByKey`](@ref) to `sink_parquet` to write a Hive-partitioned directory layout:
+
+```julia
+df = DataFrame((; year = [2023, 2023, 2024], month = [1, 2, 1], value = [10, 20, 30]))
+sink_parquet(df, PartitionByKey("/tmp/out"; by = ["year", "month"]))
+```
+
+## Cloud storage
+
+The `read_*`, `scan_*`, `write_*`, and `sink_*` functions for Parquet, CSV, and IPC accept `s3://`, `gs://` / `gcs://`, `az://` / `abfs://`, `hf://`, and `http(s)://` URIs directly. Credentials are picked up from ambient environment variables or passed explicitly via `storage_options`:
+
+```julia
+storage_options = Dict(
+    "aws_endpoint_url" => "http://localhost:9000",
+    "aws_access_key_id" => "minioadmin",
+    "aws_secret_access_key" => "minioadmin",
+    "aws_region" => "us-east-1",
+    "aws_allow_http" => "true",
+)
+
+df = collect(scan_parquet("s3://my-bucket/data.parquet"; storage_options))
+```
+
+See [Input/output](@ref) in the API reference for the complete list of format options and cloud storage details.
