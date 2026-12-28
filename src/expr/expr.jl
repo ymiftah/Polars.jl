@@ -183,7 +183,7 @@ _true_div(a::Expr, b::Expr) = Expr(API.polars_expr_div(a, b))
 """
     Base.lt(a::Polars.Expr, b::Polars.Expr)::Polars.Expr
 
-Elementwise `a < b` -- the named-function form of the `<` operator. Call it qualified as `Base.lt(a, b)`, or use `.>` with the arguments flipped.
+Elementwise `a < b` -- the named-function form of the `<` operator. Call it qualified as `Base.lt(a, b)`, or use `a < b`.
 
 See also [the polars documentation](https://docs.rs/polars/latest/polars/prelude/enum.Expr.html#method.lt).
 """
@@ -315,7 +315,7 @@ export floor_div
     !expr
     ~expr
 
-Negate a boolean expression, the same as [`Polars.not`](@ref): `filter(df, !is_in(col("x"), [1, 2]))`.
+Negate a boolean expression, the same as [`Polars.not`](@ref): `filter(df, !(col("x") |> is_in([1, 2])))`.
 """
 Base.:!(expr::Expr) = not(expr)
 Base.:~(expr::Expr) = not(expr)
@@ -328,7 +328,7 @@ Base.:~(expr::Expr) = not(expr)
 Returns an expression referencing a column in a dataframe. The special
 column name `"*"` will select all columns in the dataframe.
 
-Several names select multiple columns by name: `sum(col("a", "b"))` sums each of the two.
+Several names select multiple columns by name: `col("a", "b") |> sum` sums each of the two.
 """
 col(name::AbstractString) = Expr(polars_expr_col(_str(name)...))
 col(name::Symbol) = col(String(name))
@@ -377,7 +377,7 @@ end
     element()::Polars.Expr
 
 A placeholder for "the values in this group", used to build the `agg` expression passed to
-[`pivot`](@ref) -- e.g. `Base.sum(element())`, `Base.first(element())`.
+[`pivot`](@ref) -- e.g. `element() |> sum`, `element() |> first`.
 """
 function element()
     return Expr(API.polars_expr_element())
@@ -387,9 +387,9 @@ end
     len()::Polars.Expr
 
 The number of rows in the current context: a whole frame in [`select`](@ref)/[`with_columns`](@ref),
-or the current group inside [`agg`](@ref) (e.g. `agg(df, group, alias(len(), "n"))` for a group-size
-count). Includes `null`s, unlike [`Polars.count`](@ref) (which only counts non-null values of a
-specific expression).
+or the current group inside [`agg`](@ref) (e.g. `agg(group_by(df, "g"), len() |> alias("n"))` for a
+group-size count). Includes `null`s, unlike [`Polars.count`](@ref) (which only counts non-null
+values of a specific expression).
 """
 function len()
     return Expr(API.polars_expr_len())
@@ -971,7 +971,7 @@ Product of the values.
          order_by=nothing, descending::Bool=false, nulls_last::Bool=false)::Polars.Expr
 
 Applies `expr` within groups defined by `partition_by` (columns or expressions), broadcasting
-the per-group result back over every row of that group — e.g. `sum(col("x")) |> over("g")`
+the per-group result back over every row of that group — e.g. `col("x") |> sum |> over("g")`
 returns, per row, the sum of `x` within that row's `g` group.
 
 - `mapping_strategy`: how the per-group result maps back onto rows -- `:group_to_rows` (default,
@@ -1004,7 +1004,7 @@ end
     over(partition_by...; kwargs...)::Base.Callable
 
 Curried form of [`over`](@ref) for use with `|>`, mirroring Python polars' `.over("g")` — e.g.
-`sum(col("x")) |> over("g")`. Only accepts column names (`String`s, `Symbol`s, or `Vector`s of them), not `Expr` partition keys
+`col("x") |> sum |> over("g")`. Only accepts column names (`String`s, `Symbol`s, or `Vector`s of them), not `Expr` partition keys
 (an `Expr` argument is ambiguous with `over`'s own `expr` argument and always resolves to that
 instead); for expression-valued partition keys, call `over(expr, partition_by...)` directly.
 `kwargs` (`mapping_strategy`/`order_by`/`descending`/`nulls_last`) forward to `over` unchanged.
@@ -1065,7 +1065,7 @@ export gather_every
     filter(expr::Polars.Expr, predicate)::Polars.Expr
 
 Filters `expr`'s own values by `predicate`, both evaluated in the same context -- typically inside
-[`agg`](@ref)/[`over`](@ref), e.g. `Polars.sum(filter(col("x"), col("x") .> 0))`. `predicate`
+[`agg`](@ref)/[`over`](@ref), e.g. `filter(col("x"), col("x") > 0) |> sum`. `predicate`
 accepts anything `_as_expr` does (an `Expr`, a [`Selector`](@ref), or a column-name
 `String`/`Symbol`).
 

@@ -267,8 +267,8 @@ effect when the query ends.
 
 ```julia
 df = DataFrame((; g = ["a", "a", "b"], x = [1, 2, 3]))
-select(df, map_batches(s -> cumsum(collect(s)), col("x"); return_type = Int64))
-collect(agg(group_by(lazy(df), "g"), map_batches(s -> maximum(collect(s)), col("x"); return_type = Int64, returns_scalar = true)))
+select(df, col("x") |> map_batches(s -> cumsum(collect(s)); return_type = Int64))
+collect(agg(group_by(lazy(df), "g"), col("x") |> map_batches(s -> maximum(collect(s)); return_type = Int64, returns_scalar = true)))
 ```
 """
 function map_batches(
@@ -331,7 +331,7 @@ effect when the query ends.
 
 ```julia
 df = DataFrame((; name = ["ada", missing, "grace"]))
-select(df, map_elements(uppercasefirst, col("name"); return_type = String))
+select(df, col("name") |> map_elements(uppercasefirst; return_type = String))
 ```
 """
 function map_elements(f, expr; return_type::Union{Type, Nothing} = nothing, skip_nulls::Bool = true)

@@ -1,8 +1,6 @@
 # Julia functions in queries
 
-`map_elements` and `map_batches` call a Julia function on the values of an expression, in the middle of
-a query. Use them for what [Expressions](@ref) can't do: polars can neither optimize a Julia function
-nor run it as fast as an expression.
+`map_elements` and `map_batches` run custom Julia functions inside a Polars query. Prefer native [Expressions](@ref) whenever possible—Polars cannot optimize or vectorize custom Julia functions the way it executes native expressions.
 
 ```@docs
 map_elements
@@ -10,123 +8,147 @@ map_batches
 ```
 
 ```@setup udfs
-using Polars
+using Polars, Chain
 ```
 
-## Which one to use
+## Choosing between `map_elements` and `map_batches`
 
-**One value at a time:** `map_elements`. It passes over `missing` unless you ask for it.
+**One value at a time (`map_elements`):** skips `missing` values by default unless `skip_nulls = false`:
 
 ```@example udfs
-df = DataFrame((; account = ["a", "a", "a", "b", "b"], change = [5, -8, 3, missing, 2]))
-with_columns(df, alias(map_elements(bitstring ∘ Int8, col("change"); return_type = String), "bits"))
+df = DataFrame((;
+    account = ["a", "a", "a", "b", "b"],
+    change = [5, -8, 3, missing, 2],
+))
+
+with_columns(
+    df,
+    col("change") |> map_elements(bitstring ∘ Int8; return_type = String) |> alias("bits"),
+)
 ```
 
-**A whole column at a time:** `map_batches`. For example, a running total that never goes below zero:
+**One column at a time (`map_batches`):** receives a `Series` and returns a vector of results—useful for stateful computations such as a running balance floored at zero:
 
 ```@example udfs
-balance(changes) = accumulate((total, change) -> max(0, total + coalesce(change, 0)), collect(changes); init = 0)
-expr = map_batches(balance, col("change"); return_type = Int64)
-with_columns(df, alias(expr, "balance"))
+balance(changes) = accumulate(
+    (total, change) -> max(0, total + coalesce(change, 0)),
+    collect(changes);
+    init = 0,
+)
+
+with_columns(
+    df,
+    col("change") |> map_batches(balance; return_type = Int64) |> alias("balance"),
+)
 ```
 
-**A whole group at a time:** the same inside [`over`](@ref), which calls the function once per group.
+**One group at a time (`over`):** pipe into [`over`](@ref) to invoke the function once per partition:
 
 ```@example udfs
-with_columns(df, alias(over(expr, col("account")), "balance"))
+with_columns(
+    df,
+    col("change") |> map_batches(balance; return_type = Int64) |> over("account") |> alias("balance"),
+)
 ```
 
-**One value per group:** `map_batches` with `returns_scalar = true`, inside [`agg`](@ref).
+**One scalar per group (`returns_scalar = true`):** combine `map_batches` with `agg`:
 
 ```@example udfs
 closest_to_zero(changes) = argmin(abs, skipmissing(collect(changes)))
-smallest = map_batches(closest_to_zero, col("change"); return_type = Int64, returns_scalar = true)
-collect(sort(agg(group_by(lazy(df), "account"), smallest), "account"))
+
+@chain df begin
+    lazy
+    group_by("account")
+    agg(
+        col("change") |> map_batches(
+            closest_to_zero;
+            return_type = Int64,
+            returns_scalar = true,
+        ) |> alias("closest"),
+    )
+    sort("account")
+    collect
+end
 ```
 
-**Several columns:** `map_batches` with a vector of expressions, or `map_elements` with
-[`as_struct`](@ref), which gives the function a `NamedTuple`. An expression that stands for several
-columns, such as a [selector](@ref Selectors), means one call for each of them.
+**Multiple columns:** pass a vector of expressions to `map_batches`, or combine columns with [`as_struct`](@ref) for `map_elements` (which passes a `NamedTuple` per row):
 
 ```@example udfs
-df = DataFrame((; name = ["ada", "grace"], year = [1815, 1906]))
-label = map_elements(row -> "$(row.name) ($(row.year))", as_struct([col("name"), col("year")]); return_type = String)
-select(df, alias(label, "label"))
+people = DataFrame((; name = ["ada", "grace"], year = [1815, 1906]))
+
+select(
+    people,
+    as_struct(col("name"), col("year")) |>
+        map_elements(row -> "$(row.name) ($(row.year))"; return_type = String) |>
+        alias("label"),
+)
 ```
 
-## Fitting a curve per group
+## Example: fitting a curve per group
 
-A fit needs several columns. Pass them as one [`as_struct`](@ref) column, and polars fits several groups
-at once. With a vector of expressions, it does one group after the other.
-
-Here each sensor's signal decays as ``a e^{-k t}``. The function gets the rows of one sensor, and returns
-both parameters as a `NamedTuple`, which [`unnest`](@ref) turns into columns:
+When a per-group function needs multiple columns, pack them with [`as_struct`](@ref) so Polars can fit groups in parallel, and return a `NamedTuple` that [`unnest`](@ref) expands into columns:
 
 ```@example udfs
 t = repeat(0.0:0.5:3.0, 2)
 signal = [5 .* exp.(-0.8 .* t[1:7]); 2 .* exp.(-0.3 .* t[8:14])]
-df = DataFrame((; sensor = repeat(["a", "b"], inner = 7), t, signal))
+sensor_df = DataFrame((; sensor = repeat(["a", "b"], inner = 7), t, signal))
 
-function fit(series)
+function fit_decay(series)
     rows = collect(series)
-    t, signal = [row.t for row in rows], [row.signal for row in rows]
-    # A straight line through the logarithms. This is the place to call a package such as LsqFit.
-    intercept, slope = [ones(length(t)) t] \ log.(signal)
+    ts = [row.t for row in rows]
+    ys = [row.signal for row in rows]
+    intercept, slope = [ones(length(ts)) ts] \ log.(ys)
     return (; a = exp(intercept), k = -slope)
 end
 
 Decay = @NamedTuple{a::Float64, k::Float64}
-fits = map_batches(fit, as_struct([col("t"), col("signal")]); return_type = Decay, returns_scalar = true)
-collect(sort(unnest(agg(group_by(lazy(df), "sensor"), alias(fits, "fit")), ["fit"]), "sensor"))
+
+@chain sensor_df begin
+    lazy
+    group_by("sensor")
+    agg(
+        as_struct(col("t"), col("signal")) |>
+            map_batches(fit_decay; return_type = Decay, returns_scalar = true) |>
+            alias("fit"),
+    )
+    unnest(["fit"])
+    sort("sensor")
+    collect
+end
 ```
 
-Training a model for each group works the same way. If a fit can fail, catch the error in the function and
-return `missing`, as an error ends the whole query.
-
-To apply a trained model to many rows, use `map_batches` with a vector of columns and
-`elementwise = true`. The streaming engine then predicts several batches at once. If the package doesn't
-allow that with one model, use a lock around `predict`.
+To score rows with a trained model in streaming mode, pass a vector of columns to `map_batches` with `elementwise = true`:
 
 ```julia
 predict_rows(columns...) = predict(model, reduce(hcat, collect.(columns)))
-prediction = map_batches(predict_rows, [col("x"), col("y")]; return_type = Float64, elementwise = true)
-sink_parquet(with_columns(scan_parquet("rows.parquet"), alias(prediction, "prediction")), "predicted.parquet")
+
+@chain scan_parquet("rows.parquet") begin
+    with_columns(
+        map_batches(
+            predict_rows,
+            [col("x"), col("y")];
+            return_type = Float64,
+            elementwise = true,
+        ) |> alias("prediction"),
+    )
+    sink_parquet("predicted.parquet")
+end
 ```
 
-## What to keep in mind
+## Concurrency and safety notes
 
-- **Your function can run on several threads at once**, even if Julia was started with one. They are
-  polars' threads, not Julia's. Use a lock for anything the calls share. Don't index a buffer by
-  `Threads.threadid()`: the number can be larger than `Threads.nthreads()`.
-- **Return a new array from each call.** If calls share a buffer, one can overwrite it before polars has
-  copied the result of another, even if the function uses a lock.
-- **Don't run a query while holding a lock that such a function takes**, even if it is the function of
-  another query. The function runs on another thread, so both could wait forever. This includes a query
-  that a function runs itself.
-- **Don't wait in it for another task that runs a query.** If all of polars' threads wait like that, none
-  is left for those queries. The function can run a query itself.
-- **It doesn't see the state of the task that runs the query**: not its random seed, its logger, its
-  scoped values or its task-local storage.
-- **Deep recursion fails earlier than elsewhere**, with a `ReadOnlyMemoryError`, because polars' threads
-  have a small stack.
-- **Don't count on when or how often it is called.** polars can split a column into batches, call the
-  function on no rows at all, or leave out a call whose result it doesn't need.
-- **An error ends the query**, and comes out as a [`PolarsError`](@ref) with the original message, but
-  without the stack trace.
-- **Ctrl-C in the REPL takes effect when the query has ended**, not at once.
-- **Every query that runs at the same time needs a thread of its own**, which is kept until Julia exits.
-  If you start thousands of tasks with such queries, limit how many run at once, for example with a
-  `Base.Semaphore`.
-- **It can't run while a package is being precompiled**, so leave such queries out of a precompile
-  workload.
+- **Concurrent execution:** Polars may call your function concurrently from multiple Rust worker threads regardless of `JULIA_NUM_THREADS`. Protect any shared state with a lock, and do not index thread-local buffers by `Threads.threadid()`.
+- **Return fresh arrays:** return a newly allocated vector from each `map_batches` call rather than reusing a shared buffer.
+- **Avoid lock inversions:** do not run a Polars query while holding a lock that a UDF also acquires, and do not wait inside a UDF on a task that runs another Polars query.
+- **Task state:** UDFs run on Polars' threads and do not inherit the caller's RNG seed, logger, scoped values, or task-local storage.
+- **Stack size:** Polars worker threads have a smaller stack than Julia's main thread, so deep recursion can overflow sooner.
+- **Batching and call count:** Polars may split columns into batches, pass empty batches, or elide unused calls.
+- **Errors and interruption:** exceptions raised inside a UDF abort the query and surface as a [`PolarsError`](@ref) with the original message. `Ctrl-C` takes effect once the query finishes.
+- **Concurrency limits and precompilation:** each concurrent UDF query reserves a dedicated thread for the lifetime of the Julia process (bound high concurrency with a `Base.Semaphore`). UDF queries cannot execute during package precompilation.
 
-## Speed
+## Performance tips
 
-- Pass `return_type`. Without it, polars also calls the function to plan the query.
-- Set `elementwise = true` in `map_batches` if each row is independent of the others. The streaming
-  engine then works on several batches at once. `map_elements` always does this.
-- Many small groups cost more than a few large ones, as each group is one call.
-- Pass several columns as one `as_struct` column in [`agg`](@ref), so that polars works on several groups
-  at once.
-- Returning a number is much cheaper than returning a string, a list or a `NamedTuple`. This only matters
-  for thousands of quick calls.
+- Always pass `return_type` so Polars does not invoke your function during query planning to infer the schema.
+- Set `elementwise = true` on `map_batches` when each row is independent, enabling parallel batch execution in the streaming engine.
+- Pack multi-column inputs with [`as_struct`](@ref) inside [`agg`](@ref) so groups can run in parallel.
+- Returning primitive numeric values is significantly cheaper than returning strings, lists, or `NamedTuple`s across many small calls.

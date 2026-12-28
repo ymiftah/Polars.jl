@@ -1,5 +1,7 @@
 # Series
 
+A single named, homogeneous column of data implementing `AbstractVector{T}`.
+
 ```@setup series
 using Polars
 df = DataFrame((; x = [1, 2, missing, 4], y = ["a", "b", "c", "d"]))
@@ -9,11 +11,7 @@ df = DataFrame((; x = [1, 2, missing, 4], y = ["a", "b", "c", "d"]))
 Series
 ```
 
-`Series{T}` is a single named column — an `AbstractVector{T}`, so indexing, iteration, and most of
-`Base`'s `AbstractVector` interface work directly. `T` reflects the column's actual nullability: a
-column with zero nulls reports a non-`Union` `eltype`, one with nulls reports `Union{Missing,T}`
-(see the `x` column below, which has a `missing`, versus `y`, which doesn't). See [Data
-types](@ref) for the full Julia↔polars dtype mapping.
+The type parameter `T` reflects the column's actual nullability: a column with no nulls has a concrete element type, while one containing nulls has element type `Union{Missing,T}`. See [Data types](@ref) for the complete mapping.
 
 ```@example series
 df[:x]
@@ -26,25 +24,16 @@ Polars.name
 Polars.dtype
 ```
 
-`Polars.name(series)` returns its column name as a `String`. `Polars.item(series)` (see
-[DataFrame](@ref), documented there alongside its `DataFrame` methods) likewise returns the sole
-value of a length-1 `series` — a clear `error(...)` for any other length. `Polars.dtype(series)`
-returns its raw polars dtype code (an `API.PolarsValueType*` enum value) -- for plain dtypes this
-agrees with `eltype(series)` (modulo `missing`-wrapping), but it also distinguishes cases the
-`Series{T}` type parameter can't represent on its own (e.g. Datetime, Categorical).
+[`Polars.item`](@ref) also accepts a length-1 `Series` and returns its sole value.
 
-## Manipulation/selection
+## Indexing and slicing
 
-Range-indexing (`series[a:b]`) returns a new `Series` via a zero-copy slice — no data is copied, it
-just shares the underlying polars buffer:
+Indexing a single position (`series[i]`) returns a Julia scalar (or `missing`). Slicing (`series[a:b]`) returns a zero-copy `Series` view sharing the underlying buffer:
 
 ```@example series
 df[:x][2:3]
 ```
 
-A single element is `series[i]`, materializing that one value into a Julia scalar (or `missing`).
+## Bulk export
 
-## Export
-
-Bulk-materializing a whole `Series` into a native Julia `Vector` (rather than element-by-element
-indexing) goes through `read_series` — see [Input/output](@ref).
+To convert an entire `Series` into a native Julia `Vector` in one pass (optionally zero-copy for non-null fixed-width numeric columns), use [`read_series`](@ref).

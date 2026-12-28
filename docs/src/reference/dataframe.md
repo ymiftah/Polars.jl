@@ -1,14 +1,14 @@
 # DataFrame
 
-An eager, columnar table: every operation on a `DataFrame` runs immediately. Every verb below also
-has a `LazyFrame` method (see [LazyFrame](@ref)) that always gives identical results, so each verb
-is documented here exactly once for both.
+An eager, two-dimensional columnar table. Every frame verb below also has a [`LazyFrame`](@ref) method with identical semantics; verbs are documented once here for both types.
 
 ```@setup dataframe
-using Polars, Chain, Dates
+using Polars, Chain, Dates, Tables
 orders = DataFrame((;
-    store = ["a", "a", "b"], product = ["x", "y", "x"],
-    qty = [2, 1, 3], price = [10.0, 5.0, 10.0],
+    store = ["a", "a", "b"],
+    product = ["x", "y", "x"],
+    qty = [2, 1, 3],
+    price = [10.0, 5.0, 10.0],
 ))
 stores = DataFrame((; store = ["a", "b"], city = ["Springfield", "Shelbyville"]))
 ```
@@ -17,48 +17,36 @@ stores = DataFrame((; store = ["a", "b"], city = ["Springfield", "Shelbyville"])
 DataFrame
 ```
 
-Construct a `DataFrame` from anything implementing the [Tables.jl](https://github.com/JuliaData/Tables.jl)
-interface — most commonly a `NamedTuple` of vectors (column-oriented):
+Construct a `DataFrame` from any [Tables.jl](https://github.com/JuliaData/Tables.jl) source, such as a `NamedTuple` of vectors or a `Vector` of `NamedTuple`s:
 
 ```@example dataframe
 df = DataFrame((; x = [1, 2, missing, 4], y = ["a", "b", "c", "d"]))
 ```
 
-A `Vector` of `NamedTuple`s (row-oriented) works too, via Tables.jl's own row-to-column conversion:
-
 ```@example dataframe
-DataFrame([(; x = 1, y = "a"), (; x = 2, y = "b")])
+DataFrame([
+    (; x = 1, y = "a"),
+    (; x = 2, y = "b"),
+])
 ```
 
-Columns can hold scalar/fixed-width types (`Int`, `String`, `Date`, `DateTime`, ...), `List`s
-(`Vector{<:Vector{T}}`) and `Struct`s (`Vector{<:NamedTuple}` as a *column*, not the whole table —
-see [Struct](@ref expr-struct)), and raw bytes as a `Binary` column via `Vector{UInt8}`. See
-[Data types](@ref) for the full Julia↔polars dtype mapping.
+Columns support scalar types, `List` (`Vector{<:Vector}`), `Struct` (`Vector{<:NamedTuple}`), and `Binary` (`Vector{UInt8}`). See [Data types](@ref) for the complete mapping.
 
 ## Attributes
 
-`size(df)` returns `(nrows, ncols)`; columns are retrieved with `getindex`, by `Symbol` or `String`
-name, returning a [`Series`](@ref):
+Use `size(df)` for `(nrows, ncols)`, `df[:col]` or `df["col"]` to extract a [`Series`](@ref), and `df[row, col]` for a single cell:
 
 ```@example dataframe
-df[:x], size(df)
+df[:x], size(df), df[2, :x]
 ```
 
-A single cell is `df[row, col]`:
+A range, vector, or `Bool` mask of rows, and a vector or [selector](@ref Selectors) of columns, gives another `DataFrame`:
 
 ```@example dataframe
-df[2, :x]
+df[2:end, [:x]]
 ```
 
-A range or vector of rows, or of columns, gives another `DataFrame`:
-
-```@example dataframe
-df[2:end, :]
-```
-
-```@example dataframe
-df[[3, 1], [:x]]
-```
+To keep the rows that meet a condition, prefer `filter`.
 
 ```@docs
 Base.getindex(::DataFrame, ::Colon)
@@ -66,10 +54,6 @@ Base.names
 get_column
 Polars.item
 ```
-
-`get_column(df, name)` is a named alias for `df[name]`, for callers who prefer the py-polars-shaped
-method name over indexing syntax. `Polars.item` extracts the sole value of a 1×1 frame (or, with a
-`row`/`col` pair, is a thin renamed wrapper around `df[row, col]`)
 
 ```@example dataframe
 Polars.item(DataFrame((; x = [42])))
@@ -85,11 +69,7 @@ describe
 describe(orders)
 ```
 
-`Base.:(==)(a::DataFrame, b::DataFrame)` is structural equality: same column names in the same
-order, with pairwise-equal column data (`missing == missing` is treated as `true`, so the result
-is always a concrete `Bool`). `Base.summary(df::DataFrame)` returns a one-line summary (e.g.
-`"3×2 DataFrame"`); `Base.show` renders the full table with PrettyTables formatting. Both are
-automatic in the REPL/Pluto.jl.
+`DataFrame` also implements structural equality (`a == b`, treating `missing == missing` as `true`), `Base.summary`, and `PrettyTables`-based `Base.show`. For Polars' native Rust table formatting, use `Polars.native_repr`:
 
 ```@docs
 Polars.native_repr
@@ -99,15 +79,9 @@ Polars.native_repr
 print(Polars.native_repr(orders))
 ```
 
-`Polars.native_repr` renders `df` using polars' own Rust `Display` formatting -- the same text
-`print(df)` produces in py-polars -- as an alternative to the `PrettyTables.jl`-based default
-render above.
+## Manipulation and selection
 
-## Manipulation/selection
-
-`select` keeps only the given expressions; `with_columns` keeps the existing columns and adds the
-given expressions alongside them. Every function below accepts either `Expr`s or plain column-name
-`String`s wherever an expression is expected.
+Every verb below accepts `Expr` values, [`Selector`](@ref Polars.Selector)s, or plain column names (`String`/`Symbol`).
 
 ```@docs
 select
@@ -127,7 +101,7 @@ Base.filter
 ```
 
 ```@example dataframe
-filter(orders, col("qty") .> 1)
+filter(orders, col("qty") > 1)
 ```
 
 ```@docs
@@ -137,10 +111,6 @@ Base.sort
 ```@example dataframe
 sort(orders, col("qty"); rev = true)
 ```
-
-`rev` also accepts a `Bool` vector (one entry per sort expression) for mixed ascending/descending
-multi-column sorts. `stable` (default `true`) preserves the relative order of ties; `nulls_last`
-controls where `missing` values land: first by default, also with `rev`, or last if it is `true`.
 
 ```@docs
 head
@@ -155,12 +125,7 @@ head(orders, 2)
 tail(orders, 2)
 ```
 
-`limit` (see [Expressions](@ref)) is a plain alias for `head`, matching upstream polars; it has
-both a `DataFrame`/`LazyFrame` method (documented here via the same generic function) and an
-`Expr` one.
-
-`reverse(df)` (see [Expressions](@ref) for the docstring, shared with the `Expr` method) reverses
-`df`'s row order:
+`limit` (documented in [Expressions](@ref)) is an alias for `head` on both frames and expressions. `reverse(df)` reverses row order:
 
 ```@example dataframe
 reverse(orders)
@@ -172,11 +137,8 @@ Base.unique
 
 ```@example dataframe
 dup = DataFrame((; store = ["a", "a", "b"], product = ["x", "x", "x"]))
-unique(dup; keep = :first)
+unique(dup; keep = :first, maintain_order = true)
 ```
-
-`maintain_order = true` preserves the original row order among the kept rows (the default,
-`false`, allows more optimization but gives no order guarantee).
 
 ```@docs
 drop
@@ -186,32 +148,30 @@ with_row_index
 ```
 
 ```@example dataframe
-rename(drop(orders, "price"), ["qty"], ["quantity"])
+@chain orders begin
+    drop("price")
+    rename(["qty"], ["quantity"])
+end
 ```
 
-`drop_nulls(df, subset=String[])` drops whole **rows** containing a `null` in any of the `subset`
-columns — don't confuse this frame-level verb with the expression-level `drop_nulls`/`drop_nans`
-(see [Expressions](@ref)), which operate within a single column's values, not across rows.
-
 ```@example dataframe
-with_columns(orders, (col("qty") * col("price")) |> alias("revenue")) |> x -> drop_nulls(x, ["revenue"])
+@chain orders begin
+    with_columns((col("qty") * col("price")) |> alias("revenue"))
+    drop_nulls(["revenue"])
+end
 ```
 
 ## Whole-frame computation
 
-`null_count`/`count` (docstrings in [Expressions](@ref), shared with the `Expr` methods) return a
-single-row frame counting, per column, the number of `null` values and the number of non-`null`
-values respectively. `fill_nan` (same page) replaces every `NaN` (not `missing`) in every float
-column; see `fill_null` for the `missing`-replacing counterpart.
+`null_count`, `count`, and `fill_nan` (see [Expressions](@ref)) also have frame-level methods that apply across all columns:
 
 ```@example dataframe
 null_count(orders)
 ```
 
-## Aggregation & group-by
+## Aggregation and group-by
 
-`group_by` returns a `GroupBy`, or a `LazyGroupBy` for a `LazyFrame` (see [LazyFrame](@ref)). Pass it
-to `agg`, which evaluates the aggregation expressions per group:
+`group_by` returns a `GroupBy` (or a [`LazyGroupBy`](@ref Polars.LazyGroupBy) for a `LazyFrame`). Pass it to `agg` to evaluate expressions per group:
 
 ```@docs
 group_by
@@ -222,68 +182,55 @@ partition_by
 
 ```@example dataframe
 @chain orders begin
-    group_by("store")
-    agg(sum(col("qty") * col("price")) |> alias("revenue"))
+    group_by("store"; maintain_order = true)
+    agg((col("qty") * col("price")) |> sum |> alias("revenue"))
 end
 ```
 
-To do something else with each group, loop over a `GroupBy`:
+You can also iterate over an eager `GroupBy` directly, or split it into a vector of frames with `partition_by`:
 
 ```@example dataframe
 for (key, group) in group_by(orders, "store"; maintain_order = true)
-    println(key.store, " sold ", sum(group["qty"]), " items in ", size(group, 1), " orders")
+    println(key.store, ": ", sum(group["qty"]), " items in ", size(group, 1), " orders")
 end
 ```
 
-An aggregation is much faster than such a loop. `partition_by(orders, "store")` gives the groups as a
-vector of frames.
-
-`group_by(...; maintain_order = true)` preserves each group's row order, and the order groups
-first appear in, through `agg`'s output (the default, `false`, allows more optimization but gives
-no order guarantee).
-
-### Time-window variants
-
-Both bucket rows by a time-indexed column instead of by equality, and both return the same as
-`group_by`, for `agg` or for a loop:
+### Time-window grouping
 
 ```@docs
 group_by_dynamic
 rolling
 ```
 
-`group_by_dynamic` buckets rows into fixed, non-overlapping (by default) windows — e.g. "daily
-total per store". `rolling` computes a sliding window *per row* instead — e.g. "trailing 7-day
-total as of each row's own timestamp". Both window sizes are strings such as `"1d"`, `"4h"` or
-`"30m"`, or a `Dates.Period` such as `Day(1)`. The [Time-Series Analytics](@ref) tutorial covers this pair in depth.
+`group_by_dynamic` groups rows into fixed time buckets, while `rolling` computes a sliding window anchored at each row's timestamp. Window sizes are duration strings (`"1d"`, `"4h"`) or `Dates` periods (`Day(1)`, `Hour(4)`). See [Time series](@ref) in the user guide for examples.
 
-### Gap-filling to a regular grid
+### Upsampling
 
 ```@docs
 upsample
 ```
 
-The opposite problem from `group_by_dynamic`/`rolling`: instead of bucketing existing rows, it
-fills in the gaps between them.
-
 ```@example dataframe
-gaps = DataFrame((; time = DateTime(2024, 1, 1, 0) .+ Hour.([0, 2, 3]), v = [1, 2, 3]))
+gaps = DataFrame((;
+    time = DateTime(2024, 1, 1, 0) .+ Hour.([0, 2, 3]),
+    v = [1, 2, 3],
+))
 upsample(gaps, "time"; every = "1h")
 ```
 
-Pair with `interpolate` (see [Expressions](@ref)) to fill the resulting `missing` values.
+Pair `upsample` with `interpolate` or `forward_fill` to fill the inserted `missing` values.
 
 ## Joins
 
-| Function | Kept rows |
+| Function | Rows kept |
 |---|---|
-| `innerjoin` | rows with a match on both sides |
-| `leftjoin` | all left rows, `missing` on the right where unmatched |
-| `rightjoin` | all right rows, `missing` on the left where unmatched |
-| `outerjoin` | all rows from both sides |
-| `semijoin` | left rows *that have* a match (right columns dropped) |
-| `antijoin` | left rows *without* a match (right columns dropped) |
-| `crossjoin` | Cartesian product — every left row × every right row |
+| `innerjoin` | Matching rows from both frames |
+| `leftjoin` | All left rows, `missing` on the right where unmatched |
+| `rightjoin` | All right rows, `missing` on the left where unmatched |
+| `outerjoin` | All rows from both frames |
+| `semijoin` | Left rows with a match on the right (left columns only) |
+| `antijoin` | Left rows without a match on the right (left columns only) |
+| `crossjoin` | Cartesian product of left and right rows |
 
 ```@docs
 innerjoin
@@ -296,29 +243,17 @@ crossjoin
 join_asof
 ```
 
-All but `crossjoin` take a key expression (or one `String` column name) shared by both sides, or a
-separate expression per side when the join columns are named differently:
-
 ```@example dataframe
-innerjoin(orders, stores, col("store"))
+innerjoin(orders, stores, "store")
 ```
 
-`join_asof` is the workhorse for aligning time series that don't share tick timestamps — see the
-[Time-Series Analytics](@ref) tutorial for a full example.
-
-Every join verb accepts `suffix`, `coalesce`, `validate`, and `nulls_equal` (see each function's
-own docstring above for the exact semantics); `join_asof` additionally accepts `tolerance`,
-`allow_eq`, and `check_sortedness`. None currently accepts `slice` -- see
-[Limitations](@ref) for why.
+See [Joins and concatenation](@ref) in the user guide for additional join and `join_asof` examples.
 
 ## Combining frames
 
 ```@docs
 concat
 ```
-
-Stacks frames vertically (rows), matching columns by position — all frames need the same number of
-columns with compatible types:
 
 ```@example dataframe
 concat([orders, orders])
@@ -329,8 +264,7 @@ hstack
 vstack
 ```
 
-Unlike `concat`, `hstack`/`vstack` are **eager-only** (no `LazyFrame` method) and take their second
-argument in a different shape:
+`hstack` and `vstack` are eager-only methods on `DataFrame`:
 
 ```@example dataframe
 hstack(orders, [Series("note", ["rush", "-", "-"])])
@@ -342,10 +276,6 @@ vstack(orders, orders)
 
 ## Reshaping
 
-`explode(df, columns...)` turns each element of a list-typed column into its own row
-(other columns are repeated to match) — the natural inverse of `implode` inside a `group_by` +
-`agg`:
-
 ```@docs
 explode
 ```
@@ -353,8 +283,8 @@ explode
 ```@example dataframe
 per_store = @chain orders begin
     lazy
-    group_by("store")
-    agg(implode(col("product")) |> alias("products"))
+    group_by("store"; maintain_order = true)
+    agg(col("product") |> implode |> alias("products"))
     collect
 end
 explode(per_store, "products")
@@ -365,9 +295,7 @@ unpivot
 pivot
 ```
 
-`unpivot` melts wide columns into long format; `pivot` is its inverse (long to wide). `pivot` is
-**eager-only** (no `LazyFrame` method) — the distinct `on` values must be computed upfront before
-the plan can be built.
+`unpivot` converts wide columns to long format; `pivot` is its eager-only inverse (long to wide):
 
 ```@example dataframe
 wide = DataFrame((; id = [1, 2], a = [10, 20], b = [100, 200]))
@@ -375,22 +303,20 @@ unpivot(wide, "id")
 ```
 
 ```@example dataframe
-pivot(orders, "product", "store", "qty"; agg = Base.sum(element()))
+pivot(orders, "product", "store", "qty"; agg = element() |> sum)
 ```
 
-Without an explicit `agg`, several rows with the same `on`/`index` combination are an error. Pass
-`agg = Base.first(element())` to keep the first one.
+Without an explicit `agg`, duplicate `(index, on)` pairs raise an error. Pass `agg = element() |> first` to keep the first value.
 
 ```@docs
 unnest
 ```
 
-The row-preserving counterpart to `explode`: it replaces each struct-typed column with one new
-column per struct field, in place of the original column — the read-side inverse of `as_struct`
-(see [Struct](@ref expr-struct)).
-
 ```@example dataframe
-people = DataFrame((; id = [1, 2], info = [(name = "Alice", age = 30), (name = "Bob", age = 25)]))
+people = DataFrame((;
+    id = [1, 2],
+    info = [(name = "Alice", age = 30), (name = "Bob", age = 25)],
+))
 unnest(people, "info")
 ```
 
@@ -398,8 +324,7 @@ unnest(people, "info")
 Base.transpose
 ```
 
-Turns each row into a new column (casting across the original column dtypes to a common supertype
-first) — same idea as a matrix transpose. **Eager-only**, like `pivot`.
+`transpose` is eager-only and turns rows into columns:
 
 ```@example dataframe
 numbers = DataFrame((; a = [1, 2, 3], b = [10, 20, 30]))
@@ -408,20 +333,12 @@ transpose(numbers)
 
 ## Tables.jl integration
 
-`DataFrame` implements the [Tables.jl](https://github.com/JuliaData/Tables.jl) column-access
-interface (`Tables.istable`, `Tables.columns`, `Tables.schema`, ...), so it interoperates with any
-package that consumes Tables.jl sources (CSV.jl writers, DataFrames.jl's `DataFrame(polars_df)`,
-Pluto.jl's table viewer, etc.).
+`DataFrame` implements the [Tables.jl](https://github.com/JuliaData/Tables.jl) columnar interface (`Tables.istable`, `Tables.columns`, `Tables.schema`), enabling interoperability with packages across the Julia ecosystem.
 
 ```@docs
 Polars.schema
 ```
 
-`Tables.schema(df)` refines each column's `eltype` using its actual null count — unlike
-`collect_schema` on a `LazyFrame` (see [LazyFrame](@ref)), which hasn't executed the query yet and
-so must conservatively report every column as nullable.
-
 ```@example dataframe
-import Tables
 Tables.schema(df)
 ```

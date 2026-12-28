@@ -1,6 +1,6 @@
 # [String](@id expr-string)
 
-The `Strings` namespace provides regex and text operations on `String`-typed columns.
+The `Strings` namespace (matching Python Polars' `Expr.str`) provides text, substring, regex, and date-parsing operations on `String` columns.
 
 ```@setup strings
 using Polars
@@ -17,12 +17,14 @@ Polars.Strings.len_bytes
 ```
 
 ```@example strings
-dfcase = DataFrame((; s = ["Hello World", "foo BAR"]))
+df_case = DataFrame((; s = ["Hello World", "foo BAR"]))
 select(
-    dfcase,
-    Strings.uppercase(col("s")) |> alias("upper"), Strings.lowercase(col("s")) |> alias("lower"),
-    Strings.titlecase(col("s")) |> alias("title"),
-    Strings.len_chars(col("s")) |> alias("chars"), Strings.len_bytes(col("s")) |> alias("bytes"),
+    df_case,
+    col("s") |> Strings.uppercase |> alias("upper"),
+    col("s") |> Strings.lowercase |> alias("lower"),
+    col("s") |> Strings.titlecase |> alias("title"),
+    col("s") |> Strings.len_chars |> alias("chars"),
+    col("s") |> Strings.len_bytes |> alias("bytes"),
 )
 ```
 
@@ -35,10 +37,16 @@ Polars.Strings.tail
 ```
 
 ```@example strings
-select(DataFrame((; s = ["Hello World"])), Strings.head(col("s"), lit(5)) |> alias("head"), Strings.tail(col("s"), lit(5)) |> alias("tail"))
+df_sub = DataFrame((; s = ["Hello World"]))
+select(
+    df_sub,
+    col("s") |> Strings.head(5) |> alias("head"),
+    col("s") |> Strings.tail(5) |> alias("tail"),
+    col("s") |> Strings.slice(0, 5) |> alias("slice"),
+)
 ```
 
-## Searching & matching
+## Searching and matching
 
 ```@docs
 Polars.Strings.contains
@@ -52,18 +60,30 @@ Polars.Strings.escape_regex
 ```
 
 ```@example strings
-dfmatch = DataFrame((; s = ["Hello World", "foo BAR"]))
-select(dfmatch, col("s") |> Strings.ends_with("World") |> alias("ends"), col("s") |> Strings.contains_literal("oo") |> alias("has_oo"))
+df_match = DataFrame((; s = ["Hello World", "foo BAR"]))
+select(
+    df_match,
+    col("s") |> Strings.starts_with("Hello") |> alias("starts"),
+    col("s") |> Strings.ends_with("World") |> alias("ends"),
+    col("s") |> Strings.contains_literal("oo") |> alias("has_oo"),
+)
 ```
 
-Example: extract email domain:
+Extracting capture groups and repeated matches:
 
 ```@example strings
-df = DataFrame((; email = ["alice@example.com", "bob@test.org"]))
-select(df, Strings.extract(col("email"), lit(raw"@(.+)"), 1) |> alias("domain"))
+df_email = DataFrame((; email = ["alice@example.com", "bob@test.org"]))
+select(df_email, col("email") |> Strings.extract(raw"@(.+)", 1) |> alias("domain"))
 ```
 
-## Replacement & stripping
+```@example strings
+select(
+    DataFrame((; s = ["cat hat bat"])),
+    col("s") |> Strings.extract_all(raw"\w+at") |> alias("matches"),
+)
+```
+
+## Replacement, splitting, and stripping
 
 ```@docs
 Polars.Strings.replace
@@ -76,27 +96,38 @@ Polars.Strings.zfill
 ```
 
 ```@example strings
-select(DataFrame((; s = ["  padded  "])), col("s") |> Strings.strip_chars(" ") |> alias("stripped"))
+select(
+    DataFrame((; s = ["  padded  "])),
+    col("s") |> Strings.strip_chars(" ") |> alias("stripped"),
+)
 ```
 
 ```@example strings
-select(DataFrame((; s = ["prefix_val"])), col("s") |> Strings.strip_prefix("prefix_") |> alias("no_prefix"))
+select(
+    DataFrame((; s = ["prefix_val_suffix"])),
+    col("s") |> Strings.strip_prefix("prefix_") |> Strings.strip_suffix("_suffix") |> alias("clean"),
+)
 ```
 
 ```@example strings
-select(DataFrame((; s = ["val_suffix"])), col("s") |> Strings.strip_suffix("_suffix") |> alias("no_suffix"))
+select(
+    DataFrame((; s = ["a,b,c"])),
+    col("s") |> Strings.split(",") |> alias("parts"),
+)
 ```
 
 ```@example strings
-select(DataFrame((; s = ["a,b,c"])), col("s") |> Strings.split(",") |> alias("parts"))
+select(
+    DataFrame((; s = ["hello world", "foo bar"])),
+    col("s") |> Strings.replace_all("o", "0") |> alias("replaced"),
+)
 ```
 
 ```@example strings
-select(DataFrame((; s = ["cat hat bat"])), col("s") |> Strings.extract_all(raw"\w+at") |> alias("matches"))
-```
-
-```@example strings
-select(DataFrame((; n = [7, 42])), Strings.zfill(cast(col("n"), String), lit(4)) |> alias("padded"))
+select(
+    DataFrame((; n = [7, 42])),
+    col("n") |> cast(String) |> Strings.zfill(4) |> alias("padded"),
+)
 ```
 
 ## Parsing
@@ -106,14 +137,13 @@ Polars.Strings.to_date
 Polars.Strings.to_datetime
 ```
 
-Both share `format`/`strict`/`exact`: `format` is a `chrono`-style format string (e.g.
-`"%Y-%m-%d"`) — if not given, polars attempts to infer it. If `strict` is `true` (default), an
-unparseable value raises an error; if `false`, it becomes `null`. If `exact` is `true` (default),
-the entire string must match `format`.
-
 ```@example strings
-dates = DataFrame((; s = ["2024-03-15", "2024-06-01"]))
-select(dates, Strings.to_date(col("s")) |> alias("d"), Strings.to_datetime(col("s"); format = "%Y-%m-%d") |> alias("dt"))
+df_dates = DataFrame((; s = ["2024-03-15", "2024-06-01"]))
+select(
+    df_dates,
+    col("s") |> Strings.to_date(; format = "%Y-%m-%d") |> alias("d"),
+    col("s") |> Strings.to_datetime(; format = "%Y-%m-%d") |> alias("dt"),
+)
 ```
 
 ## Joining
@@ -123,19 +153,12 @@ Polars.Strings.join
 ```
 
 ```@example strings
-select(DataFrame((; s = ["a", "b", "c"])), Strings.join(col("s"), "-") |> alias("joined"))
+select(
+    DataFrame((; s = ["a", "b", "c"])),
+    Strings.join(col("s"), "-") |> alias("joined"),
+)
 ```
 
 ## Curried forms
 
-Every function above has a curried form for `|>` pipelines — see
-[Curried forms for pipe-based composition](@ref):
-
-```@example strings
-df2 = DataFrame((; s = ["hello world", "foo bar"]))
-select(df2, col("s") |> Strings.starts_with("hello") |> alias("starts"), col("s") |> Strings.replace_all("o", "0") |> alias("r"))
-```
-
-```@example strings
-select(dates, col("s") |> Strings.to_date(format = "%Y-%m-%d") |> alias("d"))
-```
+All multi-argument and keyword `Strings` functions except `Strings.join` and `Strings.extract_groups` provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary operations (`uppercase`, `lowercase`, `titlecase`, `len_chars`, `len_bytes`, `escape_regex`) work with `|>` directly.

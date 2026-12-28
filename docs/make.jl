@@ -13,23 +13,29 @@ makedocs(;
     linkcheck = false,
     # `:missing_docs` alone stays non-fatal: `checkdocs = :exports` currently reports ~200
     # exported symbols whose docstring isn't pulled into any reference page's `@docs`/`@autodocs`
-    # block (a pre-existing reference-page curation gap, not something this pass attempts to
-    # close wholesale) -- but every *other* Documenter error category (broken cross-refs,
-    # doctests, footnotes, ...) that the previous blanket `warnonly = true` was also silencing
-    # now fails the build for real.
+    # block (a pre-existing reference-page curation gap) -- every other Documenter error category
+    # (broken cross-refs, doctests, footnotes, ...) fails the build.
     warnonly = [:missing_docs],
     pages = [
         "Home" => "index.md",
-        "Tutorials" => [
-            "tutorials/01-getting-started.md",
-            "tutorials/02-loading-data.md",
-            "tutorials/03-transforming-data.md",
-            "tutorials/04-aggregating-and-grouping.md",
-            "tutorials/05-time-series-analytics.md",
-            "tutorials/06-joining-data.md",
-            "tutorials/07-window-functions-and-ranking.md",
-            "tutorials/08-strings-and-lists.md",
-            "tutorials/09-combining-and-next-steps.md",
+        "User Guide" => [
+            "Getting started" => "user-guide/getting-started.md",
+            "Concepts" => [
+                "Data types and structures" => "user-guide/concepts/data-types-and-structures.md",
+                "Expressions and contexts" => "user-guide/concepts/expressions-and-contexts.md",
+                "Lazy API" => "user-guide/concepts/lazy-api.md",
+            ],
+            "Expressions" => [
+                "Basic operations" => "user-guide/expressions/basic-operations.md",
+                "Aggregation" => "user-guide/expressions/aggregation.md",
+                "Window functions" => "user-guide/expressions/window-functions.md",
+                "Strings, lists, and structs" => "user-guide/expressions/strings-lists-structs.md",
+            ],
+            "Transformations" => [
+                "Joins and concatenation" => "user-guide/transformations/joins-and-concatenation.md",
+                "Time series" => "user-guide/transformations/time-series.md",
+            ],
+            "IO" => "user-guide/io.md",
         ],
         "Reference" => [
             "reference/index.md",

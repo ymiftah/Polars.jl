@@ -1,84 +1,80 @@
 # Data types
 
-Polars.jl has no dedicated dtype wrapper types (no `pl.Int64`/`pl.Utf8`-style objects) — a polars
-dtype is represented directly as the equivalent Julia type, and nullability is layered on top via
-`Union{T,Missing}`. This table is the full mapping.
+Polars.jl maps Polars data types directly to standard Julia types, representing nullability with `Union{T,Missing}`.
 
 ```@setup datatypes
-using Polars, Dates
+using Polars, Dates, Tables
 ```
 
-## Mapping
+## Type mapping
 
-| polars dtype | Julia type (non-null) | Julia type (nullable) |
+| Polars dtype | Julia type (non-null) | Julia type (nullable) |
 |---|---|---|
 | `Boolean` | `Bool` | `Union{Bool,Missing}` |
-| `Int8`/`Int16`/`Int32`/`Int64` | `Int8`/`Int16`/`Int32`/`Int64` | `Union{...,Missing}` |
-| `UInt8`/`UInt16`/`UInt32`/`UInt64` | `UInt8`/`UInt16`/`UInt32`/`UInt64` | `Union{...,Missing}` |
-| `Int128`/`UInt128` | `Int128`/`UInt128` (only when reading) | `Union{...,Missing}` |
-| `Float32`/`Float64` | `Float32`/`Float64` | `Union{...,Missing}` |
-| `String`/`Utf8` | `String` | `Union{String,Missing}` |
+| `Int8`, `Int16`, `Int32`, `Int64` | `Int8`, `Int16`, `Int32`, `Int64` | `Union{...,Missing}` |
+| `UInt8`, `UInt16`, `UInt32`, `UInt64` | `UInt8`, `UInt16`, `UInt32`, `UInt64` | `Union{...,Missing}` |
+| `Int128`, `UInt128` | `Int128`, `UInt128` (read-only) | `Union{...,Missing}` |
+| `Float32`, `Float64` | `Float32`, `Float64` | `Union{...,Missing}` |
+| `String` (`Utf8`) | `String` | `Union{String,Missing}` |
 | `Binary` | `Vector{UInt8}` | `Union{Vector{UInt8},Missing}` |
 | `Date` | `Dates.Date` | `Union{Date,Missing}` |
-| `Time` | `Dates.Time` (always nanosecond-resolution) | `Union{Time,Missing}` |
-| `Datetime` (any time unit, naive) | `Dates.DateTime` | `Union{DateTime,Missing}` |
-| `Datetime` (any time unit, tz-aware) | `TimeZones.ZonedDateTime` (needs `using TimeZones`) | same, `Union{...,Missing}` |
-| `Duration` (ms/µs/ns) | `Dates.Millisecond`/`Microsecond`/`Nanosecond` | `Union{...,Missing}` |
-| `List(T)` | `Vector{T}` (plain nested `Vector`, not a `Series`) | `Union{Vector{T},Missing}` |
-| `Struct` | `NamedTuple` (one field per struct field) | `Union{NamedTuple{...},Missing}` |
-| `Categorical`/`Enum` | `String` (dictionary-encoded; resolved via the referenced dictionary's own type) | `Union{String,Missing}` |
+| `Time` | `Dates.Time` (nanosecond resolution) | `Union{Time,Missing}` |
+| `Datetime` (naive) | `Dates.DateTime` | `Union{DateTime,Missing}` |
+| `Datetime` (tz-aware) | `TimeZones.ZonedDateTime` (requires `using TimeZones`) | `Union{ZonedDateTime,Missing}` |
+| `Duration` (`:ms`, `:us`, `:ns`) | `Dates.Millisecond`, `Microsecond`, `Nanosecond` | `Union{...,Missing}` |
+| `List(T)` | `Vector{T}` | `Union{Vector{T},Missing}` |
+| `Struct` | `NamedTuple` | `Union{NamedTuple{...},Missing}` |
+| `Categorical` / `Enum` | `String` | `Union{String,Missing}` |
 | `Decimal(P, S)` | `Decimal{P, S, Int128}` of [DataDecimals.jl](https://github.com/JuliaData/DataDecimals.jl) | `Union{...,Missing}` |
 | `Array(T, N)` (fixed-size list) | `Vector{T}`, as for a `List` | `Union{Vector{T},Missing}` |
-| `Null` | `Missing` (always) | |
+| `Null` | `Missing` | |
 
 ```@example datatypes
 df = DataFrame((; x = [1, 2, missing, 4], y = ["a", "b", "c", "d"]))
-import Tables
 Tables.schema(df)
 ```
 
-A `DateTime` holds whole milliseconds, so a finer `Datetime` is rounded down when it is read. Use
-`Dt.timestamp` to get its microseconds or nanoseconds as integers.
+!!! note "Sub-millisecond `DateTime` precision"
+    Julia's `Dates.DateTime` stores whole milliseconds, so microsecond or nanosecond `Datetime` columns are truncated to milliseconds when read into Julia. Use `Dt.timestamp` to extract exact sub-millisecond timestamps as integers.
 
-## Building a column from Julia values
+## Constructing columns from Julia values
 
-`DataFrame(table)` accepts the Julia types above, plus these:
+In addition to the types above, `DataFrame(table)` converts these Julia inputs:
 
-| Julia element type | Becomes |
+| Julia element type | Resulting Polars dtype |
 |---|---|
-| `DateTime` | `Datetime` at microsecond resolution |
-| `ZonedDateTime` (one zone per column) | `Datetime` in that zone |
-| `Dates.Second`, `Minute`, `Hour`, `Day`, `Week` | `Duration` in milliseconds |
+| `DateTime` | `Datetime` (`:us`) |
+| `ZonedDateTime` (single zone per column) | `Datetime` in that zone |
+| `Second`, `Minute`, `Hour`, `Day`, `Week` | `Duration` (`:ms`) |
+| `Decimal{P, S}`, `DecimalValue` | `Decimal(38, S)` |
 | `Symbol`, `Char` | `String` |
 | `Tuple` | `Struct` with fields `"1"`, `"2"`, ... |
-| a plain `struct` | `Struct` with its fields |
-| `AbstractDict` | `List` of `Struct`s with fields `key` and `value` |
-| `Decimal{P, S}`, `DecimalValue` | `Decimal(38, S)`, as sums and products of fewer digits can be null in polars |
-| `CategoricalArray` of strings | `Categorical` (a categorical value inside a list or a struct is stored as its string) |
-| a `Series` | that same column, dtype included |
-| any other pooled column | its values, not a `Categorical` |
+| Plain Julia `struct` | `Struct` with its fields |
+| `AbstractDict` | `List` of `Struct{key, value}` |
+| `CategoricalArray` of strings | `Categorical` (nested values are stored as `String`) |
+| `Series` | Preserved with its existing dtype |
+| Any other pooled array | Materialized as its element type (not `Categorical`) |
 
-A column of an abstract element type such as `Any` gets its dtype from its values: the type Julia
-promotes them to, so `Any[1, 2.5]` becomes `Float64`. It raises an error if they have no type in common.
+Columns with an abstract element type (such as `Vector{Any}`) are promoted to their common Julia type (e.g. `Any[1, 2.5]` becomes `Float64`), or raise an error if no common type exists.
 
 ## Decimals
 
-A `Decimal` is an exact number with a fixed number of digits after the point, such as an amount of money.
-With DataDecimals.jl, `dec"1.25"` is one, and `Decimal{10, 2}` is the type of those with 2 digits after the
-point and 10 in all:
+A `Decimal` is an exact number with a fixed number of digits after the point, such as an amount of money. With DataDecimals.jl, `dec"19.99"` is a decimal, and `Decimal{10, 2}` is the type of those with 10 digits, 2 of them after the point:
 
 ```@example datatypes
 using DataDecimals
+
 prices = DataFrame((; item = ["a", "b"], price = [dec"19.99", dec"5.00"]))
-select(prices, col("item"), col("price") * 3, alias(col("price") > dec"10", "expensive"))
+select(
+    prices,
+    col("item"),
+    col("price") * 3 |> alias("total"),
+    (col("price") > dec"10") |> alias("expensive"),
+)
 ```
 
-`cast(col("x"), Decimal{10, 2})` turns a column into decimals, and `schema_overrides = Dict("x" => Decimal{10, 2})`
-reads one of a CSV file as such.
+Use `cast(Decimal{10, 2})` to convert a column to decimals, and `schema_overrides = Dict("x" => Decimal{10, 2})` to read a CSV column as such.
 
 ## Nullability
 
-A column with zero nulls reports a non-`Union` `eltype`; one with any nulls reports
-`Union{T,Missing}` — see [Series](@ref) and [DataFrame](@ref)'s `Tables.schema` for where this is
-observed. `collect_schema` on a `LazyFrame` (see [LazyFrame](@ref)) hasn't executed the query, so it
-can't know actual null counts and conservatively reports every column as nullable.
+On a materialized `DataFrame` or `Series`, columns without nulls report a concrete element type (`T`), while columns with nulls report `Union{T,Missing}`. On a `LazyFrame`, [`collect_schema`](@ref) cannot know null counts without executing the query and conservatively reports every column as `Union{T,Missing}`.
