@@ -30,7 +30,7 @@ function read_json(
     _check_source(source, nothing)
     # The function of older libraries serves what it can.
     source isa InMemory || infer_schema_length != 100 || schema !== nothing || overrides !== nothing ||
-        return DataFrame(polars_dataframe_read_json(_str(source)...))
+        return DataFrame(polars_dataframe_read_json(_str(_path(source))...))
     out = polars_dataframe_read_json_with_options(
         _source(source)..., Nullable(infer_schema_length), something(schema, C_NULL), something(overrides, C_NULL)
     )
@@ -103,7 +103,7 @@ function scan_ndjson(
                 cloud_options
             )
         else
-            polars_lazy_frame_scan_ndjson(_str(source)..., options..., cloud_options)
+            polars_lazy_frame_scan_ndjson(_str(_path(source))..., options..., cloud_options)
         end
     end
     return LazyFrame(out)

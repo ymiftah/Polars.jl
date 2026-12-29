@@ -145,9 +145,9 @@ function scan_csv(
                 _source(source)..., options..., something(overrides, C_NULL), names..., encoding, cloud_options
             )
         elseif overrides === nothing
-            polars_lazy_frame_scan_csv(_str(source)..., options..., cloud_options)
+            polars_lazy_frame_scan_csv(_str(_path(source))..., options..., cloud_options)
         else
-            polars_lazy_frame_scan_csv_with_schema(_str(source)..., options..., overrides, cloud_options)
+            polars_lazy_frame_scan_csv_with_schema(_str(_path(source))..., options..., overrides, cloud_options)
         end
     end
     return LazyFrame(out)

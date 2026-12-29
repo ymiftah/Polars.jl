@@ -60,7 +60,7 @@ function scan_ipc(
         return LazyFrame(polars_lazy_frame_scan_ipc_buffer(bytes, length(bytes), options...))
     end
     out = _with_cloud_options(storage_options) do cloud_options
-        polars_lazy_frame_scan_ipc(_str(source)..., options..., cloud_options)
+        polars_lazy_frame_scan_ipc(_str(_path(source))..., options..., cloud_options)
     end
     return LazyFrame(out)
 end

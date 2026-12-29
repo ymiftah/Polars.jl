@@ -249,3 +249,11 @@ end
     df = DataFrame((; x = [1.0, 2.0, NaN, 3.0, missing], y = [2.0, 2.0, NaN, 4.0, 1.0]))
     @test isequal(collect(select(df, Base.lt(col("x"), col("y")))[1]), [true, false, false, true, missing])
 end
+
+@testset "names that Julia has for functions of polars" begin
+    df = DataFrame((; x = [8.0, 1.0, 2.0]))
+    values(e) = collect(select(df, alias(e, "r"))["r"])
+    @test values(maximum(col("x"))) == [8] && values(minimum(col("x"))) == [1]
+    @test values(col("x") |> maximum) == [8]
+    @test values(log2(col("x"))) == [3, 0, 1] == values(log(2, col("x")))
+end

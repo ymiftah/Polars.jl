@@ -108,7 +108,7 @@ function scan_parquet(
         return LazyFrame(polars_lazy_frame_scan_parquet_buffer(bytes, length(bytes), options...))
     end
     out = _with_cloud_options(storage_options) do cloud_options
-        polars_lazy_frame_scan_parquet(_str(source)..., options..., cloud_options)
+        polars_lazy_frame_scan_parquet(_str(_path(source))..., options..., cloud_options)
     end
     return LazyFrame(out)
 end
@@ -152,7 +152,7 @@ _sink_page_options(row_group_size, data_page_size, statistics) =
 
 Writes a dataframe to a parquet file provided as an `IO`.
 
-- `compression`: one of `:zstd` (default), `:snappy`, `:gzip`, `:brotli`, `:lz4_raw`,
+- `compression`: one of `:zstd` (default), `:snappy`, `:gzip`, `:brotli`, `:lz4`,
   `:uncompressed`.
 - `compression_level`: tunes the chosen algorithm's compression level. Only valid for
   `:gzip`/`:brotli`/`:zstd` — an error for the others.

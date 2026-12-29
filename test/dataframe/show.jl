@@ -120,3 +120,10 @@ end
     shown = sprint(show, MIME("text/plain"), df; context = :color => true)
     @test endswith(shown, "\e[90m missing \e[0m missing\n")
 end
+
+@testset "print shows the table, and show in a container doesn't" begin
+    df = DataFrame((; a = [1, 2]))
+    @test string(df) == "$df" == repr(MIME"text/plain"(), df)
+    @test contains(sprint(println, df), "Int64")
+    @test repr([df, df]) == "DataFrame[2×1 DataFrame, 2×1 DataFrame]"
+end

@@ -583,3 +583,13 @@ end
     @test isempty(var_of(Vector{Int}[]))
     @test_throws PolarsError select(DataFrame((; a = [1, 2])), Lists.var(col("a")))
 end
+
+# py-polars: operations/namespaces/list/test_set_operations.py::test_list_set_operations_broadcast
+@testset "set operations with a vector" begin
+    df = DataFrame((; l = [[1, 2], [3], [2]]))
+    values(e) = sort.(collect(select(df, alias(e, "r"))["r"]))
+    @test values(Lists.set_intersection(col("l"), [1, 2])) == [[1, 2], [], [2]]
+    @test values(col("l") |> Lists.set_difference([1, 3])) == [[2], [], [2]]
+    @test values(Lists.union(col("l"), Set([3]))) == [[1, 2, 3], [3], [2, 3]]
+    @test values(col("l") |> Lists.set_symmetric_difference([2])) == [[1], [2, 3], []]
+end

@@ -182,6 +182,23 @@ end
 concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) = how in _ALIGN ? _concat_aligned(frames, how) :
     LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
 
+# `[df1; df2]` and `[df1 df2]` would be a vector and a matrix of frames.
+"""
+    vcat(df::DataFrame, dfs::DataFrame...)::DataFrame
+    vcat(lf::LazyFrame, lfs::LazyFrame...)::LazyFrame
+
+The rows of all frames, one below the other, as [`concat`](@ref) does it. `[df1; df2]` is the same.
+"""
+Base.vcat(df::DataFrame, dfs::DataFrame...) = concat(DataFrame[df, dfs...])
+Base.vcat(lf::LazyFrame, lfs::LazyFrame...) = concat(LazyFrame[lf, lfs...])
+
+"""
+    hcat(df::DataFrame, dfs::DataFrame...)::DataFrame
+
+The columns of all frames, side by side, as [`hstack`](@ref) does it. `[df1 df2]` is the same.
+"""
+Base.hcat(df::DataFrame, dfs::DataFrame...) = foldl(hstack, dfs; init = df)
+
 const _ALIGN = (:align, :align_full, :align_inner, :align_left, :align_right)
 
 """The frames joined on the columns that all of them have, as `concat` of Python does it."""

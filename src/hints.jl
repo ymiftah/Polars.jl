@@ -65,7 +65,7 @@ const _OTHER_NAMES = Dict{Any, String}(
     strip => "`Strings.strip_chars(expr)`", split => "`Strings.split(expr, by)`",
     replace => "`Strings.replace(expr, pattern, value)` for text, and `Polars.replace(expr, old, new)` for values",
     (//) => "`fld(a, b)` for the floor division that is `//` in Python, and `a ÷ b` for the one that rounds towards zero",
-    ismissing => "`is_null(expr)`",
+    ismissing => "`is_null(expr)`", ifelse => "`when(condition, then, otherwise)`", clamp => "`clip(expr, low, high)`",
 )
 
 const _OTHER_KEYWORDS = Dict{Symbol, String}(

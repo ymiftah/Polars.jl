@@ -117,13 +117,15 @@ function _wirecolumn(v::AbstractVector)
         W === Any && throw(
             ArgumentError(
                 "a column needs a single element type, but the values of this one, of type " *
-                    "$(join(unique(typeof(x) for x in v if x !== missing), ", ", " and ")), have none in common"
+                    "$(join(unique(typeof(x) for x in v if x !== missing), ", ", " and ")), have none in common" *
+                    (any(isnothing, v) ? ". Use `missing` for a null, as in `replace(v, nothing => missing)`" : "")
             )
         )
         W === Union{} && return v # no values to tell the type from, which Arrow.jl reports
         return W[_wirevalue(W, x) for x in v]
     end
     W === T || return W[_wirevalue(W, x) for x in v]
+    nonmissingtype(T) === Nothing && !isempty(v) && throw(ArgumentError("use `missing` for a null, and not `nothing`"))
     return isbitstype(T) && _borrows_memory(v) ? copy(v) : v
 end
 

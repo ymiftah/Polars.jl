@@ -12,6 +12,7 @@ end
 
 """
     DataFrame(table)
+    DataFrame("a" => [1, 2], "b" => ["x", "y"])
 
 A wrapper around an immutable polars dataframe object, built from any
 [Tables.jl](https://tables.juliadata.org) table. Columns of different lengths raise an error.
@@ -39,6 +40,15 @@ function DataFrame(@nospecialize(table))
     return _from_series(String.(names), Series[column for column in columns])
 end
 DataFrame(df::DataFrame) = collect(lazy(df))
+# For Tables.jl, a vector of pairs is a table with the columns `first` and `second`.
+DataFrame(columns::AbstractVector{<:Pair{<:ColId, <:AbstractVector}}) = DataFrame(columns...)
+DataFrame(column::Pair{<:ColId, <:AbstractVector}, columns::Pair{<:ColId, <:AbstractVector}...) =
+    _from_columns((column, columns...))
+function _from_columns(columns)
+    names = [Symbol(first(column)) for column in columns]
+    allunique(names) || throw(ArgumentError("DataFrame: several columns have the same name, in $names"))
+    return DataFrame(NamedTuple{Tuple(names)}(map(last, Tuple(columns))))
+end
 
 """A frame of these columns under these names, whatever the names of the `Series` themselves."""
 function _from_series(names::Vector{String}, columns::Vector{Series})
@@ -188,12 +198,13 @@ function _pretty_tables_highlighter_func(data, i::Integer, j::Integer)
     end
 end
 
-# Compact 2-arg form (e.g. `println(df)`, `string(df)`, a `DataFrame` nested inside another
-# container's own display) -- unlike the full PrettyTables render below, this never grows with
-# the number of rows/columns, so a `Vector{DataFrame}` or similar doesn't turn into a wall of
-# tables. The verbose, human-facing render is reserved for MIME"text/plain" (the REPL's own
-# top-level display), matching Julia's own two-tier convention for `AbstractArray`.
+# Compact 2-arg form (e.g. `repr(df)`, a `DataFrame` nested inside another container's own display) --
+# unlike the full PrettyTables render below, this never grows with the number of rows/columns, so a
+# `Vector{DataFrame}` or similar doesn't turn into a wall of tables, matching Julia's own two-tier
+# convention for `AbstractArray`.
 Base.show(io::IO, df::DataFrame) = print(io, Base.summary(df))
+# But `println(df)` is how a script shows a table.
+Base.print(io::IO, df::DataFrame) = show(io, MIME"text/plain"(), df)
 
 """Stands in for a column that cannot be read into Julia (see `_column_type`) when `df` is shown: the
 text polars casts each value to, if it can."""

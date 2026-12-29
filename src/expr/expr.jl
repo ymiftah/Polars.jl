@@ -846,6 +846,8 @@ function Base.log(base::ExprLike, x::ExprLike)
     return Expr(out)
 end
 
+Base.log(base::Real, x::ExprLike) = log(convert(Expr, base), x)
+
 """
     log(expr::Polars.Expr)::Polars.Expr
 
@@ -859,6 +861,27 @@ Base.log(expr::ExprLike) = log(convert(Expr, ℯ), expr)
 Base-10 logarithm of each value of `expr`.
 """
 Base.log10(expr::ExprLike) = log(convert(Expr, 10), expr)
+
+"""
+    log2(expr::Polars.Expr)::Polars.Expr
+
+Base-2 logarithm of each value of `expr`.
+"""
+Base.log2(expr::ExprLike) = log(convert(Expr, 2), expr)
+
+"""
+    maximum(expr::Polars.Expr)::Polars.Expr
+
+The same as [`max(expr)`](@ref Base.max(::Polars.Expr)), under the name that Julia has for the largest value of a collection.
+"""
+Base.maximum(expr::ExprLike) = max(expr)
+
+"""
+    minimum(expr::Polars.Expr)::Polars.Expr
+
+The same as [`min(expr)`](@ref Base.min(::Polars.Expr)), under the name that Julia has for the smallest value of a collection.
+"""
+Base.minimum(expr::ExprLike) = min(expr)
 
 """
     has_nulls(expr::Polars.Expr)::Polars.Expr
@@ -909,9 +932,14 @@ Replaces every `null` value in `expr` using a fill *strategy* instead of a fixed
 !!! note "Has a curried form"
     The keyword-only method above, for `|>` pipelines.
 """
-@wrap_expr_method fill_null(
-    expr::Expr; strategy::Symbol, limit::Union{Nothing, Integer} = nothing
-) polars_expr_fill_null_with_strategy curried = true
+function fill_null(expr::ExprLike; strategy::Union{Nothing, Symbol} = nothing, limit::Union{Nothing, Integer} = nothing)
+    if strategy === nothing
+        limit === nothing || throw(ArgumentError("fill_null: `limit` is for a `strategy`, and there is none"))
+        return x -> fill_null(x, expr) # `col("x") |> fill_null(col("y"))`
+    end
+    return Expr(API.polars_expr_fill_null_with_strategy(expr, strategy, Nullable(limit)))
+end
+@curry fill_null(; strategy::Symbol, limit::Union{Nothing, Integer} = nothing)
 
 """
     forward_fill(expr::Polars.Expr; limit::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -985,16 +1013,30 @@ export is_between
 
 """
     replace(expr::Polars.Expr, old, new)::Polars.Expr
+    replace(expr::Polars.Expr, old_new::Pair...)::Polars.Expr
+    replace(expr::Polars.Expr, mapping::AbstractDict)::Polars.Expr
 
-Replaces values equal to `old` with the corresponding `new` value (`old`/`new` are typically
-list-typed expressions built via [`implode`](@ref) for multi-value mappings). Values not found in
-`old` are left unchanged.
+Replaces values equal to `old` with the corresponding `new` value. `old` and `new` are single values,
+vectors of the same length, or expressions. Values not found in `old` are left unchanged.
 
+The values can also be given as pairs, `replace(col("size"), "S" => "small", "L" => "large")`, or as a
+dictionary.
 """
 @wrap_expr_method Base.replace(expr::Expr, old::Expr, new::Expr) polars_expr_replace
+Base.replace(expr::ExprLike, pair::Pair, pairs::Pair...) = replace(expr, _old_new((pair, pairs...))...)
+Base.replace(expr::ExprLike, mapping::AbstractDict) =
+    isempty(mapping) ? convert(Expr, expr) : replace(expr, _old_new(mapping)...)
+
+"""The keys and the values of pairs or of a dictionary, each with the element type that they have in common."""
+function _old_new(pairs)
+    isempty(pairs) && throw(ArgumentError("replace_strict needs at least one value to replace"))
+    return [first(pair) for pair in pairs], [last(pair) for pair in pairs]
+end
 
 """
     replace_strict(expr::Polars.Expr, old, new; default=nothing)::Polars.Expr
+    replace_strict(expr::Polars.Expr, old_new::Pair...; default=nothing)::Polars.Expr
+    replace_strict(expr::Polars.Expr, mapping::AbstractDict; default=nothing)::Polars.Expr
 
 Like [`replace`](@ref), but values not found in `old` take the value `default`. If that is not given,
 finding one raises an error when the query runs; pass `default = missing` to make them `null`.
@@ -1007,6 +1049,12 @@ function replace_strict(expr::ExprLike, old, new; default = nothing)
 end
 
 @curry replace_strict(old, new; default = nothing)
+replace_strict(expr::ExprLike, pair::Pair, pairs::Pair...; default = nothing) =
+    replace_strict(expr, _old_new((pair, pairs...))...; default)
+replace_strict(expr::ExprLike, mapping::AbstractDict; default = nothing) =
+    replace_strict(expr, _old_new(mapping)...; default)
+replace_strict(pair::Pair, pairs::Pair...; default = nothing) = expr -> replace_strict(expr, pair, pairs...; default)
+replace_strict(mapping::AbstractDict; default = nothing) = expr -> replace_strict(expr, mapping; default)
 
 export replace_strict
 

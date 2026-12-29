@@ -28,6 +28,9 @@ _str(::Nothing) = (Ptr{UInt8}(C_NULL), 0)
 _str(s::String) = (s, ncodeunits(s)) # not `length`, which counts characters
 _str(s::AbstractString) = _str(String(s)) # whose length can be another one, if it isn't in UTF-8
 
+"""`path` with the home directory in the place of a `~` at its start."""
+_path(path::AbstractString) = path == "~" || startswith(path, "~/") ? expanduser(String(path)) : path
+
 """What a file can be read from instead of a path: its bytes, or an `IO` that gives them."""
 const InMemory = Union{IO, AbstractVector{UInt8}}
 
@@ -41,7 +44,7 @@ _bytes(bytes::AbstractVector{UInt8}) = Vector{UInt8}(bytes)
 The four C arguments of a file to read: a path, with a null pointer for the bytes, or the bytes of a file
 in memory, with a null pointer for the path. An `IO` is read to its end.
 """
-_source(path) = (_str(path)..., Ptr{UInt8}(C_NULL), 0)
+_source(path) = (_str(_path(path))..., Ptr{UInt8}(C_NULL), 0)
 _source(source::InMemory) = (bytes = _bytes(source); (Ptr{UInt8}(C_NULL), 0, bytes, length(bytes)))
 
 """
@@ -253,7 +256,7 @@ Base.cconvert(::Type{polars_null_behavior_t}, null_behavior::Symbol) = _enum_loo
     :drop => API.PolarsNullBehaviorDrop,
 )
 Base.cconvert(::Type{polars_parquet_compression_t}, compression::Symbol) = _enum_lookup(
-    compression, "compression",
+    compression === :lz4 ? :lz4_raw : compression, "compression", # Python has the first name only
     :uncompressed => API.PolarsParquetCompressionUncompressed,
     :snappy => API.PolarsParquetCompressionSnappy,
     :gzip => API.PolarsParquetCompressionGzip,

@@ -3,7 +3,7 @@
     dir = mktempdir()
 
     @testset "compression_level rejected for non-leveled algorithms" begin
-        for c in (:uncompressed, :snappy, :lz4_raw)
+        for c in (:uncompressed, :snappy, :lz4_raw, :lz4)
             @test_throws Exception write_parquet(
                 joinpath(dir, "bad.parquet"), df; compression = c, compression_level = 3
             )

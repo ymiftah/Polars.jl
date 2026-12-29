@@ -237,3 +237,23 @@ end
         @test read_(paths[1]; glob = false) == df
     end
 end
+
+@testset "a path in the home directory" begin
+    df = DataFrame((; a = [1, 2]))
+    mktempdir() do dir
+        withenv("HOME" => dir) do
+            for (write, sink, read, name) in (
+                    (write_csv, sink_csv, read_csv, "a.csv"), (write_parquet, sink_parquet, read_parquet, "a.parquet"),
+                    (write_ipc, sink_ipc, read_ipc, "a.arrow"), (write_ndjson, sink_ndjson, read_ndjson, "a.ndjson"),
+                )
+                write("~/$name", df) # a new file, and one that is there
+                write("~/$name", df)
+                sink(df, "~/sunk-$name")
+                @test isfile(joinpath(dir, name)) && isfile(joinpath(dir, "sunk-$name"))
+                @test read("~/$name") == read("~/sunk-$name") == df
+            end
+            write_json("~/a.json", df)
+            @test read_json("~/a.json") == df
+        end
+    end
+end

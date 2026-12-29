@@ -24,6 +24,11 @@ module Lists
         gen_impl_expr_binary_list!(polars_expr_list_set_symmetric_difference, ListNameSpace::set_symmetric_difference, "Set symmetric difference (elements in exactly one of the two lists) between each row's lists."; curried = true)
     end
 
+    # A vector is one list, the same for every row. `convert(Expr, ::AbstractVector)` has a row for each value.
+    for f in (:union, :set_difference, :set_intersection, :set_symmetric_difference)
+        @eval $f(a::ExprLike, b::Union{AbstractVector, AbstractSet}) = $f(a, implode(convert(Expr, collect(b))))
+    end
+
     # Not in the block above, which would export them: `Polars` itself has a `head`, a `tail` and a `shift`.
     """
         head(expr::Polars.Expr, n)::Polars.Expr

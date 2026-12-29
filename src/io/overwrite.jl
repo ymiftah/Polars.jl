@@ -7,7 +7,7 @@
 function _local_path(path::String)
     startswith(path, "file://") && return path[(ncodeunits("file://") + 1):end]
     occursin("://", path) && return nothing
-    return startswith(path, "~/") ? expanduser(path) : path
+    return path
 end
 
 """
@@ -18,6 +18,7 @@ file: `p` is then a new file next to it, moved over it once `write` has succeede
 failed `write` has created is removed.
 """
 function _overwriting(write::F, path::String) where {F}
+    path = _path(path)
     target = _local_path(path)
     if target !== nothing && !ispath(target) && !islink(target)
         try
@@ -53,6 +54,7 @@ The same for a `write(p)` that adds files to the directory `p`: they are moved t
 has succeeded, over those of the same name. Any others in `path` stay.
 """
 function _overwriting_directory(write::F, path::String) where {F}
+    path = _path(path)
     target = _local_path(path)
     if target !== nothing
         target = ispath(target) ? realpath(target) : abspath(target)

@@ -155,3 +155,13 @@ end
     @test_throws ArgumentError concat([a, b, DataFrame((; a = ["a"], c = [1.0], z = [1]))]; how = :align)
     @test_throws PolarsError concat([a, DataFrame((; a = [1], z = [1]))]; how = :align)
 end
+
+@testset "[df1; df2] and [df1 df2]" begin
+    a, b = DataFrame((; x = [1, 2])), DataFrame((; x = [3]))
+    @test [a; b; a] == vcat(a, b, a) == concat([a, b, a])
+    @test vcat(a) == a && reduce(vcat, [a, b]) == concat([a, b])
+    @test collect([lazy(a); lazy(b)]) == [a; b]
+    @test [a rename(a, "x" => "y")] == DataFrame((; x = [1, 2], y = [1, 2]))
+    @test_throws PolarsError [a; rename(b, "x" => "y")]
+    @test [a, b] isa Vector{DataFrame}
+end
