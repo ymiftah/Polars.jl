@@ -2,8 +2,9 @@
 #
 # polars calls the function from its own threads, several at once, while `collect` waits. If `collect`
 # waited inside a plain call into Rust, a function that prints, sleeps or takes a contended lock could
-# hang: only Julia's main thread runs its event loop. So while any such function is alive, `collect`
-# runs the query on a thread of Rust's and waits for it as a Julia task (`_collect_waiting`).
+# hang: only Julia's main thread runs its event loop. So `collect` runs the query on a thread of Rust's and
+# waits for it as a Julia task (`_collect_waiting`). That is also what lets Ctrl-C stop a query, and other
+# tasks go on meanwhile.
 
 """A function that polars may call. Its address is what Rust gets, so it must not move or be freed."""
 mutable struct UDF
@@ -34,16 +35,15 @@ function _wait_for_queries_at_exit(exitcode)
 end
 
 """
-    _must_wait_as_task()
+    _can_wait_as_task()
 
-Whether `collect` has to keep Julia's event loop running because the query may call a Julia function.
 Not on one of polars' own threads, where a function is running a query of its own: waiting as a task
-there can hang, and the event loop runs elsewhere. Nor in a finalizer, which can't wait as a task.
+there can hang, and the event loop runs elsewhere. Nor in a finalizer.
 """
-function _must_wait_as_task()
-    (Threads.threadpool() === :foreign || GC.in_finalizer()) && return false
-    return @lock LIVE_UDFS_LOCK !isempty(LIVE_UDFS)
-end
+_can_wait_as_task() = !(Threads.threadpool() === :foreign || GC.in_finalizer())
+
+"""Whether a query may call a Julia function, so that Julia's event loop has to keep running meanwhile."""
+_may_call_julia() = @lock LIVE_UDFS_LOCK !isempty(LIVE_UDFS)
 
 """
     _collect_waiting(lf, engine)
@@ -82,7 +82,10 @@ _start(frames::Vector{LazyFrame}, engine, notify, handle, out, out_err) =
     _run_to_the_end(lf, engine, out, out_err)
 
 Runs the query and returns once Rust is done with `out` and `out_err`, whatever else happens. If an
-exception is thrown into this task meanwhile, returns it. Otherwise returns `nothing`.
+exception is thrown into this task meanwhile, returns it. Otherwise returns `nothing`. Ctrl-C also tells
+polars to stop, which ends the query soon.
+
+To be called with `disable_sigint`, so that Ctrl-C can't end anything but the waiting itself.
 """
 function _run_to_the_end(lf, engine, out, out_err)
     interruption = nothing
@@ -94,9 +97,10 @@ function _run_to_the_end(lf, engine, out, out_err)
             polars_error(err)
             while true
                 try
-                    wait(done)
+                    reenable_sigint(() -> wait(done))
                     break
                 catch err
+                    err isa InterruptException && _interrupt_queries()
                     interruption = something(interruption, err)
                 end
             end
@@ -107,6 +111,15 @@ function _run_to_the_end(lf, engine, out, out_err)
         close(done)
     end
     return interruption
+end
+
+"""Never throws, as the query that it is called for would then go on while nobody waits for it."""
+function _interrupt_queries()
+    try
+        API.polars_interrupt_queries()
+    catch # a library that doesn't have this yet
+    end
+    return nothing
 end
 
 """

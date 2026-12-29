@@ -32,7 +32,7 @@ value is a literal: `select(df; y = "x", one = 1)` has the column `x` under the 
 `one` with the value 1.
 """
 select(df::LazyFrame, exprs...; named_exprs...) = _select!(clone(df), exprs..., _named_exprs(named_exprs))
-select(df::DataFrame, exprs...; named_exprs...) = collect(select(lazy(df), exprs...; named_exprs...))
+select(df::DataFrame, exprs...; named_exprs...) = _collect_eager(select(lazy(df), exprs...; named_exprs...), df)
 
 """
     with_columns(lf::LazyFrame, exprs...; named_exprs...)::LazyFrame
@@ -72,7 +72,7 @@ value is a literal: `with_columns(df; y = "x", one = 1)` adds a copy of the colu
 """
 with_columns(df::LazyFrame, exprs...; named_exprs...) =
     _with_columns!(clone(df), Any[exprs..., _named_exprs(named_exprs)])
-with_columns(df::DataFrame, exprs...; named_exprs...) = collect(with_columns(lazy(df), exprs...; named_exprs...))
+with_columns(df::DataFrame, exprs...; named_exprs...) = _collect_eager(with_columns(lazy(df), exprs...; named_exprs...), df)
 
 function _with_columns!(df::LazyFrame, exprs::Vector)
     exprs = _expr_vector(exprs)
@@ -87,7 +87,7 @@ end
 Limit the frame to the first `n` rows. `n` must be non-negative.
 """
 head(df::LazyFrame, n = 5) = _head!(clone(df), n)
-head(df::DataFrame, n = 5) = _head!(lazy(df), n) |> collect
+head(df::DataFrame, n = 5) = _head!(lazy(df), n) |> _collect_eager(df)
 
 
 function _head!(df::LazyFrame, n)
@@ -109,7 +109,7 @@ Get the last `n` rows. `n` must be non-negative. Equivalent to `slice(df, -n, n)
     export this name, so `import Base: tail` is required for it to work unqualified.
 """
 Base.tail(df::LazyFrame, n = 5) = _tail!(clone(df), n)
-Base.tail(df::DataFrame, n = 5) = _tail!(lazy(df), n) |> collect
+Base.tail(df::DataFrame, n = 5) = _tail!(lazy(df), n) |> _collect_eager(df)
 
 function _tail!(df::LazyFrame, n)
     n >= 0 || throw(ArgumentError("tail: n must be non-negative, got $n"))
@@ -135,7 +135,7 @@ Given several expressions, also as a single vector, only the rows where all of t
 included: `filter(df, col("x") > 1, col("y") == "a")`.
 """
 Base.filter(df::LazyFrame, expr) = _filter!(clone(df), expr)
-Base.filter(df::DataFrame, expr) = _filter!(lazy(df), expr) |> collect
+Base.filter(df::DataFrame, expr) = _filter!(lazy(df), expr) |> _collect_eager(df)
 
 # `Base.filter(f, s::Union{SubString{String},String})` (character-filtering a string) is also a
 # valid dispatch target for a bare `String` second argument, since the generic `expr` parameter
@@ -145,12 +145,12 @@ Base.filter(df::DataFrame, expr) = _filter!(lazy(df), expr) |> collect
 # than widening/narrowing the generic method above (which would still leave the ambiguity for the
 # `SubString{String}` half of Base's `Union`).
 Base.filter(df::LazyFrame, expr::Union{SubString{String}, String}) = _filter!(clone(df), expr)
-Base.filter(df::DataFrame, expr::Union{SubString{String}, String}) = _filter!(lazy(df), expr) |> collect
+Base.filter(df::DataFrame, expr::Union{SubString{String}, String}) = _filter!(lazy(df), expr) |> _collect_eager(df)
 
 # The same goes for each kind of array that Base has a method for.
 for T in (:AbstractVector, :Vector, :BitVector)
     @eval Base.filter(df::LazyFrame, exprs::$T) = _filter!(clone(df), _all_of(exprs))
-    @eval Base.filter(df::DataFrame, exprs::$T) = _filter!(lazy(df), _all_of(exprs)) |> collect
+    @eval Base.filter(df::DataFrame, exprs::$T) = _filter!(lazy(df), _all_of(exprs)) |> _collect_eager(df)
 end
 Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) = filter(df, Any[first, second, rest...])
 

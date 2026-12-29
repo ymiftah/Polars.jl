@@ -3206,6 +3206,17 @@ function polars_series_new_primitive(value_type, values, valid, len)
 end
 
 """
+    polars_interrupt_queries()
+
+Stops the queries that run on threads of their own, soon but not at once: polars looks now and then whether it should. They end with an error, and so do those that are started before all of them are over.
+
+For Ctrl-C. In Python, polars has a signal handler for it, which Julia's own would never let run. The only other way to make polars stop is what it does itself when there is no space left on the disk.
+"""
+function polars_interrupt_queries()
+    return @ccall gc_safe = true libpolars.polars_interrupt_queries()::Cvoid
+end
+
+"""
     polars_lazy_frame_collect_async(df, engine, notify, handle, out, out_err)
 
 Starts `df` on another thread and returns at once. When the query is done, writes its result to `out` and null to `out_err`, or its error to `out_err`, then calls `notify(handle)`.

@@ -54,6 +54,9 @@ end
 Execute all the lazy operations and collect them into a [`DataFrame`](@ref). The query is
 optimized prior to execution.
 
+Ctrl-C stops the query, and with it all others that are running. The streaming engine stops at once. The
+in-memory engine first finishes the step that it is at, or sometimes several.
+
 Note: `engine` is `:default` (let polars choose, as upstream's own `collect` does), `:in_memory`
 or `:streaming`. At the moment polars chooses the in-memory engine. The streaming engine can return
 the rows in another order, and a few operations give another result: see the limitations page of the
@@ -62,8 +65,24 @@ documentation. Setting the environment variable
 `DataFrame` operations and those that ask for `:in_memory`.
 """
 function Base.collect(df::LazyFrame; engine::Symbol = :default)
-    run = _must_wait_as_task() ? _collect_waiting : polars_lazy_frame_collect # see expr/udf.jl
-    result = DataFrame(run(df, engine))
+    return _collect(df, engine, _can_wait_as_task())
+end
+
+"""
+    _collect_eager(lf, df)
+
+Runs a query on `df` alone. If that is small, there is no point in letting another thread do it: that takes
+longer than such a query, which also needn't be interrupted.
+"""
+function _collect_eager(lf::LazyFrame, df::DataFrame)
+    small = size(df, 1) <= 10_000 && !_may_call_julia()
+    return _collect(lf, :default, !small && _can_wait_as_task())
+end
+_collect_eager(df::DataFrame) = Base.Fix2(_collect_eager, df)
+
+function _collect(lf::LazyFrame, engine::Symbol, waiting::Bool)
+    run = waiting ? _collect_waiting : polars_lazy_frame_collect # see expr/udf.jl
+    result = DataFrame(run(lf, engine))
     _collect_garbage_if_memory_grew()
     return result
 end
@@ -86,7 +105,7 @@ function collect_all(lazy_frames::AbstractVector; engine::Symbol = :default)
             for frame in lazy_frames
     ]
     # See expr/udf.jl.
-    array = _must_wait_as_task() ? _collect_waiting(frames, engine) :
+    array = _can_wait_as_task() ? _collect_waiting(frames, engine) :
         polars_lazy_frame_collect_all(frames, length(frames), engine)
     result = _take_frames(array, length(frames))
     _collect_garbage_if_memory_grew()

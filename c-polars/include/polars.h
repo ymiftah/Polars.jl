@@ -3042,6 +3042,17 @@ const struct polars_error_t *polars_series_new_primitive(enum polars_value_type_
                                                          struct polars_series_t **out);
 
 /**
+ * Stops the queries that run on threads of their own, soon but not at once: polars looks now and
+ * then whether it should. They end with an error, and so do those that are started before all of
+ * them are over.
+ *
+ * For Ctrl-C. In Python, polars has a signal handler for it, which Julia's own would never let run.
+ * The only other way to make polars stop is what it does itself when there is no space left on the
+ * disk.
+ */
+void polars_interrupt_queries(void);
+
+/**
  * Starts `df` on another thread and returns at once. When the query is done, writes its result to
  * `out` and null to `out_err`, or its error to `out_err`, then calls `notify(handle)`.
  *

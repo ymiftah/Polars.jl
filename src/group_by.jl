@@ -132,7 +132,7 @@ same as `agg(group_by(df, "g"), col("x") |> sum |> alias("total"))`. As a keywor
 `Symbol` is the name of a column, and any other value is a literal.
 """
 agg(gb::GroupBy, exprs...; named_exprs...) =
-    collect(agg(gb.group(lazy(gb.df), gb.by), exprs...; named_exprs...))
+    _collect_eager(agg(gb.group(lazy(gb.df), gb.by), exprs...; named_exprs...), gb.df)
 agg(gb::LazyGroupBy, exprs...; named_exprs...) = _agg(gb, Any[exprs..., _named_exprs(named_exprs)])
 function _agg(gb::LazyGroupBy, exprs::Vector)
     exprs = _expr_vector(exprs)

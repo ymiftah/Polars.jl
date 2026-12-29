@@ -301,6 +301,7 @@ dependencies = [
  "polars",
  "polars-compute",
  "polars-core",
+ "polars-error",
  "polars-ops",
  "polars-plan",
  "polars-utils",

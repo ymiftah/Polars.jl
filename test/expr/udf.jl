@@ -311,6 +311,22 @@ end
             wait(query)
             print("done")
             """,
+        "Ctrl-C without functions" => """
+            Base.exit_on_sigint(false)
+            numbers = lazy(DataFrame((; a = 1:100_000)))
+            # 10^10 rows, which would take minutes
+            endless = select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") * col("b")))
+            for run in (() -> collect(endless; engine = :streaming), () -> collect_all([endless, endless]; engine = :streaming))
+                @async (sleep(0.5); ccall(:kill, Cint, (Cint, Cint), getpid(), Base.SIGINT))
+                try
+                    run()
+                catch err
+                    err isa InterruptException && print("stopped, ")
+                end
+                collect(select(numbers, sum(col("a"))))[1, 1] == 5000050000 || error("the next query is wrong")
+            end
+            Polars.RUNNING_QUERIES[] == 0 && print("done")
+            """,
         "Ctrl-C" => """
             Base.exit_on_sigint(false)
             function interrupted(s)
@@ -323,8 +339,10 @@ end
             try
                 run_with(interrupted; engine = :in_memory)
             catch err
+                before = calls[]
+                sleep(0.2)
                 # Not before the query is over, since Rust writes its result to memory of Julia's.
-                err isa InterruptException && calls[] == 100 && print("done")
+                err isa InterruptException && calls[] == before <= 100 && print("done")
             end
             """,
         "exceptions thrown into the waiting task" => """
@@ -463,7 +481,8 @@ end
             """,
     ]
     threads = name == "a query in a finalizer" ? 1 : 2
-    @test (r = run_udf_script(script; threads); r.ok && r.out == "done")
+    expected = name == "Ctrl-C without functions" ? "stopped, stopped, done" : "done"
+    @test (r = run_udf_script(script; threads); r.ok && r.out == expected)
 end
 
 @testset "leaving Julia while a function runs" begin
