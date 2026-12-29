@@ -374,6 +374,9 @@ _not_a_column(::Bool) =
     "A comparison with the name of a column is one of two strings, as in `\"a\" == \"x\"`, and `ismissing` and `in` are " *
     "about the expression itself: write `col(\"a\") == \"x\"`, `is_null(col(\"a\"))` or `is_in(col(\"a\"), values)`. " *
     "Use `lit` for a column of a single value"
+_not_a_column(::Function) =
+    "A function with a piped form returns a function when its last argument is left out, as `Strings.strip_chars(expr)` " *
+    "does: pass that argument, which is `lit(missing)` where polars has a default"
 _not_a_column(::Pair) =
     "Name a new column with `alias`, as in `col(\"a\") * 2 |> alias(\"double\")`, or with a keyword, as in " *
     "`with_columns(df; double = col(\"a\") * 2)`"

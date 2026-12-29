@@ -37,8 +37,10 @@ Where a default differs from Python's (see below), the port passes the argument,
 ## Behaviour that can surprise
 
 - `rank` defaults to `:dense` and `ewm_mean` to `ignore_nulls = true`, as in Rust. Python has `average` and `False`.
-- `Strings.strip_chars(col("x"))` returns a function, not an expression. Write `Strings.strip_chars(col("x"), lit(missing))`.
-- `sum("x")`, `max("x")` and `first("x")` with the name of a column fail with an error about characters or methods.
+- `Strings.strip_chars(col("x"))` returns a function, not an expression. Write `Strings.strip_chars(col("x"), lit(missing))`;
+  `select` says so.
+- `sum("x")`, `max("x")` and `first("x")` with the name of a column are Julia's functions of the text `"x"`. `sum` and `max`
+  fail with an error about characters or methods; `select(df, first("x"))` says to write `first(col("x"))`.
 
 ## What is missing, by how much it gets in the way
 

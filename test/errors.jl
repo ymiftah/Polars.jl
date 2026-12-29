@@ -247,7 +247,7 @@ end
         @test contains(error_text(() -> is_in(a, (1, 2))), "`[1, 2]`")
         @test contains(error_text(() -> isnan(a)), "`is_nan(expr)`")
         @test contains(error_text(() -> length(a)), "`len()`")
-        @test contains(error_text(() -> uppercase(col("b"))), "`to_uppercase(expr)`")
+        @test contains(error_text(() -> uppercase(col("b"))), "`Strings.uppercase(expr)`")
         @test contains(error_text(() -> startswith(col("b"), "x")), "Strings.starts_with")
         @test contains(error_text(() -> occursin("x", col("b"))), "Strings.contains")
         @test contains(error_text(() -> a // 2), "`fld(a, b)`")
@@ -264,6 +264,9 @@ end
         @test contains(error_text(() -> rename(df, Dict("a" => "z"))), "rename(df, \"a\" => \"x\"")
         @test contains(error_text(() -> filter(df; a = 1)), "filter(df, col(\"a\") == 1)")
         @test contains(error_text(() -> with_columns(df, "z" => a * 2)), "with_columns(df; double")
+        # Without its last argument, a function with a piped form is the piped form.
+        @test contains(error_text(() -> select(df, Strings.strip_chars(col("b")))), "pass that argument")
+        @test select(df, Strings.strip_chars(col("b"), lit(missing)))["b"] == df["b"]
         @test contains(error_text(() -> df |> select("a")), "@chain")
         @test contains(error_text(() -> group_by(df, "b") |> agg(sum(a))), "agg(x, ...)")
         @test contains(error_text(() -> length(df)), "size(df, 1)")

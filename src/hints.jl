@@ -17,7 +17,7 @@ const _FRAME_PROPERTIES = (
         ArgumentError(
             _NAMESPACES[name] === nothing ?
                 "Polars.jl has no `.$name` namespace. Those of its functions that there are, are plain functions, such " *
-                "as `prefix`, `suffix` and `keep_name` for `.name`" :
+                "as `prefix`, `suffix`, `keep_name`, `to_uppercase` and `to_lowercase` for `.name`" :
                 "Polars.jl has modules for the namespaces of polars: write `$(_NAMESPACES[name]).f(expr, ...)` " *
                 "or `expr |> $(_NAMESPACES[name]).f(...)` for `expr.$name.f(...)`"
         )
@@ -59,7 +59,7 @@ end
 const _OTHER_NAMES = Dict{Any, String}(
     isnan => "`is_nan(expr)`", isfinite => "`is_finite(expr)`", isinf => "`is_infinite(expr)`",
     length => "`len()` for the number of rows, and `count(expr)` for the number of values that aren't null",
-    uppercase => "`to_uppercase(expr)`", lowercase => "`to_lowercase(expr)`",
+    uppercase => "`Strings.uppercase(expr)`", lowercase => "`Strings.lowercase(expr)`",
     startswith => "`Strings.starts_with(expr, prefix)`", endswith => "`Strings.ends_with(expr, suffix)`",
     occursin => "`Strings.contains(expr, pattern)`", contains => "`Strings.contains(expr, pattern)`",
     strip => "`Strings.strip_chars(expr)`", split => "`Strings.split(expr, by)`",
