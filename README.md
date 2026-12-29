@@ -24,6 +24,7 @@ The native `libpolars` library ships as a prebuilt binary artifact, so no Rust t
 |---|---|
 | `x86_64` Linux (glibc) | requires glibc ≥ 2.34 |
 | `aarch64` macOS (Apple Silicon) | macOS ≥ 11 |
+| `x86_64` Windows | |
 
 On other platforms, installation succeeds but loading raises an error with instructions to build from source (see [Building the C API](#building-the-c-api) below). A local `cargo build` always takes precedence over the downloaded artifact.
 

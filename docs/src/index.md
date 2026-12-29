@@ -48,7 +48,7 @@ Polars.jl is not yet registered in the General registry. Install it directly fro
 pkg> add https://github.com/ymiftah/Polars.jl
 ```
 
-Prebuilt `libpolars` binaries are shipped as artifacts for `x86_64` Linux (glibc ≥ 2.34) and `aarch64` macOS (macOS ≥ 11), so no Rust toolchain is required.
+Prebuilt `libpolars` binaries are shipped as artifacts for `x86_64` Linux (glibc ≥ 2.34), `aarch64` macOS (macOS ≥ 11) and `x86_64` Windows, so no Rust toolchain is required.
 
 ## Documentation overview
 

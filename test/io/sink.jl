@@ -173,7 +173,7 @@ end
     df = DataFrame((; x = [1]))
     scans = ((scan_parquet, sink_parquet), (scan_csv, sink_csv), (scan_ipc, sink_ipc), (scan_ndjson, sink_ndjson))
     path = _tmpfile("1")
-    uri = "file://" * path
+    uri = file_uri(path)
     for (scan, sink) in scans
         sink(df, uri)
         @test collect(scan(uri)) == df
@@ -241,7 +241,7 @@ end
 @testset "a path in the home directory" begin
     df = DataFrame((; a = [1, 2]))
     mktempdir() do dir
-        withenv("HOME" => dir) do
+        withenv("HOME" => dir, "USERPROFILE" => dir) do
             for (write, sink, read, name) in (
                     (write_csv, sink_csv, read_csv, "a.csv"), (write_parquet, sink_parquet, read_parquet, "a.parquet"),
                     (write_ipc, sink_ipc, read_ipc, "a.arrow"), (write_ndjson, sink_ndjson, read_ndjson, "a.ndjson"),

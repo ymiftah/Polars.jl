@@ -26,6 +26,7 @@ the build matrix needs no change here:
 
     "x86_64-linux-gnu"     -> arch = x86_64, os = linux, libc = glibc
     "aarch64-apple-darwin" -> arch = aarch64, os = macos
+    "x86_64-w64-mingw32"   -> arch = x86_64, os = windows
 
 Entries are written with `Pkg.Artifacts.bind_artifact!` rather than by formatting TOML by hand, so
 the file shape stays whatever Pkg itself considers canonical.

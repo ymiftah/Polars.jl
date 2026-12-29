@@ -33,6 +33,9 @@ hourly_store_df() = DataFrame(
     )
 )
 
+"""The URI of the file `path`. On Windows, a path has other slashes and none at its start."""
+file_uri(path) = (Sys.iswindows() ? "file:///" : "file://") * replace(path, '\\' => '/')
+
 """Writes `df` to a fresh temp parquet file and returns its path."""
 function write_temp_parquet(df; name = "data.parquet")
     dir = mktempdir()

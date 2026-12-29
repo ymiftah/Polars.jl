@@ -68,7 +68,7 @@ end
     write_csv(path, df)
     @test read(path, String) == "x\n1\n2\n"
     @test readdir(dir) == ["f"]
-    @test filemode(path) & 0o777 == 0o640
+    Sys.iswindows() || @test filemode(path) & 0o777 == 0o640
 
     # through a symbolic link, the file it points to is replaced
     link = joinpath(dir, "link")
@@ -77,7 +77,7 @@ end
     @test islink(link)
     @test read(path, String) == "x\n2\n4\n"
 
-    withenv(() -> write_csv("~/f", df), "HOME" => dir)
+    withenv(() -> write_csv("~/f", df), "HOME" => dir, "USERPROFILE" => dir)
     @test read(path, String) == "x\n1\n2\n"
 end
 
@@ -189,7 +189,7 @@ end
     @test size(collect(filter(scan_parquet(dir), col("text") == "v0")), 1) == n ÷ 100
 end
 
-@testset "write_ipc to a pipe" begin
+Sys.iswindows() || @testset "write_ipc to a pipe" begin
     df = DataFrame((; x = 1:3, s = ["a", "b", "c"]))
     path, copy = joinpath(mktempdir(), "pipe"), tempname()
     for kwargs in ((;), (; record_batch_size = 2))

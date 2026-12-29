@@ -56,7 +56,7 @@ end
     path = joinpath(mktempdir(), "[")
     write_ipc(path, DataFrame((; a = [1])))
     @test collect(collect(scan_ipc(path; glob = false))[:a]) == [1]
-    @test collect(collect(scan_ipc("file://$path"; glob = false))[:a]) == [1]
+    @test collect(collect(scan_ipc(file_uri(path); glob = false))[:a]) == [1]
 end
 
 # Cast options (`cast_policy`): the first file sets the schema, the second is cast to it.

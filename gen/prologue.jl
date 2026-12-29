@@ -15,8 +15,10 @@ using Artifacts
 # no registry lookup; a package *dependency* could only ever be resolved through a registry.
 const libpolars_artifacts_toml = joinpath(@__DIR__, "..", "..", "Artifacts.toml")
 const libpolars_file_name = "libpolars" * (Sys.iswindows() ? ".dll" : Sys.isapple() ? ".dylib" : ".so")
-const libpolars_local_release_path = joinpath(@__DIR__, "..", "..", "c-polars", "target", "release", libpolars_file_name)
-const libpolars_local_debug_path = joinpath(@__DIR__, "..", "..", "c-polars", "target", "debug", libpolars_file_name)
+# On Windows, cargo builds `polars.dll`, without the prefix.
+const libpolars_local_file_name = Sys.iswindows() ? "polars.dll" : libpolars_file_name
+const libpolars_local_release_path = joinpath(@__DIR__, "..", "..", "c-polars", "target", "release", libpolars_local_file_name)
+const libpolars_local_debug_path = joinpath(@__DIR__, "..", "..", "c-polars", "target", "debug", libpolars_local_file_name)
 
 @static if isfile(libpolars_local_release_path)
     const libpolars = libpolars_local_release_path

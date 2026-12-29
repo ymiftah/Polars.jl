@@ -105,6 +105,37 @@ def header_symbols() -> set[str]:
     return set(re.findall(r"\b(polars_\w+)\s*\(", HEADER.read_text()))
 
 
+def dll_exports(dll: bytes) -> list[str]:
+    """The names in the export directory of a 64-bit Windows library (the PE format)."""
+
+    def u16(at: int) -> int:
+        return int.from_bytes(dll[at : at + 2], "little")
+
+    def u32(at: int) -> int:
+        return int.from_bytes(dll[at : at + 4], "little")
+
+    pe = u32(0x3C)
+    if dll[pe : pe + 4] != b"PE\0\0" or u16(pe + 24) != 0x20B:
+        sys.exit("error: not a 64-bit Windows library")
+    first_section = pe + 24 + u16(pe + 20)
+    sections = [first_section + 40 * i for i in range(u16(pe + 6))]
+
+    def offset(address: int) -> int:
+        """Where in the file the byte is that has this address in memory."""
+        for section in sections:
+            start = u32(section + 12)
+            if start <= address < start + u32(section + 16):
+                return address - start + u32(section + 20)
+        sys.exit(f"error: the address {address:#x} is in no section of the library")
+
+    if u32(pe + 24 + 112) == 0:
+        return []
+    exports = offset(u32(pe + 24 + 112))
+    names = offset(u32(exports + 32))
+    starts = [offset(u32(names + 4 * i)) for i in range(u32(exports + 24))]
+    return [dll[start : dll.index(b"\0", start)].decode() for start in starts]
+
+
 def library_symbols(lib: Path) -> set[str]:
     """Exported `polars_*` symbols in a built shared library.
 
@@ -112,8 +143,12 @@ def library_symbols(lib: Path) -> set[str]:
     set would make every check trivially pass. On Linux the release artifacts are stripped
     (`strip = "symbols"` in Cargo.toml), so only the *dynamic* symbol table survives and plain
     `nm -g` reports "no symbols"; `-D` is mandatory. macOS keeps exports in the regular table, and
-    Mach-O prefixes C symbols with an underscore.
+    Mach-O prefixes C symbols with an underscore. Windows has no `nm`, so a `.dll` is read here.
     """
+    if lib.suffix == ".dll":
+        symbols = {name for name in dll_exports(lib.read_bytes()) if name.startswith("polars_")}
+        return symbols or sys.exit(f"error: {lib} exports no polars_* symbols -- wrong file?")
+
     if sys.platform == "darwin":
         argv = ["nm", "-gU", str(lib)]
     else:
