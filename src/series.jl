@@ -112,7 +112,13 @@ function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeM
     return _series_getter(nomissing(MT))(series, index)
 end
 
-function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Dates.TimeType}, Dates.TimeType, MaybeMissing{Dates.Period}, Dates.Period}}
+Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Dates.TimeType}, Dates.TimeType, MaybeMissing{Dates.Period}, Dates.Period}} =
+    _load_element(series, index)
+# Numbers that have no getter in `_series_getter`.
+Base.getindex(series::Series{MT}, index::Int) where {MT <: MaybeMissing{Union{Float16, Int128, UInt128, Decimal}}} =
+    _load_element(series, index)
+
+function _load_element(series::Series{MT}, index::Int) where {MT}
     checkbounds(series, index)
     index = index - 1
 
@@ -120,26 +126,11 @@ function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeM
         return missing
     end
 
-    T = nomissing(MT)
-
-    return load_value(Value{T}(polars_series_get(series, index), series))
+    return load_value(Value{nomissing(MT)}(polars_series_get(series, index), series))
 end
-
-
-Base.getindex(series::Series{MT}, index::Int) where {MT <: MaybeMissing{BulkOnlyType}} =
-    only(collect(series[index:index]))
-
-_has_bulk_only_field(::Type) = false
-# Foldable: evaluated once, when `getindex` is compiled for a type, not for every element read.
-Base.@assume_effects :foldable _has_bulk_only_field(::Type{NT}) where {NT <: NamedTuple} =
-    any(T -> (F = nomissing(T); F <: BulkOnlyType || _has_bulk_only_field(F)), fieldtypes(NT))
 
 function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Vector}, MaybeMissing{String}, MaybeMissing{NamedTuple}}}
     checkbounds(series, index)
-    if startswith(series.fmt, "+w") || _has_bulk_only_field(nomissing(MT))
-        row = _read_nested(series[index:index])
-        row === nothing || return only(row)
-    end
     index = index - 1
 
     if series.null_count > 0 && polars_series_is_null(series, index)
