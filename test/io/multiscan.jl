@@ -27,7 +27,7 @@ end
         xs = [fill("1", 10); fill("2", 10)]
 
         @test_throws PolarsError collect(scan(dir; include_file_paths = "x", kw...))
-        @test collect(scan(dir; include_file_paths = "path", kw...)) == DataFrame((; x = xs, path = paths))
+        @test collect(scan(dir; include_file_paths = "path", kw...)) == DataFrame((; x = xs, path = polars_path.(paths)))
     end
 end
 
@@ -47,7 +47,7 @@ end
         out = collect(select(scan(path; row_index_name = "row_index", row_index_offset = 42), col("row_index")))
         @test out == DataFrame((; row_index = [42, 43, 44]))
         out = collect(select(scan(path; include_file_paths = "file_path"), col("file_path")))
-        @test out == DataFrame((; file_path = fill(path, 3)))
+        @test out == DataFrame((; file_path = fill(polars_path(path), 3)))
     end
 end
 

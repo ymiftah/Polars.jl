@@ -127,6 +127,22 @@ end
     @test isempty(readdir(dir))
 end
 
+# Windows keeps the file of a sink that has failed until polars closes it, and nothing can be written there.
+@testset "the file of a sink that has failed is closed" begin
+    path = joinpath(mktempdir(), "f")
+    late = select(lazy(DataFrame((; s = [string.(1:200_000); "x"]))), cast(col("s"), Int64))
+    opened(fd) = try
+        readlink(fd)
+    catch
+        "" # closed meanwhile
+    end
+    for sink in (sink_parquet, sink_csv, sink_ipc, sink_ndjson)
+        @test_throws PolarsError sink(late, path)
+        @test !ispath(path)
+        isdir("/proc/self/fd") && @test !any(startswith(path), opened.(readdir("/proc/self/fd"; join = true)))
+    end
+end
+
 # polars 0.55 ignored that the last part of a CSV or NDJSON file couldn't be written.
 ispath("/dev/full") && @testset "a full disk is an error" begin
     for sink in (sink_parquet, sink_csv, sink_ipc, sink_ndjson), n in (1, 100_000)

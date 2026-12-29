@@ -70,7 +70,7 @@ end
         @test read(paths[2:2]) == read(paths[2]) == frames[2]
         @test read(view(paths, 1:2)) == read(split(join(paths[1:2], ","), ",")) == concat(frames[1:2])
         df = collect(scan(paths; row_index_name = "i", n_rows = 5, include_file_paths = "path"))
-        @test df["i"] == 0:4 && df["path"] == paths[[1, 1, 2, 2, 3]]
+        @test df["i"] == 0:4 && df["path"] == polars_path.(paths[[1, 1, 2, 2, 3]])
         @test collect(select(filter(scan(paths), col("x") >= 20), "x"); engine = :streaming)["x"] == [20, 30]
         @test_throws ArgumentError read(String[])
         @test_throws "not a value of type `Nothing`" read(Union{Nothing, String}[paths[1], nothing])

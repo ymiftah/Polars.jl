@@ -24,7 +24,7 @@ function _overwriting(write::F, path::String) where {F}
         try
             write(path)
         catch
-            rm(target; force = true)
+            _remove(target)
             rethrow()
         end
         return nothing
@@ -42,7 +42,7 @@ function _overwriting(write::F, path::String) where {F}
         chmod(new, filemode(target) & 0o777)
         _move_over(new, target)
     finally
-        rm(new; force = true)
+        _remove(new)
     end
     return nothing
 end
@@ -77,7 +77,17 @@ function _overwriting_directory(write::F, path::String) where {F}
             _move_over(joinpath(dir, file), to)
         end
     finally
-        rm(new; force = true, recursive = true)
+        _remove(new; recursive = true)
+    end
+    return nothing
+end
+
+"""Removes `path`, if it is there. Failing to do so mustn't hide why the file couldn't be written."""
+function _remove(path::String; recursive::Bool = false)
+    try
+        rm(path; force = true, recursive)
+    catch e
+        e isa Base.IOError || rethrow()
     end
     return nothing
 end

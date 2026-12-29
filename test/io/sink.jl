@@ -231,7 +231,8 @@ end
     df = DataFrame((; x = [1]))
     for (scan, read_, write_) in ((scan_parquet, read_parquet, write_parquet), (scan_csv, read_csv, write_csv))
         dir = mktempdir()
-        paths = [joinpath(dir, "*"), joinpath(dir, "*1")]
+        # Windows has no files with a `*` in their name
+        paths = joinpath.(dir, Sys.iswindows() ? ["a[1]", "a1"] : ["*", "*1"])
         foreach(p -> write_(p, df), paths)
         @test collect(scan(paths[1]; glob = false)) == df
         @test read_(paths[1]; glob = false) == df
