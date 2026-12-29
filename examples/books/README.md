@@ -55,7 +55,7 @@ Where a default differs from Python's (see below), the port passes the argument,
 - Delta Lake and Iceberg. Reading the Parquet files of a Delta table directly also reads replaced rows: 684 instead of 171 here.
 - Excel, databases, Avro and DuckDB have no functions of their own, but XLSX.jl, SQLite.jl, Avro.jl and DuckDB.jl work with
   `DataFrame(…)` and give the same results (c02, c10, g06). Other databases weren't tested.
-- Reading from memory (`IOBuffer`), and JSON held in a text column (`json_decode`, `json_path_match`).
+- Reading from memory (`IOBuffer`).
 
 **Types**
 
@@ -63,8 +63,7 @@ Where a default differs from Python's (see below), the port passes the argument,
 
 **Functions**
 
-- Expressions: `mode`, `hash`, `approx_n_unique`, `search_sorted`, `unique_counts`, `repeat_by`, `arg_true`, `rolling`, `rolling_map`,
-  `contains_any`, `to_time`, `int_ranges`, `datetime_ranges`, `len` of a column.
+- Expressions: `rolling_map`, `datetime_ranges`, `len` of a column.
 - Frames: `align_frames`, `concat` with `align`, `unstack`, `collect_all`, `estimated_size`, `glimpse`, `profile`, `set_sorted`.
 - Tools: settings for how tables print, a picture of a query plan (`explain` gives text), `assert_frame_equal`.
 

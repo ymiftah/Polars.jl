@@ -1,6 +1,6 @@
 # Component-wise temporal constructors: `datetime`/`duration`/`date`/`Base.time`/`from_epoch`.
-# Sequence-generating range functions: `int_range`/`date_range`/`datetime_range`/`time_range`
-# (the `range` Cargo feature). Out of scope: the per-row `int_ranges`/`date_ranges`/
+# Sequence-generating range functions: `int_range`/`int_ranges`/`date_range`/`datetime_range`/
+# `time_range` (the `range` Cargo feature). Out of scope: the per-row `date_ranges`/
 # `datetime_ranges`/`time_ranges` (list-valued) variants and `linear_space`/`linear_spaces`.
 
 """
@@ -140,8 +140,7 @@ Generate a range of integers. `start`/`stop` may be expressions or plain scalars
 exclusive (named `end` upstream -- `end` is a reserved word in Julia). `dtype` sets the result's
 integer element type.
 
-Note: only the singular, row-independent range is wrapped -- the per-row `int_ranges` (list-valued)
-variant is not exposed by this package.
+See [`int_ranges`](@ref) for a range in each row.
 """
 function int_range(start, stop; step::Integer = 1, dtype::Type = Int64)
     start = convert(Expr, start)
@@ -152,6 +151,33 @@ function int_range(start, stop; step::Integer = 1, dtype::Type = Int64)
 end
 
 export int_range
+
+"""
+    int_ranges(start, stop; step=1, dtype::Type=Int64)::Polars.Expr
+    int_ranges(stop; step=1, dtype::Type=Int64)::Polars.Expr
+
+Generate a range of integers for each row of the input columns: a `List` column, whose value in each row
+is the integers from `start` to `stop`, which is exclusive (named `end` upstream). `start`, `stop` and
+`step` are each a number, the name of a column or an expression. With `stop` alone, `start` is 0. `dtype`
+sets the integer type of the elements.
+
+```julia
+with_columns(df, int_ranges("start", "stop") |> alias("ranges"))
+```
+"""
+function int_ranges(start, stop; step = 1, dtype::Type = Int64)
+    value_type = _plain_value_type_code(dtype)
+    value_type === nothing && error("could not use $dtype as an int_ranges dtype")
+    step isa Number && iszero(step) && throw(ArgumentError("`step` of `int_ranges` can't be 0"))
+    return Expr(API.polars_expr_int_ranges(_range_bound(start), _range_bound(stop), _range_bound(step), value_type))
+end
+int_ranges(stop; options...) = int_ranges(0, stop; options...)
+
+"""A bound of the ranges of each row: a string is the name of a column, as nothing else makes sense."""
+_range_bound(x::ColId) = col(String(x))
+_range_bound(x) = convert(Expr, x)
+
+export int_ranges
 
 """
     date_range(start, stop; interval="1d", closed::Symbol=:both)::Polars.Expr
