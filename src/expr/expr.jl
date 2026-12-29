@@ -128,16 +128,15 @@ function Base.convert(::Type{Expr}, t::Dates.Time)
     return cast(convert(Expr, ns), Dates.Time)
 end
 function Base.convert(::Type{Expr}, dt::DateTime)
-    # Nanoseconds since 1970-01-01, although a `DateTime` *column* is sent as microseconds: polars
-    # compares two Datetimes at the coarser of their units, so a coarser literal would truncate a
-    # nanosecond column and get the comparison wrong. The price is the ~1678-2262 range of an Int64
-    # of nanoseconds. See docs/src/limitations.md.
-    ns = Dates.Nanosecond(dt - DateTime(1970, 01, 01)).value
-    return cast_datetime(convert(Expr, ns); time_unit = :ns, time_zone = nothing)
+    # Microseconds since 1970-01-01, as in a column of `DateTime`s, and as in py-polars. In nanoseconds, an
+    # Int64 goes from 1678 to 2262 only, and polars makes a null of each `Date` outside of that when it
+    # compares a column of these with the literal, such as of the 9999-12-31 that stands for "no end".
+    us = Dates.Microsecond(dt - DateTime(1970, 01, 01)).value
+    return cast_datetime(convert(Expr, us); time_unit = :us, time_zone = nothing)
 end
 Base.convert(::Type{Expr}, p::Dates.Nanosecond) =
     cast_duration(convert(Expr, Dates.value(p)); time_unit = :ns)
-# In nanoseconds if they fit, like a `DateTime`. Polars computes in the coarser of two units, so a
+# In nanoseconds if they fit. Polars computes in the coarser of two units, so a
 # literal in a coarser one would round the values of the column. A finer one is itself converted.
 function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
     try
