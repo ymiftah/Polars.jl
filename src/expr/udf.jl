@@ -103,7 +103,7 @@ function _run_to_the_end(lf, engine, out, out_err)
                     reenable_sigint(() -> wait(done))
                     break
                 catch err
-                    err isa InterruptException && _interrupt_queries()
+                    err isa InterruptException && polars_interrupt_queries()
                     interruption = something(interruption, err)
                 end
             end
@@ -115,15 +115,6 @@ function _run_to_the_end(lf, engine, out, out_err)
         close(done)
     end
     return interruption
-end
-
-"""Never throws, as the query that it is called for would then go on while nobody waits for it."""
-function _interrupt_queries()
-    try
-        API.polars_interrupt_queries()
-    catch # a library that doesn't have this yet
-    end
-    return nothing
 end
 
 """
