@@ -152,6 +152,8 @@ is_first_distinct
 is_last_distinct
 is_between
 eq
+eq_missing
+ne_missing
 Base.lt
 gt
 or
@@ -600,6 +602,12 @@ cast_categorical
 
 `cast` handles all plain Julia types as well as `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, and `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)). Use `cast_datetime`, `cast_duration`, `cast_decimal`, and `cast_categorical` when passing explicit Polars dtype parameters:
 
+A value that can't be cast raises an error. With `strict = false`, it becomes `missing`:
+
+```@example expressions
+select(DataFrame((; text = ["1", "x"])), col("text") |> cast(Int64; strict = false))
+```
+
 ```@example expressions
 df_cast = DataFrame((; ns = Int64[0, 3_600_000_000_000]))
 select(df_cast, col("ns") |> cast_duration(; time_unit = :ns) |> alias("d"))
@@ -646,7 +654,8 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | Function | Curried form |
 |---|---|
 | `alias`, `prefix`, `suffix`, `prefix_fields`, `suffix_fields` | `alias(name)`, `prefix(p)`, `suffix(s)`, `prefix_fields(p)`, `suffix_fields(s)` |
-| `cast`, `cast_duration`, `cast_decimal` | `cast(dtype; kwargs...)`, `cast_duration(; time_unit)`, `cast_decimal(p, s)` |
+| `cast`, `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical` | `cast(dtype; kwargs...)`, `cast_datetime(; time_unit, time_zone, strict)`, `cast_duration(; time_unit, strict)`, `cast_decimal(p, s; strict)`, `cast_categorical(; strict)` |
+| `eq_missing`, `ne_missing` | `eq_missing(other)`, `ne_missing(other)` |
 | `is_in(expr, values)` | `is_in(values)` (vectors/sets are auto-wrapped) |
 | `fill_null(expr, value)` / `fill_null(expr; strategy, limit)` | `fill_null(value)` / `fill_null(; strategy, limit)` |
 | `forward_fill`, `backward_fill`, `fill_nan` | `forward_fill(; limit)`, `backward_fill(; limit)`, `fill_nan(value)` |

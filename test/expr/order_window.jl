@@ -33,11 +33,12 @@ end
     df = DataFrame((; x = [3, 1, 4, 1, 5]))
 
     r = select(
-        df, alias(rank(col("x")), "dense"), alias(rank(col("x"); method = :ordinal), "ordinal"),
+        df, alias(rank(col("x")), "default"), alias(rank(col("x"); method = :dense), "dense"), alias(rank(col("x"); method = :ordinal), "ordinal"),
         alias(rank(col("x"); method = :min), "min"), alias(rank(col("x"); method = :max), "max"),
         alias(rank(col("x"); method = :average), "average"),
-        alias(rank(col("x"); descending = true), "descending")
+        alias(rank(col("x"); method = :dense, descending = true), "descending")
     )
+    @test r[:default] == [3.0, 1.5, 4.0, 1.5, 5.0]
     @test r[:dense] == [2, 1, 3, 1, 4]
     @test r[:ordinal] == [3, 1, 4, 2, 5]
     @test r[:min] == [3, 1, 4, 1, 5]

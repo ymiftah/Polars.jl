@@ -14,6 +14,7 @@ Polars.Strings.lowercase
 Polars.Strings.titlecase
 Polars.Strings.len_chars
 Polars.Strings.len_bytes
+Polars.Strings.reverse
 ```
 
 ```@example strings
@@ -146,6 +147,7 @@ select(
 Polars.Strings.to_date
 Polars.Strings.to_datetime
 Polars.Strings.to_time
+Polars.Strings.to_integer
 Polars.Strings.json_decode
 Polars.Strings.json_path_match
 ```
@@ -157,6 +159,12 @@ select(
     col("s") |> Strings.to_date(; format = "%Y-%m-%d") |> alias("d"),
     col("s") |> Strings.to_datetime(; format = "%Y-%m-%d") |> alias("dt"),
 )
+```
+
+Text of numbers in another base than 10 becomes integers with `Strings.to_integer`:
+
+```@example strings
+select(DataFrame((; s = ["ff", "1a"])), col("s") |> Strings.to_integer(; base = 16) |> alias("n"))
 ```
 
 JSON held in a text column is read into a column of the type given, or one value of it as text:
@@ -185,4 +193,4 @@ select(
 
 ## Curried forms
 
-All multi-argument and keyword `Strings` functions except `Strings.join` and `Strings.extract_groups` provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary operations (`uppercase`, `lowercase`, `titlecase`, `len_chars`, `len_bytes`, `escape_regex`) work with `|>` directly.
+All multi-argument and keyword `Strings` functions except `Strings.join` and `Strings.extract_groups` provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary operations (`uppercase`, `lowercase`, `titlecase`, `len_chars`, `len_bytes`, `reverse`, `escape_regex`) work with `|>` directly.

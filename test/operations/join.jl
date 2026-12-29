@@ -561,3 +561,100 @@ end
     @test_throws PolarsError join_where(east, west, col("nope") < col("time"))
     @test_throws PolarsError join_where(DataFrame((; a = ["x"])), DataFrame((; b = [1])), col("a") < col("b"))
 end
+
+# py-polars: operations/test_join.py::test_update
+@testset "update" begin
+    same(df, expected) = names(df) == collect(String.(keys(expected))) && all(isequal(collect(df[name]), expected[name]) for name in keys(expected))
+    day = Date(2023, 5, 5)
+    a = DataFrame((; key1 = 1:4, key2 = 1:4, a = 1:4, b = 1:4, c = string.(1:4), d = Date(2023, 1, 1) .+ Day.(0:3)))
+    b = DataFrame((; key1 = 1:4, key2 = [1, 2, 3, 5], a = fill(1, 4), b = fill(2, 4), c = fill("3", 4), d = fill(day, 4)))
+    all_new = (; key1 = 1:4, key2 = [1, 2, 3, 5], a = fill(1, 4), b = fill(2, 4), c = fill("3", 4), d = fill(day, 4))
+    @test same(update(a, b, "key1"), all_new)
+    @test same(collect(update(lazy(a), lazy(b), :key1)), all_new)
+    @test same(update(a, rename(b, "key1" => "key1b"), "key1", "key1b"), all_new)
+    # the last row has no match on both
+    three_new = (; key1 = 1:4, key2 = 1:4, a = [1, 1, 1, 4], b = [2, 2, 2, 4], c = ["3", "3", "3", "4"], d = [day, day, day, Date(2023, 1, 4)])
+    @test same(update(a, b, ["key1", "key2"]), three_new)
+    renamed = rename(b, "key1" => "key1b", "key2" => "key2b")
+    @test same(update(a, renamed, ["key1", "key2"], ["key1b", "key2b"]), three_new)
+
+    # row by row
+    df = DataFrame((; A = 1:4, B = [400, 500, 600, 700]))
+    new = DataFrame((; B = [4, missing, 6], C = [7, 8, 9]))
+    @test same(update(df, new), (; A = 1:4, B = [4, 500, 6, 700]))
+    @test same(update(df, new; include_nulls = true), (; A = 1:4, B = [4, missing, 6, 700]))
+    @test same(update(df, new; how = :inner), (; A = 1:3, B = [4, 500, 6]))
+    longer = DataFrame((; B = [1, 2, 3, 4, 5]))
+    @test same(update(df, longer), (; A = 1:4, B = 1:4))
+    @test same(update(df, longer; how = :full), (; A = [1, 2, 3, 4, missing], B = 1:5))
+    @test same(update(DataFrame((; a = 1:3)), DataFrame((; b = [4, 5], c = [3, 1]))), (; a = 1:3))
+
+    # `how`
+    a, b = DataFrame((; a = 1:3)), DataFrame((; b = [4, 5], c = [3, 1]))
+    @test same(update(a, b, "a", "c"), (; a = 1:3))
+    @test sort(collect(update(a, b, "a", "c"; how = :inner)["a"])) == [1, 3]
+    @test sort(collect(update(a, rename(b, "b" => "a"), "a"; how = :full)["a"])) == 1:5
+    @test sort(collect(update(DataFrame((; a = [0, 1])), DataFrame((; a = [2, 3])), "a"; how = :full)["a"])) == 0:3 # polars #11684
+    for how in (:cross, :anti, :semi)
+        @test_throws ArgumentError update(a, b; how)
+    end
+
+    # `include_nulls`
+    new = DataFrame((; B = [-66, missing, -99], C = [5, 3, 1]))
+    out = sort(update(df, new, "A", "C"; how = :full, include_nulls = true), "A")
+    @test same(out, (; A = 1:5, B = [-99, 500, missing, 700, -66]))
+    @test same(sort(update(df, new, "A", "C"; how = :full), "A"), (; A = 1:5, B = [-99, 500, 600, 700, -66]))
+    @test same(update(df, new, "A", "C"; include_nulls = true), (; A = 1:4, B = [-99, 500, missing, 700]))
+
+    # rows that match several times, names that look like patterns, and names that aren't there
+    twice = DataFrame((; A = [1, 1], B = [7, 8]))
+    @test same(update(df, twice, "A"), (; A = [1, 1, 2, 3, 4], B = [7, 8, 500, 600, 700]))
+    odd(x) = DataFrame([(; k = 1, var"^k$" = x, var"*" = x)])
+    @test same(update(odd(1), odd(2), "k"), (; k = [1], var"^k$" = [2], var"*" = [2]))
+    @test_throws "first frame has no column `nope`" update(df, new, "nope", "C")
+    @test_throws "second frame has no column `A`" update(df, new, "A")
+end
+
+# py-polars: operations/test_merge_sorted.py
+@testset "merge_sorted" begin
+    # ::test_merge_sorted, ::test_merge_sorted_pred_pd, ::test_merge_sorted_proj_pd
+    left, right = DataFrame((; a = [42, 13, 37], b = [3, 8, 9])), DataFrame((; a = [5, 10, 1996], b = [1, 5, 7]))
+    merged = merge_sorted(left, right, "b")
+    @test collect(merged["a"]) == [5, 42, 10, 1996, 13, 37] && collect(merged["b"]) == [1, 3, 5, 7, 8, 9]
+    q = merge_sorted(lazy(left), lazy(right), :b)
+    for engine in (:in_memory, :streaming)
+        @test collect(collect(q; engine)["a"]) == [5, 42, 10, 1996, 13, 37]
+        @test collect(collect(filter(q, col("a") < 11); engine)["b"]) == [1, 5]
+        @test collect(collect(select(q, "a"); engine)["a"]) == [5, 42, 10, 1996, 13, 37]
+        # ::test_merge_sorted_chain_streaming_21789_a
+        parts = [lazy(DataFrame((; foo = ["$(c)1", "$(c)2"], n = [10 + i, 20 + i]))) for (i, c) in enumerate("abc")]
+        chain = merge_sorted(merge_sorted(parts[1], parts[2], "n"), parts[3], "n")
+        @test collect(collect(chain; engine)["foo"]) == ["a1", "b1", "c1", "a2", "b2", "c2"]
+        # ::test_merge_sorted_unbalanced
+        for few in ([1, 2471, 6432], [777, 777, 777], [510, 1509, 1996, 2000], [1, missing, missing], [missing, missing, missing])
+            many = lazy(DataFrame((; a = Union{Int, Missing}[0:9_999;])))
+            out = collect(collect(merge_sorted(many, lazy(DataFrame((; a = Union{Int, Missing}[few;]))), "a"); engine)["a"])
+            @test isequal(out, sort([0:9_999; few]))
+        end
+    end
+
+    # ::test_merge_sorted_deep_chain_maintain_order
+    frames = [DataFrame((; key = [0, 0, 1, 1], src = fill(i, 4), pos = [0, 1, 0, 1])) for i in 1:4]
+    out = foldl((a, b) -> merge_sorted(a, b, "key"; maintain_order = true), frames)
+    @test Tables.rowtable(out) == sort(vcat(Tables.rowtable.(frames)...))
+    # several keys
+    out = merge_sorted(DataFrame((; k = [1, 1, 2], l = [1, 3, 0])), DataFrame((; k = [1, 2], l = [2, 1])), ["k", "l"])
+    @test Tables.rowtable(out) == [(k = 1, l = 1), (k = 1, l = 2), (k = 1, l = 3), (k = 2, l = 0), (k = 2, l = 1)]
+
+    # ::test_merge_sorted_categorical, ::test_merge_time, ::test_merge_sorted_decimal_20990
+    for values in (["a", "b"], [Time(0), Time(1)], [dec"0.1", dec"1.0"], [(x = 1, y = "a"), (x = 1, y = "b")])
+        df = DataFrame((; a = values))
+        @test collect(merge_sorted(df, df, "a")["a"]) == repeat(values; inner = 2)
+    end
+    cats = select(DataFrame((; a = ["b", "a"])), sort(cast_categorical(col("a"))))
+    @test collect(merge_sorted(cats, cats, "a")["a"]) == ["a", "a", "b", "b"]
+
+    @test_throws PolarsError merge_sorted(left, right, "nope")
+    @test_throws PolarsError merge_sorted(left, DataFrame((; a = ["x"], b = [1])), "b")
+    @test_throws PolarsError merge_sorted(left, DataFrame((; b = [1])), "b")
+end

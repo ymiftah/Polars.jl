@@ -290,36 +290,38 @@ _fillable(::Dates.DateTime) = Selectors.datetime()
 _fillable(::Dates.Period) = Selectors.duration()
 
 """
-    cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool=false)::LazyFrame
-    cast(df::DataFrame, dtypes::AbstractDict; strict::Bool=false)::DataFrame
+    cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool=true)::LazyFrame
+    cast(df::DataFrame, dtypes::AbstractDict; strict::Bool=true)::DataFrame
 
 Cast the columns named in `dtypes` (a mapping of column name to Julia type, same spellings
 [`Polars.cast`](@ref) accepts on a single `Expr`) to their new dtype, leaving every other column
-unchanged, resulting in a new frame with updated dtypes.
+unchanged, resulting in a new frame with updated dtypes. If `strict` is `true` (default), a value that
+can't be cast raises a `PolarsError`. If `false`, it becomes `missing`.
 """
-function cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool = false)
+function cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool = true)
     exprs = Expr[cast(_exact_col(name), dtype; strict) for (name, dtype) in dtypes]
     return with_columns(df, exprs...)
 end
-cast(df::DataFrame, dtypes::AbstractDict; strict::Bool = false) = cast(lazy(df), dtypes; strict) |> _collect_eager(df)
+cast(df::DataFrame, dtypes::AbstractDict; strict::Bool = true) = cast(lazy(df), dtypes; strict) |> _collect_eager(df)
 
 """
-    cast(df::LazyFrame, dtype::Type; strict::Bool=false)::LazyFrame
-    cast(df::DataFrame, dtype::Type; strict::Bool=false)::DataFrame
+    cast(df::LazyFrame, dtype::Type; strict::Bool=true)::LazyFrame
+    cast(df::DataFrame, dtype::Type; strict::Bool=true)::DataFrame
 
-Cast all frame columns of `df` to `dtype`, resulting in a new frame.
+Cast all frame columns of `df` to `dtype`, resulting in a new frame. If `strict` is `true` (default), a
+value that can't be cast raises a `PolarsError`. If `false`, it becomes `missing`.
 
 Note: only plain (parameter-free) dtypes are reachable through this whole-frame form, the same
 restriction as the single-`Expr` [`Polars.cast`](@ref) — a `DateTime`/duration `Period` subtype
 with its own `time_unit`/`time_zone` needs the `AbstractDict` form instead (per-column, going
 through `Polars.cast` itself).
 """
-function cast(df::LazyFrame, dtype::Type; strict::Bool = false)
+function cast(df::LazyFrame, dtype::Type; strict::Bool = true)
     value_type = _plain_value_type_code(dtype)
     value_type === nothing && error("could not cast to type $dtype")
     return LazyFrame(polars_lazy_frame_cast_all(df, value_type, strict))
 end
-cast(df::DataFrame, dtype::Type; strict::Bool = false) = cast(lazy(df), dtype; strict) |> _collect_eager(df)
+cast(df::DataFrame, dtype::Type; strict::Bool = true) = cast(lazy(df), dtype; strict) |> _collect_eager(df)
 
 export fill_null, cast
 

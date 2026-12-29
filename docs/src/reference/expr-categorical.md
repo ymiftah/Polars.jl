@@ -1,0 +1,30 @@
+# [Categorical](@id expr-categorical)
+
+The `Categoricals` namespace (matching Python Polars' `Expr.cat`) provides operations on `Categorical`-typed columns, which [`cast_categorical`](@ref) makes. They work on the string of each value, but compute the result only once for each category.
+
+```@setup categoricals
+using Polars
+```
+
+```@docs
+Polars.Categoricals.get_categories
+Polars.Categoricals.len_bytes
+Polars.Categoricals.len_chars
+Polars.Categoricals.starts_with
+Polars.Categoricals.ends_with
+Polars.Categoricals.slice
+Polars.Categoricals.physical
+```
+
+```@example categoricals
+df = select(DataFrame((; fruit = ["apple", "pear", "apple", missing])), cast_categorical(col("fruit")))
+select(
+    df,
+    col("fruit"),
+    col("fruit") |> Categoricals.starts_with("a") |> alias("starts with a"),
+    col("fruit") |> Categoricals.len_chars |> alias("length"),
+    col("fruit") |> Categoricals.slice(0, 2) |> alias("start"),
+)
+```
+
+For the other functions of [`Strings`](@ref expr-string), convert the column with `cast(String)`.

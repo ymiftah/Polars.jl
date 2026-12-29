@@ -212,3 +212,27 @@ end
     @test result(==) == [0, 1, 1, 1, 0] && result(<) == [1, 0, 0, 0, 0] && result(<=) == [1, 1, 1, 1, 0]
     @test result(>=) == [0, 1, 1, 1, 1] && result(>) == [0, 0, 1, 1, 1]
 end
+
+# py-polars: operations/test_comparison.py::test_missing_equality_on_bools, ::test_struct_equality_18870,
+# ::test_total_ordering_float_series, ::test_total_ordering_string_series, ::test_schema_ne_missing_9256
+@testset "eq_missing / ne_missing" begin
+    result(df, e) = collect(select(df, alias(e, "r"))["r"])
+    flags = DataFrame((; a = [true, missing, false]))
+    @test result(flags, ne_missing(col("a"), true)) == [false, true, true]
+    @test result(flags, col("a") |> ne_missing(false)) == [true, true, false]
+    @test result(flags, eq_missing(col("a"), missing)) == [false, true, false]
+    @test result(flags, col("a") |> eq_missing(true)) == [true, false, false]
+    for values in (
+            [0.0, -0.0, -1.0, 1.0, -NaN, NaN, -Inf, Inf, missing], ["", "a", "aa", "é", missing],
+            [(a = 1,), missing, (a = 2,), (a = missing,)], [Date(2024), missing], [[1, 2], [1], missing],
+        )
+        pairs = vec(collect(Iterators.product(values, values)))
+        df = DataFrame((; l = first.(pairs), r = last.(pairs)))
+        # NaNs are equal for polars, and so are the two zeros.
+        same = [isequal(l, r) || (l isa Float64 && r isa Float64 && l == r) for (l, r) in pairs]
+        @test result(df, eq_missing(col("l"), col("r"))) == same
+        @test result(df, ne_missing(col("l"), col("r"))) == .!same
+    end
+    df = DataFrame((; a = [0, 1, missing], b = [true, false, true]))
+    @test result(df, ne_missing(col("a"), 0) | col("b")) == [true, true, true]
+end

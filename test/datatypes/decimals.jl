@@ -67,9 +67,9 @@ end
     fits = read_text_csv("a\n$nines\n-$nines")
     @test decimal_strings(select(fits, cast_decimal(col("a"), 38, 0)), "a") == [nines, "-" * nines]
     @test_throws PolarsError select(fits, cast_decimal(col("a"), 39, 0))
-    # `cast_decimal` is never strict (see the `cast` docstring): upstream's strict cast raises instead
     for x in ("1" * "0"^38, "-1" * "0"^38)
-        r = select(read_text_csv("a\n$x"), cast_decimal(col("a"), 38, 0))
+        @test_throws PolarsError select(read_text_csv("a\n$x"), cast_decimal(col("a"), 38, 0))
+        r = select(read_text_csv("a\n$x"), cast_decimal(col("a"), 38, 0; strict = false))
         @test isequal(decimal_strings(r, "a"), [missing])
     end
 end

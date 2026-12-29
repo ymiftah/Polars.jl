@@ -204,3 +204,76 @@ function join_asof(
     end
     return LazyFrame(out)
 end
+
+"""
+    merge_sorted(a::LazyFrame, b::LazyFrame, key; maintain_order::Bool=false)::LazyFrame
+    merge_sorted(a::DataFrame, b::DataFrame, key; maintain_order::Bool=false)::DataFrame
+
+Take two sorted frames and merge them by the sorted key.
+
+The output of this operation will also be sorted. It is the caller's responsibility that the frames are
+sorted in ascending order by `key`, with nulls at the end, otherwise the order of the output will not make
+sense. The schemas of both frames must be equal.
+
+- `key`: the name of the column that the frames are sorted by, or a vector of several.
+- `maintain_order`: whether rows of `a` come before rows of `b` with an equal key. Without it, their order
+  isn't guaranteed.
+"""
+merge_sorted(a::DataFrame, b::DataFrame, key; maintain_order::Bool = false) =
+    merge_sorted(lazy(a), lazy(b), key; maintain_order) |> collect
+merge_sorted(a::LazyFrame, b::LazyFrame, key::Union{ColId, Vector{<:ColId}}; maintain_order::Bool = false) =
+    LazyFrame(polars_lazy_frame_merge_sorted(a, b, _names(_name_vector(key))..., maintain_order))
+
+"""
+    update(a, b; how::Symbol=:left, include_nulls::Bool=false, maintain_order::Symbol=:left)
+    update(a, b, on; kwargs...)
+    update(a, b, on_a, on_b; kwargs...)
+
+Update the values in `a` with the values in `b`, which are both a `DataFrame` or both a `LazyFrame`. Only the
+columns that `a` has too are used.
+
+`on` is the name of the column to join on, or a vector of several, and `on_a`/`on_b` are these where the
+names differ. Without them, the first row of `b` updates the first row of `a`, and so on.
+
+- `how`: `:left` keeps all rows of `a`, `:inner` those whose key exists in both frames, and `:full` also adds
+  the rows of `b` whose key `a` hasn't got.
+- `include_nulls`: overwrite values of `a` with nulls of `b`. By default, nulls of `b` are ignored.
+- `maintain_order`: which side's row order to preserve, see [`innerjoin`](@ref).
+
+Note: a row of `a` is repeated if several rows of `b` have its key.
+
+```julia
+update(prices, changes, "product")
+```
+"""
+update(a::DataFrame, b::DataFrame, on...; kwargs...) = update(lazy(a), lazy(b), on...; kwargs...) |> collect
+update(a::LazyFrame, b::LazyFrame, on; kwargs...) = update(a, b, on, on; kwargs...)
+function update(a::LazyFrame, b::LazyFrame; kwargs...)
+    row = "__POLARS_ROW_INDEX"
+    return drop(update(with_row_index(a, row), with_row_index(b, row), row; kwargs...), row)
+end
+function update(
+        a::LazyFrame, b::LazyFrame, on_a::Union{ColId, Vector{<:ColId}}, on_b::Union{ColId, Vector{<:ColId}};
+        how::Symbol = :left, include_nulls::Bool = false, maintain_order::Symbol = :left
+    )
+    join = get((left = leftjoin, inner = innerjoin, full = outerjoin), how, nothing)
+    join === nothing && throw(ArgumentError("update: `how` must be :left, :inner or :full, got :$how"))
+    on_a, on_b = String.(_name_vector(on_a)), String.(_name_vector(on_b))
+    names_a, names_b = (String.(first(_names_and_types(frame))) for frame in (a, b))
+    for (on, names, side) in ((on_a, names_a, "first"), (on_b, names_b, "second")), name in on
+        name in names || throw(ArgumentError("update: the $side frame has no column `$name` to join on"))
+    end
+    # Nothing to update with, and no rows to add.
+    how !== :full && issubset(names_b, on_b) && return a
+
+    updated = setdiff(intersect(names_b, names_a), on_b)
+    # Tells a null of `b` from a row that `b` hasn't got.
+    matched, suffix = "__POLARS_VALIDITY", "__POLARS_RIGHT"
+    b = select(b, _exact_col.([on_b; updated])..., (include_nulls ? [alias(lit(true), matched)] : [])...)
+    joined = join(a, b, col.(on_a), col.(on_b); suffix, coalesce = :coalesce_columns, maintain_order)
+    values = map(updated) do name
+        old, new = _exact_col(name), _exact_col(name * suffix)
+        alias(include_nulls ? when(is_null(_exact_col(matched)), old, new) : coalesce(new, old), name)
+    end
+    return drop(with_columns(joined, values), [updated .* suffix; include_nulls ? [matched] : String[]])
+end

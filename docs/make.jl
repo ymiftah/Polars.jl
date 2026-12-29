@@ -48,6 +48,8 @@ makedocs(;
             "reference/selectors.md",
             "reference/udfs.md",
             "reference/expr-list.md",
+            "reference/expr-array.md",
+            "reference/expr-categorical.md",
             "reference/expr-string.md",
             "reference/expr-datetime.md",
             "reference/expr-struct.md",

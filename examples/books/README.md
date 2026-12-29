@@ -36,7 +36,8 @@ Where a default differs from Python's (see below), the port passes the argument,
 
 ## Behaviour that can surprise
 
-- `rank` defaults to `:dense` and `ewm_mean` to `ignore_nulls = true`, as in Rust. Python has `average` and `False`.
+- Up to 0.11, `rank` defaulted to `:dense`, `ewm_mean` to `ignore_nulls = true` and `cast` to `strict = false`, as in Rust.
+  Since 0.12, the defaults are Python's.
 - `first(gb)` of the groups of a `DataFrame` is the first group, as `gb` is a collection of them. What Python calls `gb.first()` is
   `agg(gb, first(col("*")))`, or `first(gb)` of lazy groups.
 - `Strings.strip_chars(col("x"))` returns a function, not an expression. Write `Strings.strip_chars(col("x"), lit(missing))`;

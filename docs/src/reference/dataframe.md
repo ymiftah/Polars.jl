@@ -335,6 +335,16 @@ discounts = DataFrame((; min_qty = [2, 3], discount = [0.1, 0.2]))
 join_where(orders, discounts, col("qty") >= col("min_qty"))
 ```
 
+### Updating values
+
+```@docs
+update
+```
+
+```@example dataframe
+update(stores, DataFrame((; store = ["b"], city = ["Lausanne"])), "store")
+```
+
 ## Combining frames
 
 ```@docs
@@ -348,6 +358,7 @@ concat([orders, orders])
 ```@docs
 hstack
 vstack
+merge_sorted
 ```
 
 `concat` with `how = :align` joins the frames on the columns that all of them have, and sorts the rows by these:

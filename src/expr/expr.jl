@@ -137,10 +137,10 @@ function Base.convert(::Type{Expr}, dt::DateTime)
     # Int64 goes from 1678 to 2262 only, and polars makes a null of each `Date` outside of that when it
     # compares a column of these with the literal, such as of the 9999-12-31 that stands for "no end".
     us = Dates.Microsecond(dt - DateTime(1970, 01, 01)).value
-    return cast_datetime(convert(Expr, us); time_unit = :us, time_zone = nothing)
+    return cast_datetime(convert(Expr, us); time_unit = :us, strict = false)
 end
 Base.convert(::Type{Expr}, p::Dates.Nanosecond) =
-    cast_duration(convert(Expr, Dates.value(p)); time_unit = :ns)
+    cast_duration(convert(Expr, Dates.value(p)); time_unit = :ns, strict = false)
 # In nanoseconds if they fit. Polars computes in the coarser of two units, so a
 # literal in a coarser one would round the values of the column. A finer one is itself converted.
 function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
@@ -149,13 +149,13 @@ function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
     catch e
         e isa InexactError || rethrow()
     end
-    return cast_duration(convert(Expr, Dates.value(Dates.Microsecond(p))); time_unit = :us)
+    return cast_duration(convert(Expr, Dates.value(Dates.Microsecond(p))); time_unit = :us, strict = false)
 end
 
 # From its digits, since there is no C function for a literal of this type. For the precision, see `_wiretype`.
 function Base.convert(::Type{Expr}, x::DataDecimals.AbstractDecimal)
     x = convert(_wiredecimal(DataDecimals.scale(x)), x)
-    return cast_decimal(convert(Expr, string(x)), precision(x), DataDecimals.scale(x))
+    return cast_decimal(convert(Expr, string(x)), precision(x), DataDecimals.scale(x); strict = false)
 end
 
 Base.convert(::Type{Expr}, p::Dates.CompoundPeriod) =
@@ -194,6 +194,14 @@ See also [the polars documentation](https://docs.rs/polars/latest/polars/prelude
 """
 Base.lt(a::Expr, b::Expr) = Expr(API.polars_expr_lt(a, b)) # `Base` doesn't export it, so `@wrap_simple_ops` can't make it
 Base.lt(a::ExprLike, b) = Base.lt(convert(Expr, a), convert(Expr, b))
+
+@wrap_expr_method eq_missing(expr::Expr, other::Expr) polars_expr_eq_missing """
+Compare `expr` with other `Expr` on equality where `missing == missing`: two nulls are equal, and a null
+and a value aren't, so the result is never null. `==` gives null as soon as one of them is.""" curried = true
+@wrap_expr_method ne_missing(expr::Expr, other::Expr) polars_expr_neq_missing """
+Compare `expr` with other `Expr` on non-equality where `missing == missing`: the opposite of
+[`eq_missing`](@ref). `!=` gives null as soon as one of them is.""" curried = true
+export eq_missing, ne_missing
 
 # For each `op`, this generates (with an `E` for `ExprLike`):
 #   - `(E, E)`      -- the plain case. Two selectors have their own `|`, `&` and `-`, see selectors.jl
@@ -507,27 +515,24 @@ A `Decimal{P, S}` of DataDecimals.jl is a target too, short for [`cast_decimal`]
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
 - `time_zone`: `nothing` (default, naive) or an IANA time zone name
 
-`strict`: if `false` (default), a value that doesn't fit the target type becomes `missing`
-(e.g. an out-of-range integer overflow, or an out-of-range `Time` cast) rather than raising.
-If `true`, such a value raises a `PolarsError` instead. Only applies to the plain-value-type path
-below (not the `DateTime`/`Nanosecond`/`Microsecond`/`Millisecond` special cases above, which have
-their own dedicated entry points and always cast non-strictly).
+`strict`: if `true` (default), a value that can't be cast, such as `300` to `UInt8` or `"x"` to `Int64`,
+raises a `PolarsError` when the query is run. If `false`, it becomes `missing`.
 """
 function cast(
         expr, dtype;
         time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing,
-        strict::Bool = false
+        strict::Bool = true
     )
     if dtype == DateTime
-        return cast_datetime(expr; time_unit, time_zone)
+        return cast_datetime(expr; time_unit, time_zone, strict)
     elseif dtype == Dates.Nanosecond
-        return cast_duration(expr; time_unit = :ns)
+        return cast_duration(expr; time_unit = :ns, strict)
     elseif dtype == Dates.Microsecond
-        return cast_duration(expr; time_unit = :us)
+        return cast_duration(expr; time_unit = :us, strict)
     elseif dtype == Dates.Millisecond
-        return cast_duration(expr; time_unit = :ms)
+        return cast_duration(expr; time_unit = :ms, strict)
     elseif dtype isa Type{<:Decimal}
-        return _cast_decimal(expr, dtype)
+        return _cast_decimal(expr, dtype; strict)
     end
 
     value_type = _plain_value_type_code(dtype)
@@ -539,12 +544,13 @@ function cast(
     return Expr((strict ? API.polars_expr_strict_cast : API.polars_expr_cast)(expr, value_type))
 end
 cast(dtype; kwargs...) = expr -> cast(expr, dtype; kwargs...)
-_cast_decimal(expr, ::Type{<:Decimal{P, S}}) where {P, S} = cast_decimal(expr, P, _decimal_scale(S))
-_cast_decimal(expr, dtype) = error("could not cast to type $dtype, which has no precision and scale")
+_cast_decimal(expr, ::Type{<:Decimal{P, S}}; strict::Bool = true) where {P, S} =
+    cast_decimal(expr, P, _decimal_scale(S); strict)
+_cast_decimal(expr, dtype; strict::Bool = true) = error("could not cast to type $dtype, which has no precision and scale")
 
 """
     cast_datetime(expr::Polars.Expr; time_unit::Symbol=:us,
-                  time_zone::Union{Nothing,AbstractString}=nothing)::Polars.Expr
+                  time_zone::Union{Nothing,AbstractString}=nothing, strict::Bool=true)::Polars.Expr
 
 Casts `expr` to `Datetime(time_unit, time_zone)`.
 
@@ -554,13 +560,19 @@ implementation. `Datetime` needs its own entry point because `polars_value_type_
 
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
 - `time_zone`: `nothing` (default, naive) or an IANA time zone name
+- `strict`: whether a value that can't be cast raises an error (default) or becomes `missing`
 """
-@wrap_expr_method cast_datetime(
-    expr::Expr; time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing
-) polars_expr_cast_datetime
+function cast_datetime(
+        expr::ExprLike; time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing,
+        strict::Bool = true
+    )
+    cast = strict ? API.polars_expr_strict_cast_datetime : API.polars_expr_cast_datetime
+    return Expr(cast(expr, time_unit, _str(time_zone)...))
+end
+@curry cast_datetime(; time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing, strict::Bool = true)
 
 """
-    cast_duration(expr::Polars.Expr; time_unit::Symbol=:us)::Polars.Expr
+    cast_duration(expr::Polars.Expr; time_unit::Symbol=:us, strict::Bool=true)::Polars.Expr
 
 Casts `expr` to `Duration(time_unit)`.
 
@@ -569,30 +581,46 @@ with the unit implied by the chosen `Period` subtype -- this named form is for w
 pass `time_unit` as a keyword.
 
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
+- `strict`: whether a value that can't be cast raises an error (default) or becomes `missing`
 """
-@wrap_expr_method cast_duration(expr::Expr; time_unit::Symbol = :us) polars_expr_cast_duration curried = true
+function cast_duration(expr::ExprLike; time_unit::Symbol = :us, strict::Bool = true)
+    cast = strict ? API.polars_expr_strict_cast_duration : API.polars_expr_cast_duration
+    return Expr(cast(expr, time_unit))
+end
+@curry cast_duration(; time_unit::Symbol = :us, strict::Bool = true)
 
 """
-    cast_decimal(expr::Polars.Expr, precision::Integer, scale::Integer)::Polars.Expr
-    cast_decimal(precision::Integer, scale::Integer)::Base.Callable
+    cast_decimal(expr::Polars.Expr, precision::Integer, scale::Integer; strict::Bool=true)::Polars.Expr
+    cast_decimal(precision::Integer, scale::Integer; strict::Bool=true)::Base.Callable
 
 Casts `expr` to `Decimal(precision, scale)` (`1 <= precision <= 38`; `scale` is the number of
-digits after the decimal point).
+digits after the decimal point). With `strict` (default), a value that can't be cast raises an error,
+otherwise it becomes `missing`.
 
 Note: the values of a `Decimal` column are read as `Decimal`s of DataDecimals.jl. With `using
 DataDecimals`, `dec"1.25"` is such a value, which can be used in an expression and in a column, and
 `cast(expr, Decimal{10, 2})` is the same as `cast_decimal(expr, 10, 2)`.
 """
-@wrap_expr_method cast_decimal(expr::Expr, precision::Integer, scale::Integer) polars_expr_cast_decimal curried = true
+function cast_decimal(expr::ExprLike, precision::Integer, scale::Integer; strict::Bool = true)
+    cast = strict ? API.polars_expr_strict_cast_decimal : API.polars_expr_cast_decimal
+    return Expr(cast(expr, precision, scale))
+end
+@curry cast_decimal(precision::Integer, scale::Integer; strict::Bool = true)
 
 """
-    cast_categorical(expr::Polars.Expr)::Polars.Expr
+    cast_categorical(expr::Polars.Expr; strict::Bool=true)::Polars.Expr
 
 Casts `expr` to `Categorical`, using the global category registry shared by every Categorical
 column in the session; there is no per-column category set. The values of a Categorical column are
-read as `String`s. Cast it to `String` first for the functions of `Strings`.
+read as `String`s. See [`Categoricals`](@ref expr-categorical) for its functions, and cast it to
+`String` first for those of `Strings`. With `strict` (default), a value that can't be cast raises an
+error, otherwise it becomes `missing`.
 """
-@wrap_expr_method cast_categorical(expr::Expr) polars_expr_cast_categorical
+function cast_categorical(expr::ExprLike; strict::Bool = true)
+    cast = strict ? API.polars_expr_strict_cast_categorical : API.polars_expr_cast_categorical
+    return Expr(cast(expr))
+end
+@curry cast_categorical(; strict::Bool = true)
 
 """
     when(cond, then)::Polars.Expr
@@ -1184,10 +1212,10 @@ _index_of_element(x::Integer) =
     typemin(Int64) <= x <= typemax(Int64) ? _untyped_literal(Int64(x)) : convert(Expr, x)
 _index_of_element(x::Bool) = convert(Expr, x)
 _index_of_element(x::Float64) = Expr(API.polars_expr_literal_untyped_float(x))
-_index_of_element(x::Dates.Millisecond) = cast_duration(convert(Expr, x); time_unit = :ms)
-_index_of_element(x::Dates.Microsecond) = cast_duration(convert(Expr, x); time_unit = :us)
-_index_of_element(x::DateTime) = cast_datetime(convert(Expr, x); time_unit = :ms)
-_index_of_element(x::Decimal) = _cast_decimal(convert(Expr, x), typeof(x))
+_index_of_element(x::Dates.Millisecond) = cast_duration(convert(Expr, x); time_unit = :ms, strict = false)
+_index_of_element(x::Dates.Microsecond) = cast_duration(convert(Expr, x); time_unit = :us, strict = false)
+_index_of_element(x::DateTime) = cast_datetime(convert(Expr, x); time_unit = :ms, strict = false)
+_index_of_element(x::Decimal) = _cast_decimal(convert(Expr, x), typeof(x); strict = false)
 
 """
     arg_true(expr::Polars.Expr)::Polars.Expr

@@ -243,11 +243,11 @@ end
     @testset "ewm_*, sort_by, arg_sort and replace_n: the same defaults" begin
         gaps = DataFrame((; x = [1.0, missing, 3.0, 2.0], i = [2, missing, 1, 3], s = ["a", "1", "a.b", "."]))
         for (c, d, expected) in (
-                (ewm_mean(; alpha = 0.5), e -> ewm_mean(e; alpha = 0.5), [1.0, missing, 7 / 3, 15 / 7]),
-                (ewm_std(; alpha = 0.5), e -> ewm_std(e; alpha = 0.5), [missing, missing, sqrt(2), sqrt(5 / 7)]),
-                (ewm_std(; alpha = 0.5, bias = true), e -> ewm_std(e; alpha = 0.5, bias = true), [0.0, missing, sqrt(8 / 9), sqrt(20 / 49)]),
-                (ewm_var(; alpha = 0.5, bias = true), e -> ewm_var(e; alpha = 0.5, bias = true), [0.0, missing, 8 / 9, 20 / 49]),
-                (ewm_var(; alpha = 0.5), e -> ewm_var(e; alpha = 0.5), [missing, missing, 2.0, 5 / 7]),
+                (ewm_mean(; alpha = 0.5), e -> ewm_mean(e; alpha = 0.5), [1.0, missing, 13 / 5, 29 / 13]),
+                (ewm_std(; alpha = 0.5), e -> ewm_std(e; alpha = 0.5), [missing, missing, sqrt(2), sqrt(7 / 11)]),
+                (ewm_std(; alpha = 0.5, bias = true), e -> ewm_std(e; alpha = 0.5, bias = true), [0.0, missing, 0.8, sqrt(56 / 169)]),
+                (ewm_var(; alpha = 0.5, bias = true), e -> ewm_var(e; alpha = 0.5, bias = true), [0.0, missing, 0.64, 56 / 169]),
+                (ewm_var(; alpha = 0.5), e -> ewm_var(e; alpha = 0.5), [missing, missing, 2.0, 7 / 11]),
             )
             @test approx_or_missing(collect(select(gaps, col("x") |> c)[1]), expected)
             @test approx_or_missing(collect(select(gaps, d(col("x")))[1]), expected)

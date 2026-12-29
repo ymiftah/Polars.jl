@@ -54,7 +54,7 @@ Combine `rank` with `over` to rank rows within each partition:
 ```@example window-fns
 with_columns(
     orders,
-    col("revenue") |> rank(; descending = true) |> over("store") |> alias("rank_in_store"),
+    col("revenue") |> rank(; method = :dense, descending = true) |> over("store") |> alias("rank_in_store"),
 )
 ```
 

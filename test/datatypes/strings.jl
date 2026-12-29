@@ -84,12 +84,40 @@ end
     @test isequal(collect(r_curried[:f]), [3, 0, 0])
 end
 
-@testset "Strings.to_integer / Strings.reverse unavailable in this build (each needs its own Cargo feature)" begin
-    df = DataFrame((; s = ["ab", "cd"]))
-    @test_throws "string_to_integer" Strings.to_integer(col("s"))
-    @test_throws "string_reverse" Strings.reverse(col("s"))
-    # `base` and `strict` can't be tried without the feature: they raise the same error
-    @test_throws "string_to_integer" Strings.to_integer(col("s"); base = 2, strict = false)
+# py-polars: operations/namespaces/string/test_string.py::test_str_to_integer, ::test_str_to_integer_invalid_base,
+# ::test_str_to_integer_base_expr, ::test_str_to_integer_base_literal, ::test_str_to_integer_dtype,
+# ::test_to_integer_unequal_lengths_22034, ::test_broadcast_self
+@testset "Strings.to_integer" begin
+    numbers(expr, text; base = fill(10, length(text))) = collect(select(DataFrame((; text, base)), alias(expr, "n"))["n"])
+    text = col("text")
+    @test numbers(Strings.to_integer(text), ["110", "-1"]) == [110, -1]
+    @test numbers(Strings.to_integer(text; base = 2), ["110", "101", "-010"]) == [6, 5, -2]
+    hex = ["fa1e", "ff00", "cafe", "invalid", missing]
+    @test isequal(numbers(Strings.to_integer(text; base = 16, strict = false), hex), [64030, 65280, 51966, missing, missing])
+    @test isequal(numbers(text |> Strings.to_integer(; base = 16, strict = false), hex), [64030, 65280, 51966, missing, missing])
+    @test_throws PolarsError numbers(Strings.to_integer(text; base = 16), hex)
+    @test_throws PolarsError numbers(text |> Strings.to_integer(; base = 16), hex)
+    for strict in (true, false), base in (100, col("base"))
+        @test_throws PolarsError numbers(Strings.to_integer(text; base, strict), ["1", "ZZZ", missing]; base = [0, 1, 100])
+    end
+
+    base = [2, 16, 10, 8, missing]
+    @test isequal(numbers(Strings.to_integer(text; base = col("base")), ["110", "ff00", "234", missing, "130"]; base), [6, 65280, 234, missing, missing])
+    for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Int128)
+        out = numbers(Strings.to_integer(text; base = col("base"), dtype = T), ["1111111", "7f", "127", missing, "42"]; base)
+        @test isequal(out, [127, 127, 127, missing, missing]) && eltype(out) == Union{Missing, T}
+    end
+    @test_throws PolarsError numbers(Strings.to_integer(text; dtype = Int8), ["128"])
+    @test isequal(numbers(Strings.to_integer(text; dtype = Int8, strict = false), ["127", "128"]), [127, missing])
+    @test_throws PolarsError numbers(Strings.to_integer(text; base = lit([4, 5, 5, 4])), ["1", "2", "3"])
+    @test_throws ArgumentError Strings.to_integer(text; dtype = Bool)
+    @test_throws ArgumentError Strings.to_integer(text; dtype = BigInt)
+end
+
+# py-polars: operations/namespaces/string/test_string.py::test_string_reverse
+@testset "Strings.reverse" begin
+    df = DataFrame((; text = [missing, "foo", "bar", "i like pizza&#", missing, "man\u0303ana"]))
+    @test isequal(collect(select(df, Strings.reverse(col("text")))["text"]), [missing, "oof", "rab", "#&azzip ekil i", missing, "anan\u0303am"])
 end
 
 @testset "Strings.extract_groups: no match gives null fields, not an error" begin

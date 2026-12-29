@@ -569,6 +569,17 @@ const struct polars_error_t *polars_lazy_frame_concat(struct polars_lazy_frame_t
                                                       enum polars_concat_how_t how,
                                                       struct polars_lazy_frame_t **out);
 
+/**
+ * Merges two frames that are sorted by the columns `keys`. The result is sorted by them too.
+ */
+const struct polars_error_t *polars_lazy_frame_merge_sorted(struct polars_lazy_frame_t *a,
+                                                            struct polars_lazy_frame_t *b,
+                                                            const uint8_t *const *keys,
+                                                            const uintptr_t *lens,
+                                                            uintptr_t n_keys,
+                                                            bool maintain_order,
+                                                            struct polars_lazy_frame_t **out);
+
 void polars_lazy_frame_with_columns(struct polars_lazy_frame_t *df,
                                     const struct polars_expr_t *const *exprs,
                                     uintptr_t nexprs);
@@ -1169,6 +1180,28 @@ const struct polars_error_t *polars_expr_cast_duration(const struct polars_expr_
                                                        const struct polars_expr_t **out);
 
 /**
+ * `polars_expr_cast_datetime`, which raises where that one makes a null, see
+ * [`polars_expr_strict_cast`].
+ */
+const struct polars_error_t *polars_expr_strict_cast_datetime(const struct polars_expr_t *expr,
+                                                              enum polars_time_unit_t unit,
+                                                              const uint8_t *tz,
+                                                              uintptr_t tz_len,
+                                                              const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_strict_cast_duration(const struct polars_expr_t *expr,
+                                                              enum polars_time_unit_t unit,
+                                                              const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_strict_cast_decimal(const struct polars_expr_t *expr,
+                                                             uintptr_t precision,
+                                                             uintptr_t scale,
+                                                             const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_strict_cast_categorical(const struct polars_expr_t *expr,
+                                                                 const struct polars_expr_t **out);
+
+/**
  * Component-wise `Datetime` constructor (`pl.datetime`). `ambiguous` controls how a DST
  * fall-back local time resolves; passed through as a string-literal expression, matching
  * upstream's own `DatetimeArgs::ambiguous: Expr` field.
@@ -1623,6 +1656,12 @@ const struct polars_expr_t *polars_expr_upper_bound(const struct polars_expr_t *
 const struct polars_expr_t *polars_expr_eq(const struct polars_expr_t *a,
                                            const struct polars_expr_t *b);
 
+const struct polars_expr_t *polars_expr_eq_missing(const struct polars_expr_t *a,
+                                                   const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_neq_missing(const struct polars_expr_t *a,
+                                                    const struct polars_expr_t *b);
+
 const struct polars_expr_t *polars_expr_lt(const struct polars_expr_t *a,
                                            const struct polars_expr_t *b);
 
@@ -1976,6 +2015,119 @@ const struct polars_expr_t *polars_expr_list_contains(const struct polars_expr_t
                                                       const struct polars_expr_t *other,
                                                       bool nulls_equal);
 
+const struct polars_expr_t *polars_expr_arr_len(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_max(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_min(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_sum(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_mean(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_median(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_std(const struct polars_expr_t *a, uint8_t ddof);
+
+const struct polars_expr_t *polars_expr_arr_var(const struct polars_expr_t *a, uint8_t ddof);
+
+const struct polars_expr_t *polars_expr_arr_arg_max(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_arg_min(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_to_list(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_first(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_last(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_reverse(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_unique(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_unique_stable(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_n_unique(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_arr_any(const struct polars_expr_t *a, bool ignore_nulls);
+
+const struct polars_expr_t *polars_expr_arr_all(const struct polars_expr_t *a, bool ignore_nulls);
+
+const struct polars_expr_t *polars_expr_arr_sort(const struct polars_expr_t *a,
+                                                 bool descending,
+                                                 bool nulls_last);
+
+const struct polars_expr_t *polars_expr_arr_get(const struct polars_expr_t *a,
+                                                const struct polars_expr_t *index,
+                                                bool null_on_oob);
+
+const struct polars_expr_t *polars_expr_arr_shift(const struct polars_expr_t *a,
+                                                  const struct polars_expr_t *n);
+
+const struct polars_expr_t *polars_expr_arr_join(const struct polars_expr_t *a,
+                                                 const struct polars_expr_t *separator,
+                                                 bool ignore_nulls);
+
+const struct polars_expr_t *polars_expr_arr_contains(const struct polars_expr_t *a,
+                                                     const struct polars_expr_t *other,
+                                                     bool nulls_equal);
+
+const struct polars_expr_t *polars_expr_arr_count_matches(const struct polars_expr_t *a,
+                                                          const struct polars_expr_t *element);
+
+/**
+ * The result has the same number of values for each row, or, `as_list`, a list of them.
+ */
+const struct polars_expr_t *polars_expr_arr_eval(const struct polars_expr_t *a,
+                                                 const struct polars_expr_t *evaluation,
+                                                 bool as_list);
+
+const struct polars_expr_t *polars_expr_arr_agg(const struct polars_expr_t *a,
+                                                const struct polars_expr_t *evaluation);
+
+/**
+ * With `as_array`, `offset` and `length` have to be literals.
+ */
+const struct polars_error_t *polars_expr_arr_slice(const struct polars_expr_t *a,
+                                                   const struct polars_expr_t *offset,
+                                                   const struct polars_expr_t *length,
+                                                   bool as_array,
+                                                   const struct polars_expr_t **out);
+
+/**
+ * Without names (`num_names` 0), the fields are `field_0`, `field_1`, ...
+ */
+const struct polars_error_t *polars_expr_arr_to_struct(const struct polars_expr_t *a,
+                                                       const uint8_t *const *names,
+                                                       const uintptr_t *lens,
+                                                       uintptr_t num_names,
+                                                       const struct polars_expr_t **out);
+
+const struct polars_expr_t *polars_expr_cat_get_categories(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_cat_len_bytes(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_cat_len_chars(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_cat_physical(const struct polars_expr_t *a);
+
+const struct polars_error_t *polars_expr_cat_starts_with(const struct polars_expr_t *a,
+                                                         const uint8_t *prefix,
+                                                         uintptr_t len,
+                                                         const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_cat_ends_with(const struct polars_expr_t *a,
+                                                       const uint8_t *suffix,
+                                                       uintptr_t len,
+                                                       const struct polars_expr_t **out);
+
+/**
+ * A null `length` stands for the rest of the string.
+ */
+const struct polars_expr_t *polars_expr_cat_slice(const struct polars_expr_t *a,
+                                                  int64_t offset,
+                                                  const uintptr_t *length);
+
 const struct polars_expr_t *polars_expr_str_to_uppercase(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_str_to_lowercase(const struct polars_expr_t *a);
@@ -1983,6 +2135,8 @@ const struct polars_expr_t *polars_expr_str_to_lowercase(const struct polars_exp
 const struct polars_expr_t *polars_expr_str_to_titlecase(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_str_len_bytes(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_str_reverse(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_str_len_chars(const struct polars_expr_t *a);
 
@@ -2128,6 +2282,16 @@ const struct polars_error_t *polars_expr_str_to_datetime(const struct polars_exp
                                                          bool strict,
                                                          bool exact,
                                                          const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_str_to_integer(const struct polars_expr_t *a,
+                                                        const struct polars_expr_t *base,
+                                                        enum polars_value_type_t dtype,
+                                                        bool strict,
+                                                        const struct polars_expr_t **out);
+
+const struct polars_expr_t *polars_expr_dt_month_start(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_dt_month_end(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_dt_year(const struct polars_expr_t *a);
 
@@ -3009,11 +3173,28 @@ const struct polars_error_t *polars_error_new(const uint8_t *msg, uintptr_t len)
  * polars calls the function on dummy data to find out. `elementwise` promises that rows are
  * independent, `returns_scalar` that the function returns one value per group.
  *
+ * With `expand`, an expression that stands for several columns gives an input for each of them.
+ * Without it, there is one result for each of these columns.
+ *
  * `release(user)` is called exactly once, whether this succeeds or not.
  *
  * If `call` is null, a query fails instead of calling the function. Julia needs that while it
  * precompiles a package, which never ends once a thread of polars' has run Julia code. `release`
  * can be null too, for the same reason.
+ */
+const struct polars_error_t *polars_expr_map_columns(const struct polars_expr_t *const *exprs,
+                                                     uintptr_t n,
+                                                     UdfCallback call,
+                                                     UdfRelease release,
+                                                     const void *user,
+                                                     const struct polars_series_t *return_type,
+                                                     bool elementwise,
+                                                     bool returns_scalar,
+                                                     bool expand,
+                                                     const struct polars_expr_t **out);
+
+/**
+ * [`polars_expr_map_columns`] without `expand`.
  */
 const struct polars_error_t *polars_expr_map_batches(const struct polars_expr_t *const *exprs,
                                                      uintptr_t n,

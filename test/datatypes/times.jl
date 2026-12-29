@@ -55,9 +55,9 @@ end
     tdf = DataFrame((; t = [Time(1, 2, 3)]))
     @test collect(select(tdf, cast(col("t"), Int64) |> alias("n"))[:n]) == [3_723_000_000_000]
 
-    # out-of-range nanoseconds (negative, or >= 24h) -> missing with the default non-strict cast
+    # out-of-range nanoseconds (negative, or >= 24h) -> missing with a non-strict cast
     df_bad = DataFrame((; a = Int64[-1, 24 * 60 * 60 * 1_000_000_000]))
-    r_bad = select(df_bad, alias(cast(col("a"), Time), "t"))
+    r_bad = select(df_bad, alias(cast(col("a"), Time; strict = false), "t"))
     @test all(ismissing, collect(r_bad[:t]))
 
     # the largest in-range value casts cleanly

@@ -1,0 +1,119 @@
+module Arrays
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _names, cast
+
+    @wrap_simple_ops begin
+        gen_impl_expr_arr!(polars_expr_arr_max, ArrayNameSpace::max, "Compute the maximum of the items in every subarray.")
+        gen_impl_expr_arr!(polars_expr_arr_min, ArrayNameSpace::min, "Compute the minimum of the items in every subarray.")
+        gen_impl_expr_arr!(polars_expr_arr_sum, ArrayNameSpace::sum, "Compute the sum of the items in every subarray.")
+        gen_impl_expr_arr!(polars_expr_arr_mean, ArrayNameSpace::mean, "Compute the mean of the items in every subarray.")
+        gen_impl_expr_arr!(polars_expr_arr_median, ArrayNameSpace::median, "Compute the median of the items in every subarray.")
+        gen_impl_expr_arr!(polars_expr_arr_arg_max, ArrayNameSpace::arg_max, "Index of the maximum value in every subarray, counting from 0.")
+        gen_impl_expr_arr!(polars_expr_arr_arg_min, ArrayNameSpace::arg_min, "Index of the minimum value in every subarray, counting from 0.")
+        gen_impl_expr_arr!(polars_expr_arr_to_list, ArrayNameSpace::to_list, "Cast the Array column to List column with the same inner data type. The functions of [`Lists`](@ref expr-list) take such a column.")
+    end
+
+    @wrap_expr_method lengths(expr::Expr) polars_expr_arr_len "Compute the length of every subarray. It is the same for all, and `missing` for a `missing` one."
+    export lengths
+
+    @wrap_expr_method std(expr::Expr; ddof::Integer = 1) polars_expr_arr_std "Compute the std of the items in every subarray, with `ddof` degrees of freedom subtracted." curried = true
+    @wrap_expr_method var(expr::Expr; ddof::Integer = 1) polars_expr_arr_var "Compute the var of the items in every subarray, with `ddof` degrees of freedom subtracted." curried = true
+
+    @wrap_expr_method first(expr::Expr) polars_expr_arr_first "First item of every subarray."
+    @wrap_expr_method last(expr::Expr) polars_expr_arr_last "Last item of every subarray."
+    @wrap_expr_method reverse(expr::Expr) polars_expr_arr_reverse "Reverse the items of every subarray."
+
+    @wrap_expr_method unique(expr::Expr) polars_expr_arr_unique "The unique items of every subarray, as a list, in any order. See [`unique_stable`](@ref Polars.Arrays.unique_stable) to keep the order of their first occurrences."
+    @wrap_expr_method unique_stable(expr::Expr) polars_expr_arr_unique_stable "Like [`unique`](@ref Polars.Arrays.unique), in the order of the first occurrences, which takes longer."
+    @wrap_expr_method n_unique(expr::Expr) polars_expr_arr_n_unique "The number of unique items in every subarray."
+    export unique_stable, n_unique
+
+    @wrap_expr_method any(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_any "Whether any item of every subarray is `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `true` and one is null."
+    @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_all "Whether all items of every subarray are `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `false` and one is null."
+
+    @wrap_expr_method sort(expr::Expr; descending::Bool = false, nulls_last::Bool = false) polars_expr_arr_sort "Sort the items of every subarray." curried = true
+
+    @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_arr_get "Get items in every sub-array by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an index that is out of bounds raises an error; if `true`, it gives `missing`." curried = true
+
+    @wrap_expr_method shift(expr::Expr, n::Expr) polars_expr_arr_shift "Shift the items of every sub-array by `n` (to the front if it is negative), filling the vacated positions with `missing`." curried = true
+
+    @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_arr_join "Join all string items in a sub-array and place a separator between them. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, one null makes the whole result null. It is an error if the items aren't strings." curried = true
+
+    @wrap_expr_method contains(expr::Expr, item::Expr; nulls_equal::Bool = true) polars_expr_arr_contains "Check if the sub-array contains specific element. If `nulls_equal` is `true` (default), an `item` that is null is found where a sub-array has a null." curried = true
+
+    @wrap_expr_method count_matches(expr::Expr, element::Expr) polars_expr_arr_count_matches "Count how often the value produced by `element` occurs." curried = true
+    export count_matches
+
+    """
+        slice(expr::Polars.Expr, offset, length=nothing; as_array::Bool=false)::Polars.Expr
+        slice(offset, length=nothing; as_array::Bool=false)::Base.Callable
+
+    Slice every subarray: `length` items from `offset` on, which counts from 0, and from the end if it is
+    negative. Without a `length`, these are all items up to the end.
+
+    The result is a list. With `as_array`, it is an array, and `offset` and `length` have to be numbers.
+    """
+    function slice(expr::ExprLike, offset, length = nothing; as_array::Bool = false)
+        length = something(length, typemax(Int64))
+        return Expr(API.polars_expr_arr_slice(expr, convert(Expr, offset), convert(Expr, length), as_array))
+    end
+    slice(offset, length = nothing; as_array::Bool = false) = expr -> slice(expr, offset, length; as_array)
+    export slice
+
+    """
+        head(expr::Polars.Expr, n=5; as_array::Bool=false)::Polars.Expr
+        head(n; as_array::Bool=false)::Base.Callable
+
+    Get the head of every subarray: its first `n` items, as a list, or, with `as_array`, as an array. `n`
+    has to be a number then.
+    """
+    head(expr::ExprLike, n = 5; as_array::Bool = false) = slice(expr, 0, n; as_array)
+    head(n; as_array::Bool = false) = expr -> head(expr, n; as_array)
+
+    """
+        tail(expr::Polars.Expr, n=5; as_array::Bool=false)::Polars.Expr
+        tail(n; as_array::Bool=false)::Base.Callable
+
+    Get the tail of every subarray: its last `n` items, as a list, or, with `as_array`, as an array. `n`
+    has to be a number then.
+    """
+    tail(expr::ExprLike, n = 5; as_array::Bool = false) = slice(expr, _from_end(n), n; as_array)
+    tail(n; as_array::Bool = false) = expr -> tail(expr, n; as_array)
+
+    # As a number, `as_array` can use it. An expression can be of an unsigned type, which has no negative.
+    _from_end(n::Integer) = -Int64(n)
+    _from_end(n) = 0 - cast(convert(Expr, n), Int64)
+
+    """
+        to_struct(expr::Polars.Expr, names=nothing)::Polars.Expr
+
+    Convert every subarray into a `Struct` with one field for each item, called `names[i]`, or `field_0`,
+    `field_1`, ... without `names`.
+    """
+    to_struct(expr::ExprLike, names::AbstractVector{<:AbstractString}) =
+        Expr(API.polars_expr_arr_to_struct(expr, _names(names)...))
+    to_struct(expr::ExprLike, ::Nothing = nothing) = to_struct(expr, String[])
+    export to_struct
+
+    """
+        apply(expr::Polars.Expr, evaluation; as_list::Bool=false)::Polars.Expr
+
+    Run `evaluation` on the items of every subarray, which are [`element`](@ref) in it. The result has as
+    many items for every row, unless `as_list` is `true`, which gives lists: `Arrays.apply(col("x"),
+    element() |> drop_nulls; as_list = true)`. This is `arr.eval` of polars.
+
+    Use [`Arrays.agg`](@ref Polars.Arrays.agg) if there is a single result for every subarray.
+    """
+    @wrap_expr_method apply(expr::Expr, evaluation::Expr; as_list::Bool = false) polars_expr_arr_eval
+
+    """
+        agg(expr::Polars.Expr, evaluation)::Polars.Expr
+
+    Run `evaluation` on the items of every subarray, which are [`element`](@ref) in it, and give its single
+    result as it is, or a list if there are several.
+    """
+    @wrap_expr_method agg(expr::Expr, evaluation::Expr) polars_expr_arr_agg
+
+    # As in `Lists`, what has the name of a function of `Base` or `Polars` isn't exported.
+end # module Arrays
+
+export Arrays

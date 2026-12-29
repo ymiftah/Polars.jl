@@ -225,13 +225,17 @@ pub unsafe extern "C" fn polars_error_new(msg: *const u8, len: usize) -> *const 
 /// polars calls the function on dummy data to find out. `elementwise` promises that rows are
 /// independent, `returns_scalar` that the function returns one value per group.
 ///
+/// With `expand`, an expression that stands for several columns gives an input for each of them. Without
+/// it, there is one result for each of these columns.
+///
 /// `release(user)` is called exactly once, whether this succeeds or not.
 ///
 /// If `call` is null, a query fails instead of calling the function. Julia needs that while it
 /// precompiles a package, which never ends once a thread of polars' has run Julia code. `release` can be
 /// null too, for the same reason.
 #[no_mangle]
-pub unsafe extern "C" fn polars_expr_map_batches(
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_expr_map_columns(
     exprs: *const *const polars_expr_t,
     n: usize,
     call: UdfCallback,
@@ -240,6 +244,7 @@ pub unsafe extern "C" fn polars_expr_map_batches(
     return_type: *const polars_series_t,
     elementwise: bool,
     returns_scalar: bool,
+    expand: bool,
     out: *mut *const polars_expr_t,
 ) -> *const polars_error_t {
     let callback = Callback {
@@ -264,6 +269,9 @@ pub unsafe extern "C" fn polars_expr_map_batches(
         if returns_scalar {
             flags |= FunctionFlags::RETURNS_SCALAR;
         }
+        if expand {
+            flags |= FunctionFlags::INPUT_WILDCARD_EXPANSION;
+        }
         let function = JuliaUdf {
             callback,
             return_type: return_type.as_ref().map(|s| s.inner.dtype().clone()),
@@ -281,6 +289,35 @@ pub unsafe extern "C" fn polars_expr_map_batches(
             fmt_str: Box::new("julia_udf".into()),
         });
         std::ptr::null()
+    })
+}
+
+/// [`polars_expr_map_columns`] without `expand`.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_map_batches(
+    exprs: *const *const polars_expr_t,
+    n: usize,
+    call: UdfCallback,
+    release: UdfRelease,
+    user: *const c_void,
+    return_type: *const polars_series_t,
+    elementwise: bool,
+    returns_scalar: bool,
+    out: *mut *const polars_expr_t,
+) -> *const polars_error_t {
+    guard_error(move || {
+        polars_expr_map_columns(
+            exprs,
+            n,
+            call,
+            release,
+            user,
+            return_type,
+            elementwise,
+            returns_scalar,
+            false,
+            out,
+        )
     })
 }
 

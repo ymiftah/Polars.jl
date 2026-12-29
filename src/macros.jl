@@ -218,7 +218,7 @@ full name, such as `Lists.get`.
 An entry is the line that defines the C function in `c-polars/src/expr.rs`, plus a description:
 
   - `_binary` makes it `f(a::Expr, b::Expr)`, where `b` can also be a plain value, instead of `f(expr::Expr)`.
-  - `_list`, `_str` and `_dt` change nothing here. The module that the block is in is what counts.
+  - `_list`, `_arr`, `_str`, `_cat` and `_dt` change nothing here. The module that the block is in is what counts.
   - The method, `StringNameSpace::split`, is the name of the function, and makes the link to the documentation
     of polars.
   - `curried = true`, which Rust doesn't have, generates `f(b)` as well, for use with `|>`.
@@ -240,7 +240,7 @@ end
 """The definitions for the `entry` of [`@wrap_simple_ops`](@ref) at `line` of the module `mod`."""
 function _simple_op(mod::Module, line, entry)
     kind, arguments, options = _split_signature(entry)
-    kind = match(r"^gen_impl_expr(_binary)?(_list|_str|_dt)?!$", string(kind))
+    kind = match(r"^gen_impl_expr(_binary)?(_list|_arr|_str|_cat|_dt)?!$", string(kind))
     kind !== nothing && length(arguments) == 3 && _is(arguments[2], :(::)) ||
         error("@wrap_simple_ops: expected an entry such as `gen_impl_expr!(polars_expr_sum, Expr::sum, \"...\")`, got `$entry`")
     options in ([], [Base.Expr(:kw, :curried, true)]) ||

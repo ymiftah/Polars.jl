@@ -23,6 +23,8 @@ module Dt
         gen_impl_expr_dt!(polars_expr_dt_is_leap_year, DateLikeNameSpace::is_leap_year, "Whether the calendar year of each Date/Datetime value in `expr` is a leap year.")
         gen_impl_expr_dt!(polars_expr_dt_century, DateLikeNameSpace::century, "Century (e.g. `21` for years 2001-2100) of each Date/Datetime value in `expr`.")
         gen_impl_expr_dt!(polars_expr_dt_millennium, DateLikeNameSpace::millennium, "Millennium (e.g. `3` for years 2001-3000) of each Date/Datetime value in `expr`.")
+        gen_impl_expr_dt!(polars_expr_dt_month_start, DateLikeNameSpace::month_start, "Roll backward to the first day of the month. The time of day stays as it is.")
+        gen_impl_expr_dt!(polars_expr_dt_month_end, DateLikeNameSpace::month_end, "Roll forward to the last day of the month. The time of day stays as it is.")
         gen_impl_expr_dt!(polars_expr_dt_base_utc_offset, DateLikeNameSpace::base_utc_offset, "The base (non-DST) UTC offset of each Datetime value in `expr`, as a `Dates.Millisecond`-valued Duration. Requires a time-zone-aware Datetime; see [`replace_time_zone`](@ref).")
         gen_impl_expr_dt!(polars_expr_dt_dst_offset, DateLikeNameSpace::dst_offset, "The additional daylight-saving-time UTC offset of each Datetime value in `expr` (zero outside DST), as a `Dates.Millisecond`-valued Duration. Requires a time-zone-aware Datetime; see [`replace_time_zone`](@ref).")
 
@@ -127,34 +129,6 @@ module Dt
     end
 
     export epoch
-
-    """
-        month_start(expr::Polars.Expr)::Polars.Expr
-
-    !!! warning "Unavailable in this build"
-        See [Developer](@ref) for why, and how to enable it.
-    """
-    function month_start(::ExprLike)
-        return error(
-            "Dt.month_start is unavailable in this build: polars' `month_start` requires " *
-                "the `month_start` Cargo feature, which c-polars does not currently enable. " *
-                "Add it to c-polars/Cargo.toml's `polars` feature list and rebuild to enable it."
-        )
-    end
-
-    """
-        month_end(expr::Polars.Expr)::Polars.Expr
-
-    !!! warning "Unavailable in this build"
-        See [Developer](@ref) for why, and how to enable it.
-    """
-    function month_end(::ExprLike)
-        return error(
-            "Dt.month_end is unavailable in this build: polars' `month_end` requires " *
-                "the `month_end` Cargo feature, which c-polars does not currently enable. " *
-                "Add it to c-polars/Cargo.toml's `polars` feature list and rebuild to enable it."
-        )
-    end
 
     @wrap_expr_method total_days(expr::Expr; fractional::Bool = false) polars_expr_dt_total_days "Total number of whole days represented by each Duration value in `expr` (truncated toward zero). Pass `fractional=true` for the exact value as a `Float64` instead." curried = true
     export total_days

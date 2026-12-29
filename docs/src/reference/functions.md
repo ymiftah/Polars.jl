@@ -77,7 +77,7 @@ select(
 
 ### Folding over columns: `pl.reduce` and `pl.fold`
 
-There is no `reduce` or `fold` function of Polars.jl, as Julia's own do it. An operator of two expressions gives an expression, so `reduce` and `foldl` of `Base` build the expression that `pl.reduce` and `pl.fold` compute:
+If the function can be written with expressions, Julia's own `reduce` and `foldl` do it. An operator of two expressions gives an expression, so they build the expression that `pl.reduce` and `pl.fold` compute:
 
 ```@example functions
 select(
@@ -87,10 +87,21 @@ select(
 )
 ```
 
-The function is called on expressions while the query is built, not on the columns, so it can only do what expressions do. For a function of the values, see [`map_batches`](@ref).
+For a function of the values, there is `fold`, which calls it on the columns while the query runs:
+
+```@docs
+fold
+```
+
+```@example functions
+select(
+    df_horiz,
+    fold((acc, x) -> hypot.(acc, x), 0.0, "a", "b"; return_type = Float64) |> alias("norm"),
+)
+```
 
 !!! note
-    `pl.fold` casts its result to the type of `acc`, so `pl.fold(pl.lit(0), ...)` over a `Float64` column gives integers. `foldl` gives the type that the operations themselves have, as `pl.reduce` does. A selector isn't expanded into its columns here: give the columns one by one, or use a horizontal function such as [`sum_horizontal`](@ref).
+    `pl.fold` casts its result to the type of `acc`, so `pl.fold(pl.lit(0), ...)` over a `Float64` column gives integers. `foldl` and `fold` give the type that the operations themselves have, as `pl.reduce` does. `foldl` doesn't expand a selector into its columns: give the columns one by one, or use `fold` or a horizontal function such as [`sum_horizontal`](@ref).
 
 ## String and array combination
 

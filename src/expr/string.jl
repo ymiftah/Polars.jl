@@ -1,5 +1,6 @@
 module Strings
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, implode
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, implode,
+        _plain_value_type_code
 
     @wrap_simple_ops begin
         gen_impl_expr_str!(polars_expr_str_to_uppercase, StringNameSpace::uppercase, "Converts each string of `expr` to uppercase.")
@@ -7,6 +8,7 @@ module Strings
         gen_impl_expr_str!(polars_expr_str_to_titlecase, StringNameSpace::titlecase, "Converts each string of `expr` to titlecase.")
         gen_impl_expr_str!(polars_expr_str_len_bytes, StringNameSpace::len_bytes, "Length of each string of `expr`, in bytes. Differs from [`len_chars`](@ref) for non-ASCII text (a multi-byte UTF-8 character counts as more than one byte but one char).")
         gen_impl_expr_str!(polars_expr_str_len_chars, StringNameSpace::len_chars, "Length of each string of `expr`, in Unicode characters. Differs from [`len_bytes`](@ref) for non-ASCII text.")
+        gen_impl_expr_str!(polars_expr_str_reverse, StringNameSpace::reverse, "Reverse each string.")
         gen_impl_expr_str!(polars_expr_str_escape_regex, StringNameSpace::escape_regex, "Escapes every regex metacharacter in each string, so the result matches itself literally when used as a pattern.")
         # gen_impl_expr_str!(polars_expr_str_explode, StringNameSpace::explode)
 
@@ -178,43 +180,30 @@ module Strings
     @wrap_expr_method join(expr::Expr, delimiter::AbstractString; ignore_nulls::Bool = true) polars_expr_str_join "Aggregates every string value of `expr` (across *all* rows, or per group inside `agg`) into a single value, joined by `delimiter`. If `ignore_nulls` is `true` (default), `null` values are skipped; if `false`, any `null` poisons the whole result to `null`. Distinct from [`Lists.join`](@ref Polars.Lists.join) (joins each row's own list independently, not an aggregation across rows)."
 
     """
-        to_integer(expr::Polars.Expr; base::Integer=10, strict::Bool=true)::Polars.Expr
+        to_integer(expr::Polars.Expr; base=10, dtype::Type{<:Integer}=Int64, strict::Bool=true)::Polars.Expr
 
-    !!! warning "Unavailable in this build"
-        See [Developer](@ref) for why, and how to enable it.
+    Parse string in base radix into decimal: `"ff"` in base 16 is 255. `base` is a number from 2 to 36, or
+    an expression with one for each row. The resulting dtype is `dtype`.
+
+    `strict`: if `true` (default), a string that isn't such a number raises an error. If `false`, it
+    becomes `missing`.
     """
-    function to_integer(::ExprLike; base::Integer = 10, strict::Bool = true)
-        return error(
-            "Strings.to_integer is unavailable in this build: polars' `to_integer` requires " *
-                "the `string_to_integer` Cargo feature, which c-polars does not currently " *
-                "enable. Add it to c-polars/Cargo.toml's `polars` feature list and rebuild to " *
-                "enable it."
-        )
+    function to_integer(expr::ExprLike; base = 10, dtype::Type{<:Integer} = Int64, strict::Bool = true)
+        code = _plain_value_type_code(dtype)
+        (code === nothing || dtype === Bool) &&
+            throw(ArgumentError("to_integer: `dtype` must be an integer type such as `Int64`, got `$dtype`"))
+        return Expr(API.polars_expr_str_to_integer(expr, convert(Expr, base), code, strict))
     end
+    @curry to_integer(; base = 10, dtype::Type{<:Integer} = Int64, strict::Bool = true)
 
     @wrap_expr_method extract_groups(expr::Expr, pat::AbstractString) polars_expr_str_extract_groups "Extracts every named capture group of the regex `pat` from the first match within each string of `expr`, into a `Struct` (see [Struct](@ref expr-struct)) with one field per named group. `pat` must be a plain string (not an `Expr`): the regex is compiled once, at plan time, to determine the output `Struct`'s field names."
-
-    """
-        reverse(expr::Polars.Expr)::Polars.Expr
-
-    !!! warning "Unavailable in this build"
-        See [Developer](@ref) for why, and how to enable it.
-    """
-    function reverse(::ExprLike)
-        return error(
-            "Strings.reverse is unavailable in this build: polars' string `reverse` requires " *
-                "the `string_reverse` Cargo feature, which c-polars does not currently enable. " *
-                "Add it to c-polars/Cargo.toml's `polars` feature list and rebuild to enable it."
-        )
-    end
 
     # `contains`/`replace`/`join`/`reverse` are intentionally not exported -- they collide with
     # `Base.contains`/`Base.replace`/`Base.join`/`Base.reverse` and are designed for qualified use
     # (`Strings.contains`, etc.); `using Polars.Strings` would otherwise clash with those.
-    # `to_integer` is unavailable in this build (see above), so is left unexported too.
     export slice, replace_all, extract, count_matches, to_date, to_datetime,
         pad_start, pad_end, find, replace_n, splitn, split_exact, extract_groups,
-        to_time, json_decode, contains_any
+        to_time, to_integer, json_decode, contains_any
 end # module Strings
 
 export Strings
