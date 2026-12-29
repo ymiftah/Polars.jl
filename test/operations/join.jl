@@ -453,11 +453,10 @@ end
         )
     )
     q = filter(filter(crossjoin(l, r), col("b") * 2 <= col("a_right")), col("a") < col("c_right"))
-    # Upstream selects in the lazy query. Here the projection drops the left `c`, after which the
-    # filter's `c_right` no longer exists: "not found". The build lacks the `iejoin` feature, so
-    # these inequalities are planned as a nested loop join, where py-polars uses an IEJoin.
-    @test_broken _jt_same_unordered(collect(select(q, col("d"))), (; d = [missing, missing, 7, 8, 8, 8]))
-    @test_broken only(collect(collect(select(q, len()))[1])) == 6
+    # Upstream selects in the lazy query, which needs the `iejoin` feature: as a nested loop join
+    # the projection dropped the left `c`, after which the filter's `c_right` was "not found".
+    @test _jt_same_unordered(collect(select(q, col("d"))), (; d = [missing, missing, 7, 8, 8, 8]))
+    @test only(collect(collect(select(q, len()))[1])) == 6
 end
 
 # py-polars: operations/test_join.py::test_join_categorical_21815
@@ -477,19 +476,18 @@ end
     rhs = lazy(DataFrame((; a = [1, 2, 3, 4, 5], b = [1, 2, 3, missing, 5], c = ["A", "B", "C", "D", "E"])))
 
     q = filter(crossjoin(lhs, rhs), col("a") >= 1, col("a") >= col("a_right"), col("c_right") <= "B")
-    # The build lacks the `iejoin` feature: inequalities are planned as nested loop joins.
-    @test_broken occursin("IEJOIN", explain(q))
+    @test occursin("IEJOIN", explain(q))
 
     x = lazy(DataFrame((; x = [1, 2, 3])))
     q = filter(crossjoin(x, x), col("x") > col("x_right"), col("x") > 1)
-    @test_broken occursin("IEJOIN", explain(q))
+    @test occursin("IEJOIN", explain(q))
 
     # pushdown below a shared subplan, polars issue 23489
     lx = lazy(DataFrame((; a = [1, 2, 3], b = [1, 2, 3])))
     ly = lazy(DataFrame((; a = [1, 2, 3], b = [3, 3, 3])))
     xy = filter(crossjoin(lx, ly), col("a") > col("a_right"))
     q = filter(concat([xy, xy]), col("b") < col("b_right"), col("a") > 0)
-    @test_broken occursin("IEJOIN", explain(q))
+    @test occursin("IEJOIN", explain(q))
 end
 
 # py-polars: operations/test_join.py::test_full_join_coalesce_empty_suffix_succeeds_27368,
@@ -523,4 +521,43 @@ end
         # missing values inside the key still match
         @test size(innerjoin(frame([inner_null], (; l = [0])), frame([inner_null], (; r = [9])), "k"), 1) == 1
     end
+end
+
+# py-polars: dataframe/test_df.py::test_join_where, operations/test_inequality_join.py::test_self_join,
+# ::test_join_partial_column_name_overlap_19119, ::test_raise_invalid_input_join_where
+@testset "join_where" begin
+    east = DataFrame((; id = [100, 101, 102], dur = [120, 140, 160], rev = [12, 14, 16], cores = [2, 8, 4]))
+    west = DataFrame((; t_id = [404, 498, 676, 742], time = [90, 130, 150, 170], cost = [9, 13, 15, 16], cores = [4, 2, 1, 4]))
+    pairs(df) = sort(collect(zip(df[:id], df[:t_id])))
+
+    # several predicates must all hold, given one by one or as a vector
+    both = [(100, 498), (100, 676), (100, 742), (101, 676), (101, 742)]
+    out = join_where(east, west, col("dur") < col("time"), col("rev") < col("cost"))
+    @test pairs(out) == both
+    @test names(out) == ["id", "dur", "rev", "cores", "t_id", "time", "cost", "cores_right"]
+    @test pairs(join_where(east, west, [col("dur") < col("time"), col("rev") < col("cost")])) == both
+    @test pairs(collect(join_where(lazy(east), lazy(west), col("dur") < col("time"), col("rev") < col("cost")))) == both
+    @test pairs(join_where(east, west, (col("dur") < col("time")) | (col("rev") < col("cost")))) == [both; (102, 742)]
+
+    # a column of both frames: the bare name is the left one, the suffix names the right one
+    @test pairs(join_where(east, west, col("cores") < col("cores_right"))) == [(100, 404), (100, 742)]
+    out = join_where(east, west, col("cores") < col("cores_w"); suffix = "_w")
+    @test pairs(out) == [(100, 404), (100, 742)]
+    @test "cores_w" in names(out)
+    @test size(join_where(east, west, col("cores") < col("cores")), 1) == 0
+    @test_throws PolarsError join_where(east, west, col("cores") < col("cores_right"); suffix = "_w")
+
+    # a predicate on one side only, as the name of a Bool column
+    flags = DataFrame((; a = [1, 2], ok = [true, false]))
+    @test collect(join_where(flags, DataFrame((; b = [7, 8])), :ok)[:a]) == [1, 1]
+
+    # nulls match nothing
+    out = join_where(DataFrame((; a = [1, missing, 3])), DataFrame((; b = [missing, 2, 2])), col("a") >= col("b"))
+    @test collect(out[:a]) == [3, 3]
+
+    @test_throws ArgumentError join_where(east, west)
+    @test_throws ArgumentError join_where(east, west, "dur" < "time")
+    @test_throws PolarsError join_where(east, west, col("dur")) # not a Bool
+    @test_throws PolarsError join_where(east, west, col("nope") < col("time"))
+    @test_throws PolarsError join_where(DataFrame((; a = ["x"])), DataFrame((; b = [1])), col("a") < col("b"))
 end

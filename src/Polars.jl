@@ -180,7 +180,7 @@ export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
     read_ipc, write_ipc, scan_ipc, sink_csv, sink_ipc,
     read_json, write_json, read_ndjson, write_ndjson, scan_ndjson, sink_ndjson,
     lazy, group_by, group_by_dynamic, rolling, agg, partition_by, concat,
-    innerjoin, leftjoin, rightjoin, outerjoin, semijoin, antijoin, crossjoin, join_asof,
+    innerjoin, leftjoin, rightjoin, outerjoin, semijoin, antijoin, crossjoin, join_asof, join_where,
     drop, rename, drop_nulls, with_row_index, explode, unpivot, unnest, nth,
     describe, pivot, upsample, hstack, vstack, transpose, get_column
 

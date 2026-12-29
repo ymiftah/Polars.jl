@@ -249,6 +249,17 @@ innerjoin(orders, stores, "store")
 
 See [Joins and concatenation](@ref) in the user guide for additional join and `join_asof` examples.
 
+### Inequality joins
+
+```@docs
+join_where
+```
+
+```@example dataframe
+discounts = DataFrame((; min_qty = [2, 3], discount = [0.1, 0.2]))
+join_where(orders, discounts, col("qty") >= col("min_qty"))
+```
+
 ## Combining frames
 
 ```@docs
