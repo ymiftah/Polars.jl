@@ -102,7 +102,10 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
         elseif f === join
             push!(hints, "The joins of frames are `innerjoin(left, right, \"key\")`, `leftjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin` and `crossjoin`.")
         elseif f === Base.rename
-            push!(hints, "The new names are pairs: `rename(df, \"a\" => \"x\", \"b\" => \"y\")`.")
+            push!(
+                hints, "The new names are pairs, `rename(df, \"a\" => \"x\", \"b\" => \"y\")`, a dictionary, or a function, " *
+                    "which comes first: `rename(uppercase, df)`."
+            )
         elseif f === filter && !isempty(kwargs)
             push!(hints, "A condition is an expression: `filter(df, col(\"a\") == 1)`.")
         end

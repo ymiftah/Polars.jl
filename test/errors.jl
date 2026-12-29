@@ -261,7 +261,7 @@ end
         @test contains(error_text(() -> join(df, df; on = "a", how = "left")), "`leftjoin`")
         @test contains(error_text(() -> unique(df; subset = "b")), "unique(df, \"a\", \"b\")")
         @test contains(error_text(() -> round(a; digits = 1)), "round(expr, 2)")
-        @test contains(error_text(() -> rename(df, Dict("a" => "z"))), "rename(df, \"a\" => \"x\"")
+        @test contains(error_text(() -> rename(df, uppercase)), "rename(uppercase, df)")
         @test contains(error_text(() -> filter(df; a = 1)), "filter(df, col(\"a\") == 1)")
         @test contains(error_text(() -> with_columns(df, "z" => a * 2)), "with_columns(df; double")
         # Without its last argument, a function with a piped form is the piped form.
