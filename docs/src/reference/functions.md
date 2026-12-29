@@ -64,6 +64,23 @@ select(
 )
 ```
 
+### Folding over columns: `pl.reduce` and `pl.fold`
+
+There is no `reduce` or `fold` function of Polars.jl, as Julia's own do it. An operator of two expressions gives an expression, so `reduce` and `foldl` of `Base` build the expression that `pl.reduce` and `pl.fold` compute:
+
+```@example functions
+select(
+    df_horiz,
+    reduce(+, [col("a"), col("b"), col("c")]) |> alias("reduce"),
+    foldl(max_horizontal, [col("a"), col("b")]; init = lit(5)) |> alias("fold"),
+)
+```
+
+The function is called on expressions while the query is built, not on the columns, so it can only do what expressions do. For a function of the values, see [`map_batches`](@ref).
+
+!!! note
+    `pl.fold` casts its result to the type of `acc`, so `pl.fold(pl.lit(0), ...)` over a `Float64` column gives integers. `foldl` gives the type that the operations themselves have, as `pl.reduce` does. A selector isn't expanded into its columns here: give the columns one by one, or use a horizontal function such as [`sum_horizontal`](@ref).
+
 ## String and array combination
 
 ```@docs
@@ -97,6 +114,7 @@ select(df_time, datetime(col("y"), col("m"), col("d"); hour = 12) |> alias("dt")
 
 ```@docs
 int_range
+int_ranges
 date_range
 datetime_range
 time_range
@@ -106,5 +124,12 @@ time_range
 select(DataFrame((; x = [1])), int_range(0, len() * 5) |> alias("idx"))
 ```
 
+`int_ranges` makes a range in each row:
+
+```@example functions
+df_ranges = DataFrame((; start = [0, 2], stop = [3, 4]))
+with_columns(df_ranges, int_ranges("start", "stop") |> alias("range"))
+```
+
 !!! note
-    Only scalar (column-generating) range functions are currently exposed. Per-row list-valued variants (`int_ranges`, `date_ranges`, ...) and `linear_space` are not yet implemented.
+    The other per-row list-valued variants (`date_ranges`, `datetime_ranges`, `time_ranges`) and `linear_space` are not yet implemented.

@@ -1052,6 +1052,106 @@ Returns the index values that would sort `expr`.
 
 export arg_sort
 
+@wrap_simple_ops begin
+    gen_impl_expr!(polars_expr_peak_min, Expr::peak_min, "Get a boolean mask of the local minimum peaks: `true` where a value is smaller than both of its neighbours.")
+    gen_impl_expr!(polars_expr_peak_max, Expr::peak_max, "Get a boolean mask of the local maximum peaks: `true` where a value is larger than both of its neighbours.")
+end
+
+"""
+    index_of(expr::Polars.Expr, element)::Polars.Expr
+
+Find the index of a value: that of the first occurrence of `element` in `expr`, 0-based, or `null`
+if it's not found. `element` is a plain value, which may be `missing`, or an expression that gives a
+single value.
+
+It is an error if `element` can't be of the type of the column without losing something, such as a
+`Float64` in an integer column.
+"""
+index_of(expr::ExprLike, element) = Expr(API.polars_expr_index_of(expr, _index_of_element(element)))
+
+@curry index_of(element)
+
+# A literal has to be of a type that goes into that of the column without a loss, whatever its value: so a
+# number has no type, a `DateTime` or a duration has the unit it has in Julia, and a decimal its own digits only.
+_index_of_element(x) = convert(Expr, x)
+_index_of_element(x::Integer) =
+    typemin(Int64) <= x <= typemax(Int64) ? _untyped_literal(Int64(x)) : convert(Expr, x)
+_index_of_element(x::Bool) = convert(Expr, x)
+_index_of_element(x::Float64) = Expr(API.polars_expr_literal_untyped_float(x))
+_index_of_element(x::Dates.Millisecond) = cast_duration(convert(Expr, x); time_unit = :ms)
+_index_of_element(x::Dates.Microsecond) = cast_duration(convert(Expr, x); time_unit = :us)
+_index_of_element(x::DateTime) = cast_datetime(convert(Expr, x); time_unit = :ms)
+_index_of_element(x::Decimal) = _cast_decimal(convert(Expr, x), typeof(x))
+
+"""
+    arg_true(expr::Polars.Expr)::Polars.Expr
+
+Get the indices where `expr` evaluates `true`, 0-based. [`arg_where`](@ref) is another name of it.
+"""
+arg_true(expr::ExprLike) = Expr(API.polars_expr_arg_where(expr))
+
+"""
+    arg_where(condition::Polars.Expr)::Polars.Expr
+
+Get the indices where `condition` evaluates `true`, 0-based. The same as [`arg_true`](@ref).
+"""
+arg_where(condition::ExprLike) = arg_true(condition)
+
+"""
+    search_sorted(expr::Polars.Expr, element; side::Symbol=:any, descending::Bool=false)::Polars.Expr
+
+Find indices where elements should be inserted to maintain order: for each value of `element`, an index
+of `expr`, 0-based, at which it could be inserted with `expr` staying sorted. `expr` has to be
+sorted already.
+
+- `element`: a plain value, a vector of them, or an expression.
+- `side`: `:any` (default) returns any of the suitable indices, `:left` the leftmost of them, and `:right`
+  the rightmost.
+- `descending`: whether `expr` is sorted in descending order.
+"""
+function search_sorted(expr::ExprLike, element; side::Symbol = :any, descending::Bool = false)
+    return Expr(API.polars_expr_search_sorted(expr, convert(Expr, element), side, descending))
+end
+
+@curry search_sorted(element; side::Symbol = :any, descending::Bool = false)
+
+"""
+    repeat_by(expr::Polars.Expr, by)::Polars.Expr
+
+Repeat the column `n` times, where `n` is determined by the values in `by`. This yields an `Expr` of
+dtype `List`: each value becomes a list of `n` copies of it. `by` is a number, the name of a column or an
+expression.
+"""
+repeat_by(expr::ExprLike, by) = Expr(API.polars_expr_repeat_by(expr, _as_expr(by)))
+repeat_by(expr::ExprLike, by::Real) = repeat_by(expr, convert(Expr, by))
+
+"""
+    repeat_by(by)::Base.Callable
+
+Curried form of [`repeat_by`](@ref) for use with `|>`. `by` is a number or the name of a column.
+"""
+repeat_by(by::Union{Integer, ColId}) = expr -> repeat_by(expr, by)
+
+"""
+    hash_values(expr::Polars.Expr; seed::Integer=0, seed_1::Integer=seed, seed_2::Integer=seed,
+                seed_3::Integer=seed)::Polars.Expr
+
+Compute the hash of every element, as a `UInt64`. The four seeds make another hash function.
+
+Note: this is `Expr.hash` of polars. `Base.hash` is the hash of the expression itself.
+
+The hashes are not guaranteed to be the same in another version of polars.
+"""
+function hash_values(
+        expr::ExprLike; seed::Integer = 0, seed_1::Integer = seed, seed_2::Integer = seed, seed_3::Integer = seed
+    )
+    return Expr(API.polars_expr_hash(expr, seed, seed_1, seed_2, seed_3))
+end
+
+@curry hash_values(; seed::Integer = 0, seed_1::Integer = seed, seed_2::Integer = seed, seed_3::Integer = seed)
+
+export index_of, arg_true, arg_where, search_sorted, repeat_by, hash_values
+
 @wrap_expr_method gather(expr::Expr, idx::Expr; null_on_oob::Bool = false) polars_expr_gather "Take values by index. `idx` is an expression, or an integer vector promoted via [`lit`](@ref).\n\n`null_on_oob` sets the behaviour when an index is out of bounds: `true` gives `missing`, `false` (the default) raises a [`PolarsError`](@ref) when the result is collected.\n\n!!! note \"Indices are 0-based\"\n    `idx` is 0-based, and negative indices count from the end. This differs from [`Polars.nth`](@ref) and `Selectors.by_index`, which are 1-based: those select a column from a position the caller writes literally, whereas `idx` here is data, and usually comes from [`arg_sort`](@ref), `arg_min` or `arg_max`, which return 0-based positions. Sharing one convention lets `gather(x, arg_sort(y))` compose without an offset."
 
 export gather

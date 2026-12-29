@@ -193,3 +193,73 @@ end
         @test isequal(in_memory, streaming) || isapprox(in_memory, streaming; rtol = 1.0e-5, nans = true)
     end
 end
+
+# Expected values from py-polars 1.43.2.
+@testset "mode, approx_n_unique, unique_counts" begin
+    df = DataFrame(
+        (;
+            a = [1, 2, 2, 3, 3, missing, missing], s = ["x", "y", "y", missing, "x", "z", "z"],
+            f = [1.0, NaN, NaN, 2.0, missing, 2.0, 1.5], g = ["p", "p", "p", "q", "q", "q", "q"],
+        )
+    )
+    run(e) = collect(select(df, alias(e, "r"))[:r])
+    by_group(e) = agg(group_by(df, "g"; maintain_order = true), alias(e, "r"))[:r]
+
+    # py-polars: operations/test_statistics.py::test_mode, with a null and a NaN among the most frequent
+    @test isequal(run(Polars.mode(col("a"); maintain_order = true)), [2, 3, missing])
+    @test isequal(sort(run(col("a") |> Polars.mode)), [2, 3, missing])
+    @test run(col("s") |> Polars.mode(; maintain_order = true)) == ["x", "y", "z"]
+    @test isequal(run(Polars.mode(col("f"); maintain_order = true)), [NaN, 2.0])
+    @test isequal(by_group(Polars.mode(col("a"); maintain_order = true)), [[2], [3, missing]])
+    @test isempty(select(head(df, 0), Polars.mode(col("a")))[:a])
+
+    @test run(col("a") |> approx_n_unique) == [4]
+    @test run(approx_n_unique(col("f"))) == [5]
+    @test by_group(approx_n_unique(col("s"))) == [2, 3]
+    @test select(DataFrame((; a = Int[])), approx_n_unique(col("a")))[:a] == [0]
+
+    # py-polars: operations/unique/test_unique_counts.py::test_unique_counts
+    @test run(col("a") |> unique_counts) == [1, 2, 2, 2]
+    @test run(unique_counts(col("s"))) == [2, 2, 1, 2]
+    @test run(unique_counts(col("f"))) == [1, 2, 2, 1, 1]
+    @test by_group(unique_counts(col("a"))) == [[1, 2], [2, 2]]
+    @test isempty(select(head(df, 0), unique_counts(col("a")))[:a])
+end
+
+@testset "hist" begin
+    df = DataFrame((; a = [1, 3, 8, 8, 2, 1, 3]))
+    run(e) = collect(select(df, alias(e, "r"))[:r])
+    fields(e) = unnest(select(df, alias(e, "r")), "r")
+    a = col("a")
+
+    # py-polars: operations/test_hist.py::test_hist, the frame of the docstring of `Expr.hist`
+    @test run(hist(a; bins = [1, 2, 3])) == [3, 2]
+    @test run(a |> hist(; bins = [0.5, 2.5, 9.0])) == [3, 4]
+    @test run(hist(a; bins = lit([1, 2, 3]))) == [3, 2]
+    @test run(hist(a; bins = 1:3)) == [3, 2]
+    @test run(a |> hist) == [2, 1, 2, 0, 0, 0, 0, 0, 0, 2]
+    @test run(hist(a; bin_count = 4)) == [3, 2, 0, 2]
+
+    both = fields(hist(a; bin_count = 4, include_category = true, include_breakpoint = true))
+    @test names(both) == ["breakpoint", "category", "count"]
+    @test both[:breakpoint] == [2.75, 4.5, 6.25, 8.0]
+    @test both[:category] == ["[1.0, 2.75]", "(2.75, 4.5]", "(4.5, 6.25]", "(6.25, 8.0]"]
+    @test both[:count] == [3, 2, 0, 2]
+    @test names(fields(hist(a; bins = [1, 2, 3], include_category = true))) == ["category", "count"]
+    @test fields(a |> hist(; bins = [1, 2, 3], include_breakpoint = true))[:breakpoint] == [2.0, 3.0]
+
+    # Nulls and NaN are in no bin. Fewer than two edges make no bin.
+    floats = DataFrame((; a = [1.0, missing, NaN, 2.0, 3.0]))
+    @test select(floats, hist(col("a"); bins = [0, 2, 4]))[:a] == [2, 1]
+    @test isempty(run(hist(a; bins = [1])))
+    @test isempty(run(hist(a; bins = Int[])))
+    @test select(head(df, 0), hist(a; bin_count = 2))[:a] == [0, 0]
+    groups = DataFrame((; g = [1, 1, 1, 2, 2, 2], v = [1, 3, 1, 2, 1, 3]))
+    @test agg(group_by(groups, "g"; maintain_order = true), hist(col("v"); bins = [0, 1, 3]))[:v] == [[2, 1], [1, 2]]
+
+    # py-polars: ::test_hist_bin_and_bin_count, ::test_hist_non_monotonic, and a column that isn't numeric
+    @test_throws PolarsError run(hist(a; bins = [1, 2, 3], bin_count = 4))
+    @test_throws PolarsError run(hist(a; bins = [3, 2, 1]))
+    @test_throws PolarsError select(DataFrame((; s = ["a"])), hist(col("s"); bin_count = 2))
+    @test_throws InexactError hist(a; bin_count = -1)
+end

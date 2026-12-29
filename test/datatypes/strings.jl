@@ -813,3 +813,82 @@ end
     r = select(df, Lists.apply(col("a"), replace_strict(element(), ["a", "b"], [1, 2])))
     @test collect.(r[:a]) == [[1, 2]]
 end
+
+# Expected values from py-polars 1.43.2.
+@testset "Strings.json_decode" begin
+    df = DataFrame((; j = ["""{"a":1,"b":"x","c":[1,2]}""", """{"a":2}""", missing, """{"b":"é","a":null,"z":5}""", "null"]))
+    run(frame, e) = collect(select(frame, alias(e, "r"))[:r])
+
+    # py-polars: operations/namespaces/string/test_string.py::test_json_decode_series, ::test_str_json_decode_nested_struct
+    r = run(df, col("j") |> Strings.json_decode(@NamedTuple{a::Int64, b::String, c::Vector{Int64}}))
+    @test isequal(r[1], (a = 1, b = "x", c = [1, 2]))
+    @test isequal(r[2], (a = 2, b = missing, c = missing))
+    @test isequal(r[4], (a = missing, b = "é", c = missing))
+    @test ismissing(r[3]) && ismissing(r[5])
+    # Fields in another order than the keys, of which some are left out.
+    @test isequal(run(df, Strings.json_decode(col("j"), @NamedTuple{b::Union{Missing, String}})), [(b = "x",), (b = missing,), missing, (b = "é",), missing])
+
+    values(strings, T) = run(DataFrame((; j = strings)), Strings.json_decode(col("j"), T))
+    @test isequal(values(["[1,2]", "[]", missing, "[null]"], Vector{Int64}), [[1, 2], Int64[], missing, [missing]])
+    @test isequal(values(["1", "2", missing, "null"], Int64), [1, 2, missing, missing])
+    @test values(["1", "2"], UInt8) isa Vector{UInt8}
+    @test values(["1", "2.5"], Float64) == [1.0, 2.5]
+    @test values(["\"a\"", "\"é\""], String) == ["a", "é"]
+    @test values(["true", "false"], Bool) == [true, false]
+    @test values(["\"2020-01-02\""], Date) == [Date(2020, 1, 2)]
+    @test values(["\"2020-01-02T03:04:05\""], DateTime) == [DateTime(2020, 1, 2, 3, 4, 5)]
+    nested = values(["""{"a":{"b":[{"c":1.5}]}}"""], @NamedTuple{a::@NamedTuple{b::Vector{@NamedTuple{c::Float64}}}})
+    @test only(nested).a.b == [(c = 1.5,)]
+    @test isempty(run(head(df, 0), Strings.json_decode(col("j"), @NamedTuple{a::Int64})))
+
+    # py-polars: ::test_json_decode_raise_on_data_type_mismatch_13061, ::test_json_decode_primitive_to_list_11053
+    @test_throws PolarsError values(["{\"a\":1", "x"], @NamedTuple{a::Int64})
+    @test_throws PolarsError values(["\"a\"", "1.5"], Int64)
+    @test_throws PolarsError select(DataFrame((; j = [1])), Strings.json_decode(col("j"), Int64))
+    @test_throws ArgumentError Strings.json_decode(col("j"), Integer)
+    @test_throws ArgumentError Strings.json_decode(col("j"), NamedTuple)
+end
+
+@testset "Strings.json_path_match" begin
+    df = DataFrame(
+        (;
+            j = ["""{"a":"1"}""", missing, """{"a":2}""", """{"a":2.1}""", """{"a":true}""", """{"b":1}""", """{"a":{"x":[1,2]}}""", "bad", """{"a":null}"""],
+            p = ["\$.a", "\$.a", "\$.a", "\$.a", "\$.a", "\$.b", "\$.a.x[1]", "\$.a", "\$.a"],
+        )
+    )
+    # py-polars: operations/namespaces/string/test_string.py::test_jsonpath_single, ::test_json_path_match
+    @test isequal(
+        collect(select(df, col("j") |> Strings.json_path_match("\$.a"))[:j]),
+        ["1", missing, "2", "2.1", "true", missing, "{\"x\":[1,2]}", missing, missing]
+    )
+    @test isequal(
+        collect(select(df, Strings.json_path_match(col("j"), col("p")))[:j]),
+        ["1", missing, "2", "2.1", "true", "1", "2", missing, missing]
+    )
+    @test_throws PolarsError select(df, Strings.json_path_match(col("j"), "\$["))
+    @test_throws PolarsError select(DataFrame((; j = [1])), Strings.json_path_match(col("j"), "\$.a"))
+end
+
+@testset "Strings.contains_any" begin
+    df = DataFrame((; s = ["Hello there", "hi", missing, "héllo", ""], ps = ["lo", "hi", "x", "é", ""]))
+    run(e) = collect(select(df, alias(e, "r"))[:r])
+    s = col("s")
+
+    # py-polars: operations/namespaces/string/test_string.py::test_contains_any
+    @test isequal(run(s |> Strings.contains_any(["ell", "hi"])), [true, true, missing, false, false])
+    @test isequal(run(Strings.contains_any(s, ["HELL", "é"])), [false, false, missing, true, false])
+    @test isequal(run(Strings.contains_any(s, ["HELL", "é"]; ascii_case_insensitive = true)), [true, false, missing, true, false])
+    # Not for letters outside of ASCII, and no regular expressions.
+    @test isequal(run(Strings.contains_any(s, ["É"]; ascii_case_insensitive = true)), [false, false, missing, false, false])
+    @test select(DataFrame((; s = ["a.c", "abc"])), Strings.contains_any(col("s"), ["a.c"]))[:s] == [true, false]
+    @test isequal(run(Strings.contains_any(s, [SubString("xéx", 2, 2)])), [false, false, missing, true, false])
+    @test isequal(run(Strings.contains_any(s, ["ell", missing])), [true, false, missing, false, false])
+    @test isequal(run(Strings.contains_any(s, String[])), [false, false, missing, false, false])
+    @test isequal(run(Strings.contains_any(s, implode(col("ps")))), [true, true, missing, true, true])
+    @test filter(df, s |> Strings.contains_any(["ell", "hi"]))[:ps] == ["lo", "hi"]
+    @test isequal(collect(select(lazy(df), Strings.contains_any(s, ["ell"])); engine = :streaming)[:s], [true, false, missing, false, false])
+
+    # A single string would be the name of a column in py-polars, and one pattern in other functions here.
+    @test_throws ArgumentError Strings.contains_any(s, "ell")
+    @test_throws PolarsError select(DataFrame((; n = [1])), Strings.contains_any(col("n"), ["a"]))
+end

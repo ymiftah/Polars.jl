@@ -453,11 +453,10 @@ end
         )
     )
     q = filter(filter(crossjoin(l, r), col("b") * 2 <= col("a_right")), col("a") < col("c_right"))
-    # Upstream selects in the lazy query. Here the projection drops the left `c`, after which the
-    # filter's `c_right` no longer exists: "not found". The build lacks the `iejoin` feature, so
-    # these inequalities are planned as a nested loop join, where py-polars uses an IEJoin.
-    @test_broken _jt_same_unordered(collect(select(q, col("d"))), (; d = [missing, missing, 7, 8, 8, 8]))
-    @test_broken only(collect(collect(select(q, len()))[1])) == 6
+    # Upstream selects in the lazy query, which needs the `iejoin` feature: as a nested loop join
+    # the projection dropped the left `c`, after which the filter's `c_right` was "not found".
+    @test _jt_same_unordered(collect(select(q, col("d"))), (; d = [missing, missing, 7, 8, 8, 8]))
+    @test only(collect(collect(select(q, len()))[1])) == 6
 end
 
 # py-polars: operations/test_join.py::test_join_categorical_21815
@@ -477,19 +476,18 @@ end
     rhs = lazy(DataFrame((; a = [1, 2, 3, 4, 5], b = [1, 2, 3, missing, 5], c = ["A", "B", "C", "D", "E"])))
 
     q = filter(crossjoin(lhs, rhs), col("a") >= 1, col("a") >= col("a_right"), col("c_right") <= "B")
-    # The build lacks the `iejoin` feature: inequalities are planned as nested loop joins.
-    @test_broken occursin("IEJOIN", explain(q))
+    @test occursin("IEJOIN", explain(q))
 
     x = lazy(DataFrame((; x = [1, 2, 3])))
     q = filter(crossjoin(x, x), col("x") > col("x_right"), col("x") > 1)
-    @test_broken occursin("IEJOIN", explain(q))
+    @test occursin("IEJOIN", explain(q))
 
     # pushdown below a shared subplan, polars issue 23489
     lx = lazy(DataFrame((; a = [1, 2, 3], b = [1, 2, 3])))
     ly = lazy(DataFrame((; a = [1, 2, 3], b = [3, 3, 3])))
     xy = filter(crossjoin(lx, ly), col("a") > col("a_right"))
     q = filter(concat([xy, xy]), col("b") < col("b_right"), col("a") > 0)
-    @test_broken occursin("IEJOIN", explain(q))
+    @test occursin("IEJOIN", explain(q))
 end
 
 # py-polars: operations/test_join.py::test_full_join_coalesce_empty_suffix_succeeds_27368,

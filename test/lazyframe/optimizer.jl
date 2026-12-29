@@ -41,10 +41,8 @@ end
     A, B, X = col("a"), col("b"), col("x")
 
     # py-polars: lazyframe/test_optimizations.py::test_collapse_joins
-    # Upstream makes an IEJOIN of these. The library is built without polars' `iejoin` feature, so
-    # they stay nested loop joins.
     for preds in ([X >= A], [X >= A, X <= B])
-        @test_broken occursin("IEJOIN", explain(foldl(filter, preds; init = cross)))
+        @test occursin("IEJOIN", explain(foldl(filter, preds; init = cross)))
     end
 end
 
