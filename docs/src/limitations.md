@@ -109,7 +109,7 @@ Load one of the two with `import`, as in `using Polars; import DataFrames`, and 
 ## Concurrency and memory
 
 - **Handles are not thread-safe:** do not mutate or share a single `DataFrame`, `LazyFrame`, `Series`, `Expr`, or `Value` across concurrent Julia tasks without external synchronization. Use `Polars.clone` to fan out a `LazyFrame`.
-- **Ctrl-C stops all queries that are running,** also those of other Julia tasks, which fail with a [`PolarsError`](@ref). The in-memory engine only stops between the steps of a query, and sometimes only at its end.
+- **Ctrl-C stops all queries that are running,** also those of other Julia tasks, which fail with a [`PolarsError`](@ref). The in-memory engine only stops between the steps of a query, and sometimes only at its end. If Julia was started with `--threads=1`, it ignores the first Ctrl-C itself, so press it again.
 - **Independent thread pool:** Polars runs its own multithreaded rayon pool sized by `POLARS_MAX_THREADS` (independent of `JULIA_NUM_THREADS`). Set `POLARS_MAX_THREADS` if running many queries concurrently from Julia tasks.
 - **Zero-copy input aliasing:** `DataFrame(table)` aliases plain fixed-width numeric `Vector{T}` columns without copying. Treat source vectors as read-only while the `DataFrame` is alive.
 

@@ -328,6 +328,58 @@ end
             end
             Polars.RUNNING_QUERIES[] == 0 && print("done")
             """,
+        "Ctrl-C right at the start" => """
+            Base.exit_on_sigint(false)
+            numbers = lazy(DataFrame((; a = 1:100_000)))
+            endless = select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") * col("b")))
+            # One that polars hears of before the query runs must not get lost.
+            for i in 1:300
+                out, out_err, done = Polars._result_ref(endless), Ref{Ptr{Polars.polars_error_t}}(C_NULL), Base.AsyncCondition()
+                GC.@preserve out out_err done begin
+                    err = Polars._start(endless, :streaming, cglobal(:uv_async_send), done.handle, out, out_err)
+                    Polars.polars_error(err)
+                    Polars._interrupt_queries()
+                    wait(done)
+                end
+                message = try; Polars.polars_error(out_err[]); catch err; err.message; end
+                message == "the query was interrupted" || error(message)
+            end
+            print("done")
+            """,
+        "finalizers while a query runs" => """
+            # Not in the task that waits for it. What is thrown there is only printed, so that a Ctrl-C from
+            # meanwhile would get lost.
+            mutable struct Finalized end
+            in_query, left, wrong = Threads.Atomic{Bool}(false), Threads.Atomic{Int}(0), Threads.Atomic{Int}(0)
+            function finalized(_)
+                in_query[] && Threads.threadid() == 1 && Threads.atomic_add!(wrong, 1)
+                Threads.atomic_sub!(left, 1)
+            end
+            function leaves_garbage(s)
+                if !Threads.atomic_xchg!(started, true)
+                    in_query[] = true
+                    Threads.atomic_add!(left, 10)
+                    foreach(_ -> finalizer(finalized, Finalized()), 1:10)
+                    # Leaves the finalizers to the first other thread that wakes up, for a while.
+                    GC.disable_finalizers()
+                    GC.gc()
+                    Timer(0)
+                    t = time()
+                    while left[] > 0 && time() - t < 0.05
+                        GC.safepoint()
+                    end
+                    GC.enable_finalizers()
+                    in_query[] = false
+                end
+                return sum(collect(s))
+            end
+            expected = sum(1:10_000)
+            for _ in 1:20
+                started[] = false
+                sum(run_with(leaves_garbage; engine = :in_memory)["x"]) == expected || exit(1)
+            end
+            wrong[] == 0 && print("done")
+            """,
         "Ctrl-C" => """
             Base.exit_on_sigint(false)
             function interrupted(s)
@@ -483,7 +535,10 @@ end
     ]
     threads = name == "a query in a finalizer" ? 1 : 2
     expected = name == "Ctrl-C without functions" ? "stopped, stopped, done" : "done"
-    @test (r = run_udf_script(script; threads); r.ok && r.out == expected)
+    r = run_udf_script(script; threads)
+    @test (r.ok, r.out) == (true, expected)
+    # What it says there is the only trace of what went wrong.
+    (r.ok, r.out) == (true, expected) || println(stderr, r.err)
 end
 
 @testset "leaving Julia while a function runs" begin

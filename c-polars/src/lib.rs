@@ -273,7 +273,7 @@ where
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown cause".to_string());
             if udf::is_interruption(&msg) {
-                return make_error("the query was interrupted");
+                return make_error(udf::INTERRUPTED);
             }
             make_error(format!("internal panic in polars: {msg}"))
         }

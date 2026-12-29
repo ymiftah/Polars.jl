@@ -91,6 +91,9 @@ function _run_to_the_end(lf, engine, out, out_err)
     interruption = nothing
     done = Base.AsyncCondition()
     Threads.atomic_add!(RUNNING_QUERIES, 1)
+    # Julia runs finalizers in the middle of `wait` too, and only prints what is thrown there, so that a
+    # Ctrl-C would be lost. This is about the current task alone. Those of others go on.
+    GC.disable_finalizers()
     try
         GC.@preserve out out_err done begin
             err = _start(lf, engine, cglobal(:uv_async_send), done.handle, out, out_err)
@@ -108,6 +111,7 @@ function _run_to_the_end(lf, engine, out, out_err)
     finally
         # First, as `close` waits too, and an exception thrown into this task would end that.
         Threads.atomic_sub!(RUNNING_QUERIES, 1)
+        GC.enable_finalizers()
         close(done)
     end
     return interruption

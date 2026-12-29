@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::panic::{catch_unwind, set_hook, take_hook, AssertUnwindSafe};
+use std::sync::atomic::{fence, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
 
@@ -352,7 +353,13 @@ struct Query {
     handle: *mut c_void,
     out: QueryOut,
     out_err: *mut *const polars_error_t,
+    /// What [`INTERRUPTIONS`] was when the caller asked for this query.
+    interruptions: u64,
 }
+
+/// How often `polars_interrupt_queries` was called. polars forgets an interruption if no query runs in
+/// `catch_polars_abort` yet, so one that is only being started has to find out by itself.
+static INTERRUPTIONS: AtomicU64 = AtomicU64::new(0);
 
 /// Where the result of a query goes: one frame, or an array of this many of them.
 enum QueryOut {
@@ -374,12 +381,26 @@ fn idle_threads() -> MutexGuard<'static, Vec<Sender<Query>>> {
 impl Query {
     /// Runs the query on the current thread, which gets its next one through `thread`.
     unsafe fn run(self, thread: &Sender<Query>) {
-        let Query { engine, out, .. } = self;
+        let Query {
+            engine,
+            out,
+            interruptions,
+            ..
+        } = self;
         let mut frame = self.frame;
         // The frame is dropped in here too, before anyone hears that the query is done.
-        let run = AssertUnwindSafe(move || match out {
-            QueryOut::One(out) => polars_lazy_frame_collect(&mut frame, engine, out),
-            QueryOut::All(n, out) => collect_all(&frame, n, engine, out),
+        let run = AssertUnwindSafe(move || {
+            // From here on, polars notices an interruption. The fence is for one that comes right now:
+            // either it is counted already, or it finds this query running.
+            fence(SeqCst);
+            if INTERRUPTIONS.load(SeqCst) != interruptions {
+                drop(frame);
+                return make_error(INTERRUPTED);
+            }
+            match out {
+                QueryOut::One(out) => polars_lazy_frame_collect(&mut frame, engine, out),
+                QueryOut::All(n, out) => collect_all(&frame, n, engine, out),
+            }
         });
         // Only what runs in `catch_polars_abort` can be interrupted. The error is made in `run` already,
         // unless another query was interrupted that isn't over yet.
@@ -422,6 +443,9 @@ impl Query {
     }
 }
 
+/// The error of an interrupted query.
+pub(crate) const INTERRUPTED: &str = "the query was interrupted";
+
 /// Whether this is the message of a panic by which polars leaves an interrupted query.
 pub(crate) fn is_interruption(panic: &str) -> bool {
     panic.contains("__POLARS_ABORT_")
@@ -448,6 +472,8 @@ pub extern "C" fn polars_interrupt_queries() {
             }
         }));
     });
+    INTERRUPTIONS.fetch_add(1, SeqCst);
+    fence(SeqCst);
     // It panics here too.
     let _ = catch_unwind(|| polars_abort_ooc_out_of_disk());
 }
@@ -477,6 +503,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_async(
             handle,
             out: QueryOut::One(out),
             out_err,
+            interruptions: INTERRUPTIONS.load(SeqCst),
         };
         tri!(query.start());
         std::ptr::null()
@@ -503,6 +530,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_all_async(
             handle,
             out: QueryOut::All(n, out),
             out_err,
+            interruptions: INTERRUPTIONS.load(SeqCst),
         };
         tri!(query.start());
         std::ptr::null()
