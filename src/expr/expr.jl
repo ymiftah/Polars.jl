@@ -24,6 +24,16 @@ struct Selector
     expr::Expr
 end
 
+function Base.show(io::IO, expr::Expr)
+    text = try
+        String(_written_bytes((user, callback) -> API.polars_expr_show(expr, user, callback)))
+    catch # a library that doesn't have this yet
+        "Polars.Expr(...)"
+    end
+    return print(io, text)
+end
+Base.show(io::IO, selector::Selector) = print(io, "Selector: ", selector.expr)
+
 """What a function on expressions takes, for its first argument at least. `ccall` accepts either one."""
 const ExprLike = Union{Expr, Selector}
 
@@ -1079,8 +1089,8 @@ returns, per row, the sum of `x` within that row's `g` group.
   group's result in group order -- only sensible when the frame is already sorted by
   `partition_by`), or `:join` (collect each group's result into a list, joined back onto every
   row of that group).
-- `order_by`: an optional column/expression (string/symbol/`Expr`) to sort by *within* each
-  group before evaluating `expr`, without affecting the frame's own row order.
+- `order_by`: an optional column/expression (string/symbol/`Expr`), or a vector of several, to sort by
+  *within* each group before evaluating `expr`, without affecting the frame's own row order.
   `descending`/`nulls_last` control that ordering.
 
 Without any `partition_by`, the whole frame is one group.
@@ -1093,6 +1103,10 @@ function over(
         nulls_last::Bool = false
     )
     partition_by = _expr_vector(partition_by)
+    if order_by isa Union{AbstractVector, Tuple}
+        # What polars does itself for several.
+        order_by = length(order_by) == 1 ? only(order_by) : as_struct(order_by...)
+    end
     order_by = order_by === nothing ? C_NULL : _as_expr(order_by)
     out = API.polars_expr_over(
         expr, partition_by, length(partition_by), order_by, descending, nulls_last, mapping_strategy

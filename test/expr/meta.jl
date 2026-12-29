@@ -145,3 +145,11 @@ end
     @test M.output_name(Selectors.by_name("foo")) == "foo"
     @test_throws PolarsError M.output_name(Selectors.by_name("foo", "bar"))
 end
+
+@testset "an expression is shown as polars writes it" begin
+    @test repr(col("a") + 1) == "[(col(\"a\")) + (1)]"
+    @test repr(MIME"text/plain"(), col("é") |> sum |> alias("s")) == "col(\"é\").sum().alias(\"s\")"
+    @test repr([col("a")]) == "Polars.Expr[col(\"a\")]"
+    @test startswith(repr(Selectors.numeric()), "Selector: cs.numeric()")
+    @test contains(repr(col("a") |> map_batches(identity)), "col(\"a\")")
+end

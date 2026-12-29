@@ -2636,6 +2636,15 @@ function polars_expr_meta_output_name(expr, user, callback)
 end
 
 """
+    polars_expr_show(expr, user, callback)
+
+The expression as polars writes it in its error messages and query plans.
+"""
+function polars_expr_show(expr, user, callback)
+    return @ccall gc_safe = true libpolars.polars_expr_show(expr::Ptr{polars_expr_t}, user::Ptr{Cvoid}, callback::IOCallback)::Ptr{polars_error_t}
+end
+
+"""
     polars_expr_meta_tree_format(expr, display_as_dot, user, callback)
 
 Backs both `tree_format` (`display\\_as\\_dot = false`) and `show_graph` (`true`). No schema is threaded through, so unresolved column types show as untyped.

@@ -2323,6 +2323,13 @@ const struct polars_error_t *polars_expr_meta_output_name(const struct polars_ex
                                                           IOCallback callback);
 
 /**
+ * The expression as polars writes it in its error messages and query plans.
+ */
+const struct polars_error_t *polars_expr_show(const struct polars_expr_t *expr,
+                                              const void *user,
+                                              IOCallback callback);
+
+/**
  * Backs both `tree_format` (`display_as_dot = false`) and `show_graph` (`true`). No schema is
  * threaded through, so unresolved column types show as untyped.
  */

@@ -103,3 +103,12 @@ end
         @test_broken height(e, key) == (3, 1)
     end
 end
+
+# py-polars: operations/test_window.py::test_order_by_sorted_keys_18943, ::test_window_order_by_8662
+@testset "over ordered by several columns" begin
+    df = DataFrame((; g = ["a", "a", "a", "b"], x = [1, 1, 0, 5], y = [2, 1, 9, 1], v = [1, 2, 3, 4]))
+    values(order_by; options...) = collect(select(df, col("v") |> cum_sum |> over("g"; order_by, options...))["v"])
+    @test values(["x", "y"]) == values([:x, :y]) == [6, 5, 3, 4]
+    @test values((col("x"), -col("y"))) == values(["x"]) == values("x") == [4, 6, 3, 4]
+    @test values(["x", "y"]; descending = true) == [1, 3, 6, 4]
+end
