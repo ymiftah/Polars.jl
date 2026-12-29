@@ -150,6 +150,79 @@ reproducible.
 
 export sample_frac
 
+"""
+    Polars.sample(expr::Polars.Expr; n=nothing, fraction=nothing, with_replacement::Bool=false,
+                  shuffle::Bool=false, seed::Union{Nothing,Integer}=nothing)::Polars.Expr
+
+Sample from this expression: `n` values, or a `fraction` of them. Each of the two is a number or an
+expression. With neither, it is one value. See [`sample_n`](@ref) and [`sample_frac`](@ref), which this
+calls, for the other options.
+
+Note: `sample` is not exported, as StatsBase.jl has a function of this name. Call it as `Polars.sample`, or
+load StatsBase.jl, whose `sample` then accepts an expression.
+"""
+function sample(
+        expr::ExprLike; n = nothing, fraction = nothing, with_replacement::Bool = false,
+        shuffle::Bool = false, seed::Union{Nothing, Integer} = nothing
+    )
+    n === nothing || fraction === nothing || throw(ArgumentError("cannot specify both `n` and `fraction`"))
+    fraction === nothing || return sample_frac(expr, fraction; with_replacement, shuffle, seed)
+    return sample_n(expr, something(n, 1); with_replacement, shuffle, seed)
+end
+
+@curry sample(;
+    n = nothing, fraction = nothing, with_replacement::Bool = false, shuffle::Bool = false,
+    seed::Union{Nothing, Integer} = nothing,
+)
+
+"""
+    Polars.mode(expr::Polars.Expr; maintain_order::Bool=false)::Polars.Expr
+
+Compute the mode(s) of this column. This is the most occurring value. If several values occur as often,
+all of them are returned, in the order of their first appearance if `maintain_order` is `true`, and in any
+order otherwise.
+
+Note: `mode` is not exported, as StatsBase.jl has a function of this name. Call it as `Polars.mode`, or
+load StatsBase.jl, whose `mode` then accepts an expression.
+"""
+@wrap_expr_method mode(expr::Expr; maintain_order::Bool = false) polars_expr_mode curried = true
+
+@wrap_simple_ops begin
+    gen_impl_expr!(polars_expr_approx_n_unique, Expr::approx_n_unique, "Get the approximate count of unique values, with the HyperLogLog++ algorithm. See [`n_unique`](@ref) for the exact count.")
+    gen_impl_expr!(polars_expr_unique_counts, Expr::unique_counts, "Returns a count of the unique values in the order of appearance. This method differs from [`value_counts`](@ref) in that it does not return the values, only the counts and might be faster.")
+end
+
+"""
+    hist(expr::Polars.Expr; bins=nothing, bin_count::Union{Nothing,Integer}=nothing,
+         include_category::Bool=false, include_breakpoint::Bool=false)::Polars.Expr
+
+Compute the histogram of a dataset: bin values into buckets and count their occurrences.
+
+- `bins`: the bin edges, as a vector of numbers in increasing order, or an expression. `n + 1` edges make
+  `n` bins, each of which has its upper edge and not its lower one, except for the first, which has both.
+- `bin_count`: the number of bins, of equal width between the smallest and the largest value. It is 10
+  if neither `bins` nor `bin_count` is given.
+- `include_category`: include a field `category` with the interval of each bin.
+- `include_breakpoint`: include a field `breakpoint` with the upper edge of each bin.
+
+The result is a column of counts, or a `Struct` column (see [Struct](@ref expr-struct)) with the count of
+each bin in the field `count`, if either of the two fields is included.
+"""
+function hist(
+        expr::ExprLike; bins = nothing, bin_count::Union{Nothing, Integer} = nothing,
+        include_category::Bool = false, include_breakpoint::Bool = false
+    )
+    bins = bins === nothing ? C_NULL : convert(Expr, bins)
+    return Expr(API.polars_expr_hist(expr, bins, Nullable(bin_count), include_category, include_breakpoint))
+end
+
+@curry hist(;
+    bins = nothing, bin_count::Union{Nothing, Integer} = nothing,
+    include_category::Bool = false, include_breakpoint::Bool = false,
+)
+
+export hist
+
 @wrap_expr_method cum_sum(expr::Expr; reverse::Bool = false) polars_expr_cum_sum "Cumulative sum of the values. If `reverse` is `true`, accumulates from the last value to the first." curried = true
 @wrap_expr_method cum_prod(expr::Expr; reverse::Bool = false) polars_expr_cum_prod "Cumulative product of the values. If `reverse` is `true`, accumulates from the last value to the first." curried = true
 @wrap_expr_method cum_min(expr::Expr; reverse::Bool = false) polars_expr_cum_min "Cumulative minimum of the values. If `reverse` is `true`, accumulates from the last value to the first." curried = true
@@ -270,6 +343,181 @@ end
 
 export rolling_mean, rolling_sum, rolling_min, rolling_max, rolling_std, rolling_var,
     rolling_median, rolling_quantile
+
+"""The arguments of the C function of a window over the values of `by`, after its `expr`."""
+_rolling_by(by, window_size::DurationLike, min_samples::Integer, closed::Symbol) =
+    (_as_expr(by), _str(_duration_string(window_size))..., min_samples, closed)
+
+"""
+    rolling_mean_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
+                    closed::Symbol=:right)::Polars.Expr
+
+Apply a rolling mean based on another column.
+
+The window of a row is made of the rows whose value of `by` is within `window_size` before its own:
+with the values `t_0, t_1, ..., t_n` of `by` and `closed = :right` (the default), the windows are
+`(t_0 - window_size, t_0]`, `(t_1 - window_size, t_1]`, ..., `(t_n - window_size, t_n]`.
+
+- `by`: the column that the windows are based on, as a name or an expression. Its type is `Date`,
+  `DateTime` or an integer.
+- `window_size`: the length of the window, as a string or a `Dates` period, such as `"2d"` or `Day(2)`,
+  or `"2i"` for an integer column.
+- `min_samples`: the number of values in the window that should be non-null before computing a result.
+- `closed`: which sides of the interval are closed (inclusive): `:left`, `:right` (default), `:both`,
+  or `:none`.
+
+Note: unlike [`rolling_mean`](@ref), whose `min_samples` is the size of the window by default, a row
+has a result as soon as its window has one value. A row whose window has none is `null`, also in
+[`rolling_sum_by`](@ref), and so is a row whose value of `by` is `null`.
+
+```julia
+with_columns(df, col("x") |> rolling_mean_by("date", Day(2); closed = :both) |> alias("mean"))
+```
+"""
+rolling_mean_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+    Expr(API.polars_expr_rolling_mean_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
+
+@curry rolling_mean_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+
+"""
+    rolling_sum_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
+                   closed::Symbol=:right)::Polars.Expr
+
+Apply a rolling sum based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
+`window_size`, `min_samples`, and `closed`.
+"""
+rolling_sum_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+    Expr(API.polars_expr_rolling_sum_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
+
+@curry rolling_sum_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+
+"""
+    rolling_min_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
+                   closed::Symbol=:right)::Polars.Expr
+
+Apply a rolling minimum based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
+`window_size`, `min_samples`, and `closed`.
+"""
+rolling_min_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+    Expr(API.polars_expr_rolling_min_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
+
+@curry rolling_min_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+
+"""
+    rolling_max_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
+                   closed::Symbol=:right)::Polars.Expr
+
+Apply a rolling maximum based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
+`window_size`, `min_samples`, and `closed`.
+"""
+rolling_max_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+    Expr(API.polars_expr_rolling_max_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
+
+@curry rolling_max_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+
+"""
+    rolling_median_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
+                      closed::Symbol=:right)::Polars.Expr
+
+Apply a rolling median based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
+`window_size`, `min_samples`, and `closed`.
+"""
+rolling_median_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+    Expr(API.polars_expr_rolling_median_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
+
+@curry rolling_median_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+
+"""
+    rolling_std_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
+                   closed::Symbol=:right, ddof::Integer=1)::Polars.Expr
+
+Apply a rolling std-dev based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
+`window_size`, `min_samples`, and `closed`. `ddof` is the "delta degrees of freedom": the divisor used
+for a window of `N` values is `N - ddof`.
+"""
+rolling_std_by(
+    expr::ExprLike, by, window_size::DurationLike;
+    min_samples::Integer = 1, closed::Symbol = :right, ddof::Integer = 1
+) = Expr(API.polars_expr_rolling_std_by(expr, _rolling_by(by, window_size, min_samples, closed)..., ddof))
+
+@curry rolling_std_by(
+    by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right, ddof::Integer = 1,
+)
+
+"""
+    rolling_var_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
+                   closed::Symbol=:right, ddof::Integer=1)::Polars.Expr
+
+Apply a rolling variance based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
+`window_size`, `min_samples`, and `closed`. `ddof` is the "delta degrees of freedom": the divisor used
+for a window of `N` values is `N - ddof`.
+"""
+rolling_var_by(
+    expr::ExprLike, by, window_size::DurationLike;
+    min_samples::Integer = 1, closed::Symbol = :right, ddof::Integer = 1
+) = Expr(API.polars_expr_rolling_var_by(expr, _rolling_by(by, window_size, min_samples, closed)..., ddof))
+
+@curry rolling_var_by(
+    by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right, ddof::Integer = 1,
+)
+
+"""
+    rolling_quantile_by(expr::Polars.Expr, by, window_size, quantile::Real; min_samples::Integer=1,
+                        closed::Symbol=:right, method::Symbol=:nearest)::Polars.Expr
+
+Apply a rolling quantile based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
+`window_size`, `min_samples`, and `closed`, and [`rolling_quantile`](@ref) for `quantile` and `method`.
+"""
+function rolling_quantile_by(
+        expr::ExprLike, by, window_size::DurationLike, quantile::Real;
+        min_samples::Integer = 1, closed::Symbol = :right, method::Symbol = :nearest
+    )
+    0 <= quantile <= 1 || throw(ArgumentError("quantile should be between 0.0 and 1.0, got $quantile"))
+    options = _rolling_by(by, window_size, min_samples, closed)
+    return Expr(API.polars_expr_rolling_quantile_by(expr, options..., quantile, method))
+end
+
+@curry rolling_quantile_by(
+    by, window_size::DurationLike, quantile::Real;
+    min_samples::Integer = 1, closed::Symbol = :right, method::Symbol = :nearest,
+)
+
+export rolling_mean_by, rolling_sum_by, rolling_min_by, rolling_max_by, rolling_median_by,
+    rolling_std_by, rolling_var_by, rolling_quantile_by
+
+"""
+    rolling(expr::Polars.Expr, index_column; period, offset=nothing, closed::Symbol=:right)::Polars.Expr
+
+Create rolling groups based on a temporal or integer column, and evaluate `expr` on each of them. It is
+[`rolling`](@ref) of a frame followed by [`agg`](@ref), as an expression: the result has a row for each
+row of the frame.
+
+- `index_column`: the column that the windows are based on, as a name or an expression. Its type is
+  `Date`, `DateTime` or an integer, and it has to be sorted.
+- `period`: the length of the window, as a string or a `Dates` period, such as `"2d"` or `Day(2)`, or
+  `"2i"` for an integer column.
+- `offset`: where each window starts, relative to the row's own value. The default is minus `period`: the
+  window ends at the row.
+- `closed`: which sides of the interval are closed (inclusive): `:left`, `:right` (default), `:both`,
+  or `:none`.
+
+```julia
+with_columns(df, col("x") |> sum |> rolling("date"; period = Day(2)) |> alias("sum"))
+```
+"""
+function rolling(expr::ExprLike, index_column; period::DurationLike, offset = nothing, closed::Symbol = :right)
+    period = _duration_string(period)
+    offset = offset !== nothing ? _duration_string(offset) :
+        startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period"
+    return Expr(API.polars_expr_rolling(expr, _as_expr(index_column), _str(period)..., _str(offset)..., closed))
+end
+
+"""
+    rolling(index_column; period, offset=nothing, closed::Symbol=:right)::Base.Callable
+
+Curried form of [`rolling`](@ref) for use with `|>`. `index_column` is the name of a column.
+"""
+rolling(index_column::ColId; options...) = expr -> rolling(expr, index_column; options...)
 
 """
     rank(expr::Polars.Expr; method::Symbol=:dense, descending::Bool=false)::Polars.Expr

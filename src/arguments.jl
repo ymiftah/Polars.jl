@@ -257,6 +257,12 @@ Base.cconvert(::Type{polars_round_mode_t}, mode::Symbol) = _enum_lookup(
     :half_away_from_zero => API.PolarsRoundModeHalfAwayFromZero,
     :to_zero => API.PolarsRoundModeToZero,
 )
+Base.cconvert(::Type{polars_search_sorted_side_t}, side::Symbol) = _enum_lookup(
+    side, "side",
+    :any => API.PolarsSearchSortedSideAny,
+    :left => API.PolarsSearchSortedSideLeft,
+    :right => API.PolarsSearchSortedSideRight,
+)
 Base.cconvert(::Type{polars_start_by_t}, start_by::Symbol) = _enum_lookup(
     start_by, "start_by",
     :window_bound => API.PolarsStartByWindowBound,

@@ -160,3 +160,17 @@ end
         end
     end
 end
+
+@testset "reduce and foldl over expressions, for `pl.reduce` and `pl.fold`" begin
+    df = DataFrame((; a = [1, 2, missing], b = [10, 20, 30], c = [1.5, 2.5, 3.5]))
+    # py-polars: functions/test_functions.py::test_fold_reduce. `pl.reduce(lambda acc, x: acc + x, ...)`
+    r = select(df, reduce(+, [col("a"), col("b"), col("c")]), reduce(max_horizontal, col.(["b", "c"])) |> alias("m"))
+    @test names(r) == ["a", "m"]
+    @test isequal(collect(r[:a]), [12.5, 24.5, missing])
+    @test r[:m] == [10.0, 20.0, 30.0]
+    # `pl.fold(pl.lit(0), ...)` has the same values, cast to the type of the literal: 12 and 24.
+    f = select(df, foldl(+, [col("a"), col("b"), col("c")]; init = lit(0)))
+    @test names(f) == ["literal"]
+    @test isequal(collect(f[:literal]), [12.5, 24.5, missing])
+    @test filter(df, foldl(&, [col("b") > 10, col("c") < 3]; init = lit(true)))[:b] == [20]
+end

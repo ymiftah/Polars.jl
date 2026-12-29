@@ -44,3 +44,23 @@ end
     @test kept == 1:10
     @test shuffled != 1:10 && sort(shuffled) == 1:10
 end
+
+@testset "Polars.sample" begin
+    df = DataFrame((; a = [1, 3, 8, 8, 2, 1, 3]))
+    run(e) = collect(select(df, alias(e, "r"))[:r])
+    a = col("a")
+
+    # It is `sample_n` or `sample_frac`, so the values are those of py-polars 1.43.2 with the same seed.
+    @test run(Polars.sample(a; n = 3, seed = 1)) == [1, 2, 1] == run(sample_n(a, 3; seed = 1))
+    @test run(a |> Polars.sample(; fraction = 0.5, seed = 1)) == [1, 2, 1] == run(sample_frac(a, 0.5; seed = 1))
+    @test run(Polars.sample(a; seed = 1)) == [1]
+    @test run(Polars.sample(a; fraction = 1.0, seed = 1)) == [1, 3, 8, 8, 2, 1, 3]
+    @test run(Polars.sample(a; fraction = 1.0, seed = 1, shuffle = true)) == [2, 8, 1, 3, 3, 1, 8]
+    @test length(run(Polars.sample(a; n = 30, with_replacement = true, seed = 1))) == 30
+    @test length(run(Polars.sample(a; n = lit(2), seed = 1))) == 2
+
+    # py-polars: operations/test_random.py::test_sample_n_expr, the same error
+    @test_throws ArgumentError Polars.sample(a; n = 3, fraction = 0.5)
+    @test_throws PolarsError run(Polars.sample(a; n = 30))
+    @test_throws PolarsError run(Polars.sample(a; fraction = 1.5))
+end

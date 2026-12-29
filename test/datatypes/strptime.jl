@@ -207,3 +207,23 @@ end
     @test r == [DateTime(2022, 8, 31), DateTime(920, 9, 18)]
     @test_throws PolarsError _parse(["2019-01-01"], Strings.to_date(col("a"); format = "d%"))
 end
+
+@testset "Strings.to_time" begin
+    df = DataFrame((; t = ["01:02:03", "23:59:59.123456789", missing, "1:2", "bad"], u = ["01h02", "23h59", missing, "7h08", "9h9"]))
+    # py-polars: operations/namespaces/string/test_string.py::test_str_to_time, with fractions of a second
+    @test isequal(
+        collect(select(head(df, 3), col("t") |> Strings.to_time)[:t]),
+        [Time(1, 2, 3), Time(23, 59, 59, 123, 456, 789), missing]
+    )
+    @test isequal(
+        collect(select(df, Strings.to_time(col("t"); strict = false))[:t]),
+        [Time(1, 2, 3), Time(23, 59, 59, 123, 456, 789), missing, missing, missing]
+    )
+    @test isequal(
+        collect(select(df, col("u") |> Strings.to_time(; format = "%Hh%M"))[:u]),
+        [Time(1, 2), Time(23, 59), missing, Time(7, 8), Time(9, 9)]
+    )
+    @test all(ismissing, select(df, Strings.to_time(col("t"); format = "%Hh%M", strict = false))[:t])
+    @test_throws PolarsError select(df, Strings.to_time(col("t")))
+    @test_throws PolarsError select(DataFrame((; n = [1])), Strings.to_time(col("n")))
+end

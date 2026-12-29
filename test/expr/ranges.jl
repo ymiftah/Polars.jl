@@ -358,3 +358,30 @@ end
     @test _col1(time_range(Time(1, 2, 3), Time(23, 59, 59); interval = step, closed = :right)) ==
         [Time(6, 47, 13, 333), Time(12, 32, 23, 666), Time(18, 17, 33, 999)]
 end
+
+@testset "int_ranges" begin
+    df = DataFrame((; s = [0, 1, 5, missing, 3], e = [3, 1, 2, 4, missing], st = [1, 1, -1, 1, 2]))
+    run(e) = collect(select(df, alias(e, "r"))[:r])
+
+    # py-polars: functions/range/test_int_range.py::test_int_ranges, ::test_int_ranges_broadcasting, with a
+    # null, an empty range and a negative step
+    @test isequal(run(int_ranges("s", "e")), [[0, 1, 2], Int64[], Int64[], missing, missing])
+    @test isequal(run(int_ranges(:e)), [[0, 1, 2], [0], [0, 1], [0, 1, 2, 3], missing])
+    @test isequal(run(int_ranges(1, col("e"))), [[1, 2], Int64[], [1], [1, 2, 3], missing])
+    @test isequal(run(int_ranges("s", 6; step = 2)), [[0, 2, 4], [1, 3, 5], [5], missing, [3, 5]])
+    @test isequal(run(int_ranges("s", "e"; step = -1)), [Int64[], Int64[], [5, 4, 3], missing, missing])
+    @test isequal(run(int_ranges("s", "e"; step = "st")), [[0, 1, 2], Int64[], [5, 4, 3], missing, missing])
+    @test isequal(run(int_ranges(col("s") + 1, col("e") * 2; step = col("st") * col("st"))), [[1, 2, 3, 4, 5], Int64[], Int64[], missing, missing])
+    @test run(int_ranges(0, 3; dtype = UInt32)) == [UInt32[0, 1, 2]]
+    @test eltype(first(run(int_ranges("s", "e"; dtype = Int8)))) == Union{Missing, Int8}
+    # The name is that of `start`, which is a literal if `stop` is alone.
+    @test names(select(df, int_ranges("s", "e"), int_ranges("e"))) == ["s", "literal"]
+    @test isempty(select(head(df, 0), int_ranges("s", "e"))[:s])
+    @test isequal(collect(select(lazy(df), int_ranges("s", "e")); engine = :streaming)[:s][1:2], [[0, 1, 2], Int64[]])
+
+    # py-polars panics on a step of 0. ::test_int_ranges_non_int_dtype, and a column that isn't numeric
+    @test_throws ArgumentError int_ranges("s", "e"; step = 0)
+    @test_throws PolarsError run(int_ranges("s", "e"; step = col("st") * 0))
+    @test_throws PolarsError run(int_ranges("s", "e"; dtype = Float64))
+    @test_throws PolarsError select(DataFrame((; s = ["a"])), int_ranges("s", 3))
+end

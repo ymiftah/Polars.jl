@@ -51,6 +51,7 @@ select(
 ```@docs
 Polars.Strings.contains
 Polars.Strings.contains_literal
+Polars.Strings.contains_any
 Polars.Strings.starts_with
 Polars.Strings.ends_with
 Polars.Strings.extract
@@ -135,6 +136,9 @@ select(
 ```@docs
 Polars.Strings.to_date
 Polars.Strings.to_datetime
+Polars.Strings.to_time
+Polars.Strings.json_decode
+Polars.Strings.json_path_match
 ```
 
 ```@example strings
@@ -143,6 +147,17 @@ select(
     df_dates,
     col("s") |> Strings.to_date(; format = "%Y-%m-%d") |> alias("d"),
     col("s") |> Strings.to_datetime(; format = "%Y-%m-%d") |> alias("dt"),
+)
+```
+
+JSON held in a text column is read into a column of the type given, or one value of it as text:
+
+```@example strings
+df_json = DataFrame((; j = ["{\"id\": 1, \"tags\": [\"a\", \"b\"]}", "{\"id\": 2, \"tags\": []}"]))
+select(
+    df_json,
+    col("j") |> Strings.json_decode(@NamedTuple{id::Int64, tags::Vector{String}}) |> alias("decoded"),
+    col("j") |> Strings.json_path_match("\$.tags[0]") |> alias("first_tag"),
 )
 ```
 

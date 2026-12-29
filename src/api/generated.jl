@@ -249,6 +249,12 @@ end
     PolarsRoundModeToZero = 2
 end
 
+@cenum polars_search_sorted_side_t::UInt32 begin
+    PolarsSearchSortedSideAny = 0
+    PolarsSearchSortedSideLeft = 1
+    PolarsSearchSortedSideRight = 2
+end
+
 @cenum polars_selector_match_kind_t::UInt32 begin
     PolarsSelectorMatchKindRegex = 0
     PolarsSelectorMatchKindStartsWith = 1
@@ -964,6 +970,15 @@ An integer without a type of its own, which is what `lit(1)` is in Rust: it take
 """
 function polars_expr_literal_untyped_int(value)
     return @ccall gc_safe = true libpolars.polars_expr_literal_untyped_int(value::Int64)::Ptr{polars_expr_t}
+end
+
+"""
+    polars_expr_literal_untyped_float(value)
+
+A float without a type of its own, as [`polars_expr_literal_untyped_int`](@ref) is for an integer.
+"""
+function polars_expr_literal_untyped_float(value)
+    return @ccall gc_safe = true libpolars.polars_expr_literal_untyped_float(value::Cdouble)::Ptr{polars_expr_t}
 end
 
 function polars_expr_literal_null()
@@ -2711,6 +2726,160 @@ end
 function polars_expr_selector_intersect(a, b)
     out = Ref{Ptr{polars_expr_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_expr_selector_intersect(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_rolling_mean_by(expr, by, window_size, window_size_len, min_periods, closed)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_mean_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_rolling_sum_by(expr, by, window_size, window_size_len, min_periods, closed)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_sum_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_rolling_min_by(expr, by, window_size, window_size_len, min_periods, closed)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_min_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_rolling_max_by(expr, by, window_size, window_size_len, min_periods, closed)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_max_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_rolling_median_by(expr, by, window_size, window_size_len, min_periods, closed)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_median_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_rolling_var_by(expr, by, window_size, window_size_len, min_periods, closed, ddof)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_var_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, ddof::UInt8, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_rolling_std_by(expr, by, window_size, window_size_len, min_periods, closed, ddof)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_std_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, ddof::UInt8, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_rolling_quantile_by(expr, by, window_size, window_size_len, min_periods, closed, quantile, method)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_quantile_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, quantile::Cdouble, method::polars_quantile_method_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_rolling(expr, index_column, period, period_len, offset, offset_len, closed)
+
+`Expr::rolling`: `expr` over the windows `(t + offset, t + offset + period]` of `index_column`.
+"""
+function polars_expr_rolling(expr, index_column, period, period_len, offset, offset_len, closed)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling(expr::Ptr{polars_expr_t}, index_column::Ptr{polars_expr_t}, period::Ptr{UInt8}, period_len::Csize_t, offset::Ptr{UInt8}, offset_len::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_mode(expr, maintain_order)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_mode(expr::Ptr{polars_expr_t}, maintain_order::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_approx_n_unique(expr)
+    return @ccall gc_safe = true libpolars.polars_expr_approx_n_unique(expr::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_unique_counts(expr)
+    return @ccall gc_safe = true libpolars.polars_expr_unique_counts(expr::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_peak_min(expr)
+    return @ccall gc_safe = true libpolars.polars_expr_peak_min(expr::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_peak_max(expr)
+    return @ccall gc_safe = true libpolars.polars_expr_peak_max(expr::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arg_where(expr)
+    return @ccall gc_safe = true libpolars.polars_expr_arg_where(expr::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_index_of(a, b)
+    return @ccall gc_safe = true libpolars.polars_expr_index_of(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_repeat_by(a, b)
+    return @ccall gc_safe = true libpolars.polars_expr_repeat_by(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_hash(expr, k0, k1, k2, k3)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_hash(expr::Ptr{polars_expr_t}, k0::UInt64, k1::UInt64, k2::UInt64, k3::UInt64, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_search_sorted(expr, element, side, descending)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_search_sorted(expr::Ptr{polars_expr_t}, element::Ptr{polars_expr_t}, side::polars_search_sorted_side_t, descending::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_hist(expr, bins, bin_count, include_category, include_breakpoint)
+
+`bins` and `bin_count` may be null.
+"""
+function polars_expr_hist(expr, bins, bin_count, include_category, include_breakpoint)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_hist(expr::Ptr{polars_expr_t}, bins::Ptr{polars_expr_t}, bin_count::Ptr{Csize_t}, include_category::Bool, include_breakpoint::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_str_json_decode(expr, dtype)
+
+The dtype is that of `dtype`, whose values aren't read.
+"""
+function polars_expr_str_json_decode(expr, dtype)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_json_decode(expr::Ptr{polars_expr_t}, dtype::Ptr{polars_series_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_str_json_path_match(a, b)
+    return @ccall gc_safe = true libpolars.polars_expr_str_json_path_match(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_str_contains_any(expr, patterns, ascii_case_insensitive)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_contains_any(expr::Ptr{polars_expr_t}, patterns::Ptr{polars_expr_t}, ascii_case_insensitive::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_str_to_time(expr, format, format_len, strict)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_to_time(expr::Ptr{polars_expr_t}, format::Ptr{UInt8}, format_len::Csize_t, strict::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_int_ranges(start, _end, step, dtype)
+
+A list of the integers from `start` to `end` (exclusive) for each row. `pl.int\\_ranges`.
+"""
+function polars_expr_int_ranges(start, _end, step, dtype)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_int_ranges(start::Ptr{polars_expr_t}, _end::Ptr{polars_expr_t}, step::Ptr{polars_expr_t}, dtype::polars_value_type_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
