@@ -111,6 +111,20 @@ end
     @test r_direct6[:r] == r_curried6[:r] == [2, 2, 0]
 end
 
+# `filter(f)` of Base has the predicate and the values the other way round.
+@testset "curried filter" begin
+    df = DataFrame((; paid = [true, true, false, false], vip = [true, true, true, missing], x = [4, 3, 2, 1]))
+    values(e) = collect(select(df, alias(e, "r"))["r"])
+    @test values(col("paid") |> filter(col("vip"))) == values(filter(col("paid"), col("vip"))) == [true, true, false]
+    @test values(col("x") |> filter(col("x") > 1) |> sum) == [9]
+    @test values(Selectors.by_name("x") |> filter(Selectors.by_name("paid"))) == [4, 3]
+    for frame in (df, lazy(df))
+        @test collect(collect(lazy(frame |> filter(col("x") < 3)))["x"]) == [2, 1]
+    end
+    out = agg(group_by(df, "paid"; maintain_order = true), col("x") |> filter(col("vip")) |> sum)
+    @test collect(out["x"]) == [7, 2]
+end
+
 @testset "curried top-level: arg_sort / rank / value_counts / interpolate / cum_*" begin
     df = DataFrame((; g = ["a", "a", "b"], x = [3, 1, 2]))
 
