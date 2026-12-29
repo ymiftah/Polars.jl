@@ -10,6 +10,9 @@ function _local_path(path::String)
     return path
 end
 
+"""Whether something is at `path`. On Windows, `ispath(path)` doesn't look where a link points to."""
+_exists(path::String) = ispath(stat(path))
+
 """
     _overwriting(write, path::String)
 
@@ -20,13 +23,13 @@ failed `write` has created is removed.
 function _overwriting(write::F, path::String) where {F}
     path = _path(path)
     target = _local_path(path)
-    if target !== nothing && !ispath(target)
+    if target !== nothing && !_exists(target)
         dangling = islink(target) # the new file is where the link points to
         try
             write(path)
         catch
             dangling || _remove(target)
-            dangling && ispath(target) && _remove(realpath(target))
+            dangling && _exists(target) && _remove(realpath(target))
             rethrow()
         end
         return nothing
@@ -59,14 +62,14 @@ function _overwriting_directory(write::F, path::String) where {F}
     path = _path(path)
     target = _local_path(path)
     if target !== nothing
-        target = ispath(target) ? realpath(target) : abspath(target)
+        target = _exists(target) ? realpath(target) : abspath(target)
         parent = dirname(target)
-        while !ispath(parent) && dirname(parent) != parent
+        while !_exists(parent) && dirname(parent) != parent
             parent = dirname(parent)
         end
     end
     # What can't become a directory to write to is left to `write` (and its error messages).
-    if target === nothing || !isdir(parent) || (ispath(target) && !(isdir(target) && iswritable(target)))
+    if target === nothing || !isdir(parent) || (_exists(target) && !(isdir(target) && iswritable(target)))
         write(path)
         return nothing
     end
