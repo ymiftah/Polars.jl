@@ -107,6 +107,12 @@ select(orders, col("store"), col("product"))
 with_columns(orders, (col("qty") * col("price")) |> alias("revenue"))
 ```
 
+A keyword names a new column, in `select`, `with_columns` and `agg`:
+
+```@example dataframe
+with_columns(orders; revenue = col("qty") * col("price"))
+```
+
 ```@docs
 Base.filter
 ```

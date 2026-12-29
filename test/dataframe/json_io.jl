@@ -162,3 +162,39 @@ end
     path = joinpath(mktempdir(), "nope.json")
     @test_throws PolarsError read_json(path)
 end
+
+# py-polars: io/test_json.py::test_json_infer_schema_length_11148, ::test_to_from_buffer_arraywise_schema
+# py-polars: io/test_json.py::test_to_from_buffer_arraywise_schema_override
+@testset "read_json / read_ndjson: infer_schema_length, schema and schema_overrides" begin
+    late = join(["""{"col1":1}""", """{"col1":1}""", """{"col1":1,"col2":2}"""], ",")
+    path = json_file("[$late]")
+    @test_throws "extra field in struct data: col2" read_json(path; infer_schema_length = 2)
+    @test names(read_json(path; infer_schema_length = 3)) == ["col1", "col2"]
+    @test names(read_json(path; infer_schema_length = nothing)) == ["col1", "col2"]
+    @test names(read_json(path)) == ["col1", "col2"]
+    @test_throws PolarsError read_json(path; infer_schema_length = 0)
+
+    rows = ["""{"a": 5, "b": "foo", "c": null}""", """{"a": 11.4, "b": null, "c": true, "d": 8}""", """{"a": -25.8, "b": "bar", "c": false}"""]
+    @testset "$(nameof(read))" for (read, path) in (read_json => json_file("[" * join(rows, ",") * "]"), read_ndjson => json_file(join(rows, "\n")))
+        # the columns of `schema`, in its order, and no others
+        df = read(path; schema = ["b" => String, "e" => Int16])
+        @test names(df) == ["b", "e"]
+        @test isequal(collect(df[:b]), ["foo", missing, "bar"])
+        @test eltype(df[:e]) == Union{Missing, Int16}
+        @test all(ismissing, df[:e])
+        # NDJSON doesn't read a Bool as a number, as polars doesn't either
+        df = read(path; schema_overrides = Dict("a" => String, :d => Float64))
+        @test sort(names(df)) == ["a", "b", "c", "d"]
+        @test collect(df[:a]) == ["5", "11.4", "-25.8"]
+        @test isequal(collect(df[:d]), [missing, 8.0, missing])
+        err = try
+            read(path; schema_overrides = Dict("c" => Complex))
+        catch e
+            e
+        end
+        @test err isa ArgumentError && contains(err.msg, "schema_overrides[\"c\"]")
+    end
+    @test names(read_json(json_file("[]"); schema = ["a" => Int8])) == ["a"]
+    df = read_json(json_file("[" * join(rows, ",") * "]"); schema_overrides = Dict("c" => Int64))
+    @test isequal(collect(df[:c]), [missing, 1, 0])
+end

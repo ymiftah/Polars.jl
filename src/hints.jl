@@ -1,0 +1,126 @@
+# What to write instead, for the errors of code that is written as in py-polars or DataFrames.jl.
+
+# ## `expr.sum()`, `df.shape`
+
+const _NAMESPACES = (
+    str = "Strings", dt = "Dt", list = "Lists", var"struct" = "Structs", meta = "Polars.Meta", name = nothing,
+    arr = nothing, cat = nothing, bin = nothing,
+)
+
+const _FRAME_PROPERTIES = (
+    shape = "size(df)", height = "size(df, 1)", width = "size(df, 2)", columns = "names(df)",
+    schema = "Polars.schema(df)", dtypes = "Polars.schema(df).types",
+)
+
+@noinline function _no_property(x::Union{Expr, Selector}, name::Symbol)
+    haskey(_NAMESPACES, name) && throw(
+        ArgumentError(
+            _NAMESPACES[name] === nothing ?
+                "Polars.jl has no `.$name` namespace. Those of its functions that there are, are plain functions, such " *
+                "as `prefix`, `suffix`, `keep_name`, `to_uppercase` and `to_lowercase` for `.name`" :
+                "Polars.jl has modules for the namespaces of polars: write `$(_NAMESPACES[name]).f(expr, ...)` " *
+                "or `expr |> $(_NAMESPACES[name]).f(...)` for `expr.$name.f(...)`"
+        )
+    )
+    throw(
+        ArgumentError(
+            "an expression has functions, not methods: write `$name(expr, ...)` or `expr |> $name` for `expr.$name(...)`. " *
+                "Some names differ from those of py-polars, see \"Coming from Python\" in the documentation"
+        )
+    )
+end
+@noinline function _no_property(df::Union{DataFrame, LazyFrame}, name::Symbol)
+    frame = df isa DataFrame ? "DataFrame" : "LazyFrame"
+    if haskey(_FRAME_PROPERTIES, name)
+        instead = df isa DataFrame ? _FRAME_PROPERTIES[name] :
+            replace(_FRAME_PROPERTIES[name], "Polars.schema(df)" => "collect_schema(lf)", "(df" => "(collect(lf)")
+        throw(ArgumentError("a $frame has no property `$name`: write `$instead`"))
+    end
+    df isa DataFrame && name in _column_names(df) &&
+        throw(ArgumentError("a DataFrame has no property `$name`: write `df[\"$name\"]` for the column, or `col(\"$name\")` in a query"))
+    throw(
+        ArgumentError(
+            "a $frame has functions, not methods: write `$name(df, ...)` for `df.$name(...)`. " *
+                "Some names differ from those of py-polars, see \"Coming from Python\" in the documentation"
+        )
+    )
+end
+@noinline _no_property(::Union{GroupBy, LazyGroupBy}, name::Symbol) = throw(
+    ArgumentError("a group-by has functions, not methods: write `$name(group_by(df, ...), ...)` for `df.group_by(...).$name(...)`")
+)
+
+for T in (:Expr, :Selector, :DataFrame, :LazyFrame, :GroupBy, :LazyGroupBy)
+    @eval @inline Base.getproperty(x::$T, name::Symbol) =
+        hasfield(typeof(x), name) ? getfield(x, name) : _no_property(x, name)
+end
+
+# ## Functions of Base that polars has under another name, and arguments in the order or under the name of Python
+
+const _OTHER_NAMES = Dict{Any, String}(
+    isnan => "`is_nan(expr)`", isfinite => "`is_finite(expr)`", isinf => "`is_infinite(expr)`",
+    length => "`len()` for the number of rows, and `count(expr)` for the number of values that aren't null",
+    uppercase => "`Strings.uppercase(expr)`", lowercase => "`Strings.lowercase(expr)`",
+    startswith => "`Strings.starts_with(expr, prefix)`", endswith => "`Strings.ends_with(expr, suffix)`",
+    occursin => "`Strings.contains(expr, pattern)`", contains => "`Strings.contains(expr, pattern)`",
+    strip => "`Strings.strip_chars(expr)`", split => "`Strings.split(expr, by)`",
+    replace => "`Strings.replace(expr, pattern, value)` for text, and `Polars.replace(expr, old, new)` for values",
+    (//) => "`fld(a, b)` for the floor division that is `//` in Python, and `a ÷ b` for the one that rounds towards zero",
+    ismissing => "`is_null(expr)`",
+)
+
+const _OTHER_KEYWORDS = Dict{Symbol, String}(
+    :descending => "`rev = true`", :by => "the columns as arguments: `sort(df, \"a\", \"b\")`",
+    :on => "the columns as arguments: `innerjoin(left, right, \"key\")`, or `innerjoin(left, right, \"a\", \"b\")` for " *
+        "`left_on` and `right_on`",
+    :how => "one function for each kind of join: `innerjoin`, `leftjoin`, `rightjoin`, `outerjoin`, `semijoin`, " *
+        "`antijoin` and `crossjoin`",
+    :subset => "the columns as arguments: `unique(df, \"a\", \"b\")`",
+    :digits => "the number of decimals as an argument: `round(expr, 2)`",
+    :decimals => "the number of decimals as an argument: `round(expr, 2)`",
+)
+
+_is_polars_type(T) = T isa Type && T <: Union{ExprLike, DataFrame, LazyFrame, GroupBy, LazyGroupBy}
+_is_frame_type(T) = T isa Type && T <: Union{DataFrame, LazyFrame}
+
+function _method_hint(io::IO, exc, argtypes, kwargs)
+    f = exc.f
+    argtypes = collect(Any, argtypes)
+    in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Structs, Selectors, Meta)
+    any(_is_polars_type, argtypes) || in_polars || return nothing
+    hints = String[]
+    for (keyword, _) in kwargs
+        haskey(_OTHER_KEYWORDS, keyword) && push!(hints, "Polars.jl has no `$keyword`, but $(_OTHER_KEYWORDS[keyword]).")
+    end
+    if any(T -> T isa Type && T <: ExprLike, argtypes) && haskey(_OTHER_NAMES, f)
+        push!(hints, "For an expression, it is $(_OTHER_NAMES[f]).")
+    elseif any(_is_frame_type, argtypes)
+        if f === length || f === iterate || f === eachrow || f === isempty || f === first || f === last
+            push!(
+                hints, "A frame isn't a collection of its rows: `size(df, 1)` is their number, `head(df, n)` and " *
+                    "`tail(df, n)` the first and the last, and `Tables.rows(df)` loops over them."
+            )
+        elseif f === join
+            push!(hints, "The joins of frames are `innerjoin(left, right, \"key\")`, `leftjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin` and `crossjoin`.")
+        elseif f === Base.rename
+            push!(
+                hints, "The new names are pairs, `rename(df, \"a\" => \"x\", \"b\" => \"y\")`, a dictionary, or a function, " *
+                    "which comes first: `rename(uppercase, df)`."
+            )
+        elseif f === filter && !isempty(kwargs)
+            push!(hints, "A condition is an expression: `filter(df, col(\"a\") == 1)`.")
+        end
+    elseif in_polars && f in (select, with_columns, agg, group_by, drop, drop_nulls, explode, unpivot, pivot, innerjoin, leftjoin)
+        push!(
+            hints, "What `$(nameof(f))` works on is its first argument: `$(nameof(f))(x, ...)`. A pipeline is " *
+                "`x |> x -> $(nameof(f))(x, ...)`, or `@chain x begin $(nameof(f))(...) end` with Chain.jl."
+        )
+    elseif f === col && any(T -> T isa Type && T <: Integer, argtypes)
+        push!(hints, "`nth(1)` is the first column.")
+    elseif f === len
+        push!(hints, "`len()` is the number of rows, and `count(expr)` the number of values of a column that aren't null.")
+    end
+    for hint in hints
+        print(io, "\n\n", hint)
+    end
+    return nothing
+end

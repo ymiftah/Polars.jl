@@ -100,6 +100,11 @@ end
     PolarsCsvCompressionZstd = 2
 end
 
+@cenum polars_csv_encoding_t::UInt32 begin
+    PolarsCsvEncodingUtf8 = 0
+    PolarsCsvEncodingUtf8Lossy = 1
+end
+
 """
     polars_dtype_selector_kind_t
 
@@ -471,6 +476,17 @@ Reads a JSON file (a single top-level array of objects -- upstream's `JsonFormat
 function polars_dataframe_read_json(path, pathlen)
     out = Ref{Ptr{polars_dataframe_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_dataframe_read_json(path::Ptr{UInt8}, pathlen::Csize_t, out::Ptr{Ptr{polars_dataframe_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_dataframe_read_json_with_options(path, pathlen, data, datalen, infer_schema_length, schema, schema_overrides)
+
+[[`polars_dataframe_read_json`](@ref)] with options. If `path` is null, the file is the `datalen` bytes in memory at `data`. `infer_schema_length` is how many of the first objects give the schema, null for all of them. `schema` and `schema_overrides` are frames whose columns have the names and types to read the file as, or null: the first for all of its columns, the second for some of them. Their rows don't matter.
+"""
+function polars_dataframe_read_json_with_options(path, pathlen, data, datalen, infer_schema_length, schema, schema_overrides)
+    out = Ref{Ptr{polars_dataframe_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_dataframe_read_json_with_options(path::Ptr{UInt8}, pathlen::Csize_t, data::Ptr{UInt8}, datalen::Csize_t, infer_schema_length::Ptr{Csize_t}, schema::Ptr{polars_dataframe_t}, schema_overrides::Ptr{polars_dataframe_t}, out::Ptr{Ptr{polars_dataframe_t}})::Ptr{polars_error_t})
     return out[]
 end
 
@@ -2889,6 +2905,17 @@ function polars_lazy_frame_scan_parquet(path, pathlen, n_rows, row_index_name, r
     return out[]
 end
 
+"""
+    polars_lazy_frame_scan_parquet_buffer(data, len, n_rows, row_index_name, row_index_name_len, row_index_offset, parallel, low_memory, rechunk, cache, glob, use_statistics, allow_missing_columns, allow_extra_columns, include_file_paths, include_file_paths_len, hive_partitioning, cast_policy)
+
+[[`polars_lazy_frame_scan_parquet`](@ref)] of a file whose `len` bytes are in memory at `data`.
+"""
+function polars_lazy_frame_scan_parquet_buffer(data, len, n_rows, row_index_name, row_index_name_len, row_index_offset, parallel, low_memory, rechunk, cache, glob, use_statistics, allow_missing_columns, allow_extra_columns, include_file_paths, include_file_paths_len, hive_partitioning, cast_policy)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_parquet_buffer(data::Ptr{UInt8}, len::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, parallel::polars_parquet_parallel_strategy_t, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, use_statistics::Bool, allow_missing_columns::Bool, allow_extra_columns::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, hive_partitioning::Ptr{Bool}, cast_policy::Ptr{polars_cast_columns_policy_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_lazy_frame_scan_csv(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, cloud_options)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
@@ -2906,15 +2933,48 @@ function polars_lazy_frame_scan_csv_with_schema(path, pathlen, n_rows, row_index
     return out[]
 end
 
+"""
+    polars_lazy_frame_scan_csv_with_options(path, pathlen, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, new_columns, new_column_lens, n_new_columns, encoding, cloud_options)
+
+[[`polars_lazy_frame_scan_csv_with_schema`](@ref)] with more options. If `path` is null, the file is the `datalen` bytes in memory at `data`. `new_columns` are `n_new_columns` names for the first columns, instead of those of the header or of `column_1`, ...
+"""
+function polars_lazy_frame_scan_csv_with_options(path, pathlen, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, new_columns, new_column_lens, n_new_columns, encoding, cloud_options)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv_with_options(path::Ptr{UInt8}, pathlen::Csize_t, data::Ptr{UInt8}, datalen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, schema_overrides::Ptr{polars_dataframe_t}, new_columns::Ptr{Ptr{UInt8}}, new_column_lens::Ptr{Csize_t}, n_new_columns::Csize_t, encoding::polars_csv_encoding_t, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_lazy_frame_scan_ipc(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, rechunk, cache, glob, include_file_paths, include_file_paths_len, hive_partitioning, allow_missing_columns, allow_extra_columns, cloud_options)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_ipc(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, hive_partitioning::Ptr{Bool}, allow_missing_columns::Bool, allow_extra_columns::Bool, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 
+"""
+    polars_lazy_frame_scan_ipc_buffer(data, len, n_rows, row_index_name, row_index_name_len, row_index_offset, rechunk, cache, glob, include_file_paths, include_file_paths_len, hive_partitioning, allow_missing_columns, allow_extra_columns)
+
+[[`polars_lazy_frame_scan_ipc`](@ref)] of a file whose `len` bytes are in memory at `data`.
+"""
+function polars_lazy_frame_scan_ipc_buffer(data, len, n_rows, row_index_name, row_index_name_len, row_index_offset, rechunk, cache, glob, include_file_paths, include_file_paths_len, hive_partitioning, allow_missing_columns, allow_extra_columns)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_ipc_buffer(data::Ptr{UInt8}, len::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, hive_partitioning::Ptr{Bool}, allow_missing_columns::Bool, allow_extra_columns::Bool, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_lazy_frame_scan_ndjson(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, infer_schema_length, ignore_errors, low_memory, rechunk, include_file_paths, include_file_paths_len, cloud_options)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_ndjson(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_scan_ndjson_with_options(path, pathlen, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, infer_schema_length, ignore_errors, low_memory, rechunk, include_file_paths, include_file_paths_len, schema, schema_overrides, cloud_options)
+
+[[`polars_lazy_frame_scan_ndjson`](@ref)] with more options. If `path` is null, the file is the `datalen` bytes in memory at `data`. `schema` and `schema_overrides` are frames whose columns have the names and types to read the file as, or null: the first for all of its columns, the second for some of them. Their rows don't matter.
+"""
+function polars_lazy_frame_scan_ndjson_with_options(path, pathlen, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, infer_schema_length, ignore_errors, low_memory, rechunk, include_file_paths, include_file_paths_len, schema, schema_overrides, cloud_options)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_ndjson_with_options(path::Ptr{UInt8}, pathlen::Csize_t, data::Ptr{UInt8}, datalen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, schema::Ptr{polars_dataframe_t}, schema_overrides::Ptr{polars_dataframe_t}, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 

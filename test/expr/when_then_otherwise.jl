@@ -42,3 +42,34 @@ end
     # `0.0` is a Float64 here, where py-polars' untyped float keeps the column a Float32.
     @test_broken eltype(select(f, when(col("a") > 2.0, col("a"), 0.0))[:a]) == Float32
 end
+
+# py-polars: functions/test_when_then.py::test_when_then_implicit_none, ::test_predicates
+@testset "when without otherwise" begin
+    df = DataFrame((; x = [1, 2, missing, 4], s = ["a", "b", "c", "d"], f = [true, false, missing, true]))
+    r = select(
+        df, when(col("x") > 1, col("x") * 10) |> alias("two"),
+        when(col("x") == 1 => 10, col("x") == 2 => 20) |> alias("pairs"),
+        # A string is a value in the place of `then`, where it is a column in py-polars, and a column as the condition.
+        when(col("x") > 1, "s") |> alias("text"),
+        when("f", 1) |> alias("name"), when(:f, 1, 0) |> alias("symbol"), when("f" => 1, col("x") == 2 => 5) |> alias("pair"),
+    )
+    @test isequal(collect(r[:two]), [missing, 20, missing, 40])
+    @test isequal(collect(r[:pairs]), [10, 20, missing, missing])
+    @test isequal(collect(r[:text]), [missing, "s", missing, "s"])
+    @test isequal(collect(r[:name]), [1, missing, missing, 1])
+    @test collect(r[:symbol]) == [1, 0, 0, 1]
+    @test isequal(collect(r[:pair]), [1, 5, missing, 1])
+    # inside an aggregation, of a lazy frame
+    grouped = agg(group_by(lazy(df), "f"; maintain_order = true), when(col("x") > 1, col("x")) |> sum |> alias("r"))
+    @test collect(collect(grouped)[:r]) == [4, 2, 0]
+    # What py-polars writes as `when(cond).then(...)` says how it is written here.
+    for incomplete in (() -> when(col("x") > 1), () -> when("f"), () -> when())
+        err = try
+            incomplete()
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test contains(err.msg, "when(cond, then)") && contains(err.msg, "cond1 => then1")
+    end
+end

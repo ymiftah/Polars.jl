@@ -20,7 +20,8 @@ _csv_byte(::Nothing, ::Symbol) = nothing
 An empty frame with the columns and types of `schema`, a mapping from names to Julia types. It is how
 Rust learns the dtypes. `nothing` if there are none. `option` is what the caller calls `schema`.
 """
-function _schema_frame(schema::AbstractDict, option)
+_schema_frame(::Nothing, option) = nothing
+function _schema_frame(schema::Union{AbstractDict, AbstractVector{<:Pair}}, option)
     isempty(schema) && return nothing
     return DataFrame(
         Series[_schema_series(T, String(name); option = "$option[$(repr(name))]") for (name, T) in schema]
@@ -30,7 +31,7 @@ end
 _schema_series(T, name; option) = _empty_series(T, name; option)
 
 """
-    scan_csv(path::String;
+    scan_csv(source;
              n_rows::Union{Nothing,Integer}=nothing,
              row_index_name::Union{Nothing,AbstractString}=nothing,
              row_index_offset::Integer=0,
@@ -53,9 +54,13 @@ _schema_series(T, name; option) = _empty_series(T, name; option)
              include_file_paths::Union{Nothing,AbstractString}=nothing,
              allow_missing_columns::Bool=false,
              schema_overrides::AbstractDict=Dict{String,Type}(),
+             new_columns::Union{Nothing,AbstractVector}=nothing,
+             encoding::Symbol=:utf8,
              storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
 Lazily scans a CSV file, glob pattern, or directory of CSV files, without reading it into memory.
+`source` is a path, or the contents of one file: a `Vector{UInt8}`, or an `IO`, which is read to its
+end right away.
 
 - `n_rows`: only scan the first `n_rows` rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
@@ -74,6 +79,10 @@ Lazily scans a CSV file, glob pattern, or directory of CSV files, without readin
   which overwrite the inferred ones. The other columns are still inferred. Without a header, the
   names are `"column_1"`, `"column_2"`, ... The type of a categorical column is the element type of a
   vector of CategoricalArrays.jl, `CategoricalValue{String, UInt32}`.
+- `new_columns`: an explicit list of column names to use, for example for a file without a header. They
+  replace the names of the header, if there is one. If the list is shorter than the width of the frame,
+  the remaining columns keep their original names. `schema_overrides` refers to the new names.
+- `encoding`: `:utf8` (default), or `:utf8_lossy`, where unknown bytes are replaced with `�`.
 - `ignore_errors`: continue with the next batch when a parse error is encountered.
 - `low_memory`: trade speed for lower peak memory use.
 - `rechunk`: rechunk each file's columns into contiguous memory after reading.
@@ -91,7 +100,7 @@ Lazily scans a CSV file, glob pattern, or directory of CSV files, without readin
     option.
 """
 function scan_csv(
-        path;
+        source;
         n_rows::Union{Nothing, Integer} = nothing,
         row_index_name::Union{Nothing, AbstractString} = nothing,
         row_index_offset::Integer = 0,
@@ -114,29 +123,43 @@ function scan_csv(
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         allow_missing_columns::Bool = false,
         schema_overrides::AbstractDict = Dict{String, Type}(),
+        new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing,
+        encoding::Symbol = :utf8,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
     overrides = _schema_frame(schema_overrides, "schema_overrides")
+    new_columns = something(new_columns, String[])
+    _check_source(source, storage_options)
     out = _with_cloud_options(storage_options) do cloud_options
         options = (
-            _str(path)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
+            Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
             _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_value)..., missing_is_null,
             truncate_ragged_lines, try_parse_dates, Nullable(infer_schema_length), ignore_errors, low_memory,
             rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns,
         )
-        overrides === nothing ? polars_lazy_frame_scan_csv(options..., cloud_options) :
-            polars_lazy_frame_scan_csv_with_schema(options..., overrides, cloud_options)
+        # The functions of older libraries serve what they can.
+        if source isa InMemory || !isempty(new_columns) || encoding !== :utf8
+            names = isempty(new_columns) ? (C_NULL, C_NULL, 0) : _names(new_columns)
+            polars_lazy_frame_scan_csv_with_options(
+                _source(source)..., options..., something(overrides, C_NULL), names..., encoding, cloud_options
+            )
+        elseif overrides === nothing
+            polars_lazy_frame_scan_csv(_str(source)..., options..., cloud_options)
+        else
+            polars_lazy_frame_scan_csv_with_schema(_str(source)..., options..., overrides, cloud_options)
+        end
     end
     return LazyFrame(out)
 end
 
 """
-    read_csv(path::String; kwargs...)::DataFrame
+    read_csv(source; kwargs...)::DataFrame
 
-Reads a dataframe stored in a CSV file. Accepts the same keyword options as [`scan_csv`](@ref).
+Reads a dataframe stored in a CSV file. `source` is a path, a `Vector{UInt8}` with the contents of a
+file, or an `IO` to read them from. Accepts the same keyword options as [`scan_csv`](@ref).
 """
-read_csv(path; kwargs...) = collect(scan_csv(path; kwargs...))
+read_csv(source; kwargs...) = collect(scan_csv(source; kwargs...))
 
 """
     write_csv(io::IO, df::DataFrame;

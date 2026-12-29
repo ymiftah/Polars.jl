@@ -39,23 +39,22 @@ Where a default differs from Python's (see below), the port passes the argument,
 - `rank` defaults to `:dense` and `ewm_mean` to `ignore_nulls = true`, as in Rust. Python has `average` and `False`.
 - `first(gb)` of the groups of a `DataFrame` is the first group, as `gb` is a collection of them. What Python calls `gb.first()` is
   `agg(gb, first(col("*")))`, or `first(gb)` of lazy groups.
-- `Strings.strip_chars(col("x"))` returns a function, not an expression. Write `Strings.strip_chars(col("x"), lit(missing))`.
-- `sum("x")`, `max("x")` and `first("x")` with the name of a column fail with an error about characters or methods.
+- `Strings.strip_chars(col("x"))` returns a function, not an expression. Write `Strings.strip_chars(col("x"), lit(missing))`;
+  `select` says so.
+- `sum("x")`, `max("x")` and `first("x")` with the name of a column are Julia's functions of the text `"x"`. `sum` and `max`
+  fail with an error about characters or methods; `select(df, first("x"))` says to write `first(col("x"))`.
 
 ## What is missing, by how much it gets in the way
 
 **Every day**
 
-- Column names for a CSV file without a header, and encodings other than UTF-8.
-- `when` without `otherwise`, and new columns as keywords (`select(df; y = …)`).
-- `infer_schema_length` for `read_json`, which its own error message recommends.
+- CSV files in an encoding other than UTF-8 (`encoding = :utf8_lossy` replaces the bytes that aren't).
 
 **Data in and out**
 
 - Delta Lake and Iceberg. Reading the Parquet files of a Delta table directly also reads replaced rows: 684 instead of 171 here.
 - Excel, databases, Avro and DuckDB have no functions of their own, but XLSX.jl, SQLite.jl, Avro.jl and DuckDB.jl work with
   `DataFrame(…)` and give the same results (c02, c10, g06). Other databases weren't tested.
-- Reading from memory (`IOBuffer`).
 
 **Types**
 

@@ -161,3 +161,35 @@ end
     @test names(select(lf, b, Series("c", ["x", "y"])) |> collect) == ["b", "c"]
     @test_throws PolarsError collect(with_columns(lf, Series("b", [1, 2, 3])))
 end
+
+# py-polars: operations/test_select.py::test_select_args_kwargs, ::test_select_named_inputs_reserved
+# py-polars: operations/test_with_columns.py::test_with_columns
+@testset "new columns as keywords" begin
+    df = DataFrame((; foo = [1, 2], bar = [3, 4], ham = ["a", "b"]))
+    for frame in (df, lazy(df))
+        result(query) = query isa DataFrame ? query : collect(query)
+        out = result(select(frame, "bar", "foo"; oof = "foo"))
+        @test names(out) == ["bar", "foo", "oof"]
+        @test collect(out[:oof]) == [1, 2]
+        @test names(result(select(frame; oof = :foo))) == ["oof"]
+        @test names(result(select(frame, ["ham", "bar"]; oof = col("foo") * 2, rab = col("bar") - 1))) == ["ham", "bar", "oof", "rab"]
+        # a value that isn't a string or an expression is a literal
+        out = result(with_columns(frame, col("ham") |> alias("ham2"); foo = col("foo") * 10, inputs = 1.5, structify = lit("x")))
+        @test names(out) == ["foo", "bar", "ham", "ham2", "inputs", "structify"]
+        @test collect(out[:foo]) == [10, 20]
+        @test collect(out[:inputs]) == [1.5, 1.5]
+        @test collect(out[:structify]) == ["x", "x"]
+        out = result(agg(group_by(frame, "ham"; maintain_order = true), col("bar") |> max; n = len(), total = col("foo") |> sum, all = "foo"))
+        @test names(out) == ["ham", "bar", "n", "total", "all"]
+        @test collect(out[:total]) == [1, 2]
+        @test collect(out[:all]) == [[1], [2]]
+    end
+    # A vector is a column of its values, where it is one list in py-polars. A Series takes the name of the keyword.
+    out = with_columns(df; v = [5, 6], s = Series("other", [7, 8]), m = missing)
+    @test collect(out[:v]) == [5, 6]
+    @test collect(out[:s]) == [7, 8]
+    @test isequal(collect(out[:m]), [missing, missing])
+    windows = group_by_dynamic(DataFrame((; t = [Date(2024, 1, 1), Date(2024, 1, 1), Date(2024, 1, 2)], v = [1, 2, 4])), "t"; every = "1d")
+    @test collect(agg(windows; total = col("v") |> sum)[:total]) == [3, 4]
+    @test_throws ArgumentError select(df; n = nothing)
+end

@@ -37,6 +37,7 @@ include("fixtures.jl")
 
     include("io/csv.jl")
     include("io/ipc.jl")
+    include("io/memory.jl")
     include("io/multiscan.jl")
     include("io/parquet.jl")
     include("io/parquet_cast_policy.jl")

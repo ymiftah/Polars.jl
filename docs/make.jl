@@ -36,6 +36,7 @@ makedocs(;
                 "Time series" => "user-guide/transformations/time-series.md",
             ],
             "IO" => "user-guide/io.md",
+            "Coming from Python" => "user-guide/coming-from-python.md",
         ],
         "Reference" => [
             "reference/index.md",
