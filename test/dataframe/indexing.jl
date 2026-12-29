@@ -6,7 +6,7 @@
     rows(df) = isempty(names(df)) ? NamedTuple() : map(collect, Tables.columntable(df))
 
     for r in (
-            1:2, 2:4, 1:4, 1:0, 5:4, Base.OneTo(3), 1:2:4, 4:-1:1, [3, 1], [2, 2], UInt8[4], Int[], Int32(2):Int32(3),
+            1:2, 2:4, 1:4, 1:0, 5:4, Base.OneTo(3), 1:2:4, 4:-1:1, [3, 1], [2, 2], Int8[4], Int[], Int32(2):Int32(3),
             [true, false, true, false], falses(4), trues(4),
         )
         @test isequal(rows(df[r, :]), map(column -> column[r], table))

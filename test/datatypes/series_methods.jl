@@ -95,8 +95,12 @@ end
 @testset "series indexed by a Series of positions" begin
     # py-polars: series/test_series.py::test_get
     a = Series("a", [1, 2, 3])
-    for T in (UInt8, UInt16, UInt32, UInt64, Int8, Int16, Int32, Int64)
+    for T in (Int8, Int16, Int32, Int64)
         @test a[Series("", T[3, 1, 2, 1])] == [3, 1, 2, 1]
+    end
+    # Unsigned ones, which Python takes, are positions that count from 0, see dataframe/indexing.jl.
+    for T in (UInt8, UInt16, UInt32, UInt64)
+        @test_throws "count from 0" a[Series("", T[3, 1, 2, 1])]
     end
 end
 
