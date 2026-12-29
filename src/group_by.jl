@@ -134,6 +134,137 @@ function agg(gb::LazyGroupBy, exprs::Vector)
     return LazyFrame(polars_lazy_group_by_agg(gb, exprs, length(exprs)))
 end
 
+const _AnyGroupBy = Union{GroupBy, LazyGroupBy}
+
+for (f, name, what) in (
+        (:(Base.sum), "sum", "the sum of the values"),
+        (:(Statistics.mean), "mean", "the mean of the values"),
+        (:(Statistics.median), "median", "the median of the values"),
+        (:(Base.min), "min", "the minimal value"),
+        (:(Base.max), "max", "the maximal value"),
+        (:n_unique, "n_unique", "the number of unique values"),
+    )
+    doc = """
+        $name(gb::LazyGroupBy)::LazyFrame
+        $name(gb::GroupBy)::DataFrame
+
+    Aggregate the groups into Series: every column that isn't a key of the groups becomes $what of
+    each group. The same as `agg(gb, col("*") |> $name)`.
+    """
+    @eval @doc $doc $f(gb::_AnyGroupBy) = agg(gb, $f(col("*")))
+end
+
+# Not for a `GroupBy`, which one can loop over: its `first` is the first group.
+for (f, name) in ((:(Base.first), "first"), (:(Base.last), "last"))
+    doc = """
+        $name(gb::LazyGroupBy)::LazyFrame
+
+    Aggregate the groups into Series: every column that isn't a key of the groups becomes the $name value
+    of each group. The same as `agg(gb, col("*") |> $name)`.
+
+    Note: only for lazy groups. The groups of a `DataFrame` are a collection that one can loop over, so
+    `first` of them is the first group, as for every collection: write `agg(gb, col("*") |> $name)`.
+    """
+    @eval @doc $doc $f(gb::LazyGroupBy) = agg(gb, $f(col("*")))
+end
+
+"""
+    quantile(gb::LazyGroupBy, q; method::Symbol=:nearest)::LazyFrame
+    quantile(gb::GroupBy, q; method::Symbol=:nearest)::DataFrame
+
+Aggregate the groups into Series: every column that isn't a key of the groups becomes its `q`-th quantile
+in each group. `q` and `method` are those of [`quantile`](@ref) of an expression.
+
+Note: `method` is what Python calls `interpolation`.
+"""
+Statistics.quantile(gb::_AnyGroupBy, q; method::Symbol = :nearest) = agg(gb, quantile(col("*"), q; method))
+
+"""
+    all(gb::LazyGroupBy)::LazyFrame
+    all(gb::GroupBy)::DataFrame
+
+Aggregate the groups into Series: every column that isn't a key of the groups becomes a list of its
+values in each group. The same as `agg(gb, col("*"))`.
+"""
+Base.all(gb::_AnyGroupBy) = agg(gb, col("*"))
+
+"""
+    len(gb::LazyGroupBy; name::AbstractString="len")::LazyFrame
+    len(gb::GroupBy; name::AbstractString="len")::DataFrame
+
+Return the number of rows in each group, in a column called `name`. Rows with `null` values count too.
+"""
+len(gb::_AnyGroupBy; name::AbstractString = "len") = agg(gb, alias(len(), name))
+
+"""
+    count(gb::LazyGroupBy)::LazyFrame
+    count(gb::GroupBy)::DataFrame
+
+Return the number of rows in each group, in a column called `count`. Rows with `null` values count too.
+
+Note: this is [`len`](@ref) under another name, as in Python, and so differs from `count` of a frame or
+an expression, which leave `null` values out. For those, use `agg(gb, col("*") |> count)`.
+"""
+Base.count(gb::_AnyGroupBy) = len(gb; name = "count")
+
+"""
+    head(gb::LazyGroupBy, n::Integer=5)::LazyFrame
+    head(gb::GroupBy, n::Integer=5)::DataFrame
+
+Return first `n` rows of each group.
+"""
+head(gb::GroupBy, n::Integer = 5) = collect(head(gb.group(lazy(gb.df), gb.by), n))
+function head(gb::LazyGroupBy, n::Integer = 5)
+    n >= 0 || throw(ArgumentError("head: n must be non-negative, got $n"))
+    return LazyFrame(polars_lazy_group_by_head(gb, n))
+end
+
+"""
+    tail(gb::LazyGroupBy, n::Integer=5)::LazyFrame
+    tail(gb::GroupBy, n::Integer=5)::DataFrame
+
+Return last `n` rows of each group.
+"""
+Base.tail(gb::GroupBy, n::Integer = 5) = collect(tail(gb.group(lazy(gb.df), gb.by), n))
+function Base.tail(gb::LazyGroupBy, n::Integer = 5)
+    n >= 0 || throw(ArgumentError("tail: n must be non-negative, got $n"))
+    return LazyFrame(polars_lazy_group_by_tail(gb, n))
+end
+
+"""
+    map_groups(f, gb::GroupBy)::DataFrame
+
+Apply a function over the groups as a new DataFrame: `f` gets the rows of each group as a `DataFrame`
+and returns a `DataFrame`. The results are stacked on each other, so they need the same columns.
+
+It is not recommended that you use this, as materializing the `DataFrame` of every group is very
+expensive. An expression in [`agg`](@ref), or one with [`over`](@ref), is much faster where it can do
+the same.
+
+```julia
+map_groups(group_by(df, "store"; maintain_order = true)) do group
+    head(sort(group, "price"; rev = true), 2)
+end
+```
+
+Note: the groups come in the order of `maintain_order` of [`group_by`](@ref). A frame without rows has
+no groups, which is an error, as nothing says which columns `f` would return.
+
+Note: only for the groups of a `DataFrame`. Those of a `LazyFrame` have no such function here.
+"""
+function map_groups(f, gb::GroupBy)
+    results = DataFrame[]
+    for (_, group) in gb
+        result = f(group)
+        result isa DataFrame || throw(
+            ArgumentError("the function given to map_groups must return a DataFrame, got a $(typeof(result))")
+        )
+        push!(results, result)
+    end
+    isempty(results) && throw(ArgumentError("cannot map_groups on a DataFrame without rows"))
+    return concat(results)
+end
+
 """
     group_by_dynamic(df::LazyFrame, index_column, group_by::Vector=[];
                      every, period=nothing, offset="0ns",

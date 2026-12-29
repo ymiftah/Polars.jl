@@ -37,6 +37,8 @@ Where a default differs from Python's (see below), the port passes the argument,
 ## Behaviour that can surprise
 
 - `rank` defaults to `:dense` and `ewm_mean` to `ignore_nulls = true`, as in Rust. Python has `average` and `False`.
+- `first(gb)` of the groups of a `DataFrame` is the first group, as `gb` is a collection of them. What Python calls `gb.first()` is
+  `agg(gb, first(col("*")))`, or `first(gb)` of lazy groups.
 - `Strings.strip_chars(col("x"))` returns a function, not an expression. Write `Strings.strip_chars(col("x"), lit(missing))`.
 - `sum("x")`, `max("x")` and `first("x")` with the name of a column fail with an error about characters or methods.
 
@@ -45,9 +47,7 @@ Where a default differs from Python's (see below), the port passes the argument,
 **Every day**
 
 - Column names for a CSV file without a header, and encodings other than UTF-8.
-- The shortcuts of `group_by` (`sum`, `head`, `len`) and `map_groups`.
 - `when` without `otherwise`, and new columns as keywords (`select(df; y = …)`).
-- `DataFrame` versions of `sample`, `gather_every`, `is_duplicated`, `is_unique` and `n_unique`; `hstack` of two frames; `rename` with a function.
 - `infer_schema_length` for `read_json`, which its own error message recommends.
 
 **Data in and out**
@@ -64,7 +64,7 @@ Where a default differs from Python's (see below), the port passes the argument,
 **Functions**
 
 - Expressions: `rolling_map`, `datetime_ranges`, `len` of a column.
-- Frames: `align_frames`, `concat` with `align`, `unstack`, `collect_all`, `estimated_size`, `glimpse`, `profile`, `set_sorted`.
+- Frames: `align_frames`, `profile`.
 - Tools: settings for how tables print, a picture of a query plan (`explain` gives text), `assert_frame_equal`.
 
 The cloud chapter (c11) needs accounts, so its cells weren't run.

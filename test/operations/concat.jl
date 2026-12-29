@@ -110,3 +110,48 @@ end
     out = collect(bar)
     @test collect(out[:a]) == [0; 0:999]
 end
+
+# py-polars: functions/test_functions.py::test_concat_align, ::test_concat_align_no_common_cols
+@testset "concat: how = :align" begin
+    a = DataFrame((; a = ["a", "b", "d", "e", "e"], b = [1, 2, 4, 5, 6]))
+    b = DataFrame((; a = ["a", "b", "c"], c = [5.5, 6.0, 7.5]))
+    c = DataFrame((; a = ["a", "b", "c", "d", "e"], d = ["w", "x", "y", "z", missing]))
+
+    for how in (:align, :align_full)
+        out = concat([a, b, c]; how)
+        @test names(out) == ["a", "b", "c", "d"]
+        @test collect(out[:a]) == ["a", "b", "c", "d", "e", "e"]
+        @test isequal(collect(out[:b]), [1, 2, missing, 4, 5, 6])
+        @test isequal(collect(out[:c]), [5.5, 6.0, 7.5, missing, missing, missing])
+        @test isequal(collect(out[:d]), ["w", "x", "y", "z", missing, missing])
+    end
+    out = concat([a, b, c]; how = :align_left)
+    @test collect(out[:a]) == ["a", "b", "d", "e", "e"]
+    @test isequal(collect(out[:d]), ["w", "x", "z", missing, missing])
+    out = concat([a, b, c]; how = :align_right)
+    @test collect(out[:a]) == ["a", "b", "c", "d", "e"]
+    @test isequal(collect(out[:b]), [1, 2, missing, missing, missing])
+    out = concat([a, b, c]; how = :align_inner)
+    @test collect(out[:a]) == ["a", "b"]
+    @test collect(out[:c]) == [5.5, 6.0]
+
+    # lazy frames stay lazy, and a single frame is returned as it is
+    out = concat([lazy(a), lazy(b)]; how = :align_left)
+    @test out isa Polars.LazyFrame
+    @test isequal(collect(collect(out)[:c]), [5.5, 6.0, missing, missing, missing])
+    @test collect(concat([b[[3, 1, 2], :]]; how = :align)[:a]) == ["c", "a", "b"]
+
+    # several common columns are all keys, in the order of the first frame
+    k1 = DataFrame((; k1 = [1, 1], k2 = ["b", "a"], x = [1, 2]))
+    k2 = DataFrame((; k2 = ["b", "a"], k1 = [1, 1], y = [3, 4]))
+    out = concat([k1, k2]; how = :align)
+    @test names(out) == ["k1", "k2", "x", "y"]
+    @test collect(out[:k2]) == ["a", "b"]
+    @test collect(out[:y]) == [4, 3]
+
+    @test_throws ArgumentError concat([a, DataFrame((; q = [1]))]; how = :align)
+    @test_throws ArgumentError concat(DataFrame[]; how = :align)
+    # a column that some frames share, but not all, would silently lose values
+    @test_throws ArgumentError concat([a, b, DataFrame((; a = ["a"], c = [1.0], z = [1]))]; how = :align)
+    @test_throws PolarsError concat([a, DataFrame((; a = [1], z = [1]))]; how = :align)
+end

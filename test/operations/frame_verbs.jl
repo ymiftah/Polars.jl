@@ -401,7 +401,7 @@ end
     @test size(count(df_schema_only)) == (1, 3)
 
     # a genuinely 0-column DataFrame: upstream's own hypothesis @example asserts shape (1, 0) for
-    # null_count on `pl.DataFrame()`. Our implementation is `collect ∘ null_count ∘ lazy`, and
+    # null_count on `pl.DataFrame((;))`. Our implementation is `collect ∘ null_count ∘ lazy`, and
     # LazyFrame::null_count()/count() on a 0-column input never emits a row to begin with, giving
     # (0, 0) instead -- upstream's eager `DataFrame.null_count()` goes through a *different* Rust
     # binding (`PyDataFrame.null_count`, not the lazy planner) that apparently special-cases this.
@@ -795,4 +795,132 @@ end
     @test_throws PolarsError collect(rename(lf, ["a"], ["b"]))
     r = collect(rename(lf, mapping...; strict = false))
     @test (collect(r[:x]), collect(r[:y])) == ([2], [1])
+end
+
+# py-polars: dataframe/test_df.py::test_hstack_dataframe, operations/test_rename.py::test_rename_df_lambda,
+# ::test_rename_lf_lambda
+@testset "hstack of two frames, and rename with a function" begin
+    df = DataFrame((; a = [1, 2], b = ["x", "y"]))
+
+    out = hstack(df, DataFrame((; c = [1.5, 2.5], d = [true, false])))
+    @test names(out) == ["a", "b", "c", "d"]
+    @test collect(out[:c]) == [1.5, 2.5]
+    @test hstack(df, DataFrame((;))) == df
+    @test_throws PolarsError hstack(df, df)
+    @test_throws PolarsError hstack(df, DataFrame((; c = [1])))
+
+    @test names(rename(uppercase, df)) == ["A", "B"]
+    abc = DataFrame((; a = [1], b = [2], c = [3]))
+    @test names(rename(name -> name == "a" ? "foo" : name == "b" ? "bar" : name, abc)) == ["foo", "bar", "c"]
+    out = rename(df) do name
+        Symbol(name, "_1")
+    end
+    @test names(out) == ["a_1", "b_1"]
+    @test collect(out[:b_1]) == ["x", "y"]
+    @test names(collect(rename(name -> name * name, lazy(df)))) == ["aa", "bb"]
+    @test_throws ArgumentError rename(length, df)
+    @test_throws PolarsError rename(name -> "same", df)
+
+    @test names(rename(df, Dict("a" => "z"))) == ["z", "b"]
+    @test names(collect(rename(lazy(df), Dict(:b => :y)))) == ["a", "y"]
+end
+
+# py-polars: operations/test_random.py::test_sample_df, ::test_sample_empty_df,
+# ::test_sample_no_shuffle_preserves_order_23557
+@testset "Polars.sample of a DataFrame" begin
+    df = DataFrame((; a = collect(0:9), b = string.(0:9)))
+
+    # the values that Python gives for these seeds
+    @test collect(Polars.sample(df, 3; seed = 1)[:a]) == [8, 6, 1]
+    @test collect(Polars.sample(df; n = 3, seed = 1)[:b]) == ["8", "6", "1"]
+    @test collect(Polars.sample(df; fraction = 0.35, seed = 1)[:a]) == [8, 6, 1]
+    @test collect(Polars.sample(df, 12; with_replacement = true, seed = 1)[:a]) == [8, 7, 1, 7, 1, 5, 9, 5, 0, 1, 9, 3]
+    @test collect(Polars.sample(df; fraction = 1.0, seed = 7)[:a]) == 0:9
+    @test collect(Polars.sample(df; fraction = 1.0, seed = 7, shuffle = true)[:a]) == [8, 5, 3, 9, 0, 7, 2, 1, 4, 6]
+
+    @test size(Polars.sample(df)) == (1, 2)
+    @test size(Polars.sample(df, 0)) == (0, 2)
+    @test size(Polars.sample(df; fraction = 1.25, with_replacement = true)) == (12, 2)
+    # without a seed, two samples differ (once in 10^6 they don't)
+    @test Polars.sample(df, 10; shuffle = true) != Polars.sample(df, 10; shuffle = true)
+
+    empty = head(df, 0)
+    @test size(Polars.sample(empty, 3; with_replacement = true)) == (0, 2)
+    @test size(Polars.sample(empty; fraction = 0.4)) == (0, 2)
+
+    @test_throws PolarsError Polars.sample(df, 12)
+    @test_throws PolarsError Polars.sample(df; fraction = 1.2)
+    @test_throws PolarsError Polars.sample(empty)
+    @test_throws ArgumentError Polars.sample(df, 2; fraction = 0.5)
+    @test_throws ArgumentError Polars.sample(df, -1)
+    @test_throws ArgumentError Polars.sample(df; fraction = -0.5)
+    @test_throws ArgumentError Polars.sample(df; fraction = NaN)
+end
+
+# py-polars: dataframe/test_df.py::test_gather_every, lazyframe/test_lazyframe.py::test_gather_every
+@testset "gather_every of a frame" begin
+    df = DataFrame((; a = collect(0:9), b = string.(0:9)))
+    @test collect(gather_every(df, 3)[:a]) == [0, 3, 6, 9]
+    @test collect(gather_every(df, 3; offset = 1)[:b]) == ["1", "4", "7"]
+    @test collect(collect(gather_every(lazy(df), 4; offset = 2))[:a]) == [2, 6]
+    @test size(gather_every(df, 20; offset = 11)) == (0, 2)
+    @test_throws PolarsError gather_every(df, 0)
+end
+
+# py-polars: operations/unique/test_is_unique.py::test_is_unique, operations/unique/test_n_unique.py::test_n_unique_subsets
+@testset "is_duplicated, is_unique and n_unique of a DataFrame" begin
+    df = DataFrame((; a = [1, 2, 2, missing, missing, 1], b = ["x", "y", "y", missing, missing, "z"]))
+
+    @test is_duplicated(df) isa Series
+    @test collect(is_duplicated(df)) == [false, true, true, true, true, false]
+    @test collect(is_unique(df)) == [true, false, false, false, false, true]
+    @test isempty(is_duplicated(head(df, 0)))
+    @test_throws PolarsError is_duplicated(DataFrame((;)))
+    @test_throws PolarsError is_unique(DataFrame((;)))
+
+    @test n_unique(df) === 4
+    @test n_unique(df; subset = "a") == 3
+    @test n_unique(df; subset = :b) == 4
+    @test n_unique(df; subset = ["a"]) == 3
+    @test n_unique(df; subset = ["a", "b"]) == 4
+    @test n_unique(df; subset = fld(col("a"), 2)) == 3
+    @test n_unique(df; subset = [fld(col("a"), 2), col("b")]) == 4
+    @test n_unique(df; subset = Selectors.numeric()) == 3
+    @test n_unique(df; subset = Selectors.all()) == 4
+    foo = DataFrame((; foo = [1, 2, 2], bar = [6, 7, 7]))
+    @test collect(is_unique(foo)) == [true, false, false]
+    @test n_unique(foo) == 2
+    abc = DataFrame((; a = [1, 1, 2, 3, 4, 5], b = [0.5, 0.5, 1.0, 2.0, 3.0, 3.0], c = [true, true, true, false, true, true]))
+    @test n_unique(abc) == 5
+    @test n_unique(abc; subset = ["b", "c"]) == 4
+    @test n_unique(abc; subset = col("c")) == 2
+    @test n_unique(abc; subset = [fld(col("a"), 2), col("c") | (col("b") >= 2)]) == 3
+    @test n_unique(head(df, 0)) == 0
+    @test n_unique(DataFrame((;))) == 0
+    @test_throws PolarsError n_unique(df; subset = "nope")
+end
+
+@testset "estimated_size" begin
+    df = DataFrame((; id = [1, 2, 3], x = [10, 20, 30]))
+    @test estimated_size(df) === 48
+    @test estimated_size(df, :kb) == 48 / 1024
+    @test estimated_size(df, :mb) == 48 / 1024^2
+    @test estimated_size(DataFrame((;))) == 0
+    @test_throws ErrorException estimated_size(df, :zz)
+end
+
+# py-polars: operations/test_sort.py::test_set_sorted_schema
+@testset "set_sorted" begin
+    df = DataFrame((; a = [3, 2, 1], b = [1, 2, 3]))
+    @test set_sorted(df, "b") == df
+    @test set_sorted(df, :a; descending = true) == df
+    lf = set_sorted(lazy(df), "b", "a")
+    @test lf isa Polars.LazyFrame
+    @test collect(lf) == df
+    # polars trusts the flag: the largest value of a column sorted downwards is the first one
+    @test collect(collect(select(set_sorted(lazy(df), "b"; descending = true), max(col("b"))))[:b]) == [1]
+    @test collect(select(set_sorted(df, "b"; descending = true), max(col("b")))[:b]) == [1]
+    @test contains(explain(set_sorted(lazy(df), "a"; descending = true)), "descending: true, nulls_last: false")
+    @test contains(explain(set_sorted(lazy(df), "a"; nulls_last = true)), "descending: false, nulls_last: true")
+    @test_throws ArgumentError set_sorted(df, "nope")
 end

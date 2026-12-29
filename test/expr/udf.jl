@@ -607,8 +607,8 @@ end
     end
 end
 
-# `group_by(..).map_groups(f)` of py-polars is a loop over the groups here, and `pl.map_groups` is
-# `map_batches` inside `agg`.
+# `pl.map_groups` of py-polars is `map_batches` inside `agg`. `group_by(..).map_groups(f)` is
+# `map_groups(f, gb)`, tested in operations/group_by.jl.
 @testset "map_groups: ports of py-polars" begin
     column(df, name) = collect(df[name])
 
@@ -667,4 +667,25 @@ end
         out = sort(collect(q; engine = :in_memory), "a")
         @test Tables.columntable(out) == (; a = ["A", "B"], b = [1, 1])
     end
+end
+
+@testset "collect_all with a Julia function" begin
+    lf = lazy(DataFrame((; x = [1, 2, 3])))
+    calls = Threads.Atomic{Int}(0)
+    double = map_batches(col("x"); return_type = Int64) do s
+        Threads.atomic_add!(calls, 1)
+        2 .* collect(s)
+    end
+    out = collect_all([select(lf, double), select(lf, sum(col("x"))), select(lf, alias(double + 1, "y"))])
+    @test collect(out[1][:x]) == [2, 4, 6]
+    @test collect(out[2][:x]) == [6]
+    @test collect(out[3][:y]) == [3, 5, 7]
+    @test calls[] >= 2
+    @test collect(collect_all([select(lf, double)]; engine = :streaming)[1][:x]) == [2, 4, 6]
+    # an error of the function comes back as one, and the next query runs
+    boom = map_batches(s -> error("boom"), col("x"); return_type = Int64)
+    @test_throws PolarsError collect_all([select(lf, double), select(lf, boom)])
+    @test collect(collect_all([select(lf, double)])[1][:x]) == [2, 4, 6]
+    # from a task of another thread too
+    @test collect(fetch(Threads.@spawn collect_all([select(lf, double)]))[1][:x]) == [2, 4, 6]
 end

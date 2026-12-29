@@ -29,6 +29,8 @@ end
     wxyz = lazy(DataFrame((; a = [1, 2, 3, 4], b = ["w", "x", "y", "z"])))
     @test _lf_eq(select(wxyz, gather_every(col("*"), 2)), (; a = [1, 3], b = ["w", "y"]))
     @test _lf_eq(select(wxyz, gather_every(col("*"), 2; offset = 1)), (; a = [2, 4], b = ["x", "z"]))
+    @test _lf_eq(gather_every(wxyz, 2), (; a = [1, 3], b = ["w", "y"]))
+    @test _lf_eq(gather_every(wxyz, 2; offset = 1), (; a = [2, 4], b = ["x", "z"]))
 end
 
 @testset "LazyFrame: from_epoch" begin
@@ -66,4 +68,22 @@ end
         @test !casts(cast(op(col("a"), col("b")), Bool))
         @test_broken !casts(cast(cast(op(col("a"), col("b")), Bool), Bool))
     end
+end
+
+# py-polars: lazyframe/test_collect_all.py::test_collect_all, ::test_collect_all_type_coercion_21805
+@testset "collect_all" begin
+    df = DataFrame((; int = [1, 2, 3], floats = [1.0, 2.0, 3.0]))
+    lf = lazy(df)
+
+    out = collect_all([select(lf, sum(col("int"))), select(lf, sum(col("floats") * 2)), filter(lf, col("int") > 1)])
+    @test out isa Vector{DataFrame}
+    @test collect(out[1][:int]) == [6]
+    @test collect(out[2][:floats]) == [12.0]
+    @test collect(out[3][:int]) == [2, 3]
+    @test collect(collect_all([sort(lf, "int"; rev = true)]; engine = :streaming)[1][:int]) == [3, 2, 1]
+    @test collect_all(Polars.LazyFrame[]) == DataFrame[]
+
+    @test_throws PolarsError collect_all([lf, select(lf, col("nope"))])
+    @test_throws ArgumentError collect_all([df])
+    @test_throws ErrorException collect_all([lf]; engine = :nope)
 end

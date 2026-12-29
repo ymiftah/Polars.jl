@@ -869,6 +869,94 @@ struct polars_lazy_frame_t *polars_lazy_group_by_agg(struct polars_lazy_group_by
                                                      const struct polars_expr_t *const *exprs,
                                                      uintptr_t nexprs);
 
+/**
+ * Returns the first `n` rows of each group.
+ */
+const struct polars_error_t *polars_lazy_group_by_head(struct polars_lazy_group_by_t *gb,
+                                                       uintptr_t n,
+                                                       struct polars_lazy_frame_t **out);
+
+/**
+ * Returns the last `n` rows of each group.
+ */
+const struct polars_error_t *polars_lazy_group_by_tail(struct polars_lazy_group_by_t *gb,
+                                                       uintptr_t n,
+                                                       struct polars_lazy_frame_t **out);
+
+/**
+ * Joins `a` and `b` on the rows for which all of the `predicates` hold, which are evaluated on the
+ * columns of both: those of `b` that `a` has too under their name with the suffix.
+ */
+const struct polars_error_t *polars_lazy_frame_join_where(
+    struct polars_lazy_frame_t *a,
+    struct polars_lazy_frame_t *b,
+    const struct polars_expr_t *const *predicates,
+    uintptr_t n_predicates,
+    const uint8_t *suffix,
+    uintptr_t suffix_len,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * Converts the `names` columns, or all of them if `all_columns`, to one column of 0 and 1 for each
+ * of their values.
+ */
+const struct polars_error_t *polars_dataframe_to_dummies(struct polars_dataframe_t *df,
+                                                         const uint8_t *const *names,
+                                                         const uintptr_t *lens,
+                                                         uintptr_t n,
+                                                         bool all_columns,
+                                                         const uint8_t *separator,
+                                                         uintptr_t separator_len,
+                                                         bool drop_first,
+                                                         bool drop_nulls,
+                                                         struct polars_dataframe_t **out);
+
+/**
+ * Samples `n` rows. Without a `seed`, they are others every time. Without `shuffle`, their order is
+ * whatever is fastest.
+ */
+const struct polars_error_t *polars_dataframe_sample_n(struct polars_dataframe_t *df,
+                                                       uintptr_t n,
+                                                       bool with_replacement,
+                                                       const bool *shuffle,
+                                                       const uint64_t *seed,
+                                                       struct polars_dataframe_t **out);
+
+/**
+ * A mask of the rows that are equal to another one, or of those that are not if `unique`.
+ */
+const struct polars_error_t *polars_dataframe_is_duplicated(struct polars_dataframe_t *df,
+                                                            bool unique,
+                                                            struct polars_series_t **out);
+
+/**
+ * An estimation of the total (heap) allocated size of the frame, in bytes.
+ */
+const struct polars_error_t *polars_dataframe_estimated_size(struct polars_dataframe_t *df,
+                                                             uintptr_t *out);
+
+/**
+ * Collects the `n` `frames` at once, so that what they have in common is computed once. `out`
+ * receives an array of `n` frames. Each is the caller's, and the array itself is freed by
+ * [`polars_dataframe_array_free`].
+ */
+const struct polars_error_t *polars_lazy_frame_collect_all(
+    struct polars_lazy_frame_t *const *frames,
+    uintptr_t n,
+    enum polars_engine_t engine,
+    struct polars_dataframe_t ***out);
+
+/**
+ * Tells polars that the frame is sorted by each of the `names` columns, without checking it.
+ */
+const struct polars_error_t *polars_lazy_frame_set_sorted(struct polars_lazy_frame_t *df,
+                                                          const uint8_t *const *names,
+                                                          const uintptr_t *lens,
+                                                          uintptr_t n,
+                                                          bool descending,
+                                                          bool nulls_last,
+                                                          struct polars_lazy_frame_t **out);
+
 void polars_expr_destroy(const struct polars_expr_t *expr);
 
 const struct polars_expr_t *polars_expr_literal_bool(bool value);
@@ -2832,6 +2920,20 @@ const struct polars_error_t *polars_lazy_frame_collect_async(struct polars_lazy_
                                                              void *handle,
                                                              struct polars_dataframe_t **out,
                                                              const struct polars_error_t **out_err);
+
+/**
+ * [`polars_lazy_frame_collect_all`](crate::dataframe::polars_lazy_frame_collect_all) on another
+ * thread, as [`polars_lazy_frame_collect_async`] is for a single query. `out` receives the array of
+ * `n` frames.
+ */
+const struct polars_error_t *polars_lazy_frame_collect_all_async(
+    struct polars_lazy_frame_t *const *frames,
+    uintptr_t n,
+    enum polars_engine_t engine,
+    CollectNotify notify,
+    void *handle,
+    struct polars_dataframe_t ***out,
+    const struct polars_error_t **out_err);
 
 enum polars_time_unit_t polars_value_time_unit(struct polars_value_t *value);
 
