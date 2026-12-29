@@ -273,6 +273,7 @@ end
         @test ar_values(select(df, Arrays.head(a, col("n")))) == [[1], [10, 2, 1]]
         @test ar_values(select(df, Arrays.tail(a, col("n")))) == [[4], [2, 1, 2]]
         @test ar_values(select(df, Arrays.slice(a, col("n"), 1))) == [[2], [2]]
+        @test ar_values(select(df, a |> Arrays.slice(col("n")))) == ar_values(select(df, Arrays.slice(a, "n")))
         @test_throws PolarsError select(df, Arrays.head(a, col("n"); as_array = true))
         # polars 0.55 can't make an array of a null, also in Python
         gap = ar_array([[1, 2, 3], missing], 3)

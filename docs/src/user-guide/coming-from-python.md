@@ -119,7 +119,7 @@ select(
 
 ## A string is the name of a column, or a value
 
-As in Python, a string is a column where a column is expected (`select`, `group_by`, `sort`, `over`, the arguments of `coalesce` and of `concat_str`), and a value next to an operator or where a value is expected (`col("store") == "north"`, `fill_null`). Three cases differ:
+As in Python, a string is a column where a column is expected (`select`, `group_by`, `sort`, `over`, the arguments of `coalesce` and of `concat_str`, and in place of a number, as in `Lists.get(expr, "index")`), and a value next to an operator or where a value is expected (`col("store") == "north"`, `fill_null`). Three cases differ:
 
 | | Python | Julia |
 |---|---|---|

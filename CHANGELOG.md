@@ -4,7 +4,7 @@
 
 ### Breaking
 
-- **`cast`, the other `cast_*` functions and `from_epoch` raise a `PolarsError` for a value that can't be cast, as in Python, instead of making it `missing`.** Write `cast(expr, Int64; strict = false)` for what they did before.
+- **`cast`, the other `cast_*` functions and `from_epoch` raise a `PolarsError` for a value that can't be cast, as in Python, instead of making it `missing`.** Write `cast(expr, Int64; strict = false)` for what they did before, and a cast such as `cast(expr, Date; strict = false)` instead of `from_epoch`.
 - **`rank` gives values that are equal the average of their ranks, as a `Float64`, as in Python.** Write `rank(expr; method = :dense)` for what it did before.
 - **`ewm_mean`, `ewm_std` and `ewm_var` count the rows with `missing` for the weights, as in Python.** Write `ignore_nulls = true` for what they did before. Columns without `missing` give the same as before.
 
@@ -15,6 +15,11 @@
 - **Expressions:** `eq_missing`, `ne_missing`, `fold`, `Dt.month_start`, `Dt.month_end`, `Strings.to_integer` and `Strings.reverse`.
 - **Frames:** `update` and `merge_sorted`.
 - **Windows:** the library is there for 64-bit Windows too.
+
+### Fixed
+
+- **A string in place of an index, a length or another number is the name of a column, as in Python.** `Lists.get(expr, "index")`, `Lists.shift`, `Lists.head`, `shift`, `pct_change` and `arctan2` gave wrong values without an error, and `Strings.head`, `clip` and others raised one.
+- A write through a symbolic link to a file that isn't there leaves no part of that file behind if it fails.
 
 ## 0.11.0
 

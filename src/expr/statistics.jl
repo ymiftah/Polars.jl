@@ -130,7 +130,7 @@ export value_counts
 Randomly samples `n` values from `expr`. If `seed` is given, sampling is reproducible.
 """
 @wrap_expr_method sample_n(
-    expr::Expr, n::Expr; with_replacement::Bool = false, shuffle::Bool = false,
+    expr::Expr, n::Count; with_replacement::Bool = false, shuffle::Bool = false,
     seed::Union{Nothing, Integer} = nothing
 ) polars_expr_sample_n curried = true
 

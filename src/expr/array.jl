@@ -1,16 +1,18 @@
 module Arrays
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _names, cast
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _count, _names, cast
 
     @wrap_simple_ops begin
         gen_impl_expr_arr!(polars_expr_arr_max, ArrayNameSpace::max, "Compute the maximum of the items in every subarray.")
         gen_impl_expr_arr!(polars_expr_arr_min, ArrayNameSpace::min, "Compute the minimum of the items in every subarray.")
         gen_impl_expr_arr!(polars_expr_arr_sum, ArrayNameSpace::sum, "Compute the sum of the items in every subarray.")
-        gen_impl_expr_arr!(polars_expr_arr_mean, ArrayNameSpace::mean, "Compute the mean of the items in every subarray.")
-        gen_impl_expr_arr!(polars_expr_arr_median, ArrayNameSpace::median, "Compute the median of the items in every subarray.")
-        gen_impl_expr_arr!(polars_expr_arr_arg_max, ArrayNameSpace::arg_max, "Index of the maximum value in every subarray, counting from 0.")
-        gen_impl_expr_arr!(polars_expr_arr_arg_min, ArrayNameSpace::arg_min, "Index of the minimum value in every subarray, counting from 0.")
         gen_impl_expr_arr!(polars_expr_arr_to_list, ArrayNameSpace::to_list, "Cast the Array column to List column with the same inner data type. The functions of [`Lists`](@ref expr-list) take such a column.")
     end
+
+    # Not in the block above, which would export them: these have names of `Polars` itself.
+    @wrap_expr_method mean(expr::Expr) polars_expr_arr_mean "Compute the mean of the items in every subarray."
+    @wrap_expr_method median(expr::Expr) polars_expr_arr_median "Compute the median of the items in every subarray."
+    @wrap_expr_method arg_max(expr::Expr) polars_expr_arr_arg_max "Index of the maximum value in every subarray, counting from 0."
+    @wrap_expr_method arg_min(expr::Expr) polars_expr_arr_arg_min "Index of the minimum value in every subarray, counting from 0."
 
     @wrap_expr_method lengths(expr::Expr) polars_expr_arr_len "Compute the length of every subarray. It is the same for all, and `missing` for a `missing` one."
     export lengths
@@ -25,16 +27,16 @@ module Arrays
     @wrap_expr_method unique(expr::Expr) polars_expr_arr_unique "The unique items of every subarray, as a list, in any order. See [`unique_stable`](@ref Polars.Arrays.unique_stable) to keep the order of their first occurrences."
     @wrap_expr_method unique_stable(expr::Expr) polars_expr_arr_unique_stable "Like [`unique`](@ref Polars.Arrays.unique), in the order of the first occurrences, which takes longer."
     @wrap_expr_method n_unique(expr::Expr) polars_expr_arr_n_unique "The number of unique items in every subarray."
-    export unique_stable, n_unique
+    export unique_stable
 
     @wrap_expr_method any(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_any "Whether any item of every subarray is `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `true` and one is null."
     @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_all "Whether all items of every subarray are `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `false` and one is null."
 
     @wrap_expr_method sort(expr::Expr; descending::Bool = false, nulls_last::Bool = false) polars_expr_arr_sort "Sort the items of every subarray." curried = true
 
-    @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_arr_get "Get items in every sub-array by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an index that is out of bounds raises an error; if `true`, it gives `missing`." curried = true
+    @wrap_expr_method get(expr::Expr, index::Count; null_on_oob::Bool = false) polars_expr_arr_get "Get items in every sub-array by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an index that is out of bounds raises an error; if `true`, it gives `missing`." curried = true
 
-    @wrap_expr_method shift(expr::Expr, n::Expr) polars_expr_arr_shift "Shift the items of every sub-array by `n` (to the front if it is negative), filling the vacated positions with `missing`." curried = true
+    @wrap_expr_method shift(expr::Expr, n::Count) polars_expr_arr_shift "Shift the items of every sub-array by `n` (to the front if it is negative), filling the vacated positions with `missing`." curried = true
 
     @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_arr_join "Join all string items in a sub-array and place a separator between them. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, one null makes the whole result null. It is an error if the items aren't strings." curried = true
 
@@ -48,26 +50,30 @@ module Arrays
         slice(offset, length=nothing; as_array::Bool=false)::Base.Callable
 
     Slice every subarray: `length` items from `offset` on, which counts from 0, and from the end if it is
-    negative. Without a `length`, these are all items up to the end.
+    negative. Without a `length`, these are all items up to the end. Both can be numbers, or expressions or
+    names of columns with one for each row.
 
     The result is a list. With `as_array`, it is an array, and `offset` and `length` have to be numbers.
+
+    Note: with `|>`, give the name of a column instead of an expression. What comes first in
+    `slice(col("n"), 2)` is the column to slice.
 
     Note: with `as_array`, polars 0.55 raises an error if a subarray is `missing`. `Lists.to_array` works then:
     `Lists.to_array(Arrays.slice(expr, 1, 2), 2)`.
     """
     function slice(expr::ExprLike, offset, length = nothing; as_array::Bool = false)
         length = something(length, typemax(Int64))
-        return Expr(API.polars_expr_arr_slice(expr, convert(Expr, offset), convert(Expr, length), as_array))
+        return Expr(API.polars_expr_arr_slice(expr, _count(offset), _count(length), as_array))
     end
-    slice(offset, length = nothing; as_array::Bool = false) = expr -> slice(expr, offset, length; as_array)
-    export slice
+    slice(offset; as_array::Bool = false) = expr -> slice(expr, offset, nothing; as_array)
+    slice(offset, length; as_array::Bool = false) = expr -> slice(expr, offset, length; as_array)
 
     """
         head(expr::Polars.Expr, n=5; as_array::Bool=false)::Polars.Expr
         head(n; as_array::Bool=false)::Base.Callable
 
     Get the head of every subarray: its first `n` items, as a list, or, with `as_array`, as an array. `n`
-    has to be a number then. See the note of [`slice`](@ref Polars.Arrays.slice) for `missing` subarrays.
+    has to be a number then. See the notes of [`slice`](@ref Polars.Arrays.slice).
     """
     head(expr::ExprLike, n = 5; as_array::Bool = false) = slice(expr, 0, n; as_array)
     head(n; as_array::Bool = false) = expr -> head(expr, n; as_array)
@@ -77,14 +83,14 @@ module Arrays
         tail(n; as_array::Bool=false)::Base.Callable
 
     Get the tail of every subarray: its last `n` items, as a list, or, with `as_array`, as an array. `n`
-    has to be a number then. See the note of [`slice`](@ref Polars.Arrays.slice) for `missing` subarrays.
+    has to be a number then. See the notes of [`slice`](@ref Polars.Arrays.slice).
     """
     tail(expr::ExprLike, n = 5; as_array::Bool = false) = slice(expr, _from_end(n), n; as_array)
     tail(n; as_array::Bool = false) = expr -> tail(expr, n; as_array)
 
     # As a number, `as_array` can use it. An expression can be of an unsigned type, which has no negative.
     _from_end(n::Integer) = -Int64(n)
-    _from_end(n) = 0 - cast(convert(Expr, n), Int64)
+    _from_end(n) = 0 - cast(_count(n), Int64)
 
     """
         to_struct(expr::Polars.Expr, names=nothing)::Polars.Expr
@@ -116,7 +122,7 @@ module Arrays
     """
     @wrap_expr_method agg(expr::Expr, evaluation::Expr) polars_expr_arr_agg
 
-    # As in `Lists`, what has the name of a function of `Base` or `Polars` isn't exported.
+    # What has the name of a function of `Base` or `Polars` isn't exported.
 end # module Arrays
 
 export Arrays

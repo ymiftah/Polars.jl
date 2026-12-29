@@ -344,13 +344,14 @@ Accumulate over multiple columns horizontally / row wise: `f(f(acc, column1), co
 `f` gets what has been accumulated so far and the next column as a [`Series`](@ref), and returns a `Series`,
 an `AbstractVector` or a single value, which is what it gets with the next column.
 
-- `acc`: what to start with, an expression, the name of a column, or a value. A value is a `Series` with
-  only that one, so `f` has to broadcast: `.+`, not `+`.
+- `acc`: what to start with, an expression or a value. A string is a value too, so write `col("x")` for a
+  column. A value is a `Series` with only that one, so `f` has to broadcast: `.+`, not `+`.
 - `exprs`: the columns to accumulate, as expressions or names, also as a single vector. An expression can
   stand for several columns, as `col("*")` does.
 - `return_type`, `returns_scalar`: see [`map_batches`](@ref).
 
-Note: the column is named after `acc`, which is `literal` for a value. Use [`alias`](@ref) to name it.
+Note: the column is named after `acc`, which is `literal` for a value. Use [`alias`](@ref) to name it. Its
+type is the one that `f` returns, and not that of `acc` as in Python.
 
 Note: if `f` can be written with expressions, write `foldl((a, b) -> a + b * 2, [col("x"), col("y")])`
 instead. It does the same without calling Julia functions for the values, so polars can optimize it. See
@@ -363,8 +364,9 @@ select(df, fold((acc, x) -> acc .+ x, 0, col("*"); return_type = Int64) |> alias
 """
 function fold(f, acc, exprs...; return_type::Union{Type, Nothing} = nothing, returns_scalar::Bool = false)
     columns = _expr_vector(exprs)
-    isempty(columns) && throw(ArgumentError("fold needs at least one expression to accumulate"))
-    inputs = Expr[_named_expr(acc); columns]
+    acc = convert(Expr, acc)
+    isempty(columns) && return acc
+    inputs = Expr[acc; columns]
     return _map_columns((acc, columns...) -> foldl(f, columns; init = acc), inputs; return_type, returns_scalar, expand = true)
 end
 

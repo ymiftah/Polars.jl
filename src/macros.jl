@@ -30,6 +30,7 @@
 # | type                                  | in the signature | passed to the C function  |
 # |:--------------------------------------|:-----------------|:--------------------------|
 # | `Expr`                                | without the type | `convert(Expr, x)`        |
+# | `Count`                               | without the type | `_count(x)`               |
 # | `AbstractString`, or it or `Nothing`  | as it is         | `_str(x)...`: two arguments |
 # | any other `Union{Nothing, T}`         | as it is         | `Nullable(x)`             |
 # | `Char`                                | as it is         | `codepoint(x)`            |
@@ -37,6 +38,9 @@
 #
 # `ccall` does the rest, see `src/arguments.jl`. An `Expr` loses its type so that a plain value can be given in
 # its place: `clip(col("x"), 0, 10)`. The first one, `expr::Expr`, can be a `Selector` too (`ExprLike`).
+#
+# A `Count` is an `Expr` that can only be a number, such as an index or a length. A string is the name of a
+# column then, as in Python: `Lists.get(col("x"), "index")`. As a literal, polars often takes it for a null.
 #
 # The C function must have its parameters in the order of the signature, positional arguments first. The macros
 # check their *number* only. So write a function by hand if its order is another one.
@@ -62,6 +66,7 @@ function _argument(node)
         error("cannot generate a wrapper with the argument `$node`")
     x, type = node.args
     type === :Expr && return x, :($(_here(:convert))($(_here(:Expr)), $x))
+    type === :Count && return x, :($(_here(:_count))($x))
     type === :Char && return node, :($(_here(:codepoint))($x))
     optional = _is(type, :curly) && type.args[1] === :Union && :Nothing in type.args
     (type === :AbstractString || (optional && :AbstractString in type.args)) &&

@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish the release. Without it, the libraries are only built and tested."
+        description: "Publish the release, from main only. Without it, the libraries are only built and tested."
         type: boolean
         default: true
 
@@ -139,12 +139,6 @@ jobs:
         with:
           version: "1"
 
-      - name: Test the main operations with it
-        # Julia prefers the library in c-polars/target/release to the one of the last release.
-        run: |
-          julia --project=. -e 'import Pkg; Pkg.instantiate()'
-          julia --project=. test/smoke.jl
-
       - name: Package
         run: |
           set -euo pipefail
@@ -164,6 +158,19 @@ jobs:
           with tarfile.open(sys.argv[1], "w:gz") as tar:
               tar.add("staging", ".", filter=entry)
           PYTHON
+
+      - name: Install it as a user would, and test the main operations with it
+        # Pkg unpacks the tarball and checks its contents, as it does with one from a release.
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '^version' c-polars/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+          mkdir dist user
+          cp libpolars.v*.tar.gz dist/
+          cp -r Project.toml src ext test user/
+          julia .github/scripts/update_artifacts_toml.jl "$version" dist user/Artifacts.toml "$(julia -e 'print(Sys.iswindows() ? "file:///" : "file://", replace(pwd(), "\\" => "/"), "/dist")')"
+          cd user
+          julia --project=. -e 'import Pkg; Pkg.instantiate(); using Polars; println(Polars.API.libpolars)'
+          julia --project=. test/smoke.jl
 
       - name: Report artifact sizes
         # Phase 1 exists partly to replace guesswork here: every size figure in the plan so far is
@@ -190,7 +197,7 @@ jobs:
 
   publish:
     needs: build
-    if: inputs.publish
+    if: inputs.publish && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     permissions:
       # Creating the release only. This job deliberately does NOT write to the repo -- see the
@@ -211,6 +218,11 @@ jobs:
           set -euo pipefail
           version=$(grep -m1 '^version' c-polars/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          # Another library under the same name would have another checksum than in Artifacts.toml.
+          if git ls-remote --exit-code --tags origin "libpolars-v$version"; then
+            echo "::error::libpolars v$version is published already"
+            exit 1
+          fi
           echo "releasing libpolars v$version"
           ls -l dist/
 

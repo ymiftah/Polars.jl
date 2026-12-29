@@ -201,6 +201,8 @@ impl AnonymousColumnsUdf for JuliaUdf {
     }
 
     fn get_field(&self, _schema: &Schema, inputs: &[Field]) -> PolarsResult<Field> {
+        polars_ensure!(!inputs.is_empty(), InvalidOperation:
+            "there is no column to call the Julia function with");
         let name = inputs[0].name().clone();
         Ok(Field::new(name, self.output_type(inputs)?))
     }
@@ -542,7 +544,11 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_async(
             out_err,
             interruptions: INTERRUPTIONS.load(SeqCst),
         };
-        tri!(query.start());
+        if let Err(err) = query.start() {
+            // The query doesn't run, so it can't close the file of its sink.
+            let _stop = (*df).sink.as_ref().map(|sink| sink.stop_on_drop());
+            return make_error(err);
+        }
         std::ptr::null()
     })
 }

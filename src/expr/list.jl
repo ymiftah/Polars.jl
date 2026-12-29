@@ -35,7 +35,7 @@ module Lists
 
     First `n` elements of each list in `expr` (fewer if the list is shorter than `n`).
     """
-    @wrap_expr_method head(expr::Expr, n::Expr) polars_expr_list_head curried = true
+    @wrap_expr_method head(expr::Expr, n::Count) polars_expr_list_head curried = true
 
     """
         tail(expr::Polars.Expr, n)::Polars.Expr
@@ -43,7 +43,7 @@ module Lists
     Last `n` elements of each list in `expr` (fewer if the list is shorter than `n`). Complements
     [`head`](@ref).
     """
-    @wrap_expr_method tail(expr::Expr, n::Expr) polars_expr_list_tail curried = true
+    @wrap_expr_method tail(expr::Expr, n::Count) polars_expr_list_tail curried = true
 
     """
         shift(expr::Polars.Expr, periods)::Polars.Expr
@@ -51,9 +51,9 @@ module Lists
     Shifts each list's elements by `periods` (negative shifts up), filling vacated positions with
     `null` -- the per-list analogue of the top-level [`shift`](@ref).
     """
-    @wrap_expr_method shift(expr::Expr, n::Expr) polars_expr_list_shift curried = true
+    @wrap_expr_method shift(expr::Expr, n::Count) polars_expr_list_shift curried = true
 
-    @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)." curried = true
+    @wrap_expr_method get(expr::Expr, index::Count; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)." curried = true
 
     """
         gather(expr::Polars.Expr, index; null_on_oob::Bool=false)::Polars.Expr
@@ -67,12 +67,12 @@ module Lists
     like `lit([0, -1])` still works but prints an upstream deprecation warning (`list.gather with a flat
     datatype is deprecated`).
     """
-    @wrap_expr_method gather(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_gather
+    @wrap_expr_method gather(expr::Expr, index::Count; null_on_oob::Bool = false) polars_expr_list_gather
     gather(expr::ExprLike, index::AbstractVector{<:Union{Missing, Integer}}; kw...) =
         gather(expr, implode(convert(Expr, index)); kw...)
     gather(expr::ExprLike, index::Integer; kw...) = gather(expr, [index]; kw...)
 
-    @wrap_expr_method gather_every(expr::Expr, n::Expr; offset::Expr = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)."
+    @wrap_expr_method gather_every(expr::Expr, n::Count; offset::Count = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)."
 
     """
         sample_n(expr::Polars.Expr, n; with_replacement::Bool=false, shuffle::Bool=false,
@@ -81,7 +81,7 @@ module Lists
     Randomly samples `n` elements from each list of `expr`.
     """
     @wrap_expr_method sample_n(
-        expr::Expr, n::Expr; with_replacement::Bool = false, shuffle::Bool = false,
+        expr::Expr, n::Count; with_replacement::Bool = false, shuffle::Bool = false,
         seed::Union{Nothing, Integer} = nothing
     ) polars_expr_list_sample_n
 
@@ -92,7 +92,7 @@ module Lists
     Randomly samples a `fraction` of each list's elements from `expr`.
     """
     @wrap_expr_method sample_fraction(
-        expr::Expr, fraction::Expr; with_replacement::Bool = false, shuffle::Bool = false,
+        expr::Expr, fraction::Count; with_replacement::Bool = false, shuffle::Bool = false,
         seed::Union{Nothing, Integer} = nothing
     ) polars_expr_list_sample_fraction
     export sample_fraction
@@ -106,7 +106,7 @@ module Lists
 
     @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_list_join "Joins the string elements of each list in `expr` into a single string, separated by `separator`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, a `null` element makes that list's whole result `null` instead. Distinct from [`Strings.join`](@ref Polars.Strings.join) (an aggregation across *all* rows into one value) -- this joins each row's own list independently." curried = true
 
-    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`Lists.head`](@ref Polars.Lists.head) and `Lists.tail` for the fixed-endpoint special cases." curried = true
+    @wrap_expr_method slice(expr::Expr, offset::Count, length::Count) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`Lists.head`](@ref Polars.Lists.head) and `Lists.tail` for the fixed-endpoint special cases." curried = true
     export slice
 
     """

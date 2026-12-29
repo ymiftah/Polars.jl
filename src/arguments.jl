@@ -33,7 +33,8 @@ _str(s::AbstractString) = _str(String(s)) # whose length can be another one, if 
 `file:///C:/dir` there, polars would look for `/C:/dir`.
 """
 function _path(path::AbstractString)
-    (path == "~" || startswith(path, "~/")) && return homedir() * chop(path; head = 1, tail = 0)
+    home = path == "~" || startswith(path, "~/") || (Sys.iswindows() && startswith(path, "~\\"))
+    home && return homedir() * chop(path; head = 1, tail = 0)
     return Sys.iswindows() ? replace(path, r"^file:///(?=[A-Za-z]:)" => "") : path
 end
 

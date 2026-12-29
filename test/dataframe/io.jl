@@ -77,7 +77,17 @@ end
     @test islink(link)
     @test read(path, String) == "x\n2\n4\n"
 
-    withenv(() -> write_csv("~/f", df), "HOME" => dir, "USERPROFILE" => dir)
+    for home in (Sys.iswindows() ? ("~/f", "~\\f") : ("~/f",))
+        rm(path)
+        withenv(() -> write_csv(home, df), "HOME" => dir, "USERPROFILE" => dir)
+        @test read(path, String) == "x\n1\n2\n"
+    end
+
+    # one to a file that isn't there yet stays, and nothing else, if the write fails
+    rm(path)
+    @test_throws PolarsError sink_csv(select(lazy(DataFrame((; s = ["1", "x"]))), cast(col("s"), Int64)), link)
+    @test readdir(dir) == ["link"] && islink(link)
+    write_csv(link, df)
     @test read(path, String) == "x\n1\n2\n"
 end
 

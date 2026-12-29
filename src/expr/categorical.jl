@@ -22,7 +22,8 @@ module Categoricals
     end
     @curry slice(offset::Integer, length::Union{Nothing, Integer} = nothing)
 
-    export starts_with, ends_with, slice
+    # `slice` has the name of a function of `Polars`.
+    export starts_with, ends_with
 end # module Categoricals
 
 export Categoricals

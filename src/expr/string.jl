@@ -1,5 +1,5 @@
 module Strings
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, implode,
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, ColId, Expr, ExprLike, _count, implode,
         _plain_value_type_code
 
     @wrap_simple_ops begin
@@ -27,6 +27,8 @@ module Strings
         gen_impl_expr_binary_str!(polars_expr_str_zfill, StringNameSpace::zfill, "Left-pads each string of `a` with `'0'` up to a total width of `b` (a leading `+`/`-` sign, if present, stays before the padding).\n\nNote: the width is in bytes of UTF-8, not characters, so a string with non-ASCII characters is padded less. Use `pad_start` with `'0'` to pad by characters.\n\n!!! note \"Has a curried form\"\n    `zfill(width)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     end
 
+    zfill(a::ExprLike, b::ColId) = zfill(a, _count(b))
+
     # Not in the block above, which would export them: `Polars` itself has a `head` and a `tail`.
     """
         head(expr::Polars.Expr, n)::Polars.Expr
@@ -34,7 +36,7 @@ module Strings
     First `n` characters of each string in `expr` (negative `n` keeps all but the last `|n|`
     characters; fewer than `n` characters if the string is shorter).
     """
-    @wrap_expr_method head(expr::Expr, n::Expr) polars_expr_str_head curried = true
+    @wrap_expr_method head(expr::Expr, n::Count) polars_expr_str_head curried = true
 
     """
         tail(expr::Polars.Expr, n)::Polars.Expr
@@ -42,17 +44,17 @@ module Strings
     Last `n` characters of each string in `expr` (negative `n` skips the first `|n|` characters
     instead; fewer than `n` characters if the string is shorter).
     """
-    @wrap_expr_method tail(expr::Expr, n::Expr) polars_expr_str_tail curried = true
+    @wrap_expr_method tail(expr::Expr, n::Count) polars_expr_str_tail curried = true
 
     @wrap_expr_method contains(expr::Expr, pat::Expr; strict::Bool = true) polars_expr_str_contains "Check if the string contains a match for the regex `pat`. If `strict` is `true` (default), an invalid regex raises an error; if `false`, it returns `null` instead. For a plain substring (non-regex) check, use [`contains_literal`](@ref)." curried = true
 
     @wrap_expr_method find(expr::Expr, pat::Expr; strict::Bool = true) polars_expr_str_find "Offset of the start of the first match of the regex `pat` in each string of `expr` (`null` if there is no match), counted in bytes from 0. That is the number of characters before the match only if they are all ASCII, so it does not go with [`slice`](@ref Polars.Strings.slice) for other text. If `strict` is `true` (default), an invalid regex raises an error; if `false`, it returns `null` instead. For a plain substring (non-regex) search, build the literal-search equivalent via [`contains_literal`](@ref) instead." curried = true
 
-    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_str_slice "Extracts a substring starting at `offset` (0-indexed; negative indexes from the end) with the given `length` (extends to the end of the string if `length` is `null`)." curried = true
+    @wrap_expr_method slice(expr::Expr, offset::Count, length::Count) polars_expr_str_slice "Extracts a substring starting at `offset` (0-indexed; negative indexes from the end) with the given `length` (extends to the end of the string if `length` is `null`)." curried = true
 
-    @wrap_expr_method pad_start(expr::Expr, length::Expr; fill_char::Char = ' ') polars_expr_str_pad_start "Pads each string of `expr` on the left with `fill_char` until it reaches `length` characters (no-op for a string already at least that long). `length` is an integer literal or an expression (e.g. another column), giving a per-row target length." curried = true
+    @wrap_expr_method pad_start(expr::Expr, length::Count; fill_char::Char = ' ') polars_expr_str_pad_start "Pads each string of `expr` on the left with `fill_char` until it reaches `length` characters (no-op for a string already at least that long). `length` is an integer literal or an expression (e.g. another column), giving a per-row target length." curried = true
 
-    @wrap_expr_method pad_end(expr::Expr, length::Expr; fill_char::Char = ' ') polars_expr_str_pad_end "Pads each string of `expr` on the right with `fill_char` until it reaches `length` characters (no-op for a string already at least that long). `length` is an integer literal or an expression (e.g. another column), giving a per-row target length." curried = true
+    @wrap_expr_method pad_end(expr::Expr, length::Count; fill_char::Char = ' ') polars_expr_str_pad_end "Pads each string of `expr` on the right with `fill_char` until it reaches `length` characters (no-op for a string already at least that long). `length` is an integer literal or an expression (e.g. another column), giving a per-row target length." curried = true
 
     @wrap_expr_method replace(expr::Expr, pat::Expr, value::Expr; literal::Bool = false) polars_expr_str_replace "Replaces the first match of `pat` with `value`. If `literal` is `true`, `pat` is treated as a plain substring rather than a regex." curried = true
 

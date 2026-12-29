@@ -774,11 +774,13 @@ end
     @test out(xy, fold(add, lit(0), col("*"); return_type = Float64)) == [1.5, 3.5, 5.5]
     @test out(xy, fold(add, 0, "x", "y")) == [1.5, 3.5, 5.5]
     @test out(xy, fold(add, 0, ["x", col("y") * 2]; return_type = Float64)) == [3, 6, 9]
-    @test out(xy, fold(add, "y", "x"; return_type = Float64)) == [1.5, 3.5, 5.5]
+    @test out(xy, fold(add, col("y"), "x"; return_type = Float64)) == [1.5, 3.5, 5.5]
     @test out(xy, fold(add, 0, Selectors.numeric(); return_type = Float64)) == [1.5, 3.5, 5.5]
     # in the order of the columns, which `-` shows
     @test out(xy, fold((acc, x) -> acc .- 2 .* x, 100, "x", "y"; return_type = Float64)) == [97, 93, 89]
-    @test out((; a = ["x", "y"], b = ["é", missing]), fold((acc, s) -> acc .* coalesce.(s, "-"), lit(""), "a", "b"; return_type = String)) == ["xé", "y-"]
+    @test out((; a = ["x", "y"], b = ["é", missing]), fold((acc, s) -> acc .* coalesce.(s, "-"), "", "a", "b"; return_type = String)) == ["xé", "y-"]
+    # a string to start with is a value, also if there is a column of that name
+    @test out((; a = ["x", "y"], b = ["é", "z"]), fold((acc, s) -> acc .* s, "a", "b"; return_type = String)) == ["aé", "az"]
 
     df = lazy(DataFrame((; a = [1, 2, 3], b = [0, 1, 2])))
     rows(f) = Tables.rowtable(collect(filter(df, fold(f, true, col("a") > 1, col("b") > 1; return_type = Bool)); engine))
@@ -787,6 +789,7 @@ end
 
     groups = agg(group_by(lazy(DataFrame((; g = [1, 1, 2], x = [1, 2, 3], y = [10, 20, 30]))), "g"), fold((acc, x) -> acc .+ sum(x), 0, "x", "y"; return_type = Int64, returns_scalar = true) |> alias("s"))
     @test Tables.rowtable(sort(collect(groups; engine), "g")) == [(g = 1, s = 33), (g = 2, s = 33)]
-    @test_throws ArgumentError fold(add, 0)
+    @test out(xy, fold(add, 5)) == out(xy, fold(add, 5, [])) == out(xy, fold(add, 5, Selectors.string())) == [5]
+    @test contains(sprint(showerror, raised(() -> out(xy, fold(add, Selectors.string(), Selectors.string())))), "no column to call")
     @test raised(() -> out(xy, fold((acc, x) -> error("no such thing"), 0, "x"; return_type = Int64))) isa Exception
 end

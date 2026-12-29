@@ -84,7 +84,8 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `Dt.time` | `Dt.time(...)` | Collides with `Base.time` |
 | `Strings.contains`, `replace`, `join`, `reverse` | `Strings.foo(...)` | Collide with `Base` names |
 | `Lists.head`, `tail`, `shift`, `gather`, `gather_every`, `sample_n`, `union`, `std`, `var`, `agg`, `get`, `contains`, `apply` | `Lists.foo(...)` | Collide with `Base` or top-level `Polars` names (and `apply` is qualified-only) |
-| `Arrays.head`, `tail`, `shift`, `get`, `contains`, `std`, `var`, `agg`, `apply`, `unique`, ... | `Arrays.foo(...)` | As for `Lists` |
+| `Arrays.head`, `tail`, `slice`, `shift`, `get`, `contains`, `mean`, `std`, `var`, `agg`, `apply`, `unique`, ... | `Arrays.foo(...)` | As for `Lists` |
+| `Categoricals.slice` | `Categoricals.slice(...)` | Collides with the top-level `slice` |
 | `Selectors.all`, `float`, `string`, `time`, `contains`, `empty` | `Selectors.foo(...)` | Collide with `Base` names |
 | `Meta` | `Polars.Meta.foo(...)` | Collides with exported `Base.Meta` |
 

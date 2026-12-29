@@ -20,11 +20,13 @@ failed `write` has created is removed.
 function _overwriting(write::F, path::String) where {F}
     path = _path(path)
     target = _local_path(path)
-    if target !== nothing && !ispath(target) && !islink(target)
+    if target !== nothing && !ispath(target)
+        dangling = islink(target) # the new file is where the link points to
         try
             write(path)
         catch
-            _remove(target)
+            dangling || _remove(target)
+            dangling && ispath(target) && _remove(realpath(target))
             rethrow()
         end
         return nothing

@@ -99,7 +99,7 @@ with_columns(
 
 ## Casting
 
-Use `cast` to convert an expression to another data type. By default (`strict = false`), values that cannot be represented in the target type become `missing`; pass `strict = true` to raise a `PolarsError` instead:
+Use `cast` to convert an expression to another data type. By default, a value that cannot be represented in the target type raises a `PolarsError`; pass `strict = false` to make it `missing` instead:
 
 ```@example basic-ops
 select(

@@ -371,6 +371,10 @@ _as_expr(x) = throw(
     )
 )
 
+"""The expression of a number: a value, or the name of a column that has one for each row."""
+_count(x) = convert(Expr, x)
+_count(x::ColId) = _as_expr(x)
+
 _not_a_column(x) = "Use `lit` for a column of a single value"
 
 # Base would compare the expression with each of the values, and fail on the first result, which is no `Bool`.
@@ -499,7 +503,7 @@ end
 
 """
     cast(expr::Polars.Expr, dtype::Type; time_unit::Symbol=:us,
-         time_zone::Union{Nothing,AbstractString}=nothing)::Polars.Expr
+         time_zone::Union{Nothing,AbstractString}=nothing, strict::Bool=true)::Polars.Expr
     cast(dtype::Type; kwargs...)::Base.Callable
 
 Casts the series represented by the expression to the provided `dtype`.
@@ -772,6 +776,11 @@ end
     gen_impl_expr_binary!(polars_expr_dot, Expr::dot, "The dot product of two columns: the sum of their elementwise product, as a single row.")
 end
 
+# See `Count` in `src/macros.jl`.
+for f in (:shift, :pct_change, :dot, :arctan2)
+    @eval $f(a::ExprLike, b::ColId) = $f(a, _count(b))
+end
+
 """
     entropy(expr::Polars.Expr; base::Real=ℯ, normalize::Bool=true)::Polars.Expr
     entropy(; base::Real=ℯ, normalize::Bool=true)
@@ -790,7 +799,7 @@ The Shannon entropy of `expr`'s value distribution, as a single row. `base` is t
 Appends `n` copies of `value` to the end of `expr`. `value` and `n` may be expressions or plain
 scalars; `value` may be `missing`, which appends nulls.
 """
-@wrap_expr_method extend_constant(expr::Expr, value::Expr, n::Expr) polars_expr_extend_constant
+@wrap_expr_method extend_constant(expr::Expr, value::Expr, n::Count) polars_expr_extend_constant
 
 """
     shuffle(expr::Polars.Expr; seed::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -1001,9 +1010,9 @@ backward_fill(expr::ExprLike; limit::Union{Nothing, Integer} = nothing) = fill_n
 
 export forward_fill, backward_fill
 
-@wrap_expr_method shift_and_fill(expr::Expr, n::Expr, fill_value::Expr) polars_expr_shift_and_fill "Like [`shift`](@ref), but the positions vacated by the shift are filled with `fill_value` instead of `missing`."
+@wrap_expr_method shift_and_fill(expr::Expr, n::Count, fill_value::Expr) polars_expr_shift_and_fill "Like [`shift`](@ref), but the positions vacated by the shift are filled with `fill_value` instead of `missing`."
 # See `_choices`: the value fills in for a null, so it doesn't change the column's type.
-shift_and_fill(expr::ExprLike, n, fill_value::Int64) = shift_and_fill(expr, convert(Expr, n), _choice(fill_value))
+shift_and_fill(expr::ExprLike, n, fill_value::Int64) = shift_and_fill(expr, _count(n), _choice(fill_value))
 export shift_and_fill
 
 """
@@ -1014,12 +1023,12 @@ Rounds to `decimals` decimal places, breaking ties according to `mode`: one of
 """
 @wrap_expr_method Base.round(expr::Expr, decimals::Integer = 0; mode::Symbol = :half_to_even) polars_expr_round
 
-@wrap_expr_method clip(expr::Expr, min::Expr, max::Expr) polars_expr_clip "Clips the values to the `[min, max]` range (values outside are set to the nearest bound)." curried = true
+@wrap_expr_method clip(expr::Expr, min::Count, max::Count) polars_expr_clip "Clips the values to the `[min, max]` range (values outside are set to the nearest bound)." curried = true
 export clip
 
-@wrap_expr_method clip_min(expr::Expr, min::Expr) polars_expr_clip_min "Clips values below `min` up to `min` (values `>= min`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_max`](@ref) for the upper-bound-only form." curried = true
+@wrap_expr_method clip_min(expr::Expr, min::Count) polars_expr_clip_min "Clips values below `min` up to `min` (values `>= min`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_max`](@ref) for the upper-bound-only form." curried = true
 
-@wrap_expr_method clip_max(expr::Expr, max::Expr) polars_expr_clip_max "Clips values above `max` down to `max` (values `<= max`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_min`](@ref) for the lower-bound-only form." curried = true
+@wrap_expr_method clip_max(expr::Expr, max::Count) polars_expr_clip_max "Clips values above `max` down to `max` (values `<= max`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_min`](@ref) for the lower-bound-only form." curried = true
 
 export clip_min, clip_max
 
@@ -1287,7 +1296,7 @@ end
 
 export index_of, arg_true, arg_where, search_sorted, repeat_by, hash_values
 
-@wrap_expr_method gather(expr::Expr, idx::Expr; null_on_oob::Bool = false) polars_expr_gather "Take values by index. `idx` is an expression, or an integer vector promoted via [`lit`](@ref).\n\n`null_on_oob` sets the behaviour when an index is out of bounds: `true` gives `missing`, `false` (the default) raises a [`PolarsError`](@ref) when the result is collected.\n\n!!! note \"Indices are 0-based\"\n    `idx` is 0-based, and negative indices count from the end. This differs from [`Polars.nth`](@ref) and `Selectors.by_index`, which are 1-based: those select a column from a position the caller writes literally, whereas `idx` here is data, and usually comes from [`arg_sort`](@ref), `arg_min` or `arg_max`, which return 0-based positions. Sharing one convention lets `gather(x, arg_sort(y))` compose without an offset."
+@wrap_expr_method gather(expr::Expr, idx::Count; null_on_oob::Bool = false) polars_expr_gather "Take values by index. `idx` is an expression, or an integer vector promoted via [`lit`](@ref).\n\n`null_on_oob` sets the behaviour when an index is out of bounds: `true` gives `missing`, `false` (the default) raises a [`PolarsError`](@ref) when the result is collected.\n\n!!! note \"Indices are 0-based\"\n    `idx` is 0-based, and negative indices count from the end. This differs from [`Polars.nth`](@ref) and `Selectors.by_index`, which are 1-based: those select a column from a position the caller writes literally, whereas `idx` here is data, and usually comes from [`arg_sort`](@ref), `arg_min` or `arg_max`, which return 0-based positions. Sharing one convention lets `gather(x, arg_sort(y))` compose without an offset."
 
 export gather
 
@@ -1396,7 +1405,7 @@ behaviour when `index` is out of bounds: `true` gives `missing`, `false` (the de
     (or possible) here; see the matching note on [`tail`](@ref) above for why this must be
     `Base.get(...)`, not a plain `function get(...)`.
 """
-@wrap_expr_method Base.get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_get
+@wrap_expr_method Base.get(expr::Expr, index::Count; null_on_oob::Bool = false) polars_expr_get
 
 """
     top_k_by(expr::Polars.Expr, k, by...; rev=false)::Polars.Expr
@@ -1546,7 +1555,7 @@ Computes the first discrete difference between shifted items (`expr[i] - expr[i 
 `null_behavior` is one of `:ignore` (default, pads the first `n` values with `null`) or `:drop`
 (drops the first `n` values instead).
 """
-@wrap_expr_method Base.diff(expr::Expr, n::Expr = 1; null_behavior::Symbol = :ignore) polars_expr_diff
+@wrap_expr_method Base.diff(expr::Expr, n::Count = 1; null_behavior::Symbol = :ignore) polars_expr_diff
 
 # `to_lowercase`/`to_uppercase` are exported by `@wrap_simple_ops` itself (they're generated in
 # this file's block alongside `keep_name`), so they are deliberately absent here.
