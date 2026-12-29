@@ -12,7 +12,7 @@
 
 ### New
 
-- **Expressions:** `rolling_*_by`, `rolling` of an expression, `mode`, `approx_n_unique`, `unique_counts`, `hist`, `sample`, `search_sorted`, `index_of`, `arg_true`, `peak_min`, `peak_max`, `repeat_by`, `hash_values`, `int_ranges`, `Strings.json_decode`, `Strings.json_path_match`, `Strings.contains_any` and `Strings.to_time`.
+- **Expressions:** `rolling_*_by`, `rolling` of an expression, `Polars.mode`, `approx_n_unique`, `unique_counts`, `hist`, `Polars.sample`, `search_sorted`, `index_of`, `arg_true`, `peak_min`, `peak_max`, `repeat_by`, `hash_values`, `int_ranges`, `Strings.json_decode`, `Strings.json_path_match`, `Strings.contains_any` and `Strings.to_time`. `mode` and `sample` are not exported, as StatsBase.jl has functions of these names, which accept an expression too.
 - **Frames:** `join_where`, `to_dummies`, `unstack`, `collect_all`, `map_groups`, `glimpse`, `estimated_size`, `set_sorted`, `hstack` of two frames, `rename` with a function, `concat` with `how = :align`, and shortcuts such as `sum` and `len` on the result of `group_by`.
 - **Reading:** lists of paths, paths that start with `~/`, files that are in memory, `new_columns` and `encoding` for CSV, and a `schema` for JSON.
 - **Writing it shorter:** new columns as keywords in `select`, `with_columns` and `agg`, `when` without an `otherwise`, `replace` with pairs or a dictionary, `[df1; df2]`, `[df1 df2]`, `DataFrame("a" => [1, 2])`, and `over` with several `order_by` columns.
