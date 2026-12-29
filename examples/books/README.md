@@ -65,7 +65,7 @@ Where a default differs from Python's (see below), the port passes the argument,
 
 - Expressions: `mode`, `hash`, `approx_n_unique`, `search_sorted`, `unique_counts`, `repeat_by`, `arg_true`, `rolling`, `rolling_map`,
   `contains_any`, `to_time`, `int_ranges`, `datetime_ranges`, `len` of a column.
-- Frames: `align_frames`, `concat` with `align`, `unstack`, `collect_all`, `estimated_size`, `glimpse`, `profile`, `set_sorted`.
+- Frames: `align_frames`, `profile`.
 - Tools: settings for how tables print, a picture of a query plan (`explain` gives text), `assert_frame_equal`.
 
 The cloud chapter (c11) needs accounts, so its cells weren't run.

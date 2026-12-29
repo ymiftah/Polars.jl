@@ -79,6 +79,17 @@ Polars.native_repr
 print(Polars.native_repr(orders))
 ```
 
+```@docs
+glimpse
+estimated_size
+```
+
+`glimpse` prints one line per column, which suits a frame with many of them:
+
+```@example dataframe
+glimpse(orders)
+```
+
 ## Manipulation and selection
 
 Every verb below accepts `Expr` values, [`Selector`](@ref Polars.Selector)s, or plain column names (`String`/`Symbol`).
@@ -165,6 +176,10 @@ end
 
 ```@example dataframe
 rename(uppercase, orders)
+```
+
+```@docs
+set_sorted
 ```
 
 ### Sampling and duplicates

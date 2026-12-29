@@ -565,3 +565,48 @@ function n_unique(df::DataFrame; subset = nothing)
     return size(counted, 1) == 0 ? 0 : Int(counted[1][1])
 end
 
+"""
+    estimated_size(df::DataFrame, unit::Symbol=:b)::Union{Int, Float64}
+
+Returns an estimation of the total (heap) allocated size of the `DataFrame` in bytes, or in `unit`:
+`:b`, `:kb`, `:mb`, `:gb` or `:tb`, which count in steps of 1024.
+
+This estimation is the sum of the size of its buffers and validity, including nested arrays. Multiple
+arrays may share buffers and bitmaps, so the size of two frames is not the sum of the sizes computed
+here. A sliced array reports the size of the whole buffer it is a slice of, so this is an upper bound.
+"""
+function estimated_size(df::DataFrame, unit::Symbol = :b)
+    size = Int(polars_dataframe_estimated_size(df))
+    scale = _enum_lookup(unit, "unit", :b => 1, :kb => 1024, :mb => 1024^2, :gb => 1024^3, :tb => 1024^4)
+    return unit === :b ? size : size / scale
+end
+
+export estimated_size
+
+"""
+    set_sorted(lf::LazyFrame, column, more_columns...; descending::Bool=false, nulls_last::Bool=false)::LazyFrame
+    set_sorted(df::DataFrame, column; descending::Bool=false, nulls_last::Bool=false)::DataFrame
+
+Flag a column as sorted. This can speed up future operations.
+
+- `descending`: whether the column is sorted in descending order.
+- `nulls_last`: whether the nulls are at the end.
+
+!!! warning
+    This can lead to incorrect results if the data is NOT sorted! Use with care.
+
+Note: a `DataFrame` takes a single column, as in Python: several would suggest that it is sorted by their
+values combined, which is not what the flag says.
+"""
+set_sorted(df::DataFrame, column::ColId; descending::Bool = false, nulls_last::Bool = false) =
+    collect(set_sorted(lazy(df), column; descending, nulls_last))
+function set_sorted(
+        lf::LazyFrame, column::ColId, more_columns::ColId...; descending::Bool = false, nulls_last::Bool = false
+    )
+    columns = ColId[column, more_columns...]
+    missing_names = setdiff(String.(columns), String.(first(_names_and_types(lf))))
+    isempty(missing_names) || throw(ArgumentError("set_sorted: no column called $(join(repr.(missing_names), ", "))"))
+    return LazyFrame(polars_lazy_frame_set_sorted(lf, _names(columns)..., descending, nulls_last))
+end
+
+export set_sorted

@@ -900,3 +900,27 @@ end
     @test_throws PolarsError n_unique(df; subset = "nope")
 end
 
+@testset "estimated_size" begin
+    df = DataFrame((; id = [1, 2, 3], x = [10, 20, 30]))
+    @test estimated_size(df) === 48
+    @test estimated_size(df, :kb) == 48 / 1024
+    @test estimated_size(df, :mb) == 48 / 1024^2
+    @test estimated_size(DataFrame((;))) == 0
+    @test_throws ErrorException estimated_size(df, :zz)
+end
+
+# py-polars: operations/test_sort.py::test_set_sorted_schema
+@testset "set_sorted" begin
+    df = DataFrame((; a = [3, 2, 1], b = [1, 2, 3]))
+    @test set_sorted(df, "b") == df
+    @test set_sorted(df, :a; descending = true) == df
+    lf = set_sorted(lazy(df), "b", "a")
+    @test lf isa Polars.LazyFrame
+    @test collect(lf) == df
+    # polars trusts the flag: the largest value of a column sorted downwards is the first one
+    @test collect(collect(select(set_sorted(lazy(df), "b"; descending = true), max(col("b"))))[:b]) == [1]
+    @test collect(select(set_sorted(df, "b"; descending = true), max(col("b")))[:b]) == [1]
+    @test contains(explain(set_sorted(lazy(df), "a"; descending = true)), "descending: true, nulls_last: false")
+    @test contains(explain(set_sorted(lazy(df), "a"; nulls_last = true)), "descending: false, nulls_last: true")
+    @test_throws ArgumentError set_sorted(df, "nope")
+end
