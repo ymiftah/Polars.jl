@@ -607,8 +607,8 @@ end
     end
 end
 
-# `group_by(..).map_groups(f)` of py-polars is a loop over the groups here, and `pl.map_groups` is
-# `map_batches` inside `agg`.
+# `pl.map_groups` of py-polars is `map_batches` inside `agg`. `group_by(..).map_groups(f)` is
+# `map_groups(f, gb)`, tested in operations/group_by.jl.
 @testset "map_groups: ports of py-polars" begin
     column(df, name) = collect(df[name])
 

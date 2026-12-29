@@ -76,4 +76,4 @@ println(explain(lf))
 Polars.LazyGroupBy
 ```
 
-Returned by `group_by`, `group_by_dynamic`, and `rolling` on a `LazyFrame`. Pass it to [`agg`](@ref) to produce a `LazyFrame` of grouped aggregations.
+Returned by `group_by`, `group_by_dynamic`, and `rolling` on a `LazyFrame`. Pass it to [`agg`](@ref) to produce a `LazyFrame` of grouped aggregations, or to one of the shortcuts (`sum`, `len`, `head`, ...) listed under [Aggregation and group-by](@ref).

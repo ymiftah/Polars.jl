@@ -187,6 +187,42 @@ partition_by
 end
 ```
 
+For one aggregation of every column that isn't a key, there are shortcuts on the result of `group_by`, for both `GroupBy` and `LazyGroupBy`:
+
+| Shortcut | Same as |
+|---|---|
+| `sum(gb)`, `mean(gb)`, `median(gb)`, `min(gb)`, `max(gb)`, `n_unique(gb)` | `agg(gb, col("*") \|> sum)`, ... |
+| `first(gb)`, `last(gb)` of lazy groups only: `first` of the groups of a `DataFrame` is the first group | `agg(gb, col("*") \|> first)`, ... |
+| `quantile(gb, q; method)` | `agg(gb, quantile(col("*"), q; method))` |
+| `all(gb)` | `agg(gb, col("*"))`: a list of the values of each group |
+| `len(gb; name = "len")`, `count(gb)` | `agg(gb, len() \|> alias(name))`: the rows of each group |
+| `head(gb, n)`, `tail(gb, n)` | the first or last `n` rows of each group |
+
+```@example dataframe
+@chain orders begin
+    group_by("store"; maintain_order = true)
+    len
+end
+```
+
+```@example dataframe
+@chain orders begin
+    select("store", "qty", "price")
+    group_by("store"; maintain_order = true)
+    sum
+end
+```
+
+```@docs
+map_groups
+```
+
+```@example dataframe
+map_groups(group_by(orders, "store"; maintain_order = true)) do group
+    head(sort(group, "price"), 1)
+end
+```
+
 You can also iterate over an eager `GroupBy` directly, or split it into a vector of frames with `partition_by`:
 
 ```@example dataframe
