@@ -402,7 +402,7 @@ end
 @testset "join keys can't be a multi-column selection" begin
     df, df2 = DataFrame((; x = [1])), DataFrame((; x = [1], y = [2]))
     @test_throws PolarsError innerjoin(df, df2, col("*"))
-    @test_throws PolarsError innerjoin(df, df2, nth(1))
+    @test_throws PolarsError innerjoin(df, df2, nth(0))
 end
 
 # py-polars: operations/test_join.py::test_join_results_in_duplicate_names

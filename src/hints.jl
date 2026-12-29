@@ -65,7 +65,9 @@ const _OTHER_NAMES = Dict{Any, String}(
     strip => "`Strings.strip_chars(expr)`", split => "`Strings.split(expr, by)`",
     replace => "`Strings.replace(expr, pattern, value)` for text, and `Polars.replace(expr, old, new)` for values",
     (//) => "`fld(a, b)` for the floor division that is `//` in Python, and `a ÷ b` for the one that rounds towards zero",
-    ismissing => "`is_null(expr)`",
+    ismissing => "`is_null(expr)`", ifelse => "`when(condition, then, otherwise)`", clamp => "`clip(expr, low, high)`",
+    getindex => "`get(expr, 0)` for the first value, and `gather(expr, [0, 2])` or `slice(expr, 0, 2)` for several. " *
+        "`Lists.get(expr, 0)` is the first value of each list. These functions count from 0",
 )
 
 const _OTHER_KEYWORDS = Dict{Symbol, String}(
@@ -109,13 +111,13 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
         elseif f === filter && !isempty(kwargs)
             push!(hints, "A condition is an expression: `filter(df, col(\"a\") == 1)`.")
         end
-    elseif in_polars && f in (select, with_columns, agg, group_by, drop, drop_nulls, explode, unpivot, pivot, innerjoin, leftjoin)
+    elseif in_polars && f in (select, with_columns, agg, group_by, drop, drop_nulls, explode, unpivot, pivot)
         push!(
             hints, "What `$(nameof(f))` works on is its first argument: `$(nameof(f))(x, ...)`. A pipeline is " *
                 "`x |> x -> $(nameof(f))(x, ...)`, or `@chain x begin $(nameof(f))(...) end` with Chain.jl."
         )
     elseif f === col && any(T -> T isa Type && T <: Integer, argtypes)
-        push!(hints, "`nth(1)` is the first column.")
+        push!(hints, "`nth(0)` is the first column.")
     elseif f === len
         push!(hints, "`len()` is the number of rows, and `count(expr)` the number of values of a column that aren't null.")
     end

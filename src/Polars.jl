@@ -73,6 +73,13 @@ using .API
 using Dates
 using Statistics
 
+# Functions that other packages have too, for their own types. We add methods to theirs, so that a name is
+# the same function wherever it comes from, and `using Polars, DataFrames` or `using Polars, Random` leaves
+# no name undefined for being exported twice.
+import DataAPI: innerjoin, leftjoin, rightjoin, outerjoin, semijoin, antijoin, crossjoin, describe
+import LinearAlgebra: dot, rank
+import Random: shuffle
+
 include("./handles.jl")
 
 # How Julia values become the arguments of a C function: strings, lists of names, optional numbers and

@@ -56,7 +56,7 @@ julia> sort(df, col("letters"); rev=true)
 Base.sort(df::LazyFrame, exprs...; rev = false, stable = true, nulls_last = false) =
     _sort!(clone(df), collect(exprs)::Vector, rev, stable, nulls_last)
 Base.sort(df::DataFrame, exprs...; rev = false, stable = true, nulls_last = false) =
-    _sort!(lazy(df), collect(exprs)::Vector, rev, stable, nulls_last) |> collect
+    _sort!(lazy(df), collect(exprs)::Vector, rev, stable, nulls_last) |> _collect_eager(df)
 
 """
     _descending(rev, n_keys::Int)::Vector{Bool}
@@ -105,7 +105,7 @@ ignores.
 top_k(df::LazyFrame, k::Integer, exprs...; rev = false, stable = true) =
     _top_or_bottom_k!(clone(df), k, collect(exprs)::Vector, rev, stable, false)
 top_k(df::DataFrame, k::Integer, exprs...; rev = false, stable = true) =
-    _top_or_bottom_k!(lazy(df), k, collect(exprs)::Vector, rev, stable, false) |> collect
+    _top_or_bottom_k!(lazy(df), k, collect(exprs)::Vector, rev, stable, false) |> _collect_eager(df)
 
 """
     bottom_k(df::LazyFrame, k::Integer, exprs...; rev=false, stable=true)::LazyFrame
@@ -117,7 +117,7 @@ The complement of [`top_k`](@ref): returns the `k` rows of `df` with the smalles
 bottom_k(df::LazyFrame, k::Integer, exprs...; rev = false, stable = true) =
     _top_or_bottom_k!(clone(df), k, collect(exprs)::Vector, rev, stable, true)
 bottom_k(df::DataFrame, k::Integer, exprs...; rev = false, stable = true) =
-    _top_or_bottom_k!(lazy(df), k, collect(exprs)::Vector, rev, stable, true) |> collect
+    _top_or_bottom_k!(lazy(df), k, collect(exprs)::Vector, rev, stable, true) |> _collect_eager(df)
 
 function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable, bottom::Bool)
     # See the identical comment in `_sort!`: the key count must come from the flattened list, not
@@ -145,7 +145,7 @@ Note: distinct from the `Expr`-level [`slice`](@ref), which slices one expressio
 not the whole frame's rows.
 """
 slice(df::LazyFrame, offset::Integer, length::Integer) = _slice!(clone(df), offset, length)
-slice(df::DataFrame, offset::Integer, length::Integer) = _slice!(lazy(df), offset, length) |> collect
+slice(df::DataFrame, offset::Integer, length::Integer) = _slice!(lazy(df), offset, length) |> _collect_eager(df)
 
 function _slice!(df::LazyFrame, offset::Integer, length::Integer)
     API.polars_lazy_frame_slice(df, offset, length)

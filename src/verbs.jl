@@ -22,7 +22,7 @@ With `maintain_order=true`, the order of kept rows is maintained; with `maintain
 default), the order of the kept rows may change.
 """
 Base.unique(df::DataFrame, subset::Vector{<:ColId} = String[]; keep::Symbol = :any, maintain_order::Bool = false) =
-    unique(lazy(df), subset; keep, maintain_order) |> collect
+    unique(lazy(df), subset; keep, maintain_order) |> _collect_eager(df)
 function Base.unique(
         lf::LazyFrame, subset::Vector{<:ColId} = String[];
         keep::Symbol = :any, maintain_order::Bool = false
@@ -34,7 +34,7 @@ function Base.unique(df::LazyFrame, subset::Vararg{ColId}; keep::Symbol = :any, 
     return Base.unique(df, collect(subset); keep, maintain_order)
 end
 Base.unique(df::DataFrame, subset::Vararg{ColId}; keep::Symbol = :any, maintain_order::Bool = false) =
-    Base.unique(lazy(df), subset...; keep, maintain_order) |> collect
+    Base.unique(lazy(df), subset...; keep, maintain_order) |> _collect_eager(df)
 
 """
     drop(lf::LazyFrame, columns::Vector{String}; strict::Bool=true)::LazyFrame
@@ -51,7 +51,7 @@ own `strict` convention.
 drop(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...; strict::Bool = true) =
     drop(df, ColId[column, columns...]; strict)
 drop(df::DataFrame, columns::Vector{<:ColId}; strict::Bool = true) =
-    drop(lazy(df), columns; strict) |> collect
+    drop(lazy(df), columns; strict) |> _collect_eager(df)
 drop(lf::LazyFrame, columns::Vector{<:ColId}; strict::Bool = true) =
     LazyFrame(polars_lazy_frame_drop(lf, _names(columns)..., strict))
 
@@ -70,7 +70,7 @@ are renamed (others are ignored).
 The names can also be given as pairs, `rename(df, "a" => "x", "b" => "y")`, or as a dictionary.
 """
 Base.rename(df::DataFrame, existing::Vector{<:ColId}, new::Vector{<:ColId}; strict::Bool = true) =
-    Base.rename(lazy(df), existing, new; strict) |> collect
+    Base.rename(lazy(df), existing, new; strict) |> _collect_eager(df)
 function Base.rename(lf::LazyFrame, existing::Vector{<:ColId}, new::Vector{<:ColId}; strict::Bool = true)
     length(existing) == length(new) || error("existing and new must have the same length")
     existing, existing_lens, n = _names(existing)
@@ -80,7 +80,7 @@ function Base.rename(lf::LazyFrame, existing::Vector{<:ColId}, new::Vector{<:Col
 end
 
 Base.rename(df::DataFrame, pairs::Vararg{Pair{<:ColId, <:ColId}}; strict::Bool = true) =
-    Base.rename(lazy(df), pairs...; strict) |> collect
+    Base.rename(lazy(df), pairs...; strict) |> _collect_eager(df)
 function Base.rename(lf::LazyFrame, pairs::Vararg{Pair{<:ColId, <:ColId}}; strict::Bool = true)
     existing = ColId[k for (k, v) in pairs]
     new = ColId[v for (k, v) in pairs]
@@ -133,7 +133,7 @@ no way to distinguish "not provided" from "provided empty" once both collapse to
 """
 drop_nulls(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...) =
     drop_nulls(df, ColId[column, columns...])
-drop_nulls(df::DataFrame, subset::Vector{<:ColId} = String[]) = drop_nulls(lazy(df), subset) |> collect
+drop_nulls(df::DataFrame, subset::Vector{<:ColId} = String[]) = drop_nulls(lazy(df), subset) |> _collect_eager(df)
 drop_nulls(lf::LazyFrame, subset::Vector{<:ColId} = String[]) =
     LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(subset)...))
 
@@ -148,7 +148,7 @@ This can have a negative effect on query performance -- it may, for instance, bl
 pushdown optimization.
 """
 with_row_index(df::DataFrame, name::ColId = "index"; offset::Integer = 0) =
-    with_row_index(lazy(df), name; offset) |> collect
+    with_row_index(lazy(df), name; offset) |> _collect_eager(df)
 with_row_index(lf::LazyFrame, name::ColId = "index"; offset::Integer = 0) =
     LazyFrame(polars_lazy_frame_with_row_index(lf, _str(String(name))..., offset, true))
 
@@ -181,6 +181,23 @@ function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
 end
 concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) = how in _ALIGN ? _concat_aligned(frames, how) :
     LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
+
+# `[df1; df2]` and `[df1 df2]` would be a vector and a matrix of frames.
+"""
+    vcat(df::DataFrame, dfs::DataFrame...)::DataFrame
+    vcat(lf::LazyFrame, lfs::LazyFrame...)::LazyFrame
+
+The rows of all frames, one below the other, as [`concat`](@ref) does it. `[df1; df2]` is the same.
+"""
+Base.vcat(df::DataFrame, dfs::DataFrame...) = concat(DataFrame[df, dfs...])
+Base.vcat(lf::LazyFrame, lfs::LazyFrame...) = concat(LazyFrame[lf, lfs...])
+
+"""
+    hcat(df::DataFrame, dfs::DataFrame...)::DataFrame
+
+The columns of all frames, side by side, as [`hstack`](@ref) does it. `[df1 df2]` is the same.
+"""
+Base.hcat(df::DataFrame, dfs::DataFrame...) = foldl(hstack, dfs; init = df)
 
 const _ALIGN = (:align, :align_full, :align_inner, :align_left, :align_right)
 
@@ -259,7 +276,7 @@ function fill_null(df::LazyFrame, value)
     value isa AbstractString && (value = lit(value))
     return with_columns(df, fill_null(Selectors.as_expr(columns | Selectors.by_dtype(Missing)), value))
 end
-fill_null(df::DataFrame, value) = fill_null(lazy(df), value) |> collect
+fill_null(df::DataFrame, value) = fill_null(lazy(df), value) |> _collect_eager(df)
 
 """The columns of a frame that `fill_null` fills with a plain value like this one, or `nothing` if it
 is not restricted to some."""
@@ -284,7 +301,7 @@ function cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool = false)
     exprs = Expr[cast(_exact_col(name), dtype; strict) for (name, dtype) in dtypes]
     return with_columns(df, exprs...)
 end
-cast(df::DataFrame, dtypes::AbstractDict; strict::Bool = false) = cast(lazy(df), dtypes; strict) |> collect
+cast(df::DataFrame, dtypes::AbstractDict; strict::Bool = false) = cast(lazy(df), dtypes; strict) |> _collect_eager(df)
 
 """
     cast(df::LazyFrame, dtype::Type; strict::Bool=false)::LazyFrame
@@ -302,7 +319,7 @@ function cast(df::LazyFrame, dtype::Type; strict::Bool = false)
     value_type === nothing && error("could not cast to type $dtype")
     return LazyFrame(polars_lazy_frame_cast_all(df, value_type, strict))
 end
-cast(df::DataFrame, dtype::Type; strict::Bool = false) = cast(lazy(df), dtype; strict) |> collect
+cast(df::DataFrame, dtype::Type; strict::Bool = false) = cast(lazy(df), dtype; strict) |> _collect_eager(df)
 
 export fill_null, cast
 
@@ -311,7 +328,7 @@ export fill_null, cast
 
 What the C function `f!(df, args...)`, which changes the frame that it is given, makes of a copy of `df`.
 """
-_apply(f!::F, df::DataFrame, args...) where {F} = _apply(f!, lazy(df), args...) |> collect
+_apply(f!::F, df::DataFrame, args...) where {F} = _apply(f!, lazy(df), args...) |> _collect_eager(df)
 function _apply(f!::F, df::LazyFrame, args...) where {F}
     out = clone(df)
     f!(out, args...)
@@ -423,7 +440,7 @@ function Base.prod(df::LazyFrame)
     end
     return select(df, exprs...)
 end
-Base.prod(df::DataFrame) = Base.prod(lazy(df)) |> collect
+Base.prod(df::DataFrame) = Base.prod(lazy(df)) |> _collect_eager(df)
 
 """
     limit(df::LazyFrame, n::Integer)::LazyFrame
@@ -599,7 +616,7 @@ Note: a `DataFrame` takes a single column, as in Python: several would suggest t
 values combined, which is not what the flag says.
 """
 set_sorted(df::DataFrame, column::ColId; descending::Bool = false, nulls_last::Bool = false) =
-    collect(set_sorted(lazy(df), column; descending, nulls_last))
+    _collect_eager(set_sorted(lazy(df), column; descending, nulls_last), df)
 function set_sorted(
         lf::LazyFrame, column::ColId, more_columns::ColId...; descending::Bool = false, nulls_last::Bool = false
     )

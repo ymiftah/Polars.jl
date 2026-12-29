@@ -3,7 +3,7 @@
     dir = mktempdir()
 
     @testset "compression_level rejected for non-leveled algorithms" begin
-        for c in (:uncompressed, :snappy, :lz4_raw)
+        for c in (:uncompressed, :snappy, :lz4_raw, :lz4)
             @test_throws Exception write_parquet(
                 joinpath(dir, "bad.parquet"), df; compression = c, compression_level = 3
             )
@@ -170,17 +170,18 @@ end
             @test found(is_not_null(col(column))) == found(is_null(col(column))) == total ÷ 2
         end
     end
-    # The statistics are left out only if they would be wrong. `both` is enough for row groups of up to
-    # 200_000 rows, but not for one of 300_000.
-    function has_statistics(df)
+    # The statistics are left out only if they would be wrong. A page of 1 MiB is enough for row groups of up
+    # to 200_000 rows, but not for one of 300_000.
+    function has_statistics(df; options...)
         sizes = map((true, false)) do statistics
-            write_parquet(path, df; both..., statistics)
+            write_parquet(path, df; both..., options..., statistics)
             filesize(path)
         end
         return sizes[1] > sizes[2]
     end
     @test has_statistics(df)
-    @test !has_statistics(parts(300_000))
+    @test has_statistics(parts(300_000)) # which are split into row groups all the same
+    @test !has_statistics(df; row_group_size = 300_000)
 
     dir = joinpath(mktempdir(), "parts")
     keyed = with_columns(df, alias(lit("k"), "key"))
@@ -249,4 +250,15 @@ end
     sink_parquet(select(scan(), col("g"), col("x") + 1), PartitionByKey(dir; by = "g"))
     @test sort(collect(collect(scan())[:x])) == 2:10_001
     @test sort(readdir(dir)) == ["g=a", "g=b"]
+end
+
+@testset "strings in a list are written as Python writes them" begin
+    # pandas can't read a list of views, which polars writes unless it writes through a sink.
+    df = DataFrame((; l = [["a", "b"], ["c"]]))
+    path, sunk = tempname(), tempname()
+    write_parquet(path, df)
+    sink_parquet(lazy(df), sunk)
+    from_io = sprint(write_parquet, df)
+    @test read(path, String) == read(sunk, String) == from_io
+    @test read_parquet(codeunits(from_io)) == df
 end

@@ -18,10 +18,9 @@ use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
 
 use crate::dataframe::{
     polars_dataframe_array_free, polars_dataframe_destroy, polars_dataframe_lazy,
-    polars_dataframe_longest_row_group, polars_dataframe_partition_by, polars_dataframe_show,
-    polars_dataframe_size, polars_dataframe_write_csv, polars_dataframe_write_ipc,
-    polars_dataframe_write_json, polars_dataframe_write_ndjson, polars_dataframe_write_parquet,
-    polars_lazy_frame_collect, polars_lazy_frame_select,
+    polars_dataframe_partition_by, polars_dataframe_show, polars_dataframe_size,
+    polars_dataframe_write_csv, polars_dataframe_write_ipc, polars_dataframe_write_json,
+    polars_dataframe_write_ndjson, polars_lazy_frame_collect, polars_lazy_frame_select,
 };
 use crate::expr::{polars_expr_col, polars_expr_sum_horizontal};
 use crate::ffi_util::{
@@ -224,10 +223,6 @@ fn writing_a_frame_leaves_the_callers_frame_untouched() {
         let write = collect_into_vec;
         #[rustfmt::skip]
         let errs = [
-            polars_dataframe_write_parquet(
-                df, user, write, polars_parquet_compression_t::PolarsParquetCompressionUncompressed,
-                std::ptr::null(), true, std::ptr::null(), std::ptr::null(),
-            ),
             polars_dataframe_write_ipc(
                 df, user, write, polars_ipc_compression_t::PolarsIpcCompressionUncompressed,
                 std::ptr::null(), std::ptr::null(),
@@ -454,82 +449,6 @@ fn scanning_and_collecting_a_malformed_file_returns_an_error_not_a_crash() {
 
         crate::dataframe::polars_lazy_frame_destroy(lf);
         let _ = std::fs::remove_file(&path);
-    }
-}
-
-/// The number of rows of each row group that `polars_dataframe_write_parquet` writes.
-unsafe fn row_groups(df: *mut polars_dataframe_t, row_group_size: usize) -> Vec<usize> {
-    let mut file = Vec::<u8>::new();
-    let err = polars_dataframe_write_parquet(
-        df,
-        &mut file as *mut Vec<u8> as *const c_void,
-        collect_into_vec,
-        polars_parquet_compression_t::PolarsParquetCompressionUncompressed,
-        std::ptr::null(),
-        true,
-        &row_group_size,
-        std::ptr::null(),
-    );
-    assert!(err.is_null());
-    let mut reader = ParquetReader::new(std::io::Cursor::new(file));
-    let metadata = reader.get_metadata().unwrap();
-    metadata.row_groups.iter().map(|x| x.num_rows()).collect()
-}
-
-#[test]
-fn no_row_group_is_longer_than_the_longest() {
-    // Too small a number would lose rows of a scan, see `_page_options` in src/io/parquet.jl.
-    let layouts: &[&[usize]] = &[
-        &[1],
-        &[1000],
-        &[19],
-        &[1, 1, 1, 1, 1, 1000], // the long chunk isn't split
-        &[1, 1, 1, 1, 1000],    // it is, as one of the first five
-        &[9, 9, 9, 9, 9, 9, 500, 3, 700, 2],
-        &[10, 1, 1, 1, 1, 1000],
-        &[300, 7, 300, 25, 13, 300],
-        &[4; 50],
-        &[13; 50],
-    ];
-    unsafe {
-        for lengths in layouts {
-            let mut df = DataFrame::empty_with_height(0);
-            for (i, &n) in lengths.iter().enumerate() {
-                let part = DataFrame::new(n, vec![Column::new("x".into(), vec![i as i64; n])]);
-                if i == 0 {
-                    df = part.unwrap();
-                } else {
-                    df.vstack_mut(&part.unwrap()).unwrap();
-                }
-            }
-            let n = df.height();
-            let df = make_dataframe(df);
-            for size in [1, 2, 7, 10, 100, 5000] {
-                let groups = row_groups(df, size);
-                let longest = polars_dataframe_longest_row_group(df, size);
-                assert_eq!(groups.iter().sum::<usize>(), n);
-                assert!(
-                    *groups.iter().max().unwrap() <= longest && longest <= n,
-                    "{lengths:?} in row groups of {size}: {groups:?}, not {longest}"
-                );
-            }
-            polars_dataframe_destroy(df);
-        }
-        let odd = [1, 1, 1, 1, 1, 1000]
-            .map(|n| DataFrame::new(n, vec![Column::new("x".into(), vec![0i64; n])]).unwrap());
-        let mut df = odd[0].clone();
-        odd[1..].iter().for_each(|part| {
-            df.vstack_mut(part).unwrap();
-        });
-        let df = make_dataframe(df);
-        assert_eq!(row_groups(df, 10), [1005]);
-        assert_eq!(polars_dataframe_longest_row_group(df, 10), 1005);
-        assert_eq!(polars_dataframe_longest_row_group(df, 0), 0);
-        polars_dataframe_destroy(df);
-
-        let empty = make_dataframe(DataFrame::empty_with_height(0));
-        assert_eq!(polars_dataframe_longest_row_group(empty, 10), 0);
-        polars_dataframe_destroy(empty);
     }
 }
 

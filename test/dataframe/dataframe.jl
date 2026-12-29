@@ -344,8 +344,8 @@ end
     @test isequal(collect(ints[:ints]), [(int = 1,), (int = 2,), (int = 3,), (int = missing,)])
 
     fc = select(fruits_cars_df(), "A", "fruits", "B", "cars")
-    # `nth` is 1-based; there is no `first()`/`last()` column expression
-    @test [only(names(select(fc, nth(i)))) for i in (1, -1, 2, -2)] == ["A", "cars", "fruits", "B"]
+    # there is no `first()`/`last()` column expression
+    @test [only(names(select(fc, nth(i)))) for i in (0, -1, 1, -2)] == ["A", "cars", "fruits", "B"]
     df = DataFrame((; x = ["abc"]))
     for zero in (lit(0), lit([0]))
         @test select(df, zero)[:literal] == [0]

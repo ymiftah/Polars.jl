@@ -10,6 +10,7 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **`Int128` / `UInt128` columns are read-only:** they can be read from files (e.g. CSV or JSON) into Julia, but cannot yet be constructed from Julia vectors.
 - **Parquet statistics bug in external Polars 0.55 files:** filtering a scan of a Parquet file written by another tool using Polars 0.55 can drop rows when a column has many nulls in large row groups (≳ 200,000 rows) or small data pages. Read such files with `scan_parquet(path; use_statistics = false)`. Files written by `write_parquet` and `sink_parquet` in Polars.jl ≥ 0.9.1 avoid this issue.
 - **Case-insensitive filesystems with [`PartitionByKey`](@ref):** on macOS and Windows, `sink_parquet` with `PartitionByKey` raises an error if two key values differ only in case (e.g. `"a"` and `"A"`). Normalize keys first, e.g. `col("k") |> Strings.lowercase |> alias("k_lower")`.
+- **A single quote character in a CSV field:** a field like `5" nail`, with a `"` that isn't doubled, makes reading fail with "CSV malformed", as it does in Python. If quotes mean nothing in the file, read it with `quote_char = nothing`.
 - **Blank lines in `scan_ndjson`:** `slice(scan_ndjson(path), offset, length)` counts blank lines as rows, offsetting the slice.
 - **Re-scan after replacing a file:** a `LazyFrame` from `scan_parquet` or `scan_ipc` caches file metadata after its first inspection (`collect_schema` or `collect`). Replacing the file on disk and collecting the same `LazyFrame` can fail or return corrupted data. Create a fresh `scan_*` call after replacing a file.
 - **Out-of-memory aborts the Julia process:** Polars terminates the process (uncatchable from Julia) if an allocation fails—for example, a huge padding width such as `col("s") |> Strings.pad_start(10^12)`, a damaged file declaring an invalid size, or a streaming `top_k` / sorted `head` of `10^9` rows.
@@ -86,6 +87,15 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `Selectors.all`, `float`, `string`, `time`, `contains`, `empty` | `Selectors.foo(...)` | Collide with `Base` names |
 | `Meta` | `Polars.Meta.foo(...)` | Collides with exported `Base.Meta` |
 
+Some names are shared with other packages, so that they work for the types of both: the joins and `describe` with DataFrames.jl, `shuffle` with Random, and `dot` and `rank` with LinearAlgebra. These are still exported by two packages, and Julia reports them as not defined when both are loaded with `using`:
+
+| Package | Names |
+|---|---|
+| DataFrames.jl | `DataFrame`, `flatten`, `rename`, `select`, `unstack` |
+| StatsBase.jl | `entropy`, `rle` |
+
+Load one of the two with `import`, as in `using Polars; import DataFrames`, and write `DataFrames.select(...)` for its functions. Or choose for a single name: `using Polars: select`.
+
 ## Feature coverage
 
 - Some optional Cargo features of upstream Polars are not enabled in the default build (e.g. `Strings.to_integer`, `Strings.reverse`, `Dt.month_start`, `Dt.month_end`). If you hit an `"activate 'X' feature"` error, please open an issue.
@@ -99,6 +109,7 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 ## Concurrency and memory
 
 - **Handles are not thread-safe:** do not mutate or share a single `DataFrame`, `LazyFrame`, `Series`, `Expr`, or `Value` across concurrent Julia tasks without external synchronization. Use `Polars.clone` to fan out a `LazyFrame`.
+- **Ctrl-C stops all queries that are running,** also those of other Julia tasks, which fail with a [`PolarsError`](@ref). The in-memory engine only stops between the steps of a query, and sometimes only at its end. If Julia was started with `--threads=1`, it ignores the first Ctrl-C itself, so press it again.
 - **Independent thread pool:** Polars runs its own multithreaded rayon pool sized by `POLARS_MAX_THREADS` (independent of `JULIA_NUM_THREADS`). Set `POLARS_MAX_THREADS` if running many queries concurrently from Julia tasks.
 - **Zero-copy input aliasing:** `DataFrame(table)` aliases plain fixed-width numeric `Vector{T}` columns without copying. Treat source vectors as read-only while the `DataFrame` is alive.
 

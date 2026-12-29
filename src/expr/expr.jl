@@ -24,6 +24,16 @@ struct Selector
     expr::Expr
 end
 
+function Base.show(io::IO, expr::Expr)
+    text = try
+        String(_written_bytes((user, callback) -> API.polars_expr_show(expr, user, callback)))
+    catch # a library that doesn't have this yet
+        "Polars.Expr(...)"
+    end
+    return print(io, text)
+end
+Base.show(io::IO, selector::Selector) = print(io, "Selector: ", selector.expr)
+
 """What a function on expressions takes, for its first argument at least. `ccall` accepts either one."""
 const ExprLike = Union{Expr, Selector}
 
@@ -384,16 +394,13 @@ _not_a_column(::Pair) =
     nth(n::Int64)::Polars.Expr
 
 Returns an expression referencing the nth column in a dataframe.
-The `n` argument is *one indexing based*, meaning that columns start at 1.
-Negative numbers reference columns starting from the end.
+`n` counts from 0: `nth(0)` is the first column. Negative numbers reference columns starting from the
+end: `nth(-1)` is the last one.
 
-Note: `n = 0` is an `ArgumentError`, since there is no column 0 in one-based indexing.
+Note: brackets count from 1, as everywhere in Julia, so `df[:, 1]` is the column of `nth(0)`. Before
+Polars.jl 0.11, `nth` counted from 1 as well.
 """
-function nth(n)
-    iszero(n) && throw(ArgumentError("nth is 1-based: n must be ≥ 1 (or negative to count from the end), got 0"))
-    n_zero = n < 0 ? n : n - 1
-    return Expr(polars_expr_nth(n_zero))
-end
+nth(n) = Expr(polars_expr_nth(n))
 
 """
     element()::Polars.Expr
@@ -711,7 +718,7 @@ end
     gen_impl_expr!(polars_expr_implode, Expr::implode, "Collects every value of `expr` in the current context (or per group, inside `agg`) into a single `List` value (see [List](@ref expr-list)).")
     gen_impl_expr!(polars_expr_reverse, Expr::reverse, "Reverses the row order of `expr`'s values.")
 
-    gen_impl_expr!(polars_expr_arg_unique, Expr::arg_unique, "The row indices of the first occurrence of each distinct value of `expr`, in order of first appearance.")
+    gen_impl_expr!(polars_expr_arg_unique, Expr::arg_unique, "The row indices of the first occurrence of each distinct value of `expr`, counting from 0, in order of first appearance.")
     gen_impl_expr!(polars_expr_to_physical, Expr::to_physical, "The physical (storage) representation of `expr` -- e.g. a `Date` becomes its `Int32` days-since-epoch, a `Categorical` its `UInt32` index. Leaves already-physical dtypes unchanged.")
     gen_impl_expr!(polars_expr_lower_bound, Expr::lower_bound, "A single-row column holding the smallest value `expr`'s dtype can represent.")
     gen_impl_expr!(polars_expr_upper_bound, Expr::upper_bound, "A single-row column holding the largest value `expr`'s dtype can represent.")
@@ -845,6 +852,8 @@ function Base.log(base::ExprLike, x::ExprLike)
     return Expr(out)
 end
 
+Base.log(base::Real, x::ExprLike) = log(convert(Expr, base), x)
+
 """
     log(expr::Polars.Expr)::Polars.Expr
 
@@ -858,6 +867,27 @@ Base.log(expr::ExprLike) = log(convert(Expr, ℯ), expr)
 Base-10 logarithm of each value of `expr`.
 """
 Base.log10(expr::ExprLike) = log(convert(Expr, 10), expr)
+
+"""
+    log2(expr::Polars.Expr)::Polars.Expr
+
+Base-2 logarithm of each value of `expr`.
+"""
+Base.log2(expr::ExprLike) = log(convert(Expr, 2), expr)
+
+"""
+    maximum(expr::Polars.Expr)::Polars.Expr
+
+The same as [`max(expr)`](@ref Base.max(::Polars.Expr)), under the name that Julia has for the largest value of a collection.
+"""
+Base.maximum(expr::ExprLike) = max(expr)
+
+"""
+    minimum(expr::Polars.Expr)::Polars.Expr
+
+The same as [`min(expr)`](@ref Base.min(::Polars.Expr)), under the name that Julia has for the smallest value of a collection.
+"""
+Base.minimum(expr::ExprLike) = min(expr)
 
 """
     has_nulls(expr::Polars.Expr)::Polars.Expr
@@ -908,9 +938,14 @@ Replaces every `null` value in `expr` using a fill *strategy* instead of a fixed
 !!! note "Has a curried form"
     The keyword-only method above, for `|>` pipelines.
 """
-@wrap_expr_method fill_null(
-    expr::Expr; strategy::Symbol, limit::Union{Nothing, Integer} = nothing
-) polars_expr_fill_null_with_strategy curried = true
+function fill_null(expr::ExprLike; strategy::Union{Nothing, Symbol} = nothing, limit::Union{Nothing, Integer} = nothing)
+    if strategy === nothing
+        limit === nothing || throw(ArgumentError("fill_null: `limit` is for a `strategy`, and there is none"))
+        return x -> fill_null(x, expr) # `col("x") |> fill_null(col("y"))`
+    end
+    return Expr(API.polars_expr_fill_null_with_strategy(expr, strategy, Nullable(limit)))
+end
+@curry fill_null(; strategy::Symbol, limit::Union{Nothing, Integer} = nothing)
 
 """
     forward_fill(expr::Polars.Expr; limit::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -984,16 +1019,30 @@ export is_between
 
 """
     replace(expr::Polars.Expr, old, new)::Polars.Expr
+    replace(expr::Polars.Expr, old_new::Pair...)::Polars.Expr
+    replace(expr::Polars.Expr, mapping::AbstractDict)::Polars.Expr
 
-Replaces values equal to `old` with the corresponding `new` value (`old`/`new` are typically
-list-typed expressions built via [`implode`](@ref) for multi-value mappings). Values not found in
-`old` are left unchanged.
+Replaces values equal to `old` with the corresponding `new` value. `old` and `new` are single values,
+vectors of the same length, or expressions. Values not found in `old` are left unchanged.
 
+The values can also be given as pairs, `replace(col("size"), "S" => "small", "L" => "large")`, or as a
+dictionary.
 """
 @wrap_expr_method Base.replace(expr::Expr, old::Expr, new::Expr) polars_expr_replace
+Base.replace(expr::ExprLike, pair::Pair, pairs::Pair...) = replace(expr, _old_new((pair, pairs...))...)
+Base.replace(expr::ExprLike, mapping::AbstractDict) =
+    isempty(mapping) ? convert(Expr, expr) : replace(expr, _old_new(mapping)...)
+
+"""The keys and the values of pairs or of a dictionary, each with the element type that they have in common."""
+function _old_new(pairs)
+    isempty(pairs) && throw(ArgumentError("replace_strict needs at least one value to replace"))
+    return [first(pair) for pair in pairs], [last(pair) for pair in pairs]
+end
 
 """
     replace_strict(expr::Polars.Expr, old, new; default=nothing)::Polars.Expr
+    replace_strict(expr::Polars.Expr, old_new::Pair...; default=nothing)::Polars.Expr
+    replace_strict(expr::Polars.Expr, mapping::AbstractDict; default=nothing)::Polars.Expr
 
 Like [`replace`](@ref), but values not found in `old` take the value `default`. If that is not given,
 finding one raises an error when the query runs; pass `default = missing` to make them `null`.
@@ -1006,6 +1055,12 @@ function replace_strict(expr::ExprLike, old, new; default = nothing)
 end
 
 @curry replace_strict(old, new; default = nothing)
+replace_strict(expr::ExprLike, pair::Pair, pairs::Pair...; default = nothing) =
+    replace_strict(expr, _old_new((pair, pairs...))...; default)
+replace_strict(expr::ExprLike, mapping::AbstractDict; default = nothing) =
+    replace_strict(expr, _old_new(mapping)...; default)
+replace_strict(pair::Pair, pairs::Pair...; default = nothing) = expr -> replace_strict(expr, pair, pairs...; default)
+replace_strict(mapping::AbstractDict; default = nothing) = expr -> replace_strict(expr, mapping; default)
 
 export replace_strict
 
@@ -1030,8 +1085,8 @@ returns, per row, the sum of `x` within that row's `g` group.
   group's result in group order -- only sensible when the frame is already sorted by
   `partition_by`), or `:join` (collect each group's result into a list, joined back onto every
   row of that group).
-- `order_by`: an optional column/expression (string/symbol/`Expr`) to sort by *within* each
-  group before evaluating `expr`, without affecting the frame's own row order.
+- `order_by`: an optional column/expression (string/symbol/`Expr`), or a vector of several, to sort by
+  *within* each group before evaluating `expr`, without affecting the frame's own row order.
   `descending`/`nulls_last` control that ordering.
 
 Without any `partition_by`, the whole frame is one group.
@@ -1044,6 +1099,10 @@ function over(
         nulls_last::Bool = false
     )
     partition_by = _expr_vector(partition_by)
+    if order_by isa Union{AbstractVector, Tuple}
+        # What polars does itself for several.
+        order_by = length(order_by) == 1 ? only(order_by) : as_struct(order_by...)
+    end
     order_by = order_by === nothing ? C_NULL : _as_expr(order_by)
     out = API.polars_expr_over(
         expr, partition_by, length(partition_by), order_by, descending, nulls_last, mapping_strategy
@@ -1096,7 +1155,7 @@ export sort_by
 """
     arg_sort(expr::Polars.Expr; descending::Bool=false, nulls_last::Bool=false)::Polars.Expr
 
-Returns the index values that would sort `expr`.
+Returns the index values that would sort `expr`, counting from 0.
 """
 @wrap_expr_method arg_sort(
     expr::Expr; descending::Bool = false, nulls_last::Bool = false

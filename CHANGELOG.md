@@ -1,0 +1,58 @@
+# Changelog
+
+## 0.11.0 (not released yet)
+
+### Breaking
+
+- **`nth` and `Selectors.by_index` count from 0, as in Python and as all other functions here do. `nth(1)` is now the second column, without an error: subtract 1 from the positive positions in your code.** Negative ones stay as they are. Brackets still count from 1.
+- An unsigned integer as the number of a row, in `df[i, :]` or `series[i]`, is an error. These come from functions such as `arg_max` and `arg_sort`, which count from 0, so they gave the row before the right one. Write `Int(i) + 1` for a position, and `Int(i)` for a number that counts from 1, such as a length.
+- `print(df)` and `string(df)` give the table instead of one line with the size.
+- `write_parquet` into a folder that doesn't exist raises a `PolarsError` instead of a `SystemError`.
+- A `nothing` in the values of a column raises an `ArgumentError`, which says to use `missing`, instead of a `PolarsError`.
+
+### New
+
+- **Expressions:** `rolling_*_by`, `rolling` of an expression, `mode`, `approx_n_unique`, `unique_counts`, `hist`, `sample`, `search_sorted`, `index_of`, `arg_true`, `peak_min`, `peak_max`, `repeat_by`, `hash_values`, `int_ranges`, `Strings.json_decode`, `Strings.json_path_match`, `Strings.contains_any` and `Strings.to_time`.
+- **Frames:** `join_where`, `to_dummies`, `unstack`, `collect_all`, `map_groups`, `glimpse`, `estimated_size`, `set_sorted`, `hstack` of two frames, `rename` with a function, `concat` with `how = :align`, and shortcuts such as `sum` and `len` on the result of `group_by`.
+- **Reading:** lists of paths, paths that start with `~/`, files that are in memory, `new_columns` and `encoding` for CSV, and a `schema` for JSON.
+- **Writing it shorter:** new columns as keywords in `select`, `with_columns` and `agg`, `when` without an `otherwise`, `replace` with pairs or a dictionary, `[df1; df2]`, `[df1 df2]`, `DataFrame("a" => [1, 2])`, and `over` with several `order_by` columns.
+- Ctrl-C stops a running query.
+- Errors say what to write instead of the Python form, and the user guide has a page for those who come from Python.
+
+### Changed
+
+- The joins and `describe` are the same functions as those of DataFrames.jl, `shuffle` is that of Random, and `dot` and `rank` are those of LinearAlgebra. They work for the types of both packages when both are loaded with `using`, where Julia reported them as not defined before.
+- An expression is shown as polars writes it.
+
+### Fixed
+
+- Files of `write_parquet` with lists of strings can be read by pandas.
+
+## 0.10.1
+
+### Breaking
+
+- `lit(::DateTime)` makes a value in microseconds instead of nanoseconds, as in Python. Compared with a column in nanoseconds, it equals all times within its microsecond.
+
+### Fixed
+
+- `col("x") |> filter(condition)` returned the values of the condition, filtered by `x`.
+- Comparing a `Date` before 1678 or after 2262 with a `DateTime` gave `missing`.
+
+## 0.10.0
+
+### Breaking
+
+- `Decimal` columns have the element type `Decimal{P, S, Int128}` of DataDecimals.jl instead of `Any`.
+
+### New
+
+- Selectors can be used wherever an expression can.
+- `Dates` periods are accepted wherever polars takes a length of time, and a `ZonedDateTime` can be a value.
+- `df[1:2, :]`, `df[mask, :]` and the like return a `DataFrame`.
+- `Array` columns can be read, and Julia's decimals can be values and columns.
+- The first query of a session takes about half the time or less.
+
+### Fixed
+
+- A `Decimal` or `Array` field of a struct could be read as `missing`.

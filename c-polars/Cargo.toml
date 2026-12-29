@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 either = "1"
 polars-core = "0.55.2"
+polars-error = "0.55.2"
 polars-plan = "0.55.2"
 polars-compute = "0.55.2"
 polars-utils = "0.55.2"

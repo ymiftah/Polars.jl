@@ -84,7 +84,7 @@ end
 @testset "an unmappable column type raises a catchable error" begin
     # No Arrow type at all, one polars has no dtype for, and two types in one column.
     @test_throws ArgumentError DataFrame((; x = [big(1)]))
-    @test_throws PolarsError DataFrame((; x = [nothing]))
+    @test_throws PolarsError DataFrame((; x = [v"1.0"]))
     @test_throws ArgumentError DataFrame((; x = Any[1, "two"]))
     @test_throws ArgumentError DataFrame((; x = Any[])) # nothing to infer a type from
 
@@ -250,4 +250,19 @@ end
         end
         @test e isa ArgumentError && occursin("in common", e.msg)
     end
+end
+
+@testset "a frame from pairs" begin
+    df = DataFrame((; a = [1, 2], b = ["x", missing]))
+    @test DataFrame("a" => [1, 2], "b" => ["x", missing]) == df
+    @test DataFrame([:a => [1, 2], :b => ["x", missing]]) == df
+    @test DataFrame(["a" => df["a"]]) == select(df, "a")
+    @test_throws ArgumentError DataFrame("a" => [1], "a" => [2])
+    # pairs that aren't columns are rows, as for any other table
+    @test names(DataFrame([1 => 2, 3 => 4])) == ["first", "second"]
+end
+
+@testset "nothing is no null, and the error says what is" begin
+    @test_throws "missing" DataFrame((; a = [1, nothing, 3]))
+    @test_throws "missing" DataFrame((; a = Union{Missing, Nothing}[nothing, missing]))
 end

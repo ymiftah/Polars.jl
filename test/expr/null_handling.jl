@@ -329,3 +329,12 @@ end
         end
     end
 end
+
+@testset "fill_null with another column, in a pipe" begin
+    df = DataFrame((; a = [1, missing, 5], b = [7, 8, 9]))
+    values(e) = collect(select(df, alias(e, "r"))["r"])
+    @test values(col("a") |> fill_null(col("b"))) == [1, 8, 5]
+    @test values(col("a") |> fill_null(mean(col("a")))) == [1.0, 3.0, 5.0]
+    @test values(col("a") |> fill_null(; strategy = :forward)) == values(fill_null(col("a"); strategy = :forward)) == [1, 1, 5]
+    @test_throws ArgumentError fill_null(col("a"); limit = 1)
+end

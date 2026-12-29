@@ -52,10 +52,12 @@ select(
 Polars.Strings.contains
 Polars.Strings.contains_literal
 Polars.Strings.contains_any
+Polars.Strings.find
 Polars.Strings.starts_with
 Polars.Strings.ends_with
 Polars.Strings.extract
 Polars.Strings.extract_all
+Polars.Strings.extract_groups
 Polars.Strings.count_matches
 Polars.Strings.escape_regex
 ```
@@ -89,10 +91,17 @@ select(
 ```@docs
 Polars.Strings.replace
 Polars.Strings.replace_all
+Polars.Strings.replace_n
 Polars.Strings.split
+Polars.Strings.split_exact
+Polars.Strings.splitn
 Polars.Strings.strip_chars
+Polars.Strings.strip_chars_start
+Polars.Strings.strip_chars_end
 Polars.Strings.strip_prefix
 Polars.Strings.strip_suffix
+Polars.Strings.pad_start
+Polars.Strings.pad_end
 Polars.Strings.zfill
 ```
 

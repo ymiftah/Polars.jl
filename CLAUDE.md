@@ -138,6 +138,9 @@ this — their docstrings stay implementation notes for maintainers, as today.
 - **The macros pass arguments in the order of the signature** and check only how many there are, so a
   function whose C parameters have another order must be hand-written — `log` silently computed the
   reverse of `log(base, x)`. Test with arguments that can't be swapped.
+- **Brackets count from 1, functions from 0**, as in Python, with -1 for the last: pass positions to polars as
+  they are, and say "counting from 0" in the docstring. The positions polars returns are unsigned, which
+  `src/indexing.jl` refuses in brackets.
 - **Division follows Julia, not polars**: `/` is upstream's `true_div` (Rust's own `/` floors
   integers), `fld`/`mod` are upstream's `floor_div`/`%`, and `÷`/`%` are composed from those two in
   `src/expr/expr.jl`, because upstream has no division that rounds toward zero.

@@ -15,7 +15,7 @@ module Structs
 
     Returns a new expression corresponding to values of the selected field.
 
-    Note: `index` counts from 0, unlike that of [`Polars.nth`](@ref).
+    Note: `index` counts from 0, and a negative one from the end.
     """
     @wrap_expr_method field_by_index(expr::Expr, index::Integer) polars_expr_struct_field_by_index curried = true
 

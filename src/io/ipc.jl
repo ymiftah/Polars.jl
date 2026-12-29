@@ -13,8 +13,8 @@
 
 Lazily scans an Arrow IPC (Feather) file, glob pattern, or directory of (optionally
 Hive-partitioned) IPC files, without reading it into memory.
-`source` is a path, or the contents of one file: a `Vector{UInt8}`, or an `IO`, which is read to its
-end right away.
+`source` is a path, a list of paths, or the contents of one file: a `Vector{UInt8}`, or an `IO`, which is
+read to its end right away. The files of a list are read one after the other into the same frame.
 
 - `n_rows`: only scan the first `n_rows` rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
@@ -55,12 +55,9 @@ function scan_ipc(
         _str(include_file_paths)..., Nullable(hive_partitioning), allow_missing_columns, false,
     )
     _check_source(source, storage_options)
-    if source isa InMemory
-        bytes = _bytes(source)
-        return LazyFrame(polars_lazy_frame_scan_ipc_buffer(bytes, length(bytes), options...))
-    end
     out = _with_cloud_options(storage_options) do cloud_options
-        polars_lazy_frame_scan_ipc(_str(source)..., options..., cloud_options)
+        source isa AbstractString || return polars_lazy_frame_scan_ipc_sources(_sources(source)..., options..., cloud_options)
+        polars_lazy_frame_scan_ipc(_str(_path(source))..., options..., cloud_options)
     end
     return LazyFrame(out)
 end
@@ -68,8 +65,8 @@ end
 """
     read_ipc(source; kwargs...)::DataFrame
 
-Reads a dataframe stored in an Arrow IPC (Feather) file. `source` is a path, a `Vector{UInt8}` with the
-contents of a file, or an `IO` to read them from. Accepts the same keyword options as
+Reads a dataframe stored in an Arrow IPC (Feather) file. `source` is a path, a list of paths, a
+`Vector{UInt8}` with the contents of a file, or an `IO` to read them from. Accepts the same keyword options as
 [`scan_ipc`](@ref).
 """
 read_ipc(source; kwargs...) = collect(scan_ipc(source; kwargs...))

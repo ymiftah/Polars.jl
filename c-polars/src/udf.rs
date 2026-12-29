@@ -9,12 +9,15 @@
 //!   query on another thread and says when it is done.
 use std::cell::RefCell;
 use std::ffi::c_void;
+use std::panic::{catch_unwind, set_hook, take_hook, AssertUnwindSafe};
+use std::sync::atomic::{fence, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
 
 use polars::prelude::*;
 use polars_core::utils::arrow::array::BooleanArray;
 use polars_core::utils::arrow::bitmap::Bitmap;
+use polars_error::abort::{catch_polars_abort, polars_abort_ooc_out_of_disk};
 use polars_plan::dsl::udf::infer_udf_output_dtype;
 use polars_plan::prelude::{
     new_column_udf, AnonymousColumnsUdf, ColumnsUdf, FunctionFlags, FunctionOptions,
@@ -350,7 +353,13 @@ struct Query {
     handle: *mut c_void,
     out: QueryOut,
     out_err: *mut *const polars_error_t,
+    /// What [`INTERRUPTIONS`] was when the caller asked for this query.
+    interruptions: u64,
 }
+
+/// How often `polars_interrupt_queries` was called. polars forgets an interruption if no query runs in
+/// `catch_polars_abort` yet, so one that is only being started has to find out by itself.
+static INTERRUPTIONS: AtomicU64 = AtomicU64::new(0);
 
 /// Where the result of a query goes: one frame, or an array of this many of them.
 enum QueryOut {
@@ -372,12 +381,36 @@ fn idle_threads() -> MutexGuard<'static, Vec<Sender<Query>>> {
 impl Query {
     /// Runs the query on the current thread, which gets its next one through `thread`.
     unsafe fn run(self, thread: &Sender<Query>) {
-        let Query { engine, out, .. } = self;
+        let Query {
+            engine,
+            out,
+            interruptions,
+            ..
+        } = self;
         let mut frame = self.frame;
         // The frame is dropped in here too, before anyone hears that the query is done.
-        *self.out_err = guard_error(move || match out {
-            QueryOut::One(out) => polars_lazy_frame_collect(&mut frame, engine, out),
-            QueryOut::All(n, out) => collect_all(&frame, n, engine, out),
+        let run = AssertUnwindSafe(move || {
+            // From here on, polars notices an interruption. The fence is for one that comes right now:
+            // either it is counted already, or it finds this query running.
+            fence(SeqCst);
+            if INTERRUPTIONS.load(SeqCst) != interruptions {
+                drop(frame);
+                return make_error(INTERRUPTED);
+            }
+            match out {
+                QueryOut::One(out) => polars_lazy_frame_collect(&mut frame, engine, out),
+                QueryOut::All(n, out) => collect_all(&frame, n, engine, out),
+            }
+        });
+        // Only what runs in `catch_polars_abort` can be interrupted. The error is made in `run` already,
+        // unless another query was interrupted that isn't over yet.
+        *self.out_err = guard_error(|| {
+            catch_polars_abort(run).unwrap_or_else(|_| {
+                // Waiting for the end of the other isn't an option, as that may be waiting for this one.
+                make_error(
+                    "the query wasn't started, as another that was interrupted isn't over yet",
+                )
+            })
         });
         // Before `notify`, or the caller's next query might find no idle thread.
         idle_threads().push(thread.clone());
@@ -410,6 +443,41 @@ impl Query {
     }
 }
 
+/// The error of an interrupted query.
+pub(crate) const INTERRUPTED: &str = "the query was interrupted";
+
+/// Whether this is the message of a panic by which polars leaves an interrupted query.
+pub(crate) fn is_interruption(panic: &str) -> bool {
+    panic.contains("__POLARS_ABORT_")
+}
+
+/// Stops the queries that run on threads of their own, soon but not at once: polars looks now and then
+/// whether it should. They end with an error, and so do those that are started before all of them are over.
+///
+/// For Ctrl-C. In Python, polars has a signal handler for it, which Julia's own would never let run. The
+/// only other way to make polars stop is what it does itself when there is no space left on the disk.
+#[no_mangle]
+pub extern "C" fn polars_interrupt_queries() {
+    static QUIET: Once = Once::new();
+    QUIET.call_once(|| {
+        let hook = take_hook();
+        set_hook(Box::new(move |panic| {
+            let payload = panic.payload();
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+            if !message.is_some_and(is_interruption) {
+                hook(panic);
+            }
+        }));
+    });
+    INTERRUPTIONS.fetch_add(1, SeqCst);
+    fence(SeqCst);
+    // It panics here too.
+    let _ = catch_unwind(|| polars_abort_ooc_out_of_disk());
+}
+
 /// Starts `df` on another thread and returns at once. When the query is done, writes its result to
 /// `out` and null to `out_err`, or its error to `out_err`, then calls `notify(handle)`.
 ///
@@ -435,6 +503,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_async(
             handle,
             out: QueryOut::One(out),
             out_err,
+            interruptions: INTERRUPTIONS.load(SeqCst),
         };
         tri!(query.start());
         std::ptr::null()
@@ -461,6 +530,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_all_async(
             handle,
             out: QueryOut::All(n, out),
             out_err,
+            interruptions: INTERRUPTIONS.load(SeqCst),
         };
         tri!(query.start());
         std::ptr::null()

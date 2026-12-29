@@ -5,8 +5,8 @@ module Lists
         gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::lengths, "Length of each list in `expr` (`null` list entries count, and a `null` list itself gives a `null` length -- an empty list gives `0`).")
         gen_impl_expr_list!(polars_expr_list_max, ListNameSpace::max, "Maximum value within each list of `expr`.")
         gen_impl_expr_list!(polars_expr_list_min, ListNameSpace::min, "Minimum value within each list of `expr`.")
-        gen_impl_expr_list!(polars_expr_list_arg_max, ListNameSpace::arg_max, "Index of the maximum value within each list of `expr`.")
-        gen_impl_expr_list!(polars_expr_list_arg_min, ListNameSpace::arg_min, "Index of the minimum value within each list of `expr`.")
+        gen_impl_expr_list!(polars_expr_list_arg_max, ListNameSpace::arg_max, "Index of the maximum value within each list of `expr`, counting from 0.")
+        gen_impl_expr_list!(polars_expr_list_arg_min, ListNameSpace::arg_min, "Index of the minimum value within each list of `expr`, counting from 0.")
         gen_impl_expr_list!(polars_expr_list_sum, ListNameSpace::sum, "Sum of the values within each list of `expr`.")
         gen_impl_expr_list!(polars_expr_list_mean, ListNameSpace::mean, "Mean of the values within each list of `expr`.")
         gen_impl_expr_list!(polars_expr_list_reverse, ListNameSpace::reverse, "Reverses the element order within each list of `expr` (the list count/row order is unchanged -- compare the top-level [`reverse`](@ref), which reverses row order).")
@@ -22,6 +22,11 @@ module Lists
         gen_impl_expr_binary_list!(polars_expr_list_set_difference, ListNameSpace::set_difference, "Set difference (elements in `a`'s list but not `b`'s) between each row's lists."; curried = true)
         gen_impl_expr_binary_list!(polars_expr_list_set_intersection, ListNameSpace::set_intersection, "Set intersection between each row's list in `a` and the corresponding list in `b`."; curried = true)
         gen_impl_expr_binary_list!(polars_expr_list_set_symmetric_difference, ListNameSpace::set_symmetric_difference, "Set symmetric difference (elements in exactly one of the two lists) between each row's lists."; curried = true)
+    end
+
+    # A vector is one list, the same for every row. `convert(Expr, ::AbstractVector)` has a row for each value.
+    for f in (:union, :set_difference, :set_intersection, :set_symmetric_difference)
+        @eval $f(a::ExprLike, b::Union{AbstractVector, AbstractSet}) = $f(a, implode(convert(Expr, collect(b))))
     end
 
     # Not in the block above, which would export them: `Polars` itself has a `head`, a `tail` and a `shift`.
@@ -48,7 +53,7 @@ module Lists
     """
     @wrap_expr_method shift(expr::Expr, n::Expr) polars_expr_list_shift curried = true
 
-    @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)." curried = true
+    @wrap_expr_method get(expr::Expr, index::Expr; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)." curried = true
 
     """
         gather(expr::Polars.Expr, index; null_on_oob::Bool=false)::Polars.Expr
@@ -101,7 +106,7 @@ module Lists
 
     @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_list_join "Joins the string elements of each list in `expr` into a single string, separated by `separator`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, a `null` element makes that list's whole result `null` instead. Distinct from [`Strings.join`](@ref Polars.Strings.join) (an aggregation across *all* rows into one value) -- this joins each row's own list independently." curried = true
 
-    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`head`](@ref)/[`tail`](@ref) for the fixed-endpoint special cases." curried = true
+    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`Lists.head`](@ref Polars.Lists.head) and `Lists.tail` for the fixed-endpoint special cases." curried = true
     export slice
 
     """

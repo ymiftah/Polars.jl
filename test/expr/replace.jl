@@ -59,3 +59,21 @@ end
     @test run(df, col("c")) == ["France", "Not specified", "ES", "Germany"]
     @test isequal(run(df, missing), ["France", "Not specified", missing, "Germany"])
 end
+
+# py-polars: operations/test_replace.py::test_replace_mapping, ::test_replace_empty_mapping,
+# operations/test_replace_strict.py::test_replace_strict_mapping
+@testset "replace with pairs or a dictionary" begin
+    df = DataFrame((; g = ["x", "y", missing, "x"], n = [1, 2, 3, 1]))
+    values(e) = collect(select(df, alias(e, "r"))["r"])
+    for mapping in (("x" => "X", "y" => "Y"), (Dict("x" => "X", "y" => "Y"),))
+        @test isequal(values(replace(col("g"), mapping...)), ["X", "Y", missing, "X"])
+        @test values(replace_strict(col("g"), mapping...; default = "?")) == ["X", "Y", "?", "X"]
+        @test values(col("g") |> replace_strict(mapping...; default = "?")) == ["X", "Y", "?", "X"]
+    end
+    @test isequal(values(replace(col("g"), "x" => missing, missing => "none")), [missing, "y", "none", missing])
+    @test values(replace(Selectors.by_name("n"), 1 => 10)) == [10, 2, 3, 10]
+    @test values(replace(col("n"), Dict{Int, Int}())) == [1, 2, 3, 1]
+    @test values(replace_strict(col("n"), 1 => "one", 2 => "two", 3 => "three")) == ["one", "two", "three", "one"]
+    @test_throws PolarsError values(replace_strict(col("n"), Dict(1 => "one")))
+    @test_throws ArgumentError replace_strict(col("n"), Dict{Int, Int}())
+end

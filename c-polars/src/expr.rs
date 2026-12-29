@@ -1863,6 +1863,20 @@ pub unsafe extern "C" fn polars_expr_meta_output_name(
     })
 }
 
+/// The expression as polars writes it in its error messages and query plans.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_show(
+    expr: *const polars_expr_t,
+    user: *const c_void,
+    callback: IOCallback,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let mut w = UserIOCallback(callback, user);
+        tri!(write!(w, "{}", (*expr).inner));
+        std::ptr::null()
+    })
+}
+
 /// Backs both `tree_format` (`display_as_dot = false`) and `show_graph` (`true`). No schema is
 /// threaded through, so unresolved column types show as untyped.
 #[no_mangle]

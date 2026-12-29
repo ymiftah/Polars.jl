@@ -392,27 +392,6 @@ const struct polars_error_t *polars_dataframe_new_from_series(struct polars_seri
 
 void polars_dataframe_destroy(struct polars_dataframe_t *df);
 
-/**
- * The most rows that a row group can have if [`polars_dataframe_write_parquet`] writes `df` with
- * this `row_group_size`.
- *
- * Normally that is less than twice the `row_group_size`. But polars 0.55 merges the chunks of a
- * frame if its first five are shorter than a row group, and then never splits one. This has to
- * follow `chunk_df_for_writing` of polars-core.
- */
-uintptr_t polars_dataframe_longest_row_group(struct polars_dataframe_t *df,
-                                             uintptr_t row_group_size);
-
-const struct polars_error_t *polars_dataframe_write_parquet(
-    struct polars_dataframe_t *df,
-    const void *user,
-    IOCallback callback,
-    enum polars_parquet_compression_t compression,
-    const int32_t *compression_level,
-    bool statistics,
-    const uintptr_t *row_group_size,
-    const uintptr_t *data_page_size);
-
 const struct polars_error_t *polars_dataframe_write_csv(struct polars_dataframe_t *df,
                                                         const void *user,
                                                         IOCallback callback,
@@ -475,7 +454,7 @@ const struct polars_error_t *polars_dataframe_read_ndjson(const uint8_t *path,
 
 /**
  * Writes `df` as a single top-level JSON array of objects (upstream's `JsonFormat::Json`), via
- * the same `IOCallback` shape as `polars_dataframe_write_csv`/`_write_parquet`.
+ * the same `IOCallback` shape as `polars_dataframe_write_csv`.
  */
 const struct polars_error_t *polars_dataframe_write_json(struct polars_dataframe_t *df,
                                                          const void *user,
@@ -483,7 +462,7 @@ const struct polars_error_t *polars_dataframe_write_json(struct polars_dataframe
 
 /**
  * Writes `df` as newline-delimited JSON (upstream's `JsonFormat::JsonLines`), via the same
- * `IOCallback` shape as `polars_dataframe_write_csv`/`_write_parquet`.
+ * `IOCallback` shape as `polars_dataframe_write_csv`.
  */
 const struct polars_error_t *polars_dataframe_write_ndjson(struct polars_dataframe_t *df,
                                                            const void *user,
@@ -2344,6 +2323,13 @@ const struct polars_error_t *polars_expr_meta_output_name(const struct polars_ex
                                                           IOCallback callback);
 
 /**
+ * The expression as polars writes it in its error messages and query plans.
+ */
+const struct polars_error_t *polars_expr_show(const struct polars_expr_t *expr,
+                                              const void *user,
+                                              IOCallback callback);
+
+/**
  * Backs both `tree_format` (`display_as_dot = false`) and `show_graph` (`true`). No schema is
  * threaded through, so unresolved column types show as untyped.
  */
@@ -2599,11 +2585,15 @@ const struct polars_error_t *polars_lazy_frame_scan_parquet(
     struct polars_lazy_frame_t **out);
 
 /**
- * [`polars_lazy_frame_scan_parquet`] of a file whose `len` bytes are in memory at `data`.
+ * [`polars_lazy_frame_scan_parquet`] of the files at `n_paths` paths. If `paths` is null, the file
+ * is the `datalen` bytes in memory at `data`.
  */
-const struct polars_error_t *polars_lazy_frame_scan_parquet_buffer(
+const struct polars_error_t *polars_lazy_frame_scan_parquet_sources(
+    const uint8_t *const *paths,
+    const uintptr_t *path_lens,
+    uintptr_t n_paths,
     const uint8_t *data,
-    uintptr_t len,
+    uintptr_t datalen,
     const uintptr_t *n_rows,
     const uint8_t *row_index_name,
     uintptr_t row_index_name_len,
@@ -2620,6 +2610,7 @@ const struct polars_error_t *polars_lazy_frame_scan_parquet_buffer(
     uintptr_t include_file_paths_len,
     const bool *hive_partitioning,
     const struct polars_cast_columns_policy_t *cast_policy,
+    const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 
 const struct polars_error_t *polars_lazy_frame_scan_csv(
@@ -2690,13 +2681,14 @@ const struct polars_error_t *polars_lazy_frame_scan_csv_with_schema(
     struct polars_lazy_frame_t **out);
 
 /**
- * [`polars_lazy_frame_scan_csv_with_schema`] with more options. If `path` is null, the file is the
- * `datalen` bytes in memory at `data`. `new_columns` are `n_new_columns` names for the first
- * columns, instead of those of the header or of `column_1`, ...
+ * [`polars_lazy_frame_scan_csv_with_schema`] with more options, and for the files at `n_paths`
+ * paths. If `paths` is null, the file is the `datalen` bytes in memory at `data`. `new_columns` are
+ * `n_new_columns` names for the first columns, instead of those of the header or of `column_1`, ...
  */
 const struct polars_error_t *polars_lazy_frame_scan_csv_with_options(
-    const uint8_t *path,
-    uintptr_t pathlen,
+    const uint8_t *const *paths,
+    const uintptr_t *path_lens,
+    uintptr_t n_paths,
     const uint8_t *data,
     uintptr_t datalen,
     const uintptr_t *n_rows,
@@ -2751,23 +2743,29 @@ const struct polars_error_t *polars_lazy_frame_scan_ipc(
     struct polars_lazy_frame_t **out);
 
 /**
- * [`polars_lazy_frame_scan_ipc`] of a file whose `len` bytes are in memory at `data`.
+ * [`polars_lazy_frame_scan_ipc`] of the files at `n_paths` paths. If `paths` is null, the file is
+ * the `datalen` bytes in memory at `data`.
  */
-const struct polars_error_t *polars_lazy_frame_scan_ipc_buffer(const uint8_t *data,
-                                                               uintptr_t len,
-                                                               const uintptr_t *n_rows,
-                                                               const uint8_t *row_index_name,
-                                                               uintptr_t row_index_name_len,
-                                                               uint32_t row_index_offset,
-                                                               bool rechunk,
-                                                               bool cache,
-                                                               bool glob,
-                                                               const uint8_t *include_file_paths,
-                                                               uintptr_t include_file_paths_len,
-                                                               const bool *hive_partitioning,
-                                                               bool allow_missing_columns,
-                                                               bool allow_extra_columns,
-                                                               struct polars_lazy_frame_t **out);
+const struct polars_error_t *polars_lazy_frame_scan_ipc_sources(
+    const uint8_t *const *paths,
+    const uintptr_t *path_lens,
+    uintptr_t n_paths,
+    const uint8_t *data,
+    uintptr_t datalen,
+    const uintptr_t *n_rows,
+    const uint8_t *row_index_name,
+    uintptr_t row_index_name_len,
+    uint32_t row_index_offset,
+    bool rechunk,
+    bool cache,
+    bool glob,
+    const uint8_t *include_file_paths,
+    uintptr_t include_file_paths_len,
+    const bool *hive_partitioning,
+    bool allow_missing_columns,
+    bool allow_extra_columns,
+    const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
 
 const struct polars_error_t *polars_lazy_frame_scan_ndjson(
     const uint8_t *path,
@@ -2786,14 +2784,15 @@ const struct polars_error_t *polars_lazy_frame_scan_ndjson(
     struct polars_lazy_frame_t **out);
 
 /**
- * [`polars_lazy_frame_scan_ndjson`] with more options. If `path` is null, the file is the `datalen`
- * bytes in memory at `data`. `schema` and `schema_overrides` are frames whose columns have the
- * names and types to read the file as, or null: the first for all of its columns, the second for
- * some of them. Their rows don't matter.
+ * [`polars_lazy_frame_scan_ndjson`] with more options, and for the files at `n_paths` paths. If
+ * `paths` is null, the file is the `datalen` bytes in memory at `data`. `schema` and
+ * `schema_overrides` are frames whose columns have the names and types to read the file as, or
+ * null: the first for all of its columns, the second for some of them. Their rows don't matter.
  */
 const struct polars_error_t *polars_lazy_frame_scan_ndjson_with_options(
-    const uint8_t *path,
-    uintptr_t pathlen,
+    const uint8_t *const *paths,
+    const uintptr_t *path_lens,
+    uintptr_t n_paths,
     const uint8_t *data,
     uintptr_t datalen,
     const uintptr_t *n_rows,
@@ -3040,6 +3039,17 @@ const struct polars_error_t *polars_series_new_primitive(enum polars_value_type_
                                                          const bool *valid,
                                                          uintptr_t len,
                                                          struct polars_series_t **out);
+
+/**
+ * Stops the queries that run on threads of their own, soon but not at once: polars looks now and
+ * then whether it should. They end with an error, and so do those that are started before all of
+ * them are over.
+ *
+ * For Ctrl-C. In Python, polars has a signal handler for it, which Julia's own would never let run.
+ * The only other way to make polars stop is what it does itself when there is no space left on the
+ * disk.
+ */
+void polars_interrupt_queries(void);
 
 /**
  * Starts `df` on another thread and returns at once. When the query is done, writes its result to

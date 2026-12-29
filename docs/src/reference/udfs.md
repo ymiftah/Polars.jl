@@ -143,7 +143,7 @@ end
 - **Task state:** UDFs run on Polars' threads and do not inherit the caller's RNG seed, logger, scoped values, or task-local storage.
 - **Stack size:** Polars worker threads have a smaller stack than Julia's main thread, so deep recursion can overflow sooner.
 - **Batching and call count:** Polars may split columns into batches, pass empty batches, or elide unused calls.
-- **Errors and interruption:** exceptions raised inside a UDF abort the query and surface as a [`PolarsError`](@ref) with the original message. `Ctrl-C` takes effect once the query finishes.
+- **Errors and interruption:** exceptions raised inside a UDF abort the query and surface as a [`PolarsError`](@ref) with the original message. `Ctrl-C` stops the query, but not a function that is running: it is waited for.
 - **Concurrency limits and precompilation:** each concurrent UDF query reserves a dedicated thread for the lifetime of the Julia process (bound high concurrency with a `Base.Semaphore`). UDF queries cannot execute during package precompilation.
 
 ## Performance tips

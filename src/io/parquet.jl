@@ -36,8 +36,9 @@ end
                  storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
 Lazily scans a parquet file, glob pattern, or directory of (optionally Hive-partitioned) parquet
-files, without reading it into memory. `source` is a path, or the contents of one file: a
-`Vector{UInt8}`, or an `IO`, which is read to its end right away.
+files, without reading it into memory. `source` is a path, a list of paths, or the
+contents of one file: a `Vector{UInt8}`, or an `IO`, which is read to its end right away. The files of a
+list are read one after the other into the same frame.
 
 - `n_rows`: only scan the first `n_rows` rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
@@ -103,12 +104,9 @@ function scan_parquet(
         Nullable(hive_partitioning), Ref(_to_api_struct(policy)),
     )
     _check_source(source, storage_options)
-    if source isa InMemory
-        bytes = _bytes(source)
-        return LazyFrame(polars_lazy_frame_scan_parquet_buffer(bytes, length(bytes), options...))
-    end
     out = _with_cloud_options(storage_options) do cloud_options
-        polars_lazy_frame_scan_parquet(_str(source)..., options..., cloud_options)
+        source isa AbstractString || return polars_lazy_frame_scan_parquet_sources(_sources(source)..., options..., cloud_options)
+        polars_lazy_frame_scan_parquet(_str(_path(source))..., options..., cloud_options)
     end
     return LazyFrame(out)
 end
@@ -117,7 +115,7 @@ end
     read_parquet(source; kwargs...)::DataFrame
 
 Reads a dataframe stored in a parquet file, or a directory/glob of parquet files. `source` is a path, a
-`Vector{UInt8}` with the contents of a file, or an `IO` to read them from. Accepts the same
+list of paths, a `Vector{UInt8}` with the contents of a file, or an `IO` to read them from. Accepts the same
 keyword options as [`scan_parquet`](@ref) (`n_rows`, `row_index_name`, `hive_partitioning`, etc).
 """
 read_parquet(source; kwargs...) = collect(scan_parquet(source; kwargs...))
@@ -150,24 +148,22 @@ _sink_page_options(row_group_size, data_page_size, statistics) =
                   data_page_size::Union{Nothing,Integer}=nothing)
     write_parquet(path::String, df::DataFrame; kwargs...)
 
-Writes a dataframe to a parquet file provided as an `IO`.
+Writes a dataframe to a parquet file, or to an `IO`.
 
-- `compression`: one of `:zstd` (default), `:snappy`, `:gzip`, `:brotli`, `:lz4_raw`,
+- `compression`: one of `:zstd` (default), `:snappy`, `:gzip`, `:brotli`, `:lz4`,
   `:uncompressed`.
 - `compression_level`: tunes the chosen algorithm's compression level. Only valid for
   `:gzip`/`:brotli`/`:zstd` — an error for the others.
 - `statistics`: whether to compute and write column statistics (default `true`).
-- `row_group_size`: the number of rows per row group (default: about 262,144, and about 122,880 for
-  [`sink_parquet`](@ref)).
+- `row_group_size`: the number of rows per row group (default: about 122,880).
 - `data_page_size`: maximum bytes per data page (default: 1 MiB, or more for large row groups).
 
 Note: no statistics are written if `data_page_size` is too small, because polars would write wrong ones. It
-takes 5 bytes per row of the longest row group. With `write_parquet`, that can have twice the
-`row_group_size`, or more if the frame is a `concat` of several short ones and a long one.
+takes 5 bytes per row of a row group.
 
-For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.parquet"`) is
-routed to [`sink_parquet`](@ref) instead of local file IO, accepting `sink_parquet`'s full keyword
-set (including `storage_options`, `mkdir`, `maintain_order`) for such paths.
+The `path::String` method is the same as [`sink_parquet`](@ref), and has all of its keywords (including
+`storage_options`, `mkdir`, `maintain_order`). The path can also be one in cloud storage, like
+`"s3://bucket/out.parquet"`.
 """
 function write_parquet(
         io::IO, df::DataFrame;
@@ -177,19 +173,16 @@ function write_parquet(
         row_group_size::Union{Nothing, Integer} = nothing,
         data_page_size::Union{Nothing, Integer} = nothing
     )
-    rows = Int(polars_dataframe_longest_row_group(df, something(row_group_size, 512^2)))
-    data_page_size, statistics = _page_options(rows, data_page_size, statistics)
-    return _write_through(io) do user, callback
-        polars_dataframe_write_parquet(
-            df, user, callback, compression, Nullable(compression_level), statistics, Nullable(row_group_size),
-            Nullable(data_page_size)
-        )
+    # The function of polars that writes to memory itself makes files whose lists of strings pandas can't read.
+    mktempdir() do dir
+        path = joinpath(dir, "frame.parquet")
+        sink_parquet(df, path; compression, compression_level, statistics, row_group_size, data_page_size)
+        open(file -> write(io, file), path)
     end
+    return nothing
 end
-function write_parquet(p::String, df::DataFrame; kwargs...)
-    occursin("://", p) && return sink_parquet(df, p; kwargs...)
-    return _overwriting(p -> open(io -> write_parquet(io, df; kwargs...), p, "w"), p)
-end
+write_parquet(path::String, df::DataFrame; kwargs...) = (sink_parquet(df, path; kwargs...); nothing)
+
 """
     sink_parquet(lf::LazyFrame, path::String;
                  compression::Symbol=:zstd,
