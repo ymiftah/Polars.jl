@@ -368,6 +368,22 @@ unnest(people, "info")
 ```
 
 ```@docs
+to_dummies
+```
+
+```@example dataframe
+to_dummies(orders, "product")
+```
+
+```@docs
+unstack
+```
+
+```@example dataframe
+unstack(select(orders, "qty"); step = 2)
+```
+
+```@docs
 Base.transpose
 ```
 

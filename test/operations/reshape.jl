@@ -289,3 +289,69 @@ end
     indexed = with_row_index(DataFrame((; x = ["a", "a", "b"])))
     @test_throws PolarsError transpose(indexed; new_col_names = ["x", "x", "x"])
 end
+
+# py-polars: dataframe/test_df.py::test_to_dummies, ::test_to_dummies_drop_first, ::test_to_dummies_drop_nulls
+@testset "to_dummies" begin
+    df = DataFrame((; foo = [1, 2, missing], bar = ["a", "b", "a"], ham = [1.5, NaN, 1.5]))
+
+    out = to_dummies(df)
+    @test names(out) == ["foo_1", "foo_2", "foo_null", "bar_a", "bar_b", "ham_1.5", "ham_NaN"]
+    @test collect(out[:foo_null]) == [0, 0, 1]
+    @test collect(out[:bar_a]) == [1, 0, 1]
+    @test eltype(out[:bar_a]) == UInt8
+
+    # only the columns asked for, given as a name, names or a selector
+    for columns in ("bar", :bar, ["bar"], Selectors.string())
+        out = to_dummies(df, columns)
+        @test names(out) == ["foo", "bar_a", "bar_b", "ham"]
+        @test collect(out[:bar_b]) == [0, 1, 0]
+    end
+    @test names(to_dummies(df, String[])) == names(df)
+    @test names(to_dummies(df, ["bar", "foo"]; separator = "→")) ==
+        ["foo→1", "foo→2", "foo→null", "bar→a", "bar→b", "ham"]
+
+    @test names(to_dummies(df, ["foo", "bar"]; drop_first = true)) == ["foo_2", "foo_null", "bar_b", "ham"]
+    @test names(to_dummies(df, "foo"; drop_nulls = true)) == ["foo_1", "foo_2", "bar", "ham"]
+    out = to_dummies(df, "foo"; drop_first = true, drop_nulls = true)
+    @test names(out) == ["foo_2", "bar", "ham"]
+    @test collect(out[:foo_2]) == [0, 1, 0]
+
+    @test size(to_dummies(head(df, 0))) == (0, 0)
+    @test_throws ArgumentError to_dummies(df, "nope")
+    @test_throws PolarsError to_dummies(DataFrame((; a = ["x"], a_x = [1])), "a") # the name exists already
+    @test_throws MethodError to_dummies(lazy(df))
+end
+
+# py-polars: dataframe/test_df.py::test_unstack
+@testset "unstack" begin
+    df = DataFrame((; col1 = string.(collect("ABCDEFGHI")), col2 = collect(0:8), col3 = collect(-9:-1)))
+
+    out = unstack(df; step = 3)
+    @test names(out) == ["col1_0", "col1_1", "col1_2", "col2_0", "col2_1", "col2_2", "col3_0", "col3_1", "col3_2"]
+    @test collect(out[:col1_1]) == ["D", "E", "F"]
+    @test collect(out[:col3_2]) == [-3, -2, -1]
+
+    out = unstack(df; step = 3, how = :horizontal)
+    @test collect(out[:col1_1]) == ["B", "E", "H"]
+    @test collect(out[:col2_2]) == [2, 5, 8]
+
+    for columns in (["col2", "col3"], Selectors.integer())
+        out = unstack(df; step = 3, how = :horizontal, columns)
+        @test names(out) == ["col2_0", "col2_1", "col2_2", "col3_0", "col3_1", "col3_2"]
+        @test collect(out[:col3_0]) == [-9, -6, -3]
+    end
+
+    # rows that don't divide evenly are filled up
+    @test isequal(collect(unstack(df; step = 4, columns = "col2")[:col2_2]), [8, missing, missing, missing])
+    out = unstack(df; step = 4, columns = ["col1", "col2"], fill_values = ["-", 0])
+    @test collect(out[:col1_2]) == ["I", "-", "-", "-"]
+    @test collect(out[:col2_2]) == [8, 0, 0, 0]
+    @test isequal(collect(unstack(df; step = 2, how = :horizontal, columns = "col2")[:col2_1]), [1, 3, 5, 7, missing])
+    # the numbers have as many digits as the last one
+    @test names(unstack(DataFrame((; x = collect(1:11))); step = 1))[[1, 11]] == ["x_00", "x_10"]
+
+    @test_throws ArgumentError unstack(df; step = 0)
+    @test_throws ArgumentError unstack(df; step = 3, how = :diagonal)
+    @test_throws ArgumentError unstack(df; step = 4, fill_values = [0])
+    @test_throws ArgumentError unstack(head(df, 0); step = 3)
+end
