@@ -549,8 +549,8 @@ end
         alias(lit([[1, 2, 3]]), "list_i64"),
     )
     repr = join(Polars.native_repr(select(r, col(n))) for n in names(r))
-    # a `DateTime` or `Period` literal is in nanoseconds (py-polars: microseconds), see CLAUDE.md. A Float16 one is Float32
-    for t in ("datetime[ns]", "duration[ns]", "f32", "f64", "u16", "i16", "i64", "list[i64]")
+    # a `Period` literal is in nanoseconds (py-polars: microseconds), see CLAUDE.md. A Float16 one is Float32
+    for t in ("datetime[μs]", "duration[ns]", "f32", "f64", "u16", "i16", "i64", "list[i64]")
         @test occursin(t, repr)
     end
     @test [r[n][1] for n in ("dtm", "dur", "f32", "f64", "u16", "i16", "i64")] == [d, Day(1), 0, 0, 0, 0, 8]
