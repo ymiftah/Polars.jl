@@ -126,6 +126,7 @@ end
 """
     filter(lf::LazyFrame, exprs...)
     filter(df::DataFrame, exprs...)
+    df |> filter(expr)
 
 Filter the rows of the frame based on an expression: a `String`/`Symbol` column name, an `Expr`, or a
 `Selector` (each treated as a boolean-dtype column reference). It must yield boolean values;

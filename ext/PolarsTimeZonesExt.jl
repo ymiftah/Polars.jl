@@ -34,8 +34,8 @@ end
 
 # The instant, as for a `DateTime`, in the zone of `z`.
 Base.convert(::Type{Polars.Expr}, z::ZonedDateTime) = Polars.cast_datetime(
-    convert(Polars.Expr, Dates.value(Dates.Nanosecond(DateTime(z, UTC) - DateTime(1970))));
-    time_unit = :ns, time_zone = _zone_name(timezone(z))
+    convert(Polars.Expr, Dates.value(Dates.Microsecond(DateTime(z, UTC) - DateTime(1970))));
+    time_unit = :us, time_zone = _zone_name(timezone(z))
 )
 
 # For `map_batches` and `map_elements`. The zone is part of a column's type in polars.

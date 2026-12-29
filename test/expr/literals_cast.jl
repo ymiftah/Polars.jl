@@ -46,19 +46,16 @@
     ]
     @test collect(r_epoch[:epoch]) == Dates.Microsecond.(Dates.Day.(expected_days))
 
-    # a :ns-built DateTime literal compared against a column at a different native resolution
-    # (:us) -- polars aligns the units transparently for a comparison (this does NOT extend to
-    # `join`, which requires both sides at a matching resolution -- see docs/src/limitations.md)
+    # a column of integers that is made one of datetimes
     dfus = DataFrame((; x = [0, 1000, 2000]))
     dfus_dt = select(dfus, cast_datetime(col("x"); time_unit = :us) |> alias("dt"))
     dtval = DateTime(1970, 1, 1, 0, 0, 0, 1) # 1 ms = 1000 us after epoch -> matches row x=1000
     r_cross = filter(dfus_dt, col("dt") == lit(dtval))
     @test collect(r_cross[:dt]) == [dtval]
 
-    # far-future DateTime literal: built at :ns, so nanoseconds-since-epoch overflows Int64
-    # outside ~1678-2262 -- this must error loudly (Dates.jl's own checked Millisecond ->
-    # Nanosecond conversion throws InexactError), not silently produce a wrong value
-    @test_throws InexactError lit(DateTime(2300, 1, 1))
+    # the range of microseconds. Beyond it, an error and not a wrong value
+    @test collect(select(dfus, lit(DateTime(9999, 12, 31)))[1])[1] == DateTime(9999, 12, 31)
+    @test_throws InexactError lit(typemax(DateTime))
 
     # Meta.is_literal (Task 3) reports false for these -- a Cast(Literal(...)) tree, not a
     # genuine Literal node -- diverging from py-polars, but cosmetic only (see
