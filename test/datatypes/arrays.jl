@@ -354,7 +354,7 @@ end
         @test ar_dtype(out) == "list[i64]" && isequal(ar_values(out), [[1, 2, 3], [4, 5, missing]])
         @test isequal(ar_values(select(df, Arrays.to_struct(a))), [(field_0 = 1, field_1 = 2, field_2 = 3), (field_0 = 4, field_1 = 5, field_2 = missing)])
         @test names(unnest(select(lazy(df), Arrays.to_struct(a, ["x", "é", "z"])), "a") |> collect) == ["x", "é", "z"]
-        @test collect(select(df, explode(a))["a"])[1:5] == 1:5
+        @test collect(select(df, flatten(a))["a"])[1:5] == collect(explode(df, "a")["a"])[1:5] == 1:5
     end
 
     # datatypes/test_array.py::test_array_eval, operations/namespaces/array/test_eval.py

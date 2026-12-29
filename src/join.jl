@@ -212,12 +212,15 @@ end
 Take two sorted frames and merge them by the sorted key.
 
 The output of this operation will also be sorted. It is the caller's responsibility that the frames are
-sorted in ascending order by `key`, with nulls at the end, otherwise the order of the output will not make
-sense. The schemas of both frames must be equal.
+sorted in ascending order by `key`, otherwise the order of the output will not make sense. The schemas of
+both frames must be equal.
 
 - `key`: the name of the column that the frames are sorted by, or a vector of several.
 - `maintain_order`: whether rows of `a` come before rows of `b` with an equal key. Without it, their order
   isn't guaranteed.
+
+Note: rows whose key is `missing` have to come first, which is where [`sort`](@ref) puts them. If they come
+last, which the documentation of polars asks for, polars 0.55 puts them between the others.
 """
 merge_sorted(a::DataFrame, b::DataFrame, key; maintain_order::Bool = false) =
     merge_sorted(lazy(a), lazy(b), key; maintain_order) |> collect

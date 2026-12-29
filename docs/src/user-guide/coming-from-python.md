@@ -91,6 +91,7 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `df.update(other, on="k")`, `df.merge_sorted(other, key="k")` | `update(df, other, "k")`, `merge_sorted(df, other, "k")` |
 | `pl.fold(acc, f, exprs)` | `fold(f, acc, exprs)` |
 | `df.sort("a", descending=True)` | `sort(df, "a"; rev = true)` |
+| `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `flatten(col("a"))` |
 | `df.unique(subset=["a"])` | `unique(df, "a")` |
 | `df.rename({"a": "x"})` | `rename(df, "a" => "x")` |
 | `pl.all()`, `pl.exclude("a")` | `col("*")` or `Selectors.all()`, `exclude("a")` |

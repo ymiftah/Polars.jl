@@ -631,11 +631,17 @@ end
         chain = merge_sorted(merge_sorted(parts[1], parts[2], "n"), parts[3], "n")
         @test collect(collect(chain; engine)["foo"]) == ["a1", "b1", "c1", "a2", "b2", "c2"]
         # ::test_merge_sorted_unbalanced
-        for few in ([1, 2471, 6432], [777, 777, 777], [510, 1509, 1996, 2000], [1, missing, missing], [missing, missing, missing])
+        for few in ([1, 2471, 6432], [777, 777, 777], [510, 1509, 1996, 2000], [missing, missing, 1], [missing, missing, missing])
             many = lazy(DataFrame((; a = Union{Int, Missing}[0:9_999;])))
             out = collect(collect(merge_sorted(many, lazy(DataFrame((; a = Union{Int, Missing}[few;]))), "a"); engine)["a"])
-            @test isequal(out, sort([0:9_999; few]))
+            nulls = count(ismissing, few)
+            @test all(ismissing, out[1:nulls]) && out[(nulls + 1):end] == sort([0:9_999; collect(skipmissing(few))])
         end
+        # Several keys with nulls, which come first, as `sort` puts them. polars 0.55 gets the order wrong if they
+        # come last, also in Python.
+        nulls = [lazy(DataFrame((; k = [missing, missing, 1], l = [missing, i, i]))) for i in (3, 2)]
+        out = collect(merge_sorted(nulls..., ["k", "l"]; maintain_order = true); engine)
+        @test isequal(collect(out["l"]), [missing, missing, 2, 3, 2, 3]) && isequal(collect(out["k"]), [fill(missing, 4); 1; 1])
     end
 
     # ::test_merge_sorted_deep_chain_maintain_order

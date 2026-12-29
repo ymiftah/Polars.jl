@@ -269,7 +269,8 @@ end
     # The codes are those of the global categories here, so the invalid ones are chosen far out.
     code = only(_cat_eval(_cat_frame(:a; a = ["test"]), to_physical(col("a"))))
     codes = Int64[code, 3_000_000_000, 4_000_000_000, 4_100_000_000]
-    out = select(DataFrame((; a = codes)), cast_categorical(col("a")))
+    @test_throws PolarsError select(DataFrame((; a = codes)), cast_categorical(col("a")))
+    out = select(DataFrame((; a = codes)), cast_categorical(col("a"); strict = false))
     @test isequal(_cat_col(out, "a"), ["test", missing, missing, missing])
     @test _cat_eval(out, null_count(col("a"))) == [3]
     @test _cat_names(out) == ["a"]

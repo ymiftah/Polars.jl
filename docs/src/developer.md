@@ -53,6 +53,14 @@ To publish a release:
    `github-actions[bot]` is not an admin, and a CI-opened PR would never run the required status
    checks because events raised with `GITHUB_TOKEN` do not trigger workflows.
 
+To release a version of the package itself, once it is in the General registry:
+
+1. Bump `version` in `Project.toml`, describe the version in `CHANGELOG.md`, and merge that together with the
+   `Artifacts.toml` of the library that it needs.
+2. Comment `@JuliaRegistrator register` on the commit, with `Release notes:` and what is in the changelog
+   below it. The registry asks for these whenever a version has breaking changes.
+3. The `TagBot` workflow adds the tag and the GitHub release when the registry has merged the version.
+
 ## Cargo features & build configuration
 
 The library is built with a nightly Rust compiler, as Python Polars is. Polars has its SIMD code behind the

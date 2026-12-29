@@ -59,7 +59,7 @@ Where a default differs from Python's (see below), the port passes the argument,
 
 **Types**
 
-- Enum, and the functions of Categorical.
+- Enum. (The functions of Categorical came with 0.12.)
 
 **Functions**
 

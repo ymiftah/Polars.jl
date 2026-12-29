@@ -778,7 +778,7 @@ end
     @test out(xy, fold(add, 0, Selectors.numeric(); return_type = Float64)) == [1.5, 3.5, 5.5]
     # in the order of the columns, which `-` shows
     @test out(xy, fold((acc, x) -> acc .- 2 .* x, 100, "x", "y"; return_type = Float64)) == [97, 93, 89]
-    @test out((; a = ["x", "y"], b = ["é", missing]), fold((acc, s) -> acc .* coalesce.(s, "-"), "", "a", "b"; return_type = String)) == ["xé", "y-"]
+    @test out((; a = ["x", "y"], b = ["é", missing]), fold((acc, s) -> acc .* coalesce.(s, "-"), lit(""), "a", "b"; return_type = String)) == ["xé", "y-"]
 
     df = lazy(DataFrame((; a = [1, 2, 3], b = [0, 1, 2])))
     rows(f) = Tables.rowtable(collect(filter(df, fold(f, true, col("a") > 1, col("b") > 1; return_type = Bool)); engine))
