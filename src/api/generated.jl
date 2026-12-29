@@ -826,6 +826,105 @@ function polars_lazy_group_by_agg(gb, exprs, nexprs)
     return @ccall gc_safe = true libpolars.polars_lazy_group_by_agg(gb::Ptr{polars_lazy_group_by_t}, exprs::Ptr{Ptr{polars_expr_t}}, nexprs::Csize_t)::Ptr{polars_lazy_frame_t}
 end
 
+"""
+    polars_lazy_group_by_head(gb, n)
+
+Returns the first `n` rows of each group.
+"""
+function polars_lazy_group_by_head(gb, n)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_group_by_head(gb::Ptr{polars_lazy_group_by_t}, n::Csize_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_group_by_tail(gb, n)
+
+Returns the last `n` rows of each group.
+"""
+function polars_lazy_group_by_tail(gb, n)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_group_by_tail(gb::Ptr{polars_lazy_group_by_t}, n::Csize_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_join_where(a, b, predicates, n_predicates, suffix, suffix_len)
+
+Joins `a` and `b` on the rows for which all of the `predicates` hold, which are evaluated on the columns of both: those of `b` that `a` has too under their name with the suffix.
+"""
+function polars_lazy_frame_join_where(a, b, predicates, n_predicates, suffix, suffix_len)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_join_where(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, predicates::Ptr{Ptr{polars_expr_t}}, n_predicates::Csize_t, suffix::Ptr{UInt8}, suffix_len::Csize_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_dataframe_to_dummies(df, names, lens, n, all_columns, separator, separator_len, drop_first, drop_nulls)
+
+Converts the `names` columns, or all of them if `all_columns`, to one column of 0 and 1 for each of their values.
+"""
+function polars_dataframe_to_dummies(df, names, lens, n, all_columns, separator, separator_len, drop_first, drop_nulls)
+    out = Ref{Ptr{polars_dataframe_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_dataframe_to_dummies(df::Ptr{polars_dataframe_t}, names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, all_columns::Bool, separator::Ptr{UInt8}, separator_len::Csize_t, drop_first::Bool, drop_nulls::Bool, out::Ptr{Ptr{polars_dataframe_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_dataframe_sample_n(df, n, with_replacement, shuffle, seed)
+
+Samples `n` rows. Without a `seed`, they are others every time. Without `shuffle`, their order is whatever is fastest.
+"""
+function polars_dataframe_sample_n(df, n, with_replacement, shuffle, seed)
+    out = Ref{Ptr{polars_dataframe_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_dataframe_sample_n(df::Ptr{polars_dataframe_t}, n::Csize_t, with_replacement::Bool, shuffle::Ptr{Bool}, seed::Ptr{UInt64}, out::Ptr{Ptr{polars_dataframe_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_dataframe_is_duplicated(df, unique)
+
+A mask of the rows that are equal to another one, or of those that are not if `unique`.
+"""
+function polars_dataframe_is_duplicated(df, unique)
+    out = Ref{Ptr{polars_series_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_dataframe_is_duplicated(df::Ptr{polars_dataframe_t}, unique::Bool, out::Ptr{Ptr{polars_series_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_dataframe_estimated_size(df)
+
+An estimation of the total (heap) allocated size of the frame, in bytes.
+"""
+function polars_dataframe_estimated_size(df)
+    out = Ref{Csize_t}()
+    polars_error(@ccall gc_safe = true libpolars.polars_dataframe_estimated_size(df::Ptr{polars_dataframe_t}, out::Ptr{Csize_t})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_collect_all(frames, n, engine)
+
+Collects the `n` `frames` at once, so that what they have in common is computed once. `out` receives an array of `n` frames. Each is the caller's, and the array itself is freed by [[`polars_dataframe_array_free`](@ref)].
+"""
+function polars_lazy_frame_collect_all(frames, n, engine)
+    out = Ref{Ptr{Ptr{polars_dataframe_t}}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_collect_all(frames::Ptr{Ptr{polars_lazy_frame_t}}, n::Csize_t, engine::polars_engine_t, out::Ptr{Ptr{Ptr{polars_dataframe_t}}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_set_sorted(df, names, lens, n, descending, nulls_last)
+
+Tells polars that the frame is sorted by each of the `names` columns, without checking it.
+"""
+function polars_lazy_frame_set_sorted(df, names, lens, n, descending, nulls_last)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_set_sorted(df::Ptr{polars_lazy_frame_t}, names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, descending::Bool, nulls_last::Bool, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_expr_destroy(expr)
     return @ccall gc_safe = true libpolars.polars_expr_destroy(expr::Ptr{polars_expr_t})::Cvoid
 end
@@ -2886,6 +2985,15 @@ If this returns an error, the query was not started and `notify` is never called
 """
 function polars_lazy_frame_collect_async(df, engine, notify, handle, out, out_err)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_collect_async(df::Ptr{polars_lazy_frame_t}, engine::polars_engine_t, notify::CollectNotify, handle::Ptr{Cvoid}, out::Ptr{Ptr{polars_dataframe_t}}, out_err::Ptr{Ptr{polars_error_t}})::Ptr{polars_error_t}
+end
+
+"""
+    polars_lazy_frame_collect_all_async(frames, n, engine, notify, handle, out, out_err)
+
+[[`polars_lazy_frame_collect_all`](@ref)](crate::dataframe::[`polars_lazy_frame_collect_all`](@ref)) on another thread, as [[`polars_lazy_frame_collect_async`](@ref)] is for a single query. `out` receives the array of `n` frames.
+"""
+function polars_lazy_frame_collect_all_async(frames, n, engine, notify, handle, out, out_err)
+    return @ccall gc_safe = true libpolars.polars_lazy_frame_collect_all_async(frames::Ptr{Ptr{polars_lazy_frame_t}}, n::Csize_t, engine::polars_engine_t, notify::CollectNotify, handle::Ptr{Cvoid}, out::Ptr{Ptr{Ptr{polars_dataframe_t}}}, out_err::Ptr{Ptr{polars_error_t}})::Ptr{polars_error_t}
 end
 
 function polars_value_time_unit(value)
