@@ -12,17 +12,28 @@ Polars.Lists.max
 Polars.Lists.min
 Polars.Lists.sum
 Polars.Lists.mean
+Polars.Lists.median
 Polars.Lists.first
 Polars.Lists.last
 Polars.Lists.reverse
 Polars.Lists.unique
 Polars.Lists.unique_stable
+Polars.Lists.n_unique
 Polars.Lists.arg_max
 Polars.Lists.arg_min
 Polars.Lists.head
+Polars.Lists.slice
 Polars.Lists.get
 Polars.Lists.contains
+Polars.Lists.count_matches
+Polars.Lists.drop_nulls
+Polars.Lists.sample_fraction
+Polars.Lists.set_difference
+Polars.Lists.set_intersection
+Polars.Lists.set_symmetric_difference
 Polars.Lists.join
+Polars.Lists.to_array
+Polars.Lists.to_struct
 ```
 
 Per-list aggregations reduce each row's list to a single scalar:

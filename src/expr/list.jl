@@ -106,7 +106,7 @@ module Lists
 
     @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_list_join "Joins the string elements of each list in `expr` into a single string, separated by `separator`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, a `null` element makes that list's whole result `null` instead. Distinct from [`Strings.join`](@ref Polars.Strings.join) (an aggregation across *all* rows into one value) -- this joins each row's own list independently." curried = true
 
-    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`head`](@ref)/[`tail`](@ref) for the fixed-endpoint special cases." curried = true
+    @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`Lists.head`](@ref Polars.Lists.head) and `Lists.tail` for the fixed-endpoint special cases." curried = true
     export slice
 
     """

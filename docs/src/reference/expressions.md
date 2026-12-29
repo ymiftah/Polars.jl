@@ -148,6 +148,8 @@ is_null
 is_not_null
 is_duplicated
 is_unique
+is_first_distinct
+is_last_distinct
 is_between
 eq
 Base.lt
@@ -214,8 +216,10 @@ sinh
 tanh
 arccos
 arccosh
+arcsin
 arcsinh
 arctanh
+arctan
 degrees
 radians
 arctan2
@@ -234,10 +238,13 @@ Base.fld
 Base.mod
 Base.round
 clip
+clip_min
+clip_max
 Base.log
 Base.diff
 pct_change
 shift
+shift_and_fill
 interpolate
 cum_sum
 cum_prod
@@ -436,6 +443,7 @@ reverse
 is_in
 top_k
 top_k_by
+bottom_k
 bottom_k_by
 arg_sort
 gather

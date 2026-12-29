@@ -30,6 +30,8 @@ select(
 Polars.Structs.field_by_name
 Polars.Structs.field_by_index
 Polars.Structs.rename_fields
+Polars.Structs.with_fields
+Polars.Structs.json_encode
 ```
 
 ```@example structs

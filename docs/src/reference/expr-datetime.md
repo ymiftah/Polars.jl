@@ -11,6 +11,8 @@ using Polars, Dates
 ```@docs
 Polars.Dt.year
 Polars.Dt.month
+Polars.Dt.quarter
+Polars.Dt.week
 Polars.Dt.day
 Polars.Dt.hour
 Polars.Dt.minute
@@ -23,6 +25,8 @@ Polars.Dt.ordinal_day
 Polars.Dt.date
 Polars.Dt.time
 Polars.Dt.datetime
+Polars.Dt.epoch
+Polars.Dt.timestamp
 Polars.Dt.iso_year
 Polars.Dt.is_leap_year
 Polars.Dt.century
