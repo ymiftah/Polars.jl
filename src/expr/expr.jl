@@ -1063,11 +1063,13 @@ export gather_every
 
 """
     filter(expr::Polars.Expr, predicate)::Polars.Expr
+    expr |> filter(predicate)
 
 Filters `expr`'s own values by `predicate`, both evaluated in the same context -- typically inside
 [`agg`](@ref)/[`over`](@ref), e.g. `filter(col("x"), col("x") > 0) |> sum`. `predicate`
 accepts anything `_as_expr` does (an `Expr`, a [`Selector`](@ref), or a column-name
-`String`/`Symbol`).
+`String`/`Symbol`). In the piped form it is an `Expr` or a `Selector`:
+`col("x") |> filter(col("x") > 0) |> sum`.
 
 Distinct from `filter` on a `LazyFrame`/`DataFrame`, which filters a whole frame's rows -- this
 filters one expression's values without touching the rest of the row.
@@ -1083,6 +1085,9 @@ end
 # ::Union{SubString{String},String})` in src/select.jl, same reasoning.
 Base.filter(expr::ExprLike, predicate::Union{SubString{String}, String}) =
     Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
+# In a pipe, `filter(predicate)` is given what to filter, an expression or a frame. The `filter(f)` of Base
+# would pass it as the second argument: the values of the predicate, filtered by the column.
+Base.filter(predicate::ExprLike) = x -> filter(x, predicate)
 
 """
     sort(expr::Polars.Expr; rev::Bool=false, nulls_last::Bool=false, multithreaded::Bool=true)::Polars.Expr
