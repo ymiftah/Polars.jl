@@ -67,6 +67,44 @@ function Base.collect(df::LazyFrame; engine::Symbol = :default)
     _collect_garbage_if_memory_grew()
     return result
 end
+
+"""
+    collect_all(lazy_frames::AbstractVector{LazyFrame}; engine::Symbol=:default)::Vector{DataFrame}
+
+Collect multiple `LazyFrame`s at the same time.
+
+This can run all the computation graphs in parallel or combined. Common Subplan Elimination is applied
+on the combined plan, meaning that diverging queries will run only once.
+
+`engine` is that of [`collect`](@ref). The frames come back in the order of `lazy_frames`.
+
+"""
+function collect_all(lazy_frames::AbstractVector; engine::Symbol = :default)
+    frames = LazyFrame[
+        frame isa LazyFrame ? frame :
+            throw(ArgumentError("collect_all takes LazyFrames, got a $(typeof(frame)): use `lazy(df)`"))
+            for frame in lazy_frames
+    ]
+    # See expr/udf.jl.
+    array = _must_wait_as_task() ? _collect_waiting(frames, engine) :
+        polars_lazy_frame_collect_all(frames, length(frames), engine)
+    result = _take_frames(array, length(frames))
+    _collect_garbage_if_memory_grew()
+    return result
+end
+
+"""The `n` frames of an array that Rust made, which is freed."""
+function _take_frames(array::Ptr{Ptr{polars_dataframe_t}}, n::Integer)
+    array == C_NULL && return DataFrame[]
+    return try
+        DataFrame[DataFrame(unsafe_load(array, i)) for i in 1:n]
+    finally
+        polars_dataframe_array_free(array, n)
+    end
+end
+
+export collect_all
+
 """
     clone(lf::LazyFrame)::LazyFrame
 

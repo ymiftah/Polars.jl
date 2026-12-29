@@ -51,8 +51,8 @@ end
 Does what `polars_lazy_frame_collect` does, but runs the query on a thread of Rust's, and lets other
 Julia tasks run until it is done.
 """
-function _collect_waiting(lf::LazyFrame, engine::Symbol)
-    out = Ref{Ptr{polars_dataframe_t}}(C_NULL)
+function _collect_waiting(lf::Union{LazyFrame, Vector{LazyFrame}}, engine::Symbol)
+    out = _result_ref(lf)
     out_err = Ref{Ptr{polars_error_t}}(C_NULL)
     try
         # A Ctrl-C from meanwhile is raised at the end of `disable_sigint`.
@@ -60,13 +60,23 @@ function _collect_waiting(lf::LazyFrame, engine::Symbol)
         interruption === nothing || throw(interruption)
     catch
         # Null pointers are fine here.
-        polars_dataframe_destroy(out[])
+        _destroy_result(lf, out[])
         polars_error_destroy(out_err[])
         rethrow()
     end
     polars_error(out_err[])
     return out[]
 end
+
+# What a query, or several at once (`collect_all`), write their result to, and how they are started.
+_result_ref(::LazyFrame) = Ref{Ptr{polars_dataframe_t}}(C_NULL)
+_result_ref(::Vector{LazyFrame}) = Ref{Ptr{Ptr{polars_dataframe_t}}}(C_NULL)
+_destroy_result(::LazyFrame, out) = polars_dataframe_destroy(out)
+_destroy_result(frames::Vector{LazyFrame}, out) = (_take_frames(out, length(frames)); nothing)
+_start(lf::LazyFrame, engine, notify, handle, out, out_err) =
+    API.polars_lazy_frame_collect_async(lf, engine, notify, handle, out, out_err)
+_start(frames::Vector{LazyFrame}, engine, notify, handle, out, out_err) =
+    API.polars_lazy_frame_collect_all_async(frames, length(frames), engine, notify, handle, out, out_err)
 
 """
     _run_to_the_end(lf, engine, out, out_err)
@@ -80,9 +90,7 @@ function _run_to_the_end(lf, engine, out, out_err)
     Threads.atomic_add!(RUNNING_QUERIES, 1)
     try
         GC.@preserve out out_err done begin
-            err = API.polars_lazy_frame_collect_async(
-                lf, engine, cglobal(:uv_async_send), done.handle, out, out_err
-            )
+            err = _start(lf, engine, cglobal(:uv_async_send), done.handle, out, out_err)
             polars_error(err)
             while true
                 try

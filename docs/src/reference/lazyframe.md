@@ -41,6 +41,17 @@ collect(lf)
 collect(lf; engine = :streaming)
 ```
 
+To run several queries at once, so that what they have in common is computed only once:
+
+```@docs
+collect_all
+```
+
+```@example lazyframe
+totals, rows = collect_all([select(lf, col("x") |> sum), filter(lf, col("x") > 1)])
+totals
+```
+
 ## Cloning a plan
 
 ```@docs
