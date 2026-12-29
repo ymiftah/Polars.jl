@@ -12,6 +12,7 @@ using Polars, Dates
 col
 nth
 element
+len
 ```
 
 For selecting columns by data type, position, or name pattern, see [Selectors](@ref).

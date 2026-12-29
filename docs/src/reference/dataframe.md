@@ -184,11 +184,7 @@ set_sorted
 
 ### Sampling and duplicates
 
-`gather_every(df, n; offset)` keeps every `n`th row. `is_duplicated(df)` and `is_unique(df)` return a `Bool` [`Series`](@ref) that marks the rows that are equal to another one, or to none, and `n_unique(df; subset)` counts the distinct rows. These three are for a `DataFrame` only; their docstrings are with the expression functions of the same name in [Expressions](@ref).
-
-```@docs
-Polars.sample
-```
+`gather_every(df, n; offset)` keeps every `n`th row. `is_duplicated(df)` and `is_unique(df)` return a `Bool` [`Series`](@ref) that marks the rows that are equal to another one, or to none, and `n_unique(df; subset)` counts the distinct rows. `Polars.sample(df, n; ...)` returns `n` random rows, or a `fraction` of them. All but the first are for a `DataFrame` only; their docstrings are with the expression functions of the same name in [Expressions](@ref).
 
 ```@example dataframe
 Polars.sample(orders, 2; seed = 1)
