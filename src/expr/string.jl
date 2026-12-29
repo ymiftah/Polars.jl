@@ -134,6 +134,102 @@ module Strings
     end
     @curry contains_any(patterns; ascii_case_insensitive::Bool = false)
 
+    """
+        replace_many(expr::Polars.Expr, patterns, replace_with; ascii_case_insensitive::Bool=false,
+                     leftmost::Bool=false)::Polars.Expr
+        replace_many(expr::Polars.Expr, "old" => "new", ...; options...)::Polars.Expr
+        replace_many(expr::Polars.Expr, replacements::AbstractDict; options...)::Polars.Expr
+
+    Uses aho-corasick to replace many patterns, which are plain substrings and not regular expressions.
+
+    - `patterns`: a vector of strings, or an expression with one list of them for all rows, such as
+      `implode(col("old"))`.
+    - `replace_with`: as many strings, or one string for all patterns.
+    - `ascii_case_insensitive`: Enable ASCII-aware case-insensitive matching. When this option is
+      enabled, searching will be performed without respect to case for ASCII letters (a-z and A-Z) only.
+    - `leftmost`: if several patterns match at the same place, take the first one of `patterns`, instead
+      of the one whose match ends first.
+    """
+    function replace_many(
+            expr::ExprLike, patterns, replace_with; ascii_case_insensitive::Bool = false, leftmost::Bool = false
+        )
+        replace_with = replace_with isa AbstractString ? implode(convert(Expr, replace_with)) : _patterns(replace_with)
+        return Expr(API.polars_expr_str_replace_many(expr, _patterns(patterns), replace_with, ascii_case_insensitive, leftmost))
+    end
+    replace_many(expr::ExprLike, replacements::Pair...; options...) = replace_many(expr, collect(Pair, replacements); options...)
+    function replace_many(expr::ExprLike, replacements::Union{AbstractDict, AbstractVector{<:Pair}}; options...)
+        isempty(replacements) && return convert(Expr, expr)
+        return replace_many(expr, [old for (old, _) in replacements], [new for (_, new) in replacements]; options...)
+    end
+    @curry replace_many(patterns, replace_with; ascii_case_insensitive::Bool = false, leftmost::Bool = false)
+    replace_many(replacements::Union{AbstractDict, AbstractVector{<:Pair}}; options...) =
+        expr -> replace_many(expr, replacements; options...)
+    replace_many(replacement::Pair, others::Pair...; options...) = expr -> replace_many(expr, replacement, others...; options...)
+
+    """
+        extract_many(expr::Polars.Expr, patterns; ascii_case_insensitive::Bool=false,
+                     overlapping::Bool=false, leftmost::Bool=false)::Polars.Expr
+
+    Uses aho-corasick to extract many patterns: a list of the matches in each string.
+
+    - `patterns`: a vector of strings, or an expression that evaluates to a list of them. They are plain
+      substrings and not regular expressions.
+    - `ascii_case_insensitive`: Enable ASCII-aware case-insensitive matching. When this option is
+      enabled, searching will be performed without respect to case for ASCII letters (a-z and A-Z) only.
+    - `overlapping`: Whether matches may overlap.
+    - `leftmost`: if several patterns match at the same place, take the first one of `patterns`, instead
+      of the one whose match ends first. Not together with `overlapping`.
+    """
+    function extract_many(
+            expr::ExprLike, patterns;
+            ascii_case_insensitive::Bool = false, overlapping::Bool = false, leftmost::Bool = false
+        )
+        return Expr(API.polars_expr_str_extract_many(expr, _patterns(patterns), ascii_case_insensitive, overlapping, leftmost))
+    end
+    @curry extract_many(patterns; ascii_case_insensitive::Bool = false, overlapping::Bool = false, leftmost::Bool = false)
+
+    """
+        find_many(expr::Polars.Expr, patterns; ascii_case_insensitive::Bool=false,
+                  overlapping::Bool=false, leftmost::Bool=false)::Polars.Expr
+
+    Uses aho-corasick to find many patterns: a list of the positions in each string where a match starts,
+    in bytes and counting from 0. The arguments are those of [`extract_many`](@ref).
+    """
+    function find_many(
+            expr::ExprLike, patterns;
+            ascii_case_insensitive::Bool = false, overlapping::Bool = false, leftmost::Bool = false
+        )
+        return Expr(API.polars_expr_str_find_many(expr, _patterns(patterns), ascii_case_insensitive, overlapping, leftmost))
+    end
+    @curry find_many(patterns; ascii_case_insensitive::Bool = false, overlapping::Bool = false, leftmost::Bool = false)
+
+    """
+        encode(expr::Polars.Expr, encoding::Symbol)::Polars.Expr
+
+    Encodes the bytes of each string as text, with `encoding` `:hex` or `:base64`.
+    """
+    @wrap_expr_method encode(expr::Expr, encoding::Symbol) polars_expr_str_encode curried = true
+
+    """
+        decode(expr::Polars.Expr, encoding::Symbol; strict::Bool=true)::Polars.Expr
+
+    Decodes strings that [`encode`](@ref) made, with `encoding` `:hex` or `:base64`. The result is a
+    `Binary` column, whose values are `Vector{UInt8}`: `cast` it to `String` if the bytes are text.
+
+    `strict`: if `true` (default), a string that can't be decoded raises an error. If `false`, it becomes
+    `missing`.
+    """
+    @wrap_expr_method decode(expr::Expr, encoding::Symbol; strict::Bool = true) polars_expr_str_decode curried = true
+
+    """
+        normalize(expr::Polars.Expr, form::Symbol=:NFC)::Polars.Expr
+
+    Normalize each string to a Unicode normal form: `:NFC`, `:NFKC`, `:NFD` or `:NFKD`, as `normalize` of
+    Julia's `Unicode` does. Strings that look the same, such as an `"é"` of one or of two characters, are
+    equal afterwards.
+    """
+    @wrap_expr_method normalize(expr::Expr, form::Symbol = :NFC) polars_expr_str_normalize curried = true
+
     # A list of all patterns in one value, which is what polars wants. It only still accepts a column of them.
     _patterns(patterns::AbstractVector{<:Union{Missing, AbstractString}}) =
         implode(convert(Expr, collect(Union{Missing, String}, patterns)))
@@ -200,12 +296,13 @@ module Strings
 
     @wrap_expr_method extract_groups(expr::Expr, pat::AbstractString) polars_expr_str_extract_groups "Extracts every named capture group of the regex `pat` from the first match within each string of `expr`, into a `Struct` (see [Struct](@ref expr-struct)) with one field per named group. `pat` must be a plain string (not an `Expr`): the regex is compiled once, at plan time, to determine the output `Struct`'s field names."
 
+    # `encode`, `decode` and `normalize` aren't exported either, as other packages have functions of these names.
     # `contains`/`replace`/`join`/`reverse` are intentionally not exported -- they collide with
     # `Base.contains`/`Base.replace`/`Base.join`/`Base.reverse` and are designed for qualified use
     # (`Strings.contains`, etc.); `using Polars.Strings` would otherwise clash with those.
     export slice, replace_all, extract, count_matches, to_date, to_datetime,
         pad_start, pad_end, find, replace_n, splitn, split_exact, extract_groups,
-        to_time, to_integer, json_decode, contains_any
+        to_time, to_integer, json_decode, contains_any, replace_many, extract_many, find_many
 end # module Strings
 
 export Strings

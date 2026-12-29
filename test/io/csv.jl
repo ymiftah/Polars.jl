@@ -269,3 +269,78 @@ end
     # `Missing` alone isn't a categorical. polars has no column of nulls for a CSV file.
     @test_throws PolarsError read_csv_text("x,y\n,1\n"; schema_overrides = Dict("x" => Missing))
 end
+
+@testset "read_csv: null_values" begin
+    # py-polars: io/test_csv.py::test_csv_null_values
+    text = "a,b,c\nna,b,c\na,na,c\n"
+    df = read_csv_text(text; null_values = "na")
+    check_columns(df, (a = [missing, "a"], b = ["b", missing], c = ["c", "c"]))
+    @test isequal(df, read_csv_text(text; null_value = "na"))
+    check_columns(
+        read_csv_text("a,b,c\nna,b,c\na,n/a,c\n"; null_values = ["na", "n/a"]),
+        (a = [missing, "a"], b = ["b", missing], c = ["c", "c"])
+    )
+    df = read_csv_text("a,b,c\nna,b,c\na,\\N,c\n,b,\n"; null_values = Dict("a" => "na", "b" => "\\N"))
+    check_columns(df, (a = [missing, "a", missing], b = ["b", missing, "b"], c = ["c", "c", missing]))
+    # only for its own column
+    df = read_csv_text("a,b\nna,na\n"; null_values = Dict(:a => "na"))
+    check_columns(df, (a = Union{Missing, String}[missing], b = ["na"]))
+    # py-polars: io/test_csv.py::test_csv_multiple_null_values
+    df = read_csv_text("a,b\n1,2022-01-01\n2,__NA__\n,\n4,NA\n"; null_values = ["__NA__", "NA"])
+    check_columns(df, (a = [1, 2, missing, 4], b = ["2022-01-01", missing, missing, missing]))
+    # py-polars: io/test_csv.py::test_escaped_null_values
+    df = read_csv_text(
+        "\"a\",\"b\",\"c\"\n\"a\",\"n/a\",\"NA\"\n\"None\",\"2\",\"3.0\"\n";
+        null_values = Dict("a" => "None", "b" => "n/a", "c" => "NA"),
+        schema_overrides = Dict("a" => String, "b" => Int, "c" => Float64)
+    )
+    check_columns(df, (a = ["a", missing], b = [missing, 2], c = [missing, 3.0]))
+    @test isequal(read_csv_text("a\nx\n"; null_values = String[]), read_csv_text("a\nx\n"))
+    @test_throws ArgumentError read_csv_text("a\n1\n"; null_value = "x", null_values = "y")
+end
+
+@testset "read_csv: schema" begin
+    # py-polars: io/test_csv.py::test_provide_schema
+    df = read_csv_text("A\nB,ragged\nC"; has_header = false, schema = ["A" => String, "B" => String, "C" => String], truncate_ragged_lines = true)
+    check_columns(df, (A = ["A", "B", "C"], B = [missing, "ragged", missing], C = Union{Missing, String}[missing, missing, missing]))
+    # py-polars: io/test_csv.py::test_provided_schema_mismatch_raise, ::test_provided_schema_mismatch_truncate
+    @test_throws PolarsError read_csv_text("A,B\n1,2"; schema = ["A" => Int])
+    check_columns(read_csv_text("A,B\n1,2"; schema = ["A" => Int], truncate_ragged_lines = true), (A = [1],))
+    # the types and names are taken as they are
+    lf = scan_csv(csv_file("a,b\n1,2\n"); schema = [:x => Float64, :y => String])
+    @test collect(collect(lf)["x"]) == [1.0] && collect(collect(lf)["y"]) == ["2"]
+    @test names(collect(lf)) == ["x", "y"]
+    # py-polars: io/test_csv.py::test_infer_schema_false
+    df = read_csv_text("a,b,c\n1,2,3\n1,2,3\n"; infer_schema = false)
+    check_columns(df, (a = ["1", "1"], b = ["2", "2"], c = ["3", "3"]))
+end
+
+@testset "read_csv: decimal_comma, eol_char, skip_lines" begin
+    # py-polars: io/test_csv.py::test_read_csv_float_type_decimal_comma
+    df = read_csv_text("a;b\n12,239;1,233\n13,908;87,32"; decimal_comma = true, separator = ';')
+    check_columns(df, (a = [12.239, 13.908], b = [1.233, 87.32]))
+    # py-polars: io/test_csv.py::test_read_csv_decimal_type_decimal_comma_24414
+    df = read_csv_text("a,b\n\"12,239\",\"1,233\"\n\"13,908\",\"87,32\""; decimal_comma = true)
+    check_columns(df, (a = [12.239, 13.908], b = [1.233, 87.32]))
+    # what `write_csv` writes
+    df = DataFrame((; x = [1.5, -2.25, missing]))
+    path = tempname()
+    write_csv(path, df; decimal_comma = true, separator = ';')
+    @test isequal(read_csv(path; decimal_comma = true, separator = ';'), df)
+    # py-polars: io/test_csv.py::test_different_eol_char
+    df = read_csv_text("a,1,10;b,2,20;c,3,30"; eol_char = ';', has_header = false)
+    check_columns(df, (column_1 = ["a", "b", "c"], column_2 = [1, 2, 3], column_3 = [10, 20, 30]))
+    # py-polars: io/test_csv.py::test_csv_skip_lines
+    text = "Header line \"1\" -> quote count 2\nHeader line \"2\"\" -> quote count 3\n" *
+        "Header line \"3\" -> quote count 2 => Total 7 quotes ERROR\n" *
+        "column_01, column_02, column_03\n123.12, 21, 99.9\n65.84, 75, 64.7\n"
+    df = read_csv_text(text; skip_lines = 3)
+    @test names(df) == ["column_01", " column_02", " column_03"]
+    @test collect(df["column_01"]) == [123.12, 65.84] && collect(df[" column_02"]) == [" 21", " 75"]
+    # py-polars: io/test_csv.py::test_skip_lines_and_rows_raise, ::test_skip_more_lines_than_empty_25852
+    @test_throws PolarsError read_csv_text("A,1,2,3"; skip_lines = 1, skip_rows = 2)
+    @test_throws PolarsError read_csv_text("A,B\n1,x\n2,y\n3,z\n"; skip_lines = 5)
+    # py-polars: io/test_csv.py::test_empty_csv, ::test_empty_csv_raise
+    @test size(read_csv_text(""; raise_if_empty = false)) == (0, 0)
+    @test_throws PolarsError read_csv_text("")
+end

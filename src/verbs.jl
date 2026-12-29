@@ -138,6 +138,22 @@ drop_nulls(lf::LazyFrame, subset::Vector{<:ColId} = String[]) =
     LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(subset)...))
 
 """
+    drop_nans(lf::LazyFrame, subset::Vector{String}=String[])::LazyFrame
+    drop_nans(df::DataFrame, subset::Vector{String}=String[])::DataFrame
+    drop_nans(df, column, columns...)
+
+Drop rows containing one or more `NaN` values, considering only `subset` columns (all columns with
+floating-point numbers if not provided).
+
+Note: a row with a `missing` stays. Use [`drop_nulls`](@ref) for these.
+"""
+drop_nans(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...) =
+    drop_nans(df, ColId[column, columns...])
+drop_nans(df::DataFrame, subset::Vector{<:ColId} = String[]) = drop_nans(lazy(df), subset) |> _collect_eager(df)
+drop_nans(lf::LazyFrame, subset::Vector{<:ColId} = String[]) =
+    LazyFrame(polars_lazy_frame_drop_nans(lf, _names(subset)...))
+
+"""
     with_row_index(lf::LazyFrame, name::String="index"; offset::Integer=0)::LazyFrame
     with_row_index(df::DataFrame, name::String="index"; offset::Integer=0)::DataFrame
 
@@ -629,3 +645,30 @@ function set_sorted(
 end
 
 export set_sorted
+
+"""
+    cor(df::DataFrame; label::Union{Nothing,AbstractString}=nothing)::DataFrame
+
+Return pairwise Pearson product-moment correlation coefficients between columns: a frame with a row and a
+column for each column of `df`, in the same order. All columns have to be numeric. `label` is the name of
+one more column, with the name of the column of each row.
+
+Note: a row where one of the two columns is `missing` doesn't count for their coefficient.
+"""
+function Statistics.cor(df::DataFrame; label::Union{Nothing, AbstractString} = nothing)
+    columns = names(df)
+    for name in columns
+        T = nonmissingtype(eltype(df[name]))
+        T <: Real || throw(ArgumentError("`cor` needs numeric columns, but column $(repr(name)) has the type $T"))
+    end
+    n = length(columns)
+    pairs = [(i, j) for j in 1:n for i in 1:j]
+    row = select(df, [alias(cor(_exact_col(columns[i]), _exact_col(columns[j])), "$i $j") for (i, j) in pairs])
+    out = Matrix{Union{Missing, Float64}}(missing, n, n)
+    for (i, j) in pairs
+        out[i, j] = out[j, i] = row[1, "$i $j"]
+    end
+    series = Series[Series(name, out[:, j]) for (j, name) in enumerate(columns)]
+    label === nothing || pushfirst!(series, Series(String(label), columns))
+    return DataFrame(series)
+end

@@ -198,7 +198,8 @@ end
         @test err isa ArgumentError
         @test contains(err.msg, "schema_overrides[\"i\"]")
     end
-    @test_throws TypeError read_csv(path; schema_overrides = ["i" => Int64])
+    @test isequal(read_csv(path; schema_overrides = ["i" => String]), read_csv(path; schema_overrides = Dict("i" => String)))
+    @test_throws TypeError read_csv(path; schema_overrides = ["i"])
 end
 
 # The files foods1.csv and foods2.csv of py-polars' tests.

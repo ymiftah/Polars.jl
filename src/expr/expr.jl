@@ -628,6 +628,34 @@ end
 @curry cast_categorical(; strict::Bool = true)
 
 """
+    cast_enum(expr::Polars.Expr, categories; strict::Bool=true)::Polars.Expr
+    cast_enum(categories; strict::Bool=true)::Base.Callable
+
+Casts `expr` to an `Enum`: strings that can only be one of `categories`, which are all known beforehand.
+`categories` is a vector of different strings, or a Julia enum, which stands for the names of its values.
+
+An `Enum` column is sorted and compared in the order of `categories`, unlike a `Categorical`, whose order
+is that of the strings. With `strict` (default), a value that isn't one of `categories` raises an error,
+otherwise it becomes `missing`.
+
+```julia
+sizes = ["small", "medium", "large"]
+with_columns(df, col("size") |> cast_enum(sizes))
+filter(df, cast_enum(col("size"), sizes) >= "medium")
+```
+
+Note: the values of an `Enum` column are read as `String`s. The functions of
+[`Categoricals`](@ref expr-categorical) work for it too.
+"""
+function cast_enum(expr::ExprLike, categories::AbstractVector{<:AbstractString}; strict::Bool = true)
+    names = isempty(categories) ? (C_NULL, C_NULL, 0) : _names(categories)
+    return Expr(API.polars_expr_cast_enum(expr, names..., strict))
+end
+cast_enum(expr::ExprLike, ::Type{T}; strict::Bool = true) where {T <: Enum} =
+    cast_enum(expr, [string(value) for value in instances(T)]; strict)
+@curry cast_enum(categories; strict::Bool = true)
+
+"""
     when(cond, then)::Polars.Expr
     when(cond, then, otherwise)::Polars.Expr
 
@@ -740,7 +768,7 @@ end
     gen_impl_expr!(polars_expr_is_null, Expr::is_null, "Row-wise boolean flag: `true` where the value is `null`.")
     gen_impl_expr!(polars_expr_is_not_null, Expr::is_not_null, "Row-wise boolean flag: `true` where the value is not `null`.")
     gen_impl_expr!(polars_expr_null_count, Expr::null_count, "Counts the number of `null` values in `expr`, one result per group (or a single overall count outside a `group_by`). See [`count`](@ref) for the complementary count.")
-    gen_impl_expr!(polars_expr_drop_nans, Expr::drop_nans, "Removes `NaN` values from `expr`, shortening the column. Compare the frame-level `drop_nulls` (see [DataFrame](@ref)), which drops whole rows instead of individual values.")
+    gen_impl_expr!(polars_expr_drop_nans, Expr::drop_nans, "Removes `NaN` values from `expr`, shortening the column. Compare the frame-level `drop_nans` (see [DataFrame](@ref)), which drops whole rows instead of individual values.")
     gen_impl_expr!(polars_expr_drop_nulls, Expr::drop_nulls, "Removes `null` values from `expr`, shortening the column -- the expression-level counterpart to the frame-level `drop_nulls` (see [DataFrame](@ref)), which drops whole rows instead of individual values.")
 
     gen_impl_expr!(polars_expr_implode, Expr::implode, "Collects every value of `expr` in the current context (or per group, inside `agg`) into a single `List` value (see [List](@ref expr-list)).")
@@ -1022,6 +1050,44 @@ Rounds to `decimals` decimal places, breaking ties according to `mode`: one of
 `:half_to_even` (default, banker's rounding), `:half_away_from_zero`, `:to_zero`.
 """
 @wrap_expr_method Base.round(expr::Expr, decimals::Integer = 0; mode::Symbol = :half_to_even) polars_expr_round
+
+@wrap_expr_method round_sig_figs(expr::Expr, digits::Integer) polars_expr_round_sig_figs "Round to a number of significant figures." curried = true
+
+"""
+    trunc(expr::Polars.Expr, decimals::Integer=0)::Polars.Expr
+
+Truncate underlying floating point array toward zero to given decimal.
+"""
+@wrap_expr_method Base.trunc(expr::Expr, decimals::Integer = 0) polars_expr_truncate
+
+"""
+    is_close(a::Polars.Expr, b; abs_tol=0.0, rel_tol=1e-9, nans_equal::Bool=false)::Polars.Expr
+
+Check whether floating point values are close to each other: whether their difference is at most `abs_tol`,
+or at most `rel_tol` times the larger of their absolute values.
+
+- `abs_tol`: the largest difference, which can't be negative.
+- `rel_tol`: the largest difference relative to the values, which can't be negative.
+- `nans_equal`: whether two `NaN`s are close to each other.
+
+Note: `a ≈ b` does the same with the tolerance of Julia's `isapprox`, about `1.5e-8` relative to the values.
+"""
+@wrap_expr_method is_close(expr::Expr, other::Expr; abs_tol::Real = 0.0, rel_tol::Real = 1.0e-9, nans_equal::Bool = false) polars_expr_is_close curried = true
+
+"""
+    a ≈ b
+    isapprox(a, b; atol=0, rtol=atol > 0 ? 0 : √eps(), nans::Bool=false)::Polars.Expr
+
+Check whether floating point values are close to each other, as `isapprox` does in Julia. `a` or `b` can be
+a plain value. See [`is_close`](@ref) for the tolerances of Polars.
+"""
+function Base.isapprox(a::ExprLike, b::ExprLike; atol::Real = 0, rtol::Real = atol > 0 ? 0 : √eps(Float64), nans::Bool = false)
+    return is_close(a, b; abs_tol = atol, rel_tol = rtol, nans_equal = nans)
+end
+Base.isapprox(a::ExprLike, b::Number; options...) = isapprox(a, convert(Expr, b); options...)
+Base.isapprox(a::Number, b::ExprLike; options...) = isapprox(convert(Expr, a), b; options...)
+
+export round_sig_figs, is_close
 
 @wrap_expr_method clip(expr::Expr, min::Count, max::Count) polars_expr_clip "Clips the values to the `[min, max]` range (values outside are set to the nearest bound)." curried = true
 export clip
@@ -1333,6 +1399,17 @@ Base.filter(expr::ExprLike, predicate::Union{SubString{String}, String}) =
 Base.filter(predicate::ExprLike) = x -> filter(x, predicate)
 
 """
+    is_sorted(expr::Polars.Expr; rev::Union{Nothing,Bool}=false,
+              nulls_last::Union{Nothing,Bool}=false)::Polars.Expr
+
+Check whether the values are in the order that [`sort`](@ref) with the same `rev` and `nulls_last` gives.
+If `rev` is `nothing`, either direction is fine, and if `nulls_last` is `nothing`, the nulls can be at
+either end.
+"""
+@wrap_expr_method is_sorted(expr::Expr; rev::Union{Nothing, Bool} = false, nulls_last::Union{Nothing, Bool} = false) polars_expr_is_sorted curried = true
+export is_sorted
+
+"""
     sort(expr::Polars.Expr; rev::Bool=false, nulls_last::Bool=false, multithreaded::Bool=true)::Polars.Expr
 
 Sorts `expr`'s own values, as opposed to [`sort_by`](@ref) (sorts by a different key) or `sort` on
@@ -1560,4 +1637,4 @@ Computes the first discrete difference between shifted items (`expr[i] - expr[i 
 # `to_lowercase`/`to_uppercase` are exported by `@wrap_simple_ops` itself (they're generated in
 # this file's block alongside `keep_name`), so they are deliberately absent here.
 export col, alias, prefix, suffix, prefix_fields, suffix_fields, lit, cast, when, element, len,
-    cast_datetime, cast_duration, cast_decimal, cast_categorical
+    cast_datetime, cast_duration, cast_decimal, cast_categorical, cast_enum

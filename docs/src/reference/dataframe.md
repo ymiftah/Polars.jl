@@ -51,6 +51,7 @@ To keep the rows that meet a condition, prefer `filter`.
 ```@docs
 Base.getindex(::DataFrame, ::Colon)
 Base.names
+Base.isempty
 get_column
 Polars.item
 ```
@@ -161,6 +162,7 @@ unique(dup; keep = :first, maintain_order = true)
 drop
 Base.rename
 drop_nulls
+drop_nans
 with_row_index
 ```
 

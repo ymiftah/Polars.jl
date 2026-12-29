@@ -189,6 +189,12 @@ typedef enum polars_rank_method_t {
   PolarsRankMethodOrdinal,
 } polars_rank_method_t;
 
+typedef enum polars_roll_t {
+  PolarsRollForward,
+  PolarsRollBackward,
+  PolarsRollRaise,
+} polars_roll_t;
+
 typedef enum polars_round_mode_t {
   PolarsRoundModeHalfToEven,
   PolarsRoundModeHalfAwayFromZero,
@@ -226,6 +232,18 @@ typedef enum polars_time_unit_t {
   PolarsTimeUnitMillisecond,
   PolarsTimeUnitInvalid,
 } polars_time_unit_t;
+
+typedef enum polars_transfer_encoding_t {
+  PolarsTransferEncodingHex,
+  PolarsTransferEncodingBase64,
+} polars_transfer_encoding_t;
+
+typedef enum polars_unicode_form_t {
+  PolarsUnicodeFormNfc,
+  PolarsUnicodeFormNfkc,
+  PolarsUnicodeFormNfd,
+  PolarsUnicodeFormNfkd,
+} polars_unicode_form_t;
 
 typedef enum polars_unique_keep_t {
   PolarsUniqueKeepFirst,
@@ -816,6 +834,12 @@ const struct polars_error_t *polars_lazy_frame_drop_nulls(struct polars_lazy_fra
                                                           uintptr_t n,
                                                           struct polars_lazy_frame_t **out);
 
+const struct polars_error_t *polars_lazy_frame_drop_nans(struct polars_lazy_frame_t *lf,
+                                                         const uint8_t *const *names,
+                                                         const uintptr_t *lens,
+                                                         uintptr_t n,
+                                                         struct polars_lazy_frame_t **out);
+
 const struct polars_error_t *polars_lazy_frame_with_row_index(struct polars_lazy_frame_t *lf,
                                                               const uint8_t *name,
                                                               uintptr_t name_len,
@@ -1200,6 +1224,16 @@ const struct polars_error_t *polars_expr_strict_cast_decimal(const struct polars
 
 const struct polars_error_t *polars_expr_strict_cast_categorical(const struct polars_expr_t *expr,
                                                                  const struct polars_expr_t **out);
+
+/**
+ * Casts to an `Enum` with `n` categories, which have to be different ones.
+ */
+const struct polars_error_t *polars_expr_cast_enum(const struct polars_expr_t *expr,
+                                                   const uint8_t *const *categories,
+                                                   const uintptr_t *lens,
+                                                   uintptr_t n,
+                                                   bool strict,
+                                                   const struct polars_expr_t **out);
 
 /**
  * Component-wise `Datetime` constructor (`pl.datetime`). `ambiguous` controls how a DST
@@ -2293,6 +2327,8 @@ const struct polars_expr_t *polars_expr_dt_month_start(const struct polars_expr_
 
 const struct polars_expr_t *polars_expr_dt_month_end(const struct polars_expr_t *a);
 
+const struct polars_expr_t *polars_expr_dt_days_in_month(const struct polars_expr_t *a);
+
 const struct polars_expr_t *polars_expr_dt_year(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_dt_month(const struct polars_expr_t *a);
@@ -2726,6 +2762,87 @@ const struct polars_error_t *polars_expr_int_ranges(const struct polars_expr_t *
                                                     enum polars_value_type_t dtype,
                                                     const struct polars_expr_t **out);
 
+const struct polars_error_t *polars_expr_str_replace_many(const struct polars_expr_t *expr,
+                                                          const struct polars_expr_t *patterns,
+                                                          const struct polars_expr_t *replace_with,
+                                                          bool ascii_case_insensitive,
+                                                          bool leftmost,
+                                                          const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_str_extract_many(const struct polars_expr_t *expr,
+                                                          const struct polars_expr_t *patterns,
+                                                          bool ascii_case_insensitive,
+                                                          bool overlapping,
+                                                          bool leftmost,
+                                                          const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_str_find_many(const struct polars_expr_t *expr,
+                                                       const struct polars_expr_t *patterns,
+                                                       bool ascii_case_insensitive,
+                                                       bool overlapping,
+                                                       bool leftmost,
+                                                       const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_str_encode(const struct polars_expr_t *expr,
+                                                    enum polars_transfer_encoding_t encoding,
+                                                    const struct polars_expr_t **out);
+
+/**
+ * The result is a Binary column.
+ */
+const struct polars_error_t *polars_expr_str_decode(const struct polars_expr_t *expr,
+                                                    enum polars_transfer_encoding_t encoding,
+                                                    bool strict,
+                                                    const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_str_normalize(const struct polars_expr_t *expr,
+                                                       enum polars_unicode_form_t form,
+                                                       const struct polars_expr_t **out);
+
+/**
+ * `week_mask` has 7 values. `holidays` is a list of dates. `pl.business_day_count`.
+ */
+const struct polars_error_t *polars_expr_business_day_count(const struct polars_expr_t *start,
+                                                            const struct polars_expr_t *end,
+                                                            const bool *week_mask,
+                                                            const struct polars_expr_t *holidays,
+                                                            const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_dt_add_business_days(const struct polars_expr_t *expr,
+                                                              const struct polars_expr_t *n,
+                                                              const bool *week_mask,
+                                                              const struct polars_expr_t *holidays,
+                                                              enum polars_roll_t roll,
+                                                              const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_dt_is_business_day(const struct polars_expr_t *expr,
+                                                            const bool *week_mask,
+                                                            const struct polars_expr_t *holidays,
+                                                            const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_is_close(const struct polars_expr_t *expr,
+                                                  const struct polars_expr_t *other,
+                                                  double abs_tol,
+                                                  double rel_tol,
+                                                  bool nans_equal,
+                                                  const struct polars_expr_t **out);
+
+/**
+ * `descending` or `nulls_last` is null if either order is fine.
+ */
+const struct polars_error_t *polars_expr_is_sorted(const struct polars_expr_t *expr,
+                                                   const bool *descending,
+                                                   const bool *nulls_last,
+                                                   const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_round_sig_figs(const struct polars_expr_t *expr,
+                                                        int32_t digits,
+                                                        const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_truncate(const struct polars_expr_t *expr,
+                                                  uint32_t decimals,
+                                                  const struct polars_expr_t **out);
+
 const struct polars_error_t *polars_lazy_frame_scan_parquet(
     const uint8_t *path,
     uintptr_t pathlen,
@@ -2777,77 +2894,10 @@ const struct polars_error_t *polars_lazy_frame_scan_parquet_sources(
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 
-const struct polars_error_t *polars_lazy_frame_scan_csv(
-    const uint8_t *path,
-    uintptr_t pathlen,
-    const uintptr_t *n_rows,
-    const uint8_t *row_index_name,
-    uintptr_t row_index_name_len,
-    uint32_t row_index_offset,
-    bool has_header,
-    uint8_t separator,
-    const uint8_t *quote_char,
-    const uint8_t *comment_prefix,
-    uintptr_t comment_prefix_len,
-    uintptr_t skip_rows,
-    uintptr_t skip_rows_after_header,
-    const uint8_t *null_value,
-    uintptr_t null_value_len,
-    bool missing_is_null,
-    bool truncate_ragged_lines,
-    bool try_parse_dates,
-    const uintptr_t *infer_schema_length,
-    bool ignore_errors,
-    bool low_memory,
-    bool rechunk,
-    bool cache,
-    bool glob,
-    const uint8_t *include_file_paths,
-    uintptr_t include_file_paths_len,
-    bool allow_missing_columns,
-    const struct polars_cloud_options_t *cloud_options,
-    struct polars_lazy_frame_t **out);
-
 /**
- * [`polars_lazy_frame_scan_csv`] that also takes `schema_overrides`: a frame whose columns have the
- * names and types to read the file's columns as, or null. Its rows don't matter.
- */
-const struct polars_error_t *polars_lazy_frame_scan_csv_with_schema(
-    const uint8_t *path,
-    uintptr_t pathlen,
-    const uintptr_t *n_rows,
-    const uint8_t *row_index_name,
-    uintptr_t row_index_name_len,
-    uint32_t row_index_offset,
-    bool has_header,
-    uint8_t separator,
-    const uint8_t *quote_char,
-    const uint8_t *comment_prefix,
-    uintptr_t comment_prefix_len,
-    uintptr_t skip_rows,
-    uintptr_t skip_rows_after_header,
-    const uint8_t *null_value,
-    uintptr_t null_value_len,
-    bool missing_is_null,
-    bool truncate_ragged_lines,
-    bool try_parse_dates,
-    const uintptr_t *infer_schema_length,
-    bool ignore_errors,
-    bool low_memory,
-    bool rechunk,
-    bool cache,
-    bool glob,
-    const uint8_t *include_file_paths,
-    uintptr_t include_file_paths_len,
-    bool allow_missing_columns,
-    const struct polars_dataframe_t *schema_overrides,
-    const struct polars_cloud_options_t *cloud_options,
-    struct polars_lazy_frame_t **out);
-
-/**
- * [`polars_lazy_frame_scan_csv_with_schema`] with more options, and for the files at `n_paths`
- * paths. If `paths` is null, the file is the `datalen` bytes in memory at `data`. `new_columns` are
- * `n_new_columns` names for the first columns, instead of those of the header or of `column_1`, ...
+ * Scans the CSV files at `n_paths` paths. If `n_paths` is 0, the contents of one file are at
+ * `data`. `schema_overrides` is a frame whose columns have the types to use for the columns of
+ * these names. `n_new_columns` names replace those of the first columns.
  */
 const struct polars_error_t *polars_lazy_frame_scan_csv_with_options(
     const uint8_t *const *paths,
@@ -2885,6 +2935,62 @@ const struct polars_error_t *polars_lazy_frame_scan_csv_with_options(
     const uintptr_t *new_column_lens,
     uintptr_t n_new_columns,
     enum polars_csv_encoding_t encoding,
+    const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * [`polars_lazy_frame_scan_csv_with_options`] with the rest of the options of `pl.scan_csv`.
+ * `null_values` take the place of `null_value`: those of all columns, or with as many
+ * `null_value_columns`, one for each of these. `schema` is an empty frame with the names and types
+ * of all columns.
+ */
+const struct polars_error_t *polars_lazy_frame_scan_csv_with_format(
+    const uint8_t *const *paths,
+    const uintptr_t *path_lens,
+    uintptr_t n_paths,
+    const uint8_t *data,
+    uintptr_t datalen,
+    const uintptr_t *n_rows,
+    const uint8_t *row_index_name,
+    uintptr_t row_index_name_len,
+    uint32_t row_index_offset,
+    bool has_header,
+    uint8_t separator,
+    const uint8_t *quote_char,
+    const uint8_t *comment_prefix,
+    uintptr_t comment_prefix_len,
+    uintptr_t skip_rows,
+    uintptr_t skip_rows_after_header,
+    const uint8_t *null_value,
+    uintptr_t null_value_len,
+    bool missing_is_null,
+    bool truncate_ragged_lines,
+    bool try_parse_dates,
+    const uintptr_t *infer_schema_length,
+    bool ignore_errors,
+    bool low_memory,
+    bool rechunk,
+    bool cache,
+    bool glob,
+    const uint8_t *include_file_paths,
+    uintptr_t include_file_paths_len,
+    bool allow_missing_columns,
+    const struct polars_dataframe_t *schema_overrides,
+    const uint8_t *const *new_columns,
+    const uintptr_t *new_column_lens,
+    uintptr_t n_new_columns,
+    enum polars_csv_encoding_t encoding,
+    uintptr_t skip_lines,
+    uint8_t eol_char,
+    bool decimal_comma,
+    bool raise_if_empty,
+    const uint8_t *const *null_values,
+    const uintptr_t *null_value_lens,
+    uintptr_t n_null_values,
+    const uint8_t *const *null_value_columns,
+    const uintptr_t *null_value_column_lens,
+    uintptr_t n_null_value_columns,
+    const struct polars_dataframe_t *schema,
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 
@@ -3046,11 +3152,81 @@ const struct polars_error_t *polars_lazy_frame_sink_ipc(
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 
+/**
+ * `sink_csv` into one file for each partition, as `sink_parquet_partitioned`.
+ */
+const struct polars_error_t *polars_lazy_frame_sink_csv_partitioned(
+    struct polars_lazy_frame_t *lf,
+    const uint8_t *base_path,
+    uintptr_t base_pathlen,
+    const struct polars_expr_t *const *keys,
+    uintptr_t n_keys,
+    bool include_keys,
+    const uint64_t *max_rows_per_file,
+    const uint64_t *approximate_bytes_per_file,
+    bool include_header,
+    bool include_bom,
+    uint8_t separator,
+    uint8_t quote_char,
+    const uint8_t *null_value,
+    uintptr_t null_value_len,
+    const uint8_t *line_terminator,
+    uintptr_t line_terminator_len,
+    enum polars_quote_style_t quote_style,
+    const uint8_t *date_format,
+    uintptr_t date_format_len,
+    const uint8_t *time_format,
+    uintptr_t time_format_len,
+    const uint8_t *datetime_format,
+    uintptr_t datetime_format_len,
+    const uintptr_t *float_precision,
+    bool decimal_comma,
+    enum polars_csv_compression_t compression,
+    const uint32_t *compression_level,
+    bool maintain_order,
+    const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * `sink_ipc` into one file for each partition, as `sink_parquet_partitioned`.
+ */
+const struct polars_error_t *polars_lazy_frame_sink_ipc_partitioned(
+    struct polars_lazy_frame_t *lf,
+    const uint8_t *base_path,
+    uintptr_t base_pathlen,
+    const struct polars_expr_t *const *keys,
+    uintptr_t n_keys,
+    bool include_keys,
+    const uint64_t *max_rows_per_file,
+    const uint64_t *approximate_bytes_per_file,
+    enum polars_ipc_compression_t compression,
+    const int32_t *compression_level,
+    const uintptr_t *record_batch_size,
+    bool maintain_order,
+    const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
+
 const struct polars_error_t *polars_lazy_frame_sink_ndjson(
     struct polars_lazy_frame_t *lf,
     const uint8_t *path,
     uintptr_t pathlen,
     bool mkdir,
+    bool maintain_order,
+    const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * `sink_ndjson` into one file for each partition, as `sink_parquet_partitioned`.
+ */
+const struct polars_error_t *polars_lazy_frame_sink_ndjson_partitioned(
+    struct polars_lazy_frame_t *lf,
+    const uint8_t *base_path,
+    uintptr_t base_pathlen,
+    const struct polars_expr_t *const *keys,
+    uintptr_t n_keys,
+    bool include_keys,
+    const uint64_t *max_rows_per_file,
+    const uint64_t *approximate_bytes_per_file,
     bool maintain_order,
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);

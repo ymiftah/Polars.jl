@@ -267,15 +267,10 @@ function sink_parquet(
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
     data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
-    return _overwriting_directory(target.base_path) do base_path
-        out = _with_cloud_options(storage_options) do cloud_options
-            polars_lazy_frame_sink_parquet_partitioned(
-                lf, _str(base_path)..., target.by, length(target.by), target.include_key,
-                Nullable(target.max_rows_per_file), Nullable(target.approximate_bytes_per_file), compression,
-                Nullable(compression_level), statistics, Nullable(row_group_size), Nullable(data_page_size),
-                maintain_order, cloud_options
-            )
-        end
-        collect(LazyFrame(out); engine = :streaming)
+    return _sink_partitions(target, storage_options) do partitions, cloud_options
+        polars_lazy_frame_sink_parquet_partitioned(
+            lf, partitions..., compression, Nullable(compression_level), statistics, Nullable(row_group_size),
+            Nullable(data_page_size), maintain_order, cloud_options
+        )
     end
 end

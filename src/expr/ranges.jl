@@ -244,3 +244,36 @@ function time_range(start, stop; interval::DurationLike = "1h", closed::Symbol =
 end
 
 export time_range
+
+"""
+    business_day_count(start, stop; week_mask=(true, true, true, true, true, false, false),
+                       holidays=Date[])::Polars.Expr
+
+Count the number of business days between `start` and `stop` (not including `stop`). They are `Date`s, or
+expressions such as `col("start")`; a string is the name of a column. `stop` is named `end` upstream --
+`end` is a reserved word in Julia. If `stop` is before `start`, the result is negative.
+
+- `week_mask`: which days of the week are business days, from Monday to Sunday.
+- `holidays`: a vector of `Date`s that are no business days, or an expression with a list of them for each
+  row.
+
+See [`Dt.add_business_days`](@ref) and [`Dt.is_business_day`](@ref) for more on business days.
+"""
+function business_day_count(start, stop; week_mask = _WEEK_MASK, holidays = Date[])
+    return Expr(API.polars_expr_business_day_count(_count(start), _count(stop), _week_mask(week_mask), _holidays(holidays)))
+end
+export business_day_count
+
+const _WEEK_MASK = (true, true, true, true, true, false, false)
+
+"""The C argument of a `week_mask`: 7 `Bool`s."""
+function _week_mask(week_mask)
+    days = collect(Bool, week_mask)
+    length(days) == 7 || throw(ArgumentError("`week_mask` must have 7 values, for Monday to Sunday, got $(length(days))"))
+    any(days) || throw(ArgumentError("`week_mask` must have at least one business day"))
+    return days
+end
+
+"""One list of all holidays, which is what polars wants."""
+_holidays(holidays::ExprLike) = convert(Expr, holidays)
+_holidays(holidays) = implode(convert(Expr, collect(Date, holidays)))

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.0
+
+### New
+
+- **`Enum` columns:** `cast_enum` casts to strings that can only be one of the categories given, and that are sorted in the order of these. The categories can also come from a Julia `@enum`.
+- **Reading CSV files:** `read_csv` and `scan_csv` take `null_values` (several values, or one for each column), `schema`, `infer_schema`, `decimal_comma`, `eol_char`, `skip_lines` and `raise_if_empty`.
+- **Partitioned files:** `sink_csv`, `sink_ipc` and `sink_ndjson` take a `PartitionByKey`, as `sink_parquet` does.
+- **Business days:** `business_day_count`, `Dt.add_business_days` and `Dt.is_business_day`, and `Dt.days_in_month`.
+- **Text:** `Strings.replace_many`, `extract_many`, `find_many`, `encode`, `decode` and `normalize`.
+- **Expressions:** `is_close` and `≈`, `is_sorted`, `round_sig_figs` and `trunc`.
+- **Frames:** `drop_nans`, `isempty(df)` and `cor(df)`.
+
 ## 0.12.0
 
 ### Breaking

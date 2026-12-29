@@ -53,6 +53,8 @@ select(
 Polars.Strings.contains
 Polars.Strings.contains_literal
 Polars.Strings.contains_any
+Polars.Strings.extract_many
+Polars.Strings.find_many
 Polars.Strings.find
 Polars.Strings.starts_with
 Polars.Strings.ends_with
@@ -93,6 +95,7 @@ select(
 Polars.Strings.replace
 Polars.Strings.replace_all
 Polars.Strings.replace_n
+Polars.Strings.replace_many
 Polars.Strings.split
 Polars.Strings.split_exact
 Polars.Strings.splitn
@@ -131,6 +134,7 @@ select(
 select(
     DataFrame((; s = ["hello world", "foo bar"])),
     col("s") |> Strings.replace_all("o", "0") |> alias("replaced"),
+    col("s") |> Strings.replace_many("hello" => "bye", "foo" => "baz") |> alias("replaced_many"),
 )
 ```
 
@@ -175,6 +179,23 @@ select(
     df_json,
     col("j") |> Strings.json_decode(@NamedTuple{id::Int64, tags::Vector{String}}) |> alias("decoded"),
     col("j") |> Strings.json_path_match("\$.tags[0]") |> alias("first_tag"),
+)
+```
+
+## Encoding and Unicode
+
+```@docs
+Polars.Strings.encode
+Polars.Strings.decode
+Polars.Strings.normalize
+```
+
+```@example strings
+select(
+    DataFrame((; s = ["polars", "ﬁne"])),
+    col("s") |> Strings.encode(:base64) |> alias("encoded"),
+    col("s") |> Strings.encode(:hex) |> Strings.decode(:hex) |> cast(String) |> alias("decoded"),
+    col("s") |> Strings.normalize(:NFKC) |> alias("normalized"),
 )
 ```
 

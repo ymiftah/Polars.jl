@@ -51,7 +51,7 @@ select(
 )
 ```
 
-For casting functions (`cast`, `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`), see [Casting](@ref casting).
+For casting functions (`cast`, `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, `cast_enum`), see [Casting](@ref casting).
 
 ## Horizontal reductions
 

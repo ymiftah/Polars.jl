@@ -1327,6 +1327,23 @@ pub unsafe extern "C" fn polars_lazy_frame_drop_nulls(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_drop_nans(
+    lf: *mut polars_lazy_frame_t,
+    names: *const *const u8,
+    lens: *const usize,
+    n: usize,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let names = tri!(read_names(names, lens, n));
+        let subset = selector_by_name_opt(names, true);
+        let result = (*lf).inner.clone().drop_nans(subset);
+        *out = make_lazy_frame(result);
+        std::ptr::null()
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_with_row_index(
     lf: *mut polars_lazy_frame_t,
     name: *const u8,

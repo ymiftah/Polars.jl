@@ -920,3 +920,102 @@ end
     @test_throws ArgumentError Strings.contains_any(s, "ell")
     @test_throws PolarsError select(DataFrame((; n = [1])), Strings.contains_any(col("n"), ["a"]))
 end
+
+# py-polars: operations/namespaces/string/test_string.py
+@testset "Strings.replace_many" begin
+    text = DataFrame((; text = ["Tell me what you want"]))
+    run(args...; options...) = only(collect(select(text, Strings.replace_many(col("text"), args...; options...))["text"]))
+    # ::test_replace_many
+    for (patterns, replace_with, ascii_case_insensitive, leftmost, expected) in (
+            (["say"], "", false, false, "Tell me what you want"),
+            (["me"], ["them"], false, false, "Tell them what you want"),
+            (["me", "you"], "it", false, false, "Tell it what it want"),
+            (["Me", "you"], "it", false, false, "Tell me what it want"),
+            (["me", "you"], ["it"], false, false, "Tell it what it want"),
+            (["me", "you"], ["you", "me"], false, false, "Tell you what me want"),
+            (["Me", "you"], "it", true, false, "Tell it what it want"),
+            (["me", "YOU"], ["you", "me"], true, false, "Tell you what me want"),
+            (["Tell me", "Tell"], ["Don't tell", "Text"], false, false, "Text me what you want"),
+            (["Tell me", "Tell"], ["Don't tell me", "Text"], false, true, "Don't tell me what you want"),
+        )
+        @test run(patterns, replace_with; ascii_case_insensitive, leftmost) == expected
+        @test only(collect(select(text, col("text") |> Strings.replace_many(patterns, replace_with; ascii_case_insensitive, leftmost))["text"])) == expected
+    end
+    # ::test_replace_many_mapping
+    @test run(Dict{String, String}()) == "Tell me what you want"
+    @test run(Dict("me" => "you", "you" => "me")) == run("me" => "you", "you" => "me") == "Tell you what me want"
+    @test run(["me" => "you", "YOU" => "me"]; ascii_case_insensitive = true) == "Tell you what me want"
+    for f in (Strings.replace_many("me" => "é"), Strings.replace_many(Dict("me" => "é")))
+        @test only(collect(select(text, col("text") |> f)["text"])) == "Tell é what you want"
+    end
+    # ::test_replace_many_invalid_inputs
+    @test_throws PolarsError run(["a"], ["b", "c"])
+    @test_throws ArgumentError run([1], [2])
+    @test_throws ArgumentError run("me", "you")
+    # plain text, nulls, and patterns from columns, which can't be different in each row
+    df = DataFrame((; s = ["a.c abc", missing, "héé"], old = ["a.c", "x", "é"]))
+    @test isequal(collect(select(df, Strings.replace_many(col("s"), ["a.c", "é"], ["1", "ee"]))["s"]), ["1 abc", missing, "heeee"])
+    df = DataFrame((; s = ["a b", "b"], old = ["a", "b"], new = ["x", "y"], olds = [["a"], ["b"]]))
+    @test collect(select(df, Strings.replace_many(col("s"), implode(col("old")), implode(col("new"))))["s"]) == ["x y", "y"]
+    @test_throws PolarsError select(df, Strings.replace_many(col("s"), col("olds"), ["z"]))
+end
+
+@testset "Strings.extract_many and find_many" begin
+    # ::test_extract_many
+    df = DataFrame((; values = ["discontent", "foobar", missing]))
+    patterns = ["winter", "disco", "onte", "discontent"]
+    run(e) = collect(select(df, e)["values"])
+    v = col("values")
+    @test isequal(run(Strings.extract_many(v, patterns)), [["disco"], [], missing])
+    @test isequal(run(v |> Strings.extract_many(patterns; overlapping = true)), [["disco", "onte", "discontent"], [], missing])
+    @test isequal(run(Strings.extract_many(v, ["DISCO"])), [[], [], missing])
+    @test isequal(run(Strings.extract_many(v, ["DISCO"]; ascii_case_insensitive = true)), [["disco"], [], missing])
+    @test isequal(run(Strings.extract_many(v, ["discontent", "disco"]; leftmost = true)), [["discontent"], [], missing])
+    @test isequal(run(v |> Strings.find_many(patterns; overlapping = true)), [[0, 4, 0], [], missing])
+    df = DataFrame((; values = ["discontent", "rhapsody", "éa"], patterns = [["disco", "onte"], ["rhap", "ody"], ["a"]]))
+    @test run(Strings.extract_many(v, col("patterns"))) == [["disco"], ["rhap", "ody"], ["a"]]
+    # in bytes, as in polars
+    @test run(Strings.find_many(v, col("patterns"))) == [[0], [0, 5], [2]]
+    # ::test_find_many_raises, ::test_extract_many_raises
+    for f in (Strings.find_many, Strings.extract_many)
+        @test_throws PolarsError run(f(v, patterns; leftmost = true, overlapping = true))
+        @test_throws ArgumentError f(v, "disco")
+    end
+end
+
+@testset "Strings.encode and decode" begin
+    df = DataFrame((; s = ["foo", "bar", missing], hex = ["666f6f", "626172", missing], base64 = ["Zm9v", "YmFy", missing]))
+    # ::test_str_encode, ::test_str_decode
+    for encoding in (:hex, :base64)
+        @test isequal(collect(select(df, col("s") |> Strings.encode(encoding))["s"]), collect(df[encoding]))
+        out = select(df, r = Strings.decode(col(encoding), encoding))
+        @test isequal(collect(out["r"]), [codeunits("foo"), codeunits("bar"), missing])
+        @test isequal(collect(select(out, cast(col("r"), String))["r"]), collect(df["s"]))
+    end
+    @test_throws ErrorException Strings.encode(col("s"), :utf8)
+    @test_throws ErrorException Strings.decode(col("s"), :utf8)
+    # ::test_str_decode_exception
+    invalid = DataFrame((; s = ["not a valid", "626172", missing]))
+    for encoding in (:hex, :base64)
+        @test_throws PolarsError select(invalid, Strings.decode(col("s"), encoding))
+    end
+    @test isequal(collect(select(invalid, col("s") |> Strings.decode(:hex; strict = false))["s"]), [missing, codeunits("bar"), missing])
+    # ::test_decode_strict
+    df = DataFrame((; s = ["0IbQvTc3", "0J%2FQldCf0JA%3D", "0J%2FRgNC%2B0YHRgtC%2B"]))
+    @test isequal(collect(select(df, Strings.decode(col("s"), :base64; strict = false))["s"]), [UInt8[0xd0, 0x86, 0xd0, 0xbd, 0x37, 0x37], missing, missing])
+    @test_throws PolarsError select(df, Strings.decode(col("s"), :base64))
+end
+
+@testset "Strings.normalize" begin
+    # ::test_string_normalize
+    df = DataFrame((; s = ["01²", "ＫＡＤＯＫＡＷＡ", "e\u0301", missing]))
+    for (form, expected) in (
+            (:NFC, ["01²", "ＫＡＤＯＫＡＷＡ", "\u00e9", missing]), (:NFD, ["01²", "ＫＡＤＯＫＡＷＡ", "e\u0301", missing]),
+            (:NFKC, ["012", "KADOKAWA", "\u00e9", missing]), (:NFKD, ["012", "KADOKAWA", "e\u0301", missing]),
+        )
+        @test isequal(collect(select(df, Strings.normalize(col("s"), form))["s"]), expected)
+    end
+    @test isequal(collect(select(df, Strings.normalize(col("s")))["s"]), collect(select(df, col("s") |> Strings.normalize(:NFC))["s"]))
+    # ::test_string_normalize_wrong_input
+    @test_throws ErrorException Strings.normalize(col("s"), :foobar)
+end

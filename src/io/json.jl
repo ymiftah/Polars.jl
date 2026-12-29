@@ -185,3 +185,24 @@ function sink_ndjson(
         collect(LazyFrame(out); engine = :streaming)
     end
 end
+
+"""
+    sink_ndjson(lf::LazyFrame, target::PartitionByKey; kwargs...)
+    sink_ndjson(df::DataFrame, target::PartitionByKey; kwargs...)
+
+Executes the query and writes the result as a Hive-partitioned directory of NDJSON files (see
+[`PartitionByKey`](@ref)), via the streaming engine.
+
+Accepts the same keywords as the single-file [`sink_ndjson`](@ref) method, except `mkdir`: the directories
+are always created.
+"""
+sink_ndjson(df::DataFrame, target::PartitionByKey; kwargs...) = sink_ndjson(lazy(df), target; kwargs...)
+function sink_ndjson(
+        lf::LazyFrame, target::PartitionByKey;
+        maintain_order::Bool = true,
+        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+    )
+    return _sink_partitions(target, storage_options) do partitions, cloud_options
+        polars_lazy_frame_sink_ndjson_partitioned(lf, partitions..., maintain_order, cloud_options)
+    end
+end

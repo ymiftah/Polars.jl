@@ -1,6 +1,7 @@
 module Dt
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, _duration_string, cast, floor_div
-    using Dates: Period, CompoundPeriod
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, _count, _duration_string, _holidays, _week_mask,
+        _WEEK_MASK, cast, floor_div
+    using Dates: Date, Period, CompoundPeriod
 
     @wrap_simple_ops begin
         gen_impl_expr_dt!(polars_expr_dt_year, DateLikeNameSpace::year, "Extracts the year component of each Date/Datetime value in `expr`.")
@@ -25,6 +26,7 @@ module Dt
         gen_impl_expr_dt!(polars_expr_dt_millennium, DateLikeNameSpace::millennium, "Millennium (e.g. `3` for years 2001-3000) of each Date/Datetime value in `expr`.")
         gen_impl_expr_dt!(polars_expr_dt_month_start, DateLikeNameSpace::month_start, "Roll backward to the first day of the month. The time of day stays as it is.")
         gen_impl_expr_dt!(polars_expr_dt_month_end, DateLikeNameSpace::month_end, "Roll forward to the last day of the month. The time of day stays as it is.")
+        gen_impl_expr_dt!(polars_expr_dt_days_in_month, DateLikeNameSpace::days_in_month, "Number of days in the month of each Date/Datetime value in `expr`: 28 to 31.")
         gen_impl_expr_dt!(polars_expr_dt_base_utc_offset, DateLikeNameSpace::base_utc_offset, "The base (non-DST) UTC offset of each Datetime value in `expr`, as a `Dates.Millisecond`-valued Duration. Requires a time-zone-aware Datetime; see [`replace_time_zone`](@ref).")
         gen_impl_expr_dt!(polars_expr_dt_dst_offset, DateLikeNameSpace::dst_offset, "The additional daylight-saving-time UTC offset of each Datetime value in `expr` (zero outside DST), as a `Dates.Millisecond`-valued Duration. Requires a time-zone-aware Datetime; see [`replace_time_zone`](@ref).")
 
@@ -194,6 +196,39 @@ module Dt
         ambiguous::Expr = "raise"
     ) polars_expr_dt_replace "Replaces the given date/time components of each value in `expr` with new ones. Each of `year`/`month`/`day`/`hour`/`minute`/`second`/`microsecond` may be a plain integer or a full column expression; the default `missing` keeps that component's existing value unchanged. `ambiguous` controls how a resulting local time that occurs twice (e.g. a DST fall-back) is resolved, same values as [`replace_time_zone`](@ref)'s `ambiguous`." curried = true
     export replace
+
+    """
+        add_business_days(expr::Polars.Expr, n; week_mask=(true, true, true, true, true, false, false),
+                          holidays=Date[], roll::Symbol=:raise)::Polars.Expr
+
+    Add a given number of business days to each Date/Datetime value of `expr`. `n` is a number, or an
+    expression with one for each row, and can be negative.
+
+    - `week_mask`: which days of the week are business days, from Monday to Sunday.
+    - `holidays`: a vector of `Date`s that are no business days, or an expression with a list of them for
+      each row.
+    - `roll`: what to do with a value that isn't a business day itself: `:raise` an error, or go
+      `:forward` to the next or `:backward` to the previous business day before adding.
+    """
+    function add_business_days(
+            expr::ExprLike, n; week_mask = _WEEK_MASK, holidays = Date[], roll::Symbol = :raise
+        )
+        return Expr(API.polars_expr_dt_add_business_days(expr, _count(n), _week_mask(week_mask), _holidays(holidays), roll))
+    end
+    @curry add_business_days(n; week_mask = _WEEK_MASK, holidays = Date[], roll::Symbol = :raise)
+
+    """
+        is_business_day(expr::Polars.Expr; week_mask=(true, true, true, true, true, false, false),
+                        holidays=Date[])::Polars.Expr
+
+    Determine whether days are business days. `week_mask` and `holidays` are those of
+    [`add_business_days`](@ref).
+    """
+    is_business_day(expr::ExprLike; week_mask = _WEEK_MASK, holidays = Date[]) =
+        Expr(API.polars_expr_dt_is_business_day(expr, _week_mask(week_mask), _holidays(holidays)))
+    @curry is_business_day(; week_mask = _WEEK_MASK, holidays = Date[])
+
+    export add_business_days, is_business_day
 end # module Dt
 
 export Dt

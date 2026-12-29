@@ -257,3 +257,30 @@ end
     @test values(col("x") |> maximum) == [8]
     @test values(log2(col("x"))) == [3, 0, 1] == values(log(2, col("x")))
 end
+
+# py-polars: series/test_series.py::test_round_sig_figs, ::test_truncate; operations/test_is_close.py
+@testset "round_sig_figs, trunc and is_close" begin
+    df = DataFrame((; x = [1.234, 0.1234, 1234.0, missing, NaN]))
+    @test isequal(collect(select(df, col("x") |> round_sig_figs(2))["x"]), [1.2, 0.12, 1200.0, missing, NaN])
+    @test collect(select(DataFrame((; n = [1234, -55])), round_sig_figs(col("n"), 1))["n"]) == [1000, -60]
+    @test_throws PolarsError select(df, round_sig_figs(col("x"), 0))
+    df = DataFrame((; x = [1.299, -1.299, missing]))
+    @test isequal(collect(select(df, trunc(col("x")))["x"]), [1.0, -1.0, missing])
+    @test isequal(collect(select(df, trunc(col("x"), 2))["x"]), [1.29, -1.29, missing])
+
+    df = DataFrame((; a = [1.0, 1.0, NaN, missing, Inf, 100.0], b = [1.0 + 1.0e-10, 1.1, NaN, 1.0, Inf, 101.0]))
+    run(e) = collect(select(df, r = e)["r"])
+    @test isequal(run(is_close(col("a"), col("b"))), [true, false, false, missing, true, false])
+    @test isequal(run(is_close(col("a"), col("b"); nans_equal = true)), [true, false, true, missing, true, false])
+    @test isequal(run(is_close(col("a"), col("b"); abs_tol = 1.0)), [true, true, false, missing, true, true])
+    @test isequal(run(col("a") |> is_close(1.05; rel_tol = 0.05)), [true, true, false, missing, false, false])
+    @test_throws PolarsError run(is_close(col("a"), 1; rel_tol = -1.0))
+    @test_throws PolarsError run(is_close(col("a"), 1; abs_tol = -1.0))
+    # as `isapprox` of Julia
+    ab = collect(zip([1.0, 1.0, NaN, Inf, 100.0], [1.0 + 1.0e-10, 1.1, NaN, Inf, 101.0]))
+    for options in ((;), (; atol = 1), (; rtol = 0.1), (; atol = 0.05, rtol = 0.001), (; nans = true))
+        @test collect(skipmissing(run(isapprox(col("a"), col("b"); options...)))) == [isapprox(a, b; options...) for (a, b) in ab]
+    end
+    @test isequal(run(col("a") ≈ 1), [true, true, false, missing, false, false])
+    @test isequal(run(1 ≈ col("a")), run(col("a") ≈ 1))
+end

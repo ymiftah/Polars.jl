@@ -100,6 +100,13 @@ end
 Base.size(df::DataFrame, dim::Integer) = size(df)[dim]
 
 """
+    isempty(df::DataFrame)
+
+Whether `df` has no rows.
+"""
+Base.isempty(df::DataFrame) = size(df, 1) == 0
+
+"""
     Polars.item(df::DataFrame)
     Polars.item(df::DataFrame, row::Integer, col)
 

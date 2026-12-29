@@ -3,7 +3,7 @@
 The `Dt` namespace (matching Python Polars' `Expr.dt`) provides calendar component extraction, rounding, formatting, duration decomposition, and time-zone operations on `Date`, `DateTime`, `Time`, and `Duration` columns.
 
 ```@setup dt
-using Polars, Dates
+using Polars, Chain, Dates
 ```
 
 ## Component extraction
@@ -63,6 +63,7 @@ Polars.Dt.round
 Polars.Dt.offset_by
 Polars.Dt.month_start
 Polars.Dt.month_end
+Polars.Dt.days_in_month
 Polars.Dt.strftime
 Polars.Dt.to_string
 ```
@@ -109,6 +110,21 @@ select(
     df,
     col("ts") |> Dt.replace(; year = 2000, hour = 0) |> alias("replaced"),
 )
+```
+
+## Business days
+
+```@docs
+Polars.Dt.is_business_day
+Polars.Dt.add_business_days
+business_day_count
+```
+
+```@example dt
+@chain DataFrame((; order = Date.(2024, 12, [23, 24, 27]))) begin
+    with_columns(due = col("order") |> Dt.add_business_days(3; holidays = Date.(2024, 12, 25:26)))
+    with_columns(work_days = business_day_count("order", "due"))
+end
 ```
 
 ## Time unit
@@ -173,4 +189,4 @@ select(
 
 ## Curried forms
 
-`truncate`, `round`, `offset_by`, `strftime`, `to_string`, `timestamp`, all `total_*` functions, `replace_time_zone`, `convert_time_zone`, `combine`, `replace`, `cast_time_unit`, and `with_time_unit` all provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary accessors (`year`, `month`, `weekday`, ...) work with `|>` directly.
+`truncate`, `round`, `offset_by`, `strftime`, `to_string`, `timestamp`, all `total_*` functions, `replace_time_zone`, `convert_time_zone`, `combine`, `replace`, `cast_time_unit`, `with_time_unit`, `add_business_days`, and `is_business_day` all provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary accessors (`year`, `month`, `weekday`, ...) work with `|>` directly.

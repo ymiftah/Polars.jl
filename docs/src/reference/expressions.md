@@ -151,6 +151,9 @@ is_unique
 is_first_distinct
 is_last_distinct
 is_between
+is_close
+Base.isapprox
+is_sorted
 eq
 eq_missing
 ne_missing
@@ -239,6 +242,8 @@ Base.rem
 Base.fld
 Base.mod
 Base.round
+round_sig_figs
+Base.trunc
 clip
 clip_min
 clip_max
@@ -275,7 +280,6 @@ ewm_var
 rank
 null_count
 has_nulls
-drop_nans
 Base.replace
 replace_strict
 fill_null
@@ -598,9 +602,10 @@ cast_datetime
 cast_duration
 cast_decimal
 cast_categorical
+cast_enum
 ```
 
-`cast` handles all plain Julia types as well as `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, and `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)). Use `cast_datetime`, `cast_duration`, `cast_decimal`, and `cast_categorical` when passing explicit Polars dtype parameters:
+`cast` handles all plain Julia types as well as `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, and `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)). Use `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, and `cast_enum` when passing explicit Polars dtype parameters:
 
 A value that can't be cast raises an error. With `strict = false`, it becomes `missing`:
 
@@ -654,7 +659,7 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | Function | Curried form |
 |---|---|
 | `alias`, `prefix`, `suffix`, `prefix_fields`, `suffix_fields` | `alias(name)`, `prefix(p)`, `suffix(s)`, `prefix_fields(p)`, `suffix_fields(s)` |
-| `cast`, `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical` | `cast(dtype; kwargs...)`, `cast_datetime(; time_unit, time_zone, strict)`, `cast_duration(; time_unit, strict)`, `cast_decimal(p, s; strict)`, `cast_categorical(; strict)` |
+| `cast`, `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, `cast_enum` | `cast(dtype; kwargs...)`, `cast_datetime(; time_unit, time_zone, strict)`, `cast_duration(; time_unit, strict)`, `cast_decimal(p, s; strict)`, `cast_categorical(; strict)`, `cast_enum(categories; strict)` |
 | `eq_missing`, `ne_missing` | `eq_missing(other)`, `ne_missing(other)` |
 | `is_in(expr, values)` | `is_in(values)` (vectors/sets are auto-wrapped) |
 | `fill_null(expr, value)` / `fill_null(expr; strategy, limit)` | `fill_null(value)` / `fill_null(; strategy, limit)` |
@@ -662,7 +667,8 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `shift`, `pct_change`, `interpolate` | `shift(n)`, `pct_change(n)`, `interpolate(; method)` |
 | `clip`, `clip_min`, `clip_max` | `clip(min, max)`, `clip_min(min)`, `clip_max(max)` |
 | `replace_strict` | `replace_strict(old, new; default)` |
-| `is_between` | `is_between(lower, upper; closed)` |
+| `is_between`, `is_close` | `is_between(lower, upper; closed)`, `is_close(other; abs_tol, rel_tol, nans_equal)` |
+| `is_sorted`, `round_sig_figs` | `is_sorted(; rev, nulls_last)`, `round_sig_figs(digits)` |
 | `top_k`, `bottom_k` | `top_k(k)`, `bottom_k(k)` |
 | `sample_n`, `sample_frac`, `Polars.sample` | `sample_n(n; ...)`, `sample_frac(frac; ...)`, `Polars.sample(; n, fraction, ...)` |
 | `rolling_mean_by`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile`/`rank` | `rolling_mean_by(by, window_size; ...)`, `rolling_quantile_by(by, window_size, q; ...)`, ... |

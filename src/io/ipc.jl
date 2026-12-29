@@ -162,3 +162,30 @@ function sink_ipc(
         collect(LazyFrame(out); engine = :streaming)
     end
 end
+
+"""
+    sink_ipc(lf::LazyFrame, target::PartitionByKey; kwargs...)
+    sink_ipc(df::DataFrame, target::PartitionByKey; kwargs...)
+
+Executes the query and writes the result as a Hive-partitioned directory of Arrow IPC files (see
+[`PartitionByKey`](@ref)), via the streaming engine.
+
+Accepts the same keywords as the single-file [`sink_ipc`](@ref) method, except `mkdir`: the directories are
+always created.
+"""
+sink_ipc(df::DataFrame, target::PartitionByKey; kwargs...) = sink_ipc(lazy(df), target; kwargs...)
+function sink_ipc(
+        lf::LazyFrame, target::PartitionByKey;
+        compression::Symbol = :uncompressed,
+        compression_level::Union{Nothing, Integer} = nothing,
+        record_batch_size::Union{Nothing, Integer} = nothing,
+        maintain_order::Bool = true,
+        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+    )
+    return _sink_partitions(target, storage_options) do partitions, cloud_options
+        polars_lazy_frame_sink_ipc_partitioned(
+            lf, partitions..., compression, Nullable(compression_level), Nullable(record_batch_size),
+            maintain_order, cloud_options
+        )
+    end
+end

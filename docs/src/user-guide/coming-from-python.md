@@ -202,6 +202,7 @@ An expression has no brackets, as in Python: write `get(expr, 0)` or `gather(exp
 | a whole number as a value | takes the type of the column: an `Int8` column plus `1` is `Int8`. `pl.lit(1)` is `Int32` | is an `Int64`: an `Int8` column plus `1` is `Int64`. Write `Int8(1)` to keep `Int8` |
 | a `Float32` column times `2` | `Float32` | `Float64`. Write `2.0f0` to keep `Float32` |
 | `describe` | numbers | text |
+| `df.corr()` | `NaN` for a column with a null | `cor(df)` leaves out the rows with a `missing` |
 
 ```@example python
 select(
@@ -224,4 +225,4 @@ Polars.jl reads and writes Parquet, CSV, IPC (Arrow, Feather), JSON and NDJSON, 
 | `df.to_pandas()`, `df.to_numpy()` | `DataFrames.DataFrame(df)`, `Tables.matrix(df)`, or `collect(df["qty"])` for the vector of one column |
 | `df.plot` | any plotting package, with the columns as vectors: `collect(df["price"])` |
 
-There is no counterpart yet for Delta Lake and Iceberg tables, for the `Enum` type, or for `pl.Config`. [Limitations](@ref) lists what else behaves differently.
+There is no counterpart yet for Delta Lake and Iceberg tables, or for `pl.Config`. [Limitations](@ref) lists what else behaves differently.

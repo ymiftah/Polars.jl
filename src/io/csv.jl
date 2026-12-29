@@ -30,6 +30,28 @@ end
 # The CategoricalArrays extension adds a method, for a Categorical column.
 _schema_series(T, name; option) = _empty_series(T, name; option)
 
+const _NO_NAMES = (C_NULL, C_NULL, 0)
+
+"""
+    _null_values(null_values) -> (one string for all columns, strings..., columns...)
+
+The C arguments of what stands for a null in a CSV file. The last two are three arguments each, as from `_names`.
+"""
+_null_values(value::Union{Nothing, AbstractString}) = (value, _NO_NAMES..., _NO_NAMES...)
+function _null_values(values::AbstractVector{<:AbstractString})
+    return (nothing, (isempty(values) ? _NO_NAMES : _names(values))..., _NO_NAMES...)
+end
+function _null_values(values::Union{AbstractDict, AbstractVector{<:Pair}})
+    isempty(values) && return _null_values(nothing)
+    columns = [String(column) for (column, _) in values]
+    return (nothing, _names([String(value) for (_, value) in values])..., _names(columns)...)
+end
+_null_values(values) = throw(
+    ArgumentError(
+        "expected `null_values` as a string, a vector of strings, or a `Dict` with a string for each column, got $(repr(values))"
+    )
+)
+
 """
     scan_csv(source;
              n_rows::Union{Nothing,Integer}=nothing,
@@ -40,11 +62,15 @@ _schema_series(T, name; option) = _empty_series(T, name; option)
              quote_char::Union{Nothing,Char}='"',
              comment_prefix::Union{Nothing,AbstractString}=nothing,
              skip_rows::Integer=0,
+             skip_lines::Integer=0,
              skip_rows_after_header::Integer=0,
-             null_value::Union{Nothing,AbstractString}=nothing,
+             null_values=nothing,
              missing_is_null::Bool=true,
              truncate_ragged_lines::Bool=false,
+             decimal_comma::Bool=false,
+             eol_char::Char='\n',
              try_parse_dates::Bool=false,
+             infer_schema::Bool=true,
              infer_schema_length::Union{Nothing,Integer}=100,
              ignore_errors::Bool=false,
              low_memory::Bool=false,
@@ -53,9 +79,11 @@ _schema_series(T, name; option) = _empty_series(T, name; option)
              glob::Bool=true,
              include_file_paths::Union{Nothing,AbstractString}=nothing,
              allow_missing_columns::Bool=false,
+             schema=nothing,
              schema_overrides::AbstractDict=Dict{String,Type}(),
              new_columns::Union{Nothing,AbstractVector}=nothing,
              encoding::Symbol=:utf8,
+             raise_if_empty::Bool=true,
              storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
 Lazily scans a CSV file, glob pattern, or directory of CSV files, without reading it into memory.
@@ -70,11 +98,23 @@ read to its end right away. The files of a list are read one after the other int
   quote parsing entirely).
 - `comment_prefix`: lines starting with this prefix are ignored.
 - `skip_rows`/`skip_rows_after_header`: skip this many rows before/after the header.
-- `null_value`: a single string value (e.g. `"NA"`) to interpret as null across every column.
+- `skip_lines`: start reading after this many lines. Unlike `skip_rows`, this doesn't look at quotes: a
+  new line inside of a quoted field counts too. The header is parsed after them. Not together with
+  `skip_rows`.
+- `null_values`: what to interpret as null: a string (e.g. `"NA"`) or a vector of them for all columns, or
+  one string for each of some columns, as in `Dict("price" => "-", "city" => "NA")`. `null_value` is
+  another name for it.
 - `missing_is_null`: treat missing (short-row) fields as null.
 - `truncate_ragged_lines`: truncate lines longer than the schema instead of erroring.
+- `decimal_comma`: parse floats using a comma as the decimal separator instead of a period. Then
+  `separator` is another character, such as `';'`, or the numbers are in quotes.
+- `eol_char`: the character at the end of a line. A file with `"\r\n"` can be read with the default.
 - `try_parse_dates`: attempt to parse date/datetime/time columns automatically.
+- `infer_schema`: if `false`, all columns are read as strings.
 - `infer_schema_length`: rows to sample for schema inference (`nothing` does a full scan).
+- `schema`: the names and types of all columns, in the order of the file, as in
+  `["id" => Int64, "price" => Float64]`. Then nothing is inferred, and the names of the header are not used.
+  If the first line has fewer fields than `schema`, set `truncate_ragged_lines = true`.
 - `schema_overrides`: the types of some columns, as in `Dict("id" => String, "price" => Float64)`,
   which overwrite the inferred ones. The other columns are still inferred. Without a header, the
   names are `"column_1"`, `"column_2"`, ... The type of a categorical column is the element type of a
@@ -83,6 +123,8 @@ read to its end right away. The files of a list are read one after the other int
   replace the names of the header, if there is one. If the list is shorter than the width of the frame,
   the remaining columns keep their original names. `schema_overrides` refers to the new names.
 - `encoding`: `:utf8` (default), or `:utf8_lossy`, where unknown bytes are replaced with `�`.
+- `raise_if_empty`: whether a file without any data raises an error. If `false`, it gives a frame without
+  columns.
 - `ignore_errors`: continue with the next batch when a parse error is encountered.
 - `low_memory`: trade speed for lower peak memory use.
 - `rechunk`: rechunk each file's columns into contiguous memory after reading.
@@ -109,11 +151,16 @@ function scan_csv(
         quote_char::Union{Nothing, Char} = '"',
         comment_prefix::Union{Nothing, AbstractString} = nothing,
         skip_rows::Integer = 0,
+        skip_lines::Integer = 0,
         skip_rows_after_header::Integer = 0,
-        null_value::Union{Nothing, AbstractString} = nothing,
+        null_value = nothing,
+        null_values = nothing,
         missing_is_null::Bool = true,
         truncate_ragged_lines::Bool = false,
+        decimal_comma::Bool = false,
+        eol_char::Char = '\n',
         try_parse_dates::Bool = false,
+        infer_schema::Bool = true,
         infer_schema_length::Union{Nothing, Integer} = 100,
         ignore_errors::Bool = false,
         low_memory::Bool = false,
@@ -122,32 +169,39 @@ function scan_csv(
         glob::Bool = true,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         allow_missing_columns::Bool = false,
-        schema_overrides::AbstractDict = Dict{String, Type}(),
+        schema::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing,
+        schema_overrides::Union{AbstractDict, AbstractVector{<:Pair}} = Dict{String, Type}(),
         new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing,
         encoding::Symbol = :utf8,
+        raise_if_empty::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    overrides = _schema_frame(schema_overrides, "schema_overrides")
-    new_columns = something(new_columns, String[])
+    overrides = something(_schema_frame(schema_overrides, "schema_overrides"), C_NULL)
+    schema = something(_schema_frame(schema, "schema"), C_NULL)
+    new_names = new_columns === nothing || isempty(new_columns) ? _NO_NAMES : _names(new_columns)
+    infer_schema || (infer_schema_length = 0)
+    if null_value !== nothing
+        null_values === nothing || throw(ArgumentError("`null_value` is another name for `null_values`: give only one of them"))
+        null_values = null_value
+    end
+    null_value, null_values... = _null_values(null_values)
     _check_source(source, storage_options)
     out = _with_cloud_options(storage_options) do cloud_options
         options = (
-            Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
+            _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
             _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_value)..., missing_is_null,
             truncate_ragged_lines, try_parse_dates, Nullable(infer_schema_length), ignore_errors, low_memory,
-            rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns,
+            rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns, overrides, new_names..., encoding,
         )
-        # The functions of older libraries serve what they can.
-        if !(source isa AbstractString) || !isempty(new_columns) || encoding !== :utf8
-            names = isempty(new_columns) ? (C_NULL, C_NULL, 0) : _names(new_columns)
-            polars_lazy_frame_scan_csv_with_options(
-                _sources(source)..., options..., something(overrides, C_NULL), names..., encoding, cloud_options
-            )
-        elseif overrides === nothing
-            polars_lazy_frame_scan_csv(_str(_path(source))..., options..., cloud_options)
+        more_options = (
+            skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, null_values..., schema,
+        )
+        # libpolars 0.12 only has the first of these.
+        if more_options == (0, UInt8('\n'), false, true, _NO_NAMES..., _NO_NAMES..., C_NULL)
+            polars_lazy_frame_scan_csv_with_options(options..., cloud_options)
         else
-            polars_lazy_frame_scan_csv_with_schema(_str(_path(source))..., options..., overrides, cloud_options)
+            polars_lazy_frame_scan_csv_with_format(options..., more_options..., cloud_options)
         end
     end
     return LazyFrame(out)
@@ -279,5 +333,48 @@ function sink_csv(
             )
         end
         collect(LazyFrame(out); engine = :streaming)
+    end
+end
+
+"""
+    sink_csv(lf::LazyFrame, target::PartitionByKey; kwargs...)
+    sink_csv(df::DataFrame, target::PartitionByKey; kwargs...)
+
+Executes the query and writes the result as a Hive-partitioned directory of CSV files (see
+[`PartitionByKey`](@ref)), via the streaming engine.
+
+Accepts the same keywords as the single-file [`sink_csv`](@ref) method, except `mkdir`: the directories are
+always created.
+
+Note: [`scan_csv`](@ref) has no `hive_partitioning`, so it reads the keys from the files, where they are with
+the default `include_key = true`.
+"""
+sink_csv(df::DataFrame, target::PartitionByKey; kwargs...) = sink_csv(lazy(df), target; kwargs...)
+function sink_csv(
+        lf::LazyFrame, target::PartitionByKey;
+        include_header::Bool = true,
+        include_bom::Bool = false,
+        separator::Char = ',',
+        quote_char::Char = '"',
+        null_value::Union{Nothing, AbstractString} = nothing,
+        line_terminator::Union{Nothing, AbstractString} = nothing,
+        quote_style::Symbol = :necessary,
+        date_format::Union{Nothing, AbstractString} = nothing,
+        time_format::Union{Nothing, AbstractString} = nothing,
+        datetime_format::Union{Nothing, AbstractString} = nothing,
+        float_precision::Union{Nothing, Integer} = nothing,
+        decimal_comma::Bool = false,
+        compression::Symbol = :uncompressed,
+        compression_level::Union{Nothing, Integer} = nothing,
+        maintain_order::Bool = true,
+        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+    )
+    return _sink_partitions(target, storage_options) do partitions, cloud_options
+        polars_lazy_frame_sink_csv_partitioned(
+            lf, partitions..., include_header, include_bom, _csv_byte(separator, :separator),
+            _csv_byte(quote_char, :quote_char), _str(null_value)..., _str(line_terminator)..., quote_style,
+            _str(date_format)..., _str(time_format)..., _str(datetime_format)..., Nullable(float_precision),
+            decimal_comma, compression, Nullable(compression_level), maintain_order, cloud_options
+        )
     end
 end

@@ -10,10 +10,10 @@ use polars_ops::series::round::RoundMode;
 use polars_ops::series::InterpolationMethod;
 use polars_plan::dsl::dt::DateLikeNameSpace;
 use polars_plan::dsl::functions::{
-    all_horizontal, any_horizontal, as_struct, coalesce, concat_arr, concat_list, concat_str, cov,
-    date_range, datetime, datetime_range, duration, format_str, int_range, int_ranges,
-    max_horizontal, mean_horizontal, min_horizontal, pearson_corr, spearman_rank_corr,
-    sum_horizontal, time_range, DatetimeArgs, DurationArgs,
+    all_horizontal, any_horizontal, as_struct, business_day_count, coalesce, concat_arr,
+    concat_list, concat_str, cov, date_range, datetime, datetime_range, duration, format_str,
+    int_range, int_ranges, max_horizontal, mean_horizontal, min_horizontal, pearson_corr,
+    spearman_rank_corr, sum_horizontal, time_range, DatetimeArgs, DurationArgs,
 };
 use polars_plan::dsl::DataTypeExpr;
 use polars_plan::prelude::Literal;
@@ -336,6 +336,22 @@ try_expr_fn!(
 try_expr_fn!(
     polars_expr_strict_cast_categorical(expr: Expr) => {
         expr.strict_cast(DataType::from_categories(Categories::global()))
+    }
+);
+
+try_expr_fn!(
+    /// Casts to an `Enum` with `n` categories, which have to be different ones.
+    polars_expr_cast_enum(
+        expr: Expr,
+        categories: *const *const u8,
+        lens: *const usize,
+        n: usize,
+        strict: bool,
+    ) => {
+        let categories = read_names(categories, lens, n)?;
+        let categories = FrozenCategories::new(categories.iter().map(|name| name.as_str()))?;
+        let dtype = DataType::from_frozen_categories(categories);
+        if strict { expr.strict_cast(dtype) } else { expr.cast(dtype) }
     }
 );
 
@@ -1723,6 +1739,10 @@ macro_rules! gen_impl_expr_dt {
 
 gen_impl_expr_dt!(polars_expr_dt_month_start, DateLikeNameSpace::month_start);
 gen_impl_expr_dt!(polars_expr_dt_month_end, DateLikeNameSpace::month_end);
+gen_impl_expr_dt!(
+    polars_expr_dt_days_in_month,
+    DateLikeNameSpace::days_in_month
+);
 gen_impl_expr_dt!(polars_expr_dt_year, DateLikeNameSpace::year);
 gen_impl_expr_dt!(polars_expr_dt_month, DateLikeNameSpace::month);
 gen_impl_expr_dt!(polars_expr_dt_day, DateLikeNameSpace::day);
@@ -2458,3 +2478,137 @@ try_expr_fn!(
         int_ranges(start, end, step, dtype.to_dtype()?)
     }
 );
+
+try_expr_fn!(polars_expr_str_replace_many(
+    expr: Expr,
+    patterns: Expr,
+    replace_with: Expr,
+    ascii_case_insensitive: bool,
+    leftmost: bool,
+) => {
+    expr.str().replace_many(patterns, replace_with, ascii_case_insensitive, leftmost)
+});
+
+try_expr_fn!(polars_expr_str_extract_many(
+    expr: Expr,
+    patterns: Expr,
+    ascii_case_insensitive: bool,
+    overlapping: bool,
+    leftmost: bool,
+) => {
+    expr.str().extract_many(patterns, ascii_case_insensitive, overlapping, leftmost)
+});
+
+try_expr_fn!(polars_expr_str_find_many(
+    expr: Expr,
+    patterns: Expr,
+    ascii_case_insensitive: bool,
+    overlapping: bool,
+    leftmost: bool,
+) => {
+    expr.str().find_many(patterns, ascii_case_insensitive, overlapping, leftmost)
+});
+
+#[repr(C)]
+#[allow(dead_code)] // the values are made in Julia
+pub enum polars_transfer_encoding_t {
+    PolarsTransferEncodingHex,
+    PolarsTransferEncodingBase64,
+}
+
+try_expr_fn!(polars_expr_str_encode(expr: Expr, encoding: polars_transfer_encoding_t) => {
+    match encoding {
+        polars_transfer_encoding_t::PolarsTransferEncodingHex => expr.str().hex_encode(),
+        polars_transfer_encoding_t::PolarsTransferEncodingBase64 => expr.str().base64_encode(),
+    }
+});
+
+try_expr_fn!(
+    /// The result is a Binary column.
+    polars_expr_str_decode(expr: Expr, encoding: polars_transfer_encoding_t, strict: bool) => {
+        match encoding {
+            polars_transfer_encoding_t::PolarsTransferEncodingHex => expr.str().hex_decode(strict),
+            polars_transfer_encoding_t::PolarsTransferEncodingBase64 => {
+                expr.str().base64_decode(strict)
+            }
+        }
+    }
+);
+
+c_enum! {
+    pub enum polars_unicode_form_t => UnicodeForm, fn to_unicode_form {
+        PolarsUnicodeFormNfc => NFC,
+        PolarsUnicodeFormNfkc => NFKC,
+        PolarsUnicodeFormNfd => NFD,
+        PolarsUnicodeFormNfkd => NFKD,
+    }
+}
+
+try_expr_fn!(polars_expr_str_normalize(expr: Expr, form: polars_unicode_form_t) => {
+    expr.str().normalize(form.to_unicode_form())
+});
+
+c_enum! {
+    pub enum polars_roll_t => Roll, fn to_roll {
+        PolarsRollForward => Forward,
+        PolarsRollBackward => Backward,
+        PolarsRollRaise => Raise,
+    }
+}
+
+/// The 7 days of a week from Monday on, `true` for the business days. Read as `u8`, see `read_bool_mask`.
+unsafe fn read_week_mask(week_mask: *const bool) -> [bool; 7] {
+    let days = std::slice::from_raw_parts(week_mask.cast::<u8>(), 7);
+    std::array::from_fn(|day| days[day] != 0)
+}
+
+try_expr_fn!(
+    /// `week_mask` has 7 values. `holidays` is a list of dates. `pl.business_day_count`.
+    polars_expr_business_day_count(
+        start: Expr,
+        end: Expr,
+        week_mask: *const bool,
+        holidays: Expr,
+    ) => {
+        business_day_count(start, end, read_week_mask(week_mask), holidays)
+    }
+);
+
+try_expr_fn!(polars_expr_dt_add_business_days(
+    expr: Expr,
+    n: Expr,
+    week_mask: *const bool,
+    holidays: Expr,
+    roll: polars_roll_t,
+) => {
+    expr.dt().add_business_days(n, read_week_mask(week_mask), holidays, roll.to_roll())
+});
+
+try_expr_fn!(polars_expr_dt_is_business_day(
+    expr: Expr,
+    week_mask: *const bool,
+    holidays: Expr,
+) => {
+    expr.dt().is_business_day(read_week_mask(week_mask), holidays)
+});
+
+try_expr_fn!(polars_expr_is_close(
+    expr: Expr,
+    other: Expr,
+    abs_tol: f64,
+    rel_tol: f64,
+    nans_equal: bool,
+) => {
+    expr.is_close(other, abs_tol, rel_tol, nans_equal)
+});
+
+try_expr_fn!(
+    /// `descending` or `nulls_last` is null if either order is fine.
+    polars_expr_is_sorted(expr: Expr, descending: *const bool, nulls_last: *const bool) => {
+        expr.is_sorted(descending.as_ref().copied(), nulls_last.as_ref().copied())
+    }
+);
+
+try_expr_fn!(polars_expr_round_sig_figs(expr: Expr, digits: i32) => expr.round_sig_figs(digits));
+
+try_expr_fn!(polars_expr_truncate(expr: Expr, decimals: u32) => expr.truncate(decimals));

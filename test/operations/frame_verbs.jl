@@ -920,3 +920,25 @@ end
     @test contains(explain(set_sorted(lazy(df), "a"; nulls_last = true)), "descending: false, nulls_last: true")
     @test_throws ArgumentError set_sorted(df, "nope")
 end
+
+# py-polars: dataframe/test_df.py::test_drop_nans, ::test_is_empty; operations/test_statistics.py::test_corr
+@testset "drop_nans, isempty and cor of a frame" begin
+    df = DataFrame((; foo = [1.0, NaN, 2.0, missing], bar = [NaN, 1.0, 2.0, 3.0], ham = ["a", "b", missing, "d"]))
+    @test isequal(collect(drop_nans(df)["bar"]), [2.0, 3.0])
+    @test isequal(collect(drop_nans(df, "foo")["foo"]), [1.0, 2.0, missing])
+    @test isequal(collect(drop_nans(df, [:bar])["bar"]), [1.0, 2.0, 3.0])
+    @test isequal(collect(drop_nans(lazy(df), "foo", "bar")), drop_nans(df))
+    @test_throws PolarsError drop_nans(df, "nope")
+
+    @test !isempty(df) && isempty(filter(df, col("ham") == "z")) && isempty(DataFrame(Series[]))
+
+    df = DataFrame((; a = [1, 2, 4], b = [-1.0, 23.0, 8.0]))
+    out = cor(df)
+    @test names(out) == ["a", "b"]
+    @test collect(out["a"]) ≈ [1.0, 0.18898223650461357] && collect(out["b"]) ≈ [0.18898223650461357, 1.0]
+    @test collect(cor(df; label = "column")["column"]) == ["a", "b"]
+    @test names(cor(df; label = "column")) == ["column", "a", "b"]
+    @test isequal(collect(cor(DataFrame((; a = [1, 2, 4, 3], b = [-1.0, 23.0, 8.0, missing])))["a"])[2], out[2, "a"])
+    @test_throws ArgumentError cor(DataFrame((; a = ["x", "y"], b = [1, 2])))
+    @test collect(cor(DataFrame((; a = [true, false], b = [1, 2])))["b"]) ≈ [-1.0, 1.0]
+end

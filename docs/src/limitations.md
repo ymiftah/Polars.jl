@@ -9,7 +9,7 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **`Decimal` results can be `missing` for lack of digits:** the sum of a `Decimal(3, 2)` and a `Decimal(3, 1)` column is computed with 3 digits, and is `missing` where it needs more. Cast narrow columns, which come from a file or `cast_decimal`, first (e.g. `col("x") |> cast(Decimal{38, 2})`). Columns and literals made from Julia decimals always have 38 digits.
 - **`Int128` / `UInt128` columns are read-only:** they can be read from files (e.g. CSV or JSON) into Julia, but cannot yet be constructed from Julia vectors.
 - **Parquet statistics bug in external Polars 0.55 files:** filtering a scan of a Parquet file written by another tool using Polars 0.55 can drop rows when a column has many nulls in large row groups (≳ 200,000 rows) or small data pages. Read such files with `scan_parquet(path; use_statistics = false)`. Files written by `write_parquet` and `sink_parquet` in Polars.jl ≥ 0.9.1 avoid this issue.
-- **Case-insensitive filesystems with [`PartitionByKey`](@ref):** on macOS and Windows, `sink_parquet` with `PartitionByKey` raises an error if two key values differ only in case (e.g. `"a"` and `"A"`). Normalize keys first, e.g. `col("k") |> Strings.lowercase |> alias("k_lower")`.
+- **Case-insensitive filesystems with [`PartitionByKey`](@ref):** on macOS and Windows, a `sink_*` function with `PartitionByKey` raises an error if two key values differ only in case (e.g. `"a"` and `"A"`). Normalize keys first, e.g. `col("k") |> Strings.lowercase |> alias("k_lower")`.
 - **A single quote character in a CSV field:** a field like `5" nail`, with a `"` that isn't doubled, makes reading fail with "CSV malformed", as it does in Python. If quotes mean nothing in the file, read it with `quote_char = nothing`.
 - **Blank lines in `scan_ndjson`:** `slice(scan_ndjson(path), offset, length)` counts blank lines as rows, offsetting the slice.
 - **Re-scan after replacing a file:** a `LazyFrame` from `scan_parquet` or `scan_ipc` caches file metadata after its first inspection (`collect_schema` or `collect`). Replacing the file on disk and collecting the same `LazyFrame` can fail or return corrupted data. Create a fresh `scan_*` call after replacing a file.
@@ -101,7 +101,7 @@ Load one of the two with `import`, as in `using Polars; import DataFrames`, and 
 ## Feature coverage
 
 - Some optional Cargo features of upstream Polars are not enabled in the default build. If you hit an `"activate 'X' feature"` error, please open an issue.
-- There is no `Enum` type, and no Julia value makes an `Array` (fixed-size list) column directly: use `Lists.to_array` or `concat_arr`.
+- No Julia value makes an `Enum` or an `Array` (fixed-size list) column directly: use [`cast_enum`](@ref), and `Lists.to_array` or `concat_arr`. The values of an `Enum` column are `String`s in Julia.
 
 ## Performance notes
 
