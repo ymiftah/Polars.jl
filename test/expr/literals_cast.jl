@@ -87,8 +87,9 @@ end
         @test collect(r[:x]) == T[1, 2, 3]
     end
 
-    # Missing target dtype: casts every value to null
-    r_null = select(df, col("x") |> cast(Missing))
+    # Missing target dtype: casts every value to null, which only a non-strict cast may do
+    @test_throws PolarsError select(df, col("x") |> cast(Missing))
+    r_null = select(df, col("x") |> cast(Missing; strict = false))
     @test all(ismissing, collect(r_null[:x]))
 
     # unsupported target dtype errors

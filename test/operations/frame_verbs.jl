@@ -218,15 +218,13 @@ end
     @test isequal(collect(r[:a]), [1.0, 2.0, missing])
     @test collect(r[:b]) == ["x", "y", "z"]
 
-    # strict=false (default): overflow becomes `missing` rather than raising
+    # an overflow raises, or becomes `missing` with `strict = false`
     df_overflow = DataFrame((; a = [300]))
-    r_nonstrict = cast(df_overflow, Dict("a" => UInt8))
-    @test ismissing(r_nonstrict[:a][1])
     for types in (Dict("a" => UInt8), UInt8)
-        @test ismissing(collect(cast(lazy(select(df_overflow, "a")), types))[:a][1])
+        @test_throws PolarsError cast(df_overflow, types)
+        @test ismissing(cast(df_overflow, types; strict = false)[:a][1])
+        @test ismissing(collect(cast(lazy(df_overflow), types; strict = false))[:a][1])
     end
-    # strict=true raises instead
-    @test_throws PolarsError cast(df_overflow, Dict("a" => UInt8); strict = true)
 
     # single-`Type` form: every column is cast, including numeric ones together
     df_num = DataFrame((; a = [1, 2, 3], b = [4.0, 5.0, 6.0]))
@@ -234,13 +232,11 @@ end
     @test eltype(collect(r_all[:a])) == Float32
     @test eltype(collect(r_all[:b])) == Float32
 
-    # non-strict (default): a non-numeric String column casts to `missing` per row rather than
-    # raising -- matches the single-`Expr` `cast`'s own non-strict convention
-    r_str = cast(df, Float64)
+    # with `strict = false`, a column of text becomes `missing`
+    r_str = cast(df, Float64; strict = false)
     @test isequal(collect(r_str[:a]), [1.0, 2.0, missing])
     @test all(ismissing, collect(r_str[:b]))
-    # strict=true does raise on that same non-numeric column
-    @test_throws PolarsError cast(df, Float64; strict = true)
+    @test_throws PolarsError cast(df, Float64)
 
     # a dtype the plain FFI type code can't carry (needs a time unit/zone) is a clean Julia-side
     # error, not a silent misconversion -- the scope cut documented on `Polars.cast`(df, dtype)

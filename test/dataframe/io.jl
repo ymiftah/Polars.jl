@@ -68,7 +68,7 @@ end
     write_csv(path, df)
     @test read(path, String) == "x\n1\n2\n"
     @test readdir(dir) == ["f"]
-    @test filemode(path) & 0o777 == 0o640
+    Sys.iswindows() || @test filemode(path) & 0o777 == 0o640
 
     # through a symbolic link, the file it points to is replaced
     link = joinpath(dir, "link")
@@ -77,7 +77,17 @@ end
     @test islink(link)
     @test read(path, String) == "x\n2\n4\n"
 
-    withenv(() -> write_csv("~/f", df), "HOME" => dir)
+    for home in (Sys.iswindows() ? ("~/f", "~\\f") : ("~/f",))
+        rm(path)
+        withenv(() -> write_csv(home, df), "HOME" => dir, "USERPROFILE" => dir)
+        @test read(path, String) == "x\n1\n2\n"
+    end
+
+    # one to a file that isn't there yet stays, and nothing else, if the write fails
+    rm(path)
+    @test_throws PolarsError sink_csv(select(lazy(DataFrame((; s = ["1", "x"]))), cast(col("s"), Int64)), link)
+    @test readdir(dir) == ["link"] && islink(link)
+    write_csv(link, df)
     @test read(path, String) == "x\n1\n2\n"
 end
 
@@ -125,6 +135,22 @@ end
     end
     @test_throws PolarsError write_csv(joinpath(dir, "f"), DataFrame((; l = [[1, 2], [3]])))
     @test isempty(readdir(dir))
+end
+
+# Windows keeps the file of a sink that has failed until polars closes it, and nothing can be written there.
+@testset "the file of a sink that has failed is closed" begin
+    path = joinpath(mktempdir(), "f")
+    late = select(lazy(DataFrame((; s = [string.(1:200_000); "x"]))), cast(col("s"), Int64))
+    opened(fd) = try
+        readlink(fd)
+    catch
+        "" # closed meanwhile
+    end
+    for sink in (sink_parquet, sink_csv, sink_ipc, sink_ndjson)
+        @test_throws PolarsError sink(late, path)
+        @test !ispath(path)
+        isdir("/proc/self/fd") && @test !any(startswith(path), opened.(readdir("/proc/self/fd"; join = true)))
+    end
 end
 
 # polars 0.55 ignored that the last part of a CSV or NDJSON file couldn't be written.
@@ -189,7 +215,7 @@ end
     @test size(collect(filter(scan_parquet(dir), col("text") == "v0")), 1) == n ÷ 100
 end
 
-@testset "write_ipc to a pipe" begin
+Sys.iswindows() || @testset "write_ipc to a pipe" begin
     df = DataFrame((; x = 1:3, s = ["a", "b", "c"]))
     path, copy = joinpath(mktempdir(), "pipe"), tempname()
     for kwargs in ((;), (; record_batch_size = 2))

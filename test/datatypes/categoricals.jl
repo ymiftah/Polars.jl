@@ -269,7 +269,8 @@ end
     # The codes are those of the global categories here, so the invalid ones are chosen far out.
     code = only(_cat_eval(_cat_frame(:a; a = ["test"]), to_physical(col("a"))))
     codes = Int64[code, 3_000_000_000, 4_000_000_000, 4_100_000_000]
-    out = select(DataFrame((; a = codes)), cast_categorical(col("a")))
+    @test_throws PolarsError select(DataFrame((; a = codes)), cast_categorical(col("a")))
+    out = select(DataFrame((; a = codes)), cast_categorical(col("a"); strict = false))
     @test isequal(_cat_col(out, "a"), ["test", missing, missing, missing])
     @test _cat_eval(out, null_count(col("a"))) == [3]
     @test _cat_names(out) == ["a"]
@@ -620,4 +621,48 @@ end
         _enum_frame([0], abc), alias(concat_list([as_struct(alias(col("s"), "y"))]), "x")
     )
     @test _cat_col(select(out, Lists.head(col("x"), 1)), "x") == [[(y = "a",)]]
+end
+
+# py-polars: operations/namespaces/test_categorical.py
+@testset "Categoricals" begin
+    values_of(expr, values; kwargs...) = collect(select(select(DataFrame((; a = values)), cast_categorical(col("a"))), expr)["a"])
+    a = col("a")
+
+    # ::test_cat_len_bytes, ::test_cat_len_chars
+    words = ["Café", missing, "Café", "345", "東京"]
+    @test isequal(values_of(Categoricals.len_bytes(a), words), [5, missing, 5, 3, 6])
+    @test isequal(values_of(Categoricals.len_chars(a), words), [4, missing, 4, 3, 2])
+    df = with_columns(DataFrame((; key = repeat([1, 2]; inner = 5), a = [words; words])), cast_categorical(a))
+    lengths = agg(group_by(df, "key"; maintain_order = true), Categoricals.len_bytes(a))
+    @test isequal(collect(explode(lengths, "a")["a"]), repeat([5, missing, 5, 3, 6], 2))
+
+    # ::test_starts_ends_with
+    words = ["hamburger_with_tomatoes", "nuts", "nuts", "lollypop", missing]
+    @test isequal(values_of(Categoricals.ends_with(a, "pop"), words), [false, false, false, true, missing])
+    @test isequal(values_of(a |> Categoricals.ends_with("pop"), words), [false, false, false, true, missing])
+    @test isequal(values_of(Categoricals.starts_with(a, "nu"), words), [false, true, true, false, missing])
+    @test isequal(values_of(a |> Categoricals.starts_with("ham"), words), [true, false, false, false, missing])
+
+    # ::test_cat_slice
+    words = ["foobar", "barfoo", "foobar", "x", missing]
+    @test isequal(values_of(Categoricals.slice(a, -3), words), ["bar", "foo", "bar", "x", missing])
+    @test isequal(values_of(a |> Categoricals.slice(-3), words), ["bar", "foo", "bar", "x", missing])
+    @test isequal(values_of(Categoricals.slice(a, 2, 4), words), ["obar", "rfoo", "obar", "", missing])
+    @test isequal(values_of(a |> Categoricals.slice(2, 1), words), ["o", "r", "o", "", missing])
+
+    # ::test_categorical_get_categories_deprecated: also those of other columns
+    @test values_of(Categoricals.get_categories(a), ["foo", "bar", "foo", "foo", "ham"]) ⊇ ["foo", "bar", "ham"]
+
+    # ::test_cat_to_from_physical
+    enum = _enum_frame([1, 0, 1, 2], ["barfoo", "foobar", "x"]; name = "a")
+    @test collect(select(enum, Categoricals.physical(a))["a"]) == [1, 0, 1, 2]
+    @test collect(select(enum, Categoricals.len_chars(a))["a"]) == [6, 6, 6, 1]
+    @test collect(select(enum, Categoricals.get_categories(a))["a"]) == ["barfoo", "foobar", "x"]
+    codes = values_of(Categoricals.physical(a), words)
+    @test eltype(codes) == Union{Missing, UInt32}
+    @test codes[1] == codes[3] != codes[2] && ismissing(codes[5])
+
+    for f in (Categoricals.len_bytes, Categoricals.len_chars, Categoricals.get_categories, Categoricals.physical, Categoricals.starts_with("x"), Categoricals.slice(1))
+        @test_throws PolarsError select(DataFrame((; a = ["x"])), f(a))
+    end
 end

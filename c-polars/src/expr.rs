@@ -307,6 +307,39 @@ try_expr_fn!(
 );
 
 try_expr_fn!(
+    /// `polars_expr_cast_datetime`, which raises where that one makes a null, see
+    /// [`polars_expr_strict_cast`].
+    polars_expr_strict_cast_datetime(
+        expr: Expr,
+        unit: polars_time_unit_t,
+        tz: *const u8,
+        tz_len: usize,
+    ) => {
+        let unit = unit.to_time_unit()?;
+        let tz = read_opt_str(tz, tz_len)?;
+        expr.strict_cast(DataType::Datetime(unit, TimeZone::opt_try_new(tz)?))
+    }
+);
+
+try_expr_fn!(
+    polars_expr_strict_cast_duration(expr: Expr, unit: polars_time_unit_t) => {
+        expr.strict_cast(DataType::Duration(unit.to_time_unit()?))
+    }
+);
+
+try_expr_fn!(
+    polars_expr_strict_cast_decimal(expr: Expr, precision: usize, scale: usize) => {
+        expr.strict_cast(DataType::Decimal(precision, scale))
+    }
+);
+
+try_expr_fn!(
+    polars_expr_strict_cast_categorical(expr: Expr) => {
+        expr.strict_cast(DataType::from_categories(Categories::global()))
+    }
+);
+
+try_expr_fn!(
     /// Component-wise `Datetime` constructor (`pl.datetime`). `ambiguous` controls how a DST
     /// fall-back local time resolves; passed through as a string-literal expression, matching
     /// upstream's own `DatetimeArgs::ambiguous: Expr` field.
@@ -991,6 +1024,8 @@ macro_rules! gen_impl_expr_binary {
 }
 
 gen_impl_expr_binary!(polars_expr_eq, Expr::eq);
+gen_impl_expr_binary!(polars_expr_eq_missing, Expr::eq_missing);
+gen_impl_expr_binary!(polars_expr_neq_missing, Expr::neq_missing);
 gen_impl_expr_binary!(polars_expr_lt, Expr::lt);
 gen_impl_expr_binary!(polars_expr_gt, Expr::gt);
 gen_impl_expr_binary!(polars_expr_or, Expr::or);
@@ -1411,6 +1446,97 @@ expr_fn!(polars_expr_list_contains(a: Expr, other: Expr, nulls_equal: bool) => {
     trimmed_lists(a).list().contains(other, nulls_equal)
 });
 
+// `.arr`, for columns of the dtype `Array`. The ones that Rust hasn't got are made as py-polars does.
+expr_fn!(polars_expr_arr_len(a: Expr) => a.arr().len());
+expr_fn!(polars_expr_arr_max(a: Expr) => a.arr().max());
+expr_fn!(polars_expr_arr_min(a: Expr) => a.arr().min());
+expr_fn!(polars_expr_arr_sum(a: Expr) => a.arr().sum());
+expr_fn!(polars_expr_arr_mean(a: Expr) => a.arr().mean());
+expr_fn!(polars_expr_arr_median(a: Expr) => a.arr().median());
+expr_fn!(polars_expr_arr_std(a: Expr, ddof: u8) => a.arr().std(ddof));
+expr_fn!(polars_expr_arr_var(a: Expr, ddof: u8) => a.arr().var(ddof));
+expr_fn!(polars_expr_arr_arg_max(a: Expr) => a.arr().arg_max());
+expr_fn!(polars_expr_arr_arg_min(a: Expr) => a.arr().arg_min());
+expr_fn!(polars_expr_arr_to_list(a: Expr) => a.arr().to_list());
+expr_fn!(polars_expr_arr_first(a: Expr) => a.arr().get(lit(0), true));
+expr_fn!(polars_expr_arr_last(a: Expr) => a.arr().get(lit(-1), true));
+expr_fn!(polars_expr_arr_reverse(a: Expr) => a.arr().eval(element().reverse(), false));
+expr_fn!(polars_expr_arr_unique(a: Expr) => a.arr().eval(element().unique(), true));
+expr_fn!(polars_expr_arr_unique_stable(a: Expr) => a.arr().eval(element().unique_stable(), true));
+expr_fn!(polars_expr_arr_n_unique(a: Expr) => a.arr().agg(element().n_unique()));
+expr_fn!(polars_expr_arr_any(a: Expr, ignore_nulls: bool) => {
+    a.arr().agg(element().any(ignore_nulls))
+});
+expr_fn!(polars_expr_arr_all(a: Expr, ignore_nulls: bool) => {
+    a.arr().agg(element().all(ignore_nulls))
+});
+expr_fn!(polars_expr_arr_sort(a: Expr, descending: bool, nulls_last: bool) => {
+    a.arr().sort(SortOptions {
+        descending,
+        nulls_last,
+        ..Default::default()
+    })
+});
+expr_fn!(polars_expr_arr_get(a: Expr, index: Expr, null_on_oob: bool) => {
+    a.arr().get(index, null_on_oob)
+});
+expr_fn!(polars_expr_arr_shift(a: Expr, n: Expr) => a.arr().shift(n));
+expr_fn!(polars_expr_arr_join(a: Expr, separator: Expr, ignore_nulls: bool) => {
+    a.arr().join(separator, ignore_nulls)
+});
+expr_fn!(polars_expr_arr_contains(a: Expr, other: Expr, nulls_equal: bool) => {
+    a.arr().contains(other, nulls_equal)
+});
+expr_fn!(polars_expr_arr_count_matches(a: Expr, element: Expr) => a.arr().count_matches(element));
+expr_fn!(
+    /// The result has the same number of values for each row, or, `as_list`, a list of them.
+    polars_expr_arr_eval(a: Expr, evaluation: Expr, as_list: bool) => {
+        a.arr().eval(evaluation, as_list)
+    }
+);
+expr_fn!(polars_expr_arr_agg(a: Expr, evaluation: Expr) => a.arr().agg(evaluation));
+try_expr_fn!(
+    /// With `as_array`, `offset` and `length` have to be literals.
+    polars_expr_arr_slice(a: Expr, offset: Expr, length: Expr, as_array: bool) => {
+        a.arr().slice(offset, length, as_array)?
+    }
+);
+try_expr_fn!(
+    /// Without names (`num_names` 0), the fields are `field_0`, `field_1`, ...
+    polars_expr_arr_to_struct(
+        a: Expr,
+        names: *const *const u8,
+        lens: *const usize,
+        num_names: usize,
+    ) => {
+        let names = read_names(names, lens, num_names)?;
+        let fields = a.arr().to_struct(None);
+        if names.is_empty() {
+            fields
+        } else {
+            fields.struct_().rename_fields(names)
+        }
+    }
+);
+
+// `.cat`, for columns of the dtype `Categorical`.
+expr_fn!(polars_expr_cat_get_categories(a: Expr) => a.cat().get_categories());
+expr_fn!(polars_expr_cat_len_bytes(a: Expr) => a.cat().len_bytes());
+expr_fn!(polars_expr_cat_len_chars(a: Expr) => a.cat().len_chars());
+expr_fn!(polars_expr_cat_physical(a: Expr) => a.cat().physical());
+try_expr_fn!(polars_expr_cat_starts_with(a: Expr, prefix: *const u8, len: usize) => {
+    a.cat().starts_with(read_str(prefix, len)?.to_string())
+});
+try_expr_fn!(polars_expr_cat_ends_with(a: Expr, suffix: *const u8, len: usize) => {
+    a.cat().ends_with(read_str(suffix, len)?.to_string())
+});
+expr_fn!(
+    /// A null `length` stands for the rest of the string.
+    polars_expr_cat_slice(a: Expr, offset: i64, length: *const usize) => {
+        a.cat().slice(offset, length.as_ref().copied())
+    }
+);
+
 macro_rules! gen_impl_expr_str {
     ($n:ident, $t:expr) => {
         expr_fn!($n(a: Expr) => $t(a.str()));
@@ -1421,6 +1547,7 @@ gen_impl_expr_str!(polars_expr_str_to_uppercase, StringNameSpace::to_uppercase);
 gen_impl_expr_str!(polars_expr_str_to_lowercase, StringNameSpace::to_lowercase);
 gen_impl_expr_str!(polars_expr_str_to_titlecase, StringNameSpace::to_titlecase);
 gen_impl_expr_str!(polars_expr_str_len_bytes, StringNameSpace::len_bytes);
+gen_impl_expr_str!(polars_expr_str_reverse, StringNameSpace::reverse);
 gen_impl_expr_str!(polars_expr_str_len_chars, StringNameSpace::len_chars);
 gen_impl_expr_str!(polars_expr_str_escape_regex, StringNameSpace::escape_regex);
 
@@ -1582,12 +1709,20 @@ try_expr_fn!(polars_expr_str_to_datetime(
         .to_datetime(Some(time_unit), None, options, string_literal("raise"))
 });
 
+try_expr_fn!(
+    polars_expr_str_to_integer(a: Expr, base: Expr, dtype: polars_value_type_t, strict: bool) => {
+        a.str().to_integer(base, Some(dtype.to_dtype()?), strict)
+    }
+);
+
 macro_rules! gen_impl_expr_dt {
     ($n:ident, $t:expr) => {
         expr_fn!($n(a: Expr) => $t(a.dt()));
     };
 }
 
+gen_impl_expr_dt!(polars_expr_dt_month_start, DateLikeNameSpace::month_start);
+gen_impl_expr_dt!(polars_expr_dt_month_end, DateLikeNameSpace::month_end);
 gen_impl_expr_dt!(polars_expr_dt_year, DateLikeNameSpace::year);
 gen_impl_expr_dt!(polars_expr_dt_month, DateLikeNameSpace::month);
 gen_impl_expr_dt!(polars_expr_dt_day, DateLikeNameSpace::day);

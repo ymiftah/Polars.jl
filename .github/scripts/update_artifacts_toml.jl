@@ -3,7 +3,9 @@
 """
 Regenerate the root `Artifacts.toml` from a directory of built libpolars tarballs.
 
-Usage:  julia .github/scripts/update_artifacts_toml.jl <version> <tarball-dir> <artifacts-toml>
+Usage:  julia .github/scripts/update_artifacts_toml.jl <version> <tarball-dir> <artifacts-toml> [<url>]
+
+`<url>` is where Pkg gets the tarballs from, which is their release on GitHub by default.
 
 Called by the `publish` job of `.github/workflows/Release-libpolars.yml` after the release assets
 have been uploaded. Tarballs are expected to be named exactly as the `build` job produces them:
@@ -26,6 +28,7 @@ the build matrix needs no change here:
 
     "x86_64-linux-gnu"     -> arch = x86_64, os = linux, libc = glibc
     "aarch64-apple-darwin" -> arch = aarch64, os = macos
+    "x86_64-w64-mingw32"   -> arch = x86_64, os = windows
 
 Entries are written with `Pkg.Artifacts.bind_artifact!` rather than by formatting TOML by hand, so
 the file shape stays whatever Pkg itself considers canonical.
@@ -43,7 +46,10 @@ const TARBALL_RE = r"^libpolars\.v(.+)\.(.+)\.tar\.gz$"
 """Content address of the extracted tree, without unpacking to disk."""
 tree_hash(tarball) = Base.SHA1(open(io -> Tar.tree_hash(io), `gzip -dc $tarball`))
 
-function main(version::AbstractString, tarball_dir::AbstractString, artifacts_toml::AbstractString)
+function main(
+        version::AbstractString, tarball_dir::AbstractString, artifacts_toml::AbstractString,
+        url::AbstractString = "https://github.com/$REPO/releases/download/libpolars-v$version",
+    )
     tarballs = sort(filter(f -> endswith(f, ".tar.gz"), readdir(tarball_dir; join = true)))
     isempty(tarballs) && error("no .tar.gz files found in $tarball_dir")
 
@@ -63,15 +69,12 @@ function main(version::AbstractString, tarball_dir::AbstractString, artifacts_to
         platform = parse(Platform, triplet)
         tree = tree_hash(tarball)
         sha256sum = bytes2hex(open(sha256, tarball))
-        url = "https://github.com/$REPO/releases/download/" *
-            "libpolars-v$version/$(basename(tarball))"
-
         bind_artifact!(
             artifacts_toml,
             ARTIFACT_NAME,
             tree;
             platform = platform,
-            download_info = [(url, sha256sum)],
+            download_info = [("$url/$(basename(tarball))", sha256sum)],
             # Non-lazy: Pkg fetches the matching platform's artifact at `add`/`instantiate` time,
             # matching JLL behaviour. Lazy would need a LazyArtifacts dependency and would move the
             # download into precompilation.
@@ -79,7 +82,7 @@ function main(version::AbstractString, tarball_dir::AbstractString, artifacts_to
             force = true,
         )
 
-        @info "bound $ARTIFACT_NAME" triplet platform tree sha256 = sha256sum url
+        @info "bound $ARTIFACT_NAME" triplet platform tree sha256 = sha256sum
     end
 
     @info "wrote $artifacts_toml"
@@ -88,9 +91,9 @@ function main(version::AbstractString, tarball_dir::AbstractString, artifacts_to
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    if length(ARGS) != 3
-        println(stderr, "usage: update_artifacts_toml.jl <version> <tarball-dir> <artifacts-toml>")
+    if !(length(ARGS) in 3:4)
+        println(stderr, "usage: update_artifacts_toml.jl <version> <tarball-dir> <artifacts-toml> [<url of the directory with the tarballs>]")
         exit(2)
     end
-    exit(main(ARGS[1], ARGS[2], ARGS[3]))
+    exit(main(ARGS...))
 end

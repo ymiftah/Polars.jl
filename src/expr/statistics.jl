@@ -130,7 +130,7 @@ export value_counts
 Randomly samples `n` values from `expr`. If `seed` is given, sampling is reproducible.
 """
 @wrap_expr_method sample_n(
-    expr::Expr, n::Expr; with_replacement::Bool = false, shuffle::Bool = false,
+    expr::Expr, n::Count; with_replacement::Bool = false, shuffle::Bool = false,
     seed::Union{Nothing, Integer} = nothing
 ) polars_expr_sample_n curried = true
 
@@ -520,12 +520,12 @@ Curried form of [`rolling`](@ref) for use with `|>`. `index_column` is the name 
 rolling(index_column::ColId; options...) = expr -> rolling(expr, index_column; options...)
 
 """
-    rank(expr::Polars.Expr; method::Symbol=:dense, descending::Bool=false)::Polars.Expr
+    rank(expr::Polars.Expr; method::Symbol=:average, descending::Bool=false)::Polars.Expr
 
-Assigns ranks to the values, dealing with ties according to `method`: one of `:average`,
-`:min`, `:max`, `:dense` (default), `:ordinal`.
+Assigns ranks to the values, dealing with ties according to `method`: one of `:average`
+(default), `:min`, `:max`, `:dense`, `:ordinal`. `:average` gives `Float64`s, the others integers.
 """
-@wrap_expr_method rank(expr::Expr; method::Symbol = :dense, descending::Bool = false) polars_expr_rank curried = true
+@wrap_expr_method rank(expr::Expr; method::Symbol = :average, descending::Bool = false) polars_expr_rank curried = true
 
 export rank
 
@@ -553,7 +553,7 @@ end
 
 """
     ewm_mean(expr::Polars.Expr; com=nothing, span=nothing, half_life=nothing, alpha=nothing,
-             adjust::Bool=true, min_samples::Integer=1, ignore_nulls::Bool=true)::Polars.Expr
+             adjust::Bool=true, min_samples::Integer=1, ignore_nulls::Bool=false)::Polars.Expr
 
 Compute the exponentially-weighted moving average.
 
@@ -567,15 +567,15 @@ factor directly (`0 < alpha <= 1`).
 `y[0] = x[0]; y[t] = (1 - alpha) * y[t - 1] + alpha * x[t]`.
 
 `min_samples` is the minimum number of observations in a window required to produce a value
-(otherwise `missing`). `ignore_nulls` controls whether weights are based on relative (`true`) or
-absolute (`false`) positions when nulls are present.
+(otherwise `missing`). `ignore_nulls` controls whether weights are based on absolute (`false`, the
+default) or relative (`true`) positions when nulls are present.
 
 !!! note
     Time-based EWM (`ewm_mean_by`) is not implemented.
 """
 function ewm_mean(
         expr::ExprLike; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
-        adjust::Bool = true, min_samples::Integer = 1, ignore_nulls::Bool = true
+        adjust::Bool = true, min_samples::Integer = 1, ignore_nulls::Bool = false
     )
     alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
     return Expr(API.polars_expr_ewm_mean(expr, alpha, adjust, min_samples, ignore_nulls))
@@ -583,7 +583,7 @@ end
 
 @curry ewm_mean(;
     com = nothing, span = nothing, half_life = nothing, alpha = nothing,
-    adjust::Bool = true, min_samples::Integer = 1, ignore_nulls::Bool = true,
+    adjust::Bool = true, min_samples::Integer = 1, ignore_nulls::Bool = false,
 )
 
 export ewm_mean
@@ -591,7 +591,7 @@ export ewm_mean
 """
     ewm_std(expr::Polars.Expr; com=nothing, span=nothing, half_life=nothing, alpha=nothing,
             adjust::Bool=true, bias::Bool=false, min_samples::Integer=1,
-            ignore_nulls::Bool=true)::Polars.Expr
+            ignore_nulls::Bool=false)::Polars.Expr
 
 Compute the exponentially-weighted moving standard deviation. See [`ewm_mean`](@ref) for
 `com`/`span`/`half_life`/`alpha`, `adjust`, `min_samples`, and `ignore_nulls`.
@@ -600,7 +600,7 @@ If `bias` is `false` (default), the calculation is corrected for statistical bia
 """
 function ewm_std(
         expr::ExprLike; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
-        adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = true
+        adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = false
     )
     alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
     return Expr(API.polars_expr_ewm_std(expr, alpha, adjust, bias, min_samples, ignore_nulls))
@@ -608,7 +608,7 @@ end
 
 @curry ewm_std(;
     com = nothing, span = nothing, half_life = nothing, alpha = nothing,
-    adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = true,
+    adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = false,
 )
 
 export ewm_std
@@ -616,7 +616,7 @@ export ewm_std
 """
     ewm_var(expr::Polars.Expr; com=nothing, span=nothing, half_life=nothing, alpha=nothing,
             adjust::Bool=true, bias::Bool=false, min_samples::Integer=1,
-            ignore_nulls::Bool=true)::Polars.Expr
+            ignore_nulls::Bool=false)::Polars.Expr
 
 Compute the exponentially-weighted moving variance. See [`ewm_mean`](@ref) for
 `com`/`span`/`half_life`/`alpha`, `adjust`, `min_samples`, and `ignore_nulls`, and [`ewm_std`](@ref)
@@ -624,7 +624,7 @@ for `bias`.
 """
 function ewm_var(
         expr::ExprLike; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
-        adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = true
+        adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = false
     )
     alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
     return Expr(API.polars_expr_ewm_var(expr, alpha, adjust, bias, min_samples, ignore_nulls))
@@ -632,7 +632,7 @@ end
 
 @curry ewm_var(;
     com = nothing, span = nothing, half_life = nothing, alpha = nothing,
-    adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = true,
+    adjust::Bool = true, bias::Bool = false, min_samples::Integer = 1, ignore_nulls::Bool = false,
 )
 
 export ewm_var

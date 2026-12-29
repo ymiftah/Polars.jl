@@ -676,6 +676,25 @@ pub unsafe extern "C" fn polars_lazy_frame_concat(
     })
 }
 
+/// Merges two frames that are sorted by the columns `keys`. The result is sorted by them too.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_merge_sorted(
+    a: *mut polars_lazy_frame_t,
+    b: *mut polars_lazy_frame_t,
+    keys: *const *const u8,
+    lens: *const usize,
+    n_keys: usize,
+    maintain_order: bool,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let keys = tri!(read_names(keys, lens, n_keys));
+        let (a, b) = ((*a).inner.clone(), (*b).inner.clone());
+        *out = make_lazy_frame(tri!(a.merge_sorted(b, keys, maintain_order)));
+        std::ptr::null()
+    })
+}
+
 lazy_frame_fn!(polars_lazy_frame_with_columns(
     df,
     exprs: *const *const polars_expr_t,

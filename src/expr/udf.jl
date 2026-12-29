@@ -232,7 +232,7 @@ _copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T} =
 _empty_series(type::Type, name = "return_type"; option = "return_type") =
     type === Missing ? Series(name, Missing[]) : _empty_nullable_series(nonmissingtype(type), name, option)
 _empty_nullable_series(::Type{T}, name, option) where {P, S, T <: Decimal{P, S}} =
-    select(DataFrame(NamedTuple()), alias(_cast_decimal(lit(Missing[]), T), name))[1]
+    select(DataFrame(NamedTuple()), alias(_cast_decimal(lit(Missing[]), T; strict = false), name))[1]
 function _empty_nullable_series(::Type{T}, name, option) where {T}
     isconcretetype(T) || throw(
         ArgumentError("`$option` must be a concrete type such as `Float64` or `Vector{Int64}`, not `$T`")
@@ -287,12 +287,25 @@ select(df, col("x") |> map_batches(s -> cumsum(collect(s)); return_type = Int64)
 collect(agg(group_by(lazy(df), "g"), col("x") |> map_batches(s -> maximum(collect(s)); return_type = Int64, returns_scalar = true)))
 ```
 """
-function map_batches(
-        f, exprs::AbstractVector; return_type::Union{Type, Nothing} = nothing,
-        elementwise::Bool = false, returns_scalar::Bool = false
-    )
+function map_batches(f, exprs::AbstractVector; kwargs...)
     isempty(exprs) && throw(ArgumentError("map_batches needs at least one expression"))
-    exprs = Expr[_as_expr(expr) for expr in exprs]
+    return _map_columns(f, Expr[_as_expr(expr) for expr in exprs]; kwargs...)
+end
+map_batches(f, expr; kwargs...) = map_batches(f, [_as_expr(expr)]; kwargs...)
+map_batches(f; kwargs...) = expr -> map_batches(f, expr; kwargs...)
+
+export map_batches
+
+"""
+    _map_columns(f, exprs; expand, options...)
+
+[`map_batches`](@ref). With `expand`, an expression that stands for several columns, such as `col("*")`,
+gives `f` a `Series` for each of them, instead of one result for each of them.
+"""
+function _map_columns(
+        f, exprs::Vector{Expr}; return_type::Union{Type, Nothing} = nothing,
+        elementwise::Bool = false, returns_scalar::Bool = false, expand::Bool = false
+    )
     # Not left to `ccall`, which would raise the error of an empty handle after `udf` is registered below.
     expr_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
     # How Rust learns the dtype.
@@ -313,16 +326,51 @@ function map_batches(
         @lock LIVE_UDFS_LOCK LIVE_UDFS[udf] = nothing
     end
     # From here on it is Rust that calls `release`, also if this fails.
-    out = GC.@preserve exprs udf polars_expr_map_batches(
-        expr_ptrs, length(expr_ptrs), call, release, pointer_from_objref(udf),
-        something(empty_result, C_NULL), elementwise, returns_scalar
-    )
+    out = GC.@preserve exprs udf begin
+        arguments = (
+            expr_ptrs, length(expr_ptrs), call, release, pointer_from_objref(udf),
+            something(empty_result, C_NULL), elementwise, returns_scalar,
+        )
+        expand ? polars_expr_map_columns(arguments..., true) : polars_expr_map_batches(arguments...)
+    end
     return Expr(out)
 end
-map_batches(f, expr; kwargs...) = map_batches(f, [_as_expr(expr)]; kwargs...)
-map_batches(f; kwargs...) = expr -> map_batches(f, expr; kwargs...)
 
-export map_batches
+"""
+    fold(f, acc, exprs...; return_type=nothing, returns_scalar=false)::Polars.Expr
+
+Accumulate over multiple columns horizontally / row wise: `f(f(acc, column1), column2)`, and so on.
+
+`f` gets what has been accumulated so far and the next column as a [`Series`](@ref), and returns a `Series`,
+an `AbstractVector` or a single value, which is what it gets with the next column.
+
+- `acc`: what to start with, an expression or a value. A string is a value too, so write `col("x")` for a
+  column. A value is a `Series` with only that one, so `f` has to broadcast: `.+`, not `+`.
+- `exprs`: the columns to accumulate, as expressions or names, also as a single vector. An expression can
+  stand for several columns, as `col("*")` does.
+- `return_type`, `returns_scalar`: see [`map_batches`](@ref).
+
+Note: the column is named after `acc`, which is `literal` for a value. Use [`alias`](@ref) to name it. Its
+type is the one that `f` returns, and not that of `acc` as in Python.
+
+Note: if `f` can be written with expressions, write `foldl((a, b) -> a + b * 2, [col("x"), col("y")])`
+instead. It does the same without calling Julia functions for the values, so polars can optimize it. See
+also [`sum_horizontal`](@ref), [`max_horizontal`](@ref) and [`all_horizontal`](@ref).
+
+```julia
+df = DataFrame((; a = [1, 2, 3], b = [10, 20, 30]))
+select(df, fold((acc, x) -> acc .+ x, 0, col("*"); return_type = Int64) |> alias("sum"))
+```
+"""
+function fold(f, acc, exprs...; return_type::Union{Type, Nothing} = nothing, returns_scalar::Bool = false)
+    columns = _expr_vector(exprs)
+    acc = convert(Expr, acc)
+    isempty(columns) && return acc
+    inputs = Expr[acc; columns]
+    return _map_columns((acc, columns...) -> foldl(f, columns; init = acc), inputs; return_type, returns_scalar, expand = true)
+end
+
+export fold
 
 """
     map_elements(f, expr; return_type=nothing, skip_nulls=true)::Polars.Expr

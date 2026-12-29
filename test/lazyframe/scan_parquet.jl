@@ -543,7 +543,7 @@ end
     lf = scan_parquet(path; n_rows = 3, row_index_name = "index", include_file_paths = "file_path")
     out = collect(filter(lf, predicate))
     @test Polars.names(out) == ["index", "a", "b", "file_path"]
-    @test _scan_values(out) == ([0, 2], ["A", "C"], [1, 3], [path, path])
+    @test _scan_values(out) == ([0, 2], ["A", "C"], [1, 3], fill(polars_path(path), 2))
 
     path = _scan_file(DataFrame((; (Symbol("col_$i") => 0:2 for i in 0:4)...)))
     for parallel in (:auto, :columns, :row_groups, :none)

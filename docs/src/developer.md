@@ -45,11 +45,21 @@ To publish a release:
 1. Bump `version` in `c-polars/Cargo.toml` — the single source of truth for the artifact version,
    read by the workflow for the tag, tarball names, and download URLs. Merge that.
 2. Run the **Release libpolars** workflow from `main`. It builds every target, verifies the exported
-   symbol count matches the header, and publishes tag `libpolars-v<version>` with the tarballs.
+   symbol count matches the header, runs `test/smoke.jl` with the library, and publishes tag
+   `libpolars-v<version>` with the tarballs. Without its option `publish`, it stops before that, which
+   shows whether a branch builds and works on every platform.
 3. Take the generated `Artifacts.toml` from the run summary (or the downloadable artifact of the
    same name), commit it, and merge. CI cannot commit it directly: `main` is protected and
    `github-actions[bot]` is not an admin, and a CI-opened PR would never run the required status
    checks because events raised with `GITHUB_TOKEN` do not trigger workflows.
+
+To release a version of the package itself, once it is in the General registry:
+
+1. Bump `version` in `Project.toml`, describe the version in `CHANGELOG.md`, and merge that together with the
+   `Artifacts.toml` of the library that it needs.
+2. Comment `@JuliaRegistrator register` on the commit, with `Release notes:` and what is in the changelog
+   below it. The registry asks for these whenever a version has breaking changes.
+3. The `TagBot` workflow adds the tag and the GitHub release when the registry has merged the version.
 
 ## Cargo features & build configuration
 
@@ -58,17 +68,8 @@ The library is built with a nightly Rust compiler, as Python Polars is. Polars h
 compiler, and rustup installs it at the first `cargo build`. It is the one that the used release of Polars
 names in its own `rust-toolchain.toml`: when upgrading Polars, take over the new one with it.
 
-Some polars capabilities are gated behind Cargo features that aren't enabled by default in
-`c-polars/Cargo.toml`:
-
-- `Strings.to_integer` requires the `string_to_integer` Cargo feature; `Strings.reverse` requires
-  `string_reverse`. Neither is enabled by default — add the feature name to
-  `c-polars/Cargo.toml`'s `polars` dependency and rebuild to enable.
-- `Dt.month_start`/`Dt.month_end` require Cargo features not enabled by default; same fix as above.
-- `Array` (fixed-size list) *selection* works (`dtype-array` is enabled, and
-  `Selectors.array()`/`Lists.to_array` are wrapped) -- but there's no `.arr` namespace (no
-  operations on an Array column once built) and no write-side path from raw Julia nested data
-  directly to an Array column (only via `Lists.to_array` over an existing List column).
+Many polars capabilities are gated behind Cargo features. Those that this package uses are in the
+`polars` dependency of `c-polars/Cargo.toml`, with comments on the less obvious ones.
 
 ## Memory management & concurrency
 

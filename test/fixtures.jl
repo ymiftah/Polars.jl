@@ -33,6 +33,12 @@ hourly_store_df() = DataFrame(
     )
 )
 
+"""`path` as polars gives it back, which is with `/` on Windows too."""
+polars_path(path) = Sys.iswindows() ? replace(path, '\\' => '/') : path
+
+"""The URI of the file `path`. On Windows, a path has no slash at its start."""
+file_uri(path) = (Sys.iswindows() ? "file:///" : "file://") * polars_path(path)
+
 """Writes `df` to a fresh temp parquet file and returns its path."""
 function write_temp_parquet(df; name = "data.parquet")
     dir = mktempdir()

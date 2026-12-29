@@ -57,15 +57,17 @@ end
     # upstream writes these with deltalake; here our own writer encodes the directory names
     ascii = string.(Char.(32:126))
     codes = collect(32:126)
-    keep = ascii .!= "*"
+    # Windows has no directories with these characters in their name, nor with a `.` at its end. polars 0.55
+    # encodes the others that it hasn't.
+    keep = .!occursin.(only.(ascii), Sys.iswindows() ? raw"*\"<>?|\." : "*")
     # Separately, as "strings=a" and "strings=A" are the same directory on macOS and Windows.
     upper = 'A' .<= only.(ascii) .<= 'Z'
     @test roundtrips(ascii[keep .& upper], codes[keep .& upper])
     @test roundtrips(ascii[keep .& .!upper], codes[keep .& .!upper])
-    @test roundtrips(["*"], [42])
+    Sys.iswindows() || @test roundtrips(["*"], [42])
     # polars 0.55 doesn't encode `*`, and reads the directory "strings=*" as a pattern when another one
     # sorts before it, as that of "=" (written as %3D) does: the scan fails on the lengths
-    @test_broken try
+    Sys.iswindows() || @test_broken try
         roundtrips(["*", "="], [42, 61])
     catch e
         e isa PolarsError ? false : rethrow()

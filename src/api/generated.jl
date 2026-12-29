@@ -17,8 +17,10 @@ using Artifacts
 # no registry lookup; a package *dependency* could only ever be resolved through a registry.
 const libpolars_artifacts_toml = joinpath(@__DIR__, "..", "..", "Artifacts.toml")
 const libpolars_file_name = "libpolars" * (Sys.iswindows() ? ".dll" : Sys.isapple() ? ".dylib" : ".so")
-const libpolars_local_release_path = joinpath(@__DIR__, "..", "..", "c-polars", "target", "release", libpolars_file_name)
-const libpolars_local_debug_path = joinpath(@__DIR__, "..", "..", "c-polars", "target", "debug", libpolars_file_name)
+# On Windows, cargo builds `polars.dll`, without the prefix.
+const libpolars_local_file_name = Sys.iswindows() ? "polars.dll" : libpolars_file_name
+const libpolars_local_release_path = joinpath(@__DIR__, "..", "..", "c-polars", "target", "release", libpolars_local_file_name)
+const libpolars_local_debug_path = joinpath(@__DIR__, "..", "..", "c-polars", "target", "debug", libpolars_local_file_name)
 
 @static if isfile(libpolars_local_release_path)
     const libpolars = libpolars_local_release_path
@@ -599,6 +601,17 @@ end
 function polars_lazy_frame_concat(lfs, n, how)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_concat(lfs::Ptr{Ptr{polars_lazy_frame_t}}, n::Csize_t, how::polars_concat_how_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_merge_sorted(a, b, keys, lens, n_keys, maintain_order)
+
+Merges two frames that are sorted by the columns `keys`. The result is sorted by them too.
+"""
+function polars_lazy_frame_merge_sorted(a, b, keys, lens, n_keys, maintain_order)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_merge_sorted(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, keys::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n_keys::Csize_t, maintain_order::Bool, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 
@@ -1220,6 +1233,35 @@ function polars_expr_cast_duration(expr, unit)
 end
 
 """
+    polars_expr_strict_cast_datetime(expr, unit, tz, tz_len)
+
+[`polars_expr_cast_datetime`](@ref), which raises where that one makes a null, see [[`polars_expr_strict_cast`](@ref)].
+"""
+function polars_expr_strict_cast_datetime(expr, unit, tz, tz_len)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_strict_cast_datetime(expr::Ptr{polars_expr_t}, unit::polars_time_unit_t, tz::Ptr{UInt8}, tz_len::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_strict_cast_duration(expr, unit)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_strict_cast_duration(expr::Ptr{polars_expr_t}, unit::polars_time_unit_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_strict_cast_decimal(expr, precision, scale)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_strict_cast_decimal(expr::Ptr{polars_expr_t}, precision::Csize_t, scale::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_strict_cast_categorical(expr)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_strict_cast_categorical(expr::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
     polars_expr_datetime(year, month, day, hour, minute, second, microsecond, time_unit, tz, tz_len, ambiguous, ambiguous_len)
 
 Component-wise `Datetime` constructor (`pl.datetime`). `ambiguous` controls how a DST fall-back local time resolves; passed through as a string-literal expression, matching upstream's own `DatetimeArgs::ambiguous: Expr` field.
@@ -1754,6 +1796,14 @@ function polars_expr_eq(a, b)
     return @ccall gc_safe = true libpolars.polars_expr_eq(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
+function polars_expr_eq_missing(a, b)
+    return @ccall gc_safe = true libpolars.polars_expr_eq_missing(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_neq_missing(a, b)
+    return @ccall gc_safe = true libpolars.polars_expr_neq_missing(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
 function polars_expr_lt(a, b)
     return @ccall gc_safe = true libpolars.polars_expr_lt(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
@@ -2191,6 +2241,178 @@ function polars_expr_list_contains(a, other, nulls_equal)
     return @ccall gc_safe = true libpolars.polars_expr_list_contains(a::Ptr{polars_expr_t}, other::Ptr{polars_expr_t}, nulls_equal::Bool)::Ptr{polars_expr_t}
 end
 
+function polars_expr_arr_len(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_len(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_max(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_max(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_min(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_min(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_sum(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_sum(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_mean(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_mean(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_median(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_median(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_std(a, ddof)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_std(a::Ptr{polars_expr_t}, ddof::UInt8)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_var(a, ddof)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_var(a::Ptr{polars_expr_t}, ddof::UInt8)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_arg_max(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_arg_max(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_arg_min(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_arg_min(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_to_list(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_to_list(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_first(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_first(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_last(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_last(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_reverse(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_reverse(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_unique(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_unique(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_unique_stable(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_unique_stable(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_n_unique(a)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_n_unique(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_any(a, ignore_nulls)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_any(a::Ptr{polars_expr_t}, ignore_nulls::Bool)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_all(a, ignore_nulls)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_all(a::Ptr{polars_expr_t}, ignore_nulls::Bool)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_sort(a, descending, nulls_last)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_sort(a::Ptr{polars_expr_t}, descending::Bool, nulls_last::Bool)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_get(a, index, null_on_oob)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_get(a::Ptr{polars_expr_t}, index::Ptr{polars_expr_t}, null_on_oob::Bool)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_shift(a, n)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_shift(a::Ptr{polars_expr_t}, n::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_join(a, separator, ignore_nulls)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_join(a::Ptr{polars_expr_t}, separator::Ptr{polars_expr_t}, ignore_nulls::Bool)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_contains(a, other, nulls_equal)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_contains(a::Ptr{polars_expr_t}, other::Ptr{polars_expr_t}, nulls_equal::Bool)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_count_matches(a, element)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_count_matches(a::Ptr{polars_expr_t}, element::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+"""
+    polars_expr_arr_eval(a, evaluation, as_list)
+
+The result has the same number of values for each row, or, `as_list`, a list of them.
+"""
+function polars_expr_arr_eval(a, evaluation, as_list)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_eval(a::Ptr{polars_expr_t}, evaluation::Ptr{polars_expr_t}, as_list::Bool)::Ptr{polars_expr_t}
+end
+
+function polars_expr_arr_agg(a, evaluation)
+    return @ccall gc_safe = true libpolars.polars_expr_arr_agg(a::Ptr{polars_expr_t}, evaluation::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+"""
+    polars_expr_arr_slice(a, offset, length, as_array)
+
+With `as_array`, `offset` and `length` have to be literals.
+"""
+function polars_expr_arr_slice(a, offset, length, as_array)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_arr_slice(a::Ptr{polars_expr_t}, offset::Ptr{polars_expr_t}, length::Ptr{polars_expr_t}, as_array::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_arr_to_struct(a, names, lens, num_names)
+
+Without names (`num_names` 0), the fields are `field_0`, `field_1`, ...
+"""
+function polars_expr_arr_to_struct(a, names, lens, num_names)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_arr_to_struct(a::Ptr{polars_expr_t}, names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, num_names::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_cat_get_categories(a)
+    return @ccall gc_safe = true libpolars.polars_expr_cat_get_categories(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_cat_len_bytes(a)
+    return @ccall gc_safe = true libpolars.polars_expr_cat_len_bytes(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_cat_len_chars(a)
+    return @ccall gc_safe = true libpolars.polars_expr_cat_len_chars(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_cat_physical(a)
+    return @ccall gc_safe = true libpolars.polars_expr_cat_physical(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_cat_starts_with(a, prefix, len)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_cat_starts_with(a::Ptr{polars_expr_t}, prefix::Ptr{UInt8}, len::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_cat_ends_with(a, suffix, len)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_cat_ends_with(a::Ptr{polars_expr_t}, suffix::Ptr{UInt8}, len::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_cat_slice(a, offset, length)
+
+A null `length` stands for the rest of the string.
+"""
+function polars_expr_cat_slice(a, offset, length)
+    return @ccall gc_safe = true libpolars.polars_expr_cat_slice(a::Ptr{polars_expr_t}, offset::Int64, length::Ptr{Csize_t})::Ptr{polars_expr_t}
+end
+
 function polars_expr_str_to_uppercase(a)
     return @ccall gc_safe = true libpolars.polars_expr_str_to_uppercase(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
@@ -2205,6 +2427,10 @@ end
 
 function polars_expr_str_len_bytes(a)
     return @ccall gc_safe = true libpolars.polars_expr_str_len_bytes(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_str_reverse(a)
+    return @ccall gc_safe = true libpolars.polars_expr_str_reverse(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
 function polars_expr_str_len_chars(a)
@@ -2366,6 +2592,20 @@ function polars_expr_str_to_datetime(expr, format, format_len, time_unit, strict
     out = Ref{Ptr{polars_expr_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_expr_str_to_datetime(expr::Ptr{polars_expr_t}, format::Ptr{UInt8}, format_len::Csize_t, time_unit::polars_time_unit_t, strict::Bool, exact::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
+end
+
+function polars_expr_str_to_integer(a, base, dtype, strict)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_to_integer(a::Ptr{polars_expr_t}, base::Ptr{polars_expr_t}, dtype::polars_value_type_t, strict::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_dt_month_start(a)
+    return @ccall gc_safe = true libpolars.polars_expr_dt_month_start(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_dt_month_end(a)
+    return @ccall gc_safe = true libpolars.polars_expr_dt_month_end(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
 function polars_expr_dt_year(a)
@@ -3168,15 +3408,28 @@ function polars_error_new(msg, len)
 end
 
 """
-    polars_expr_map_batches(exprs, n, call, release, user, return_type, elementwise, returns_scalar)
+    polars_expr_map_columns(exprs, n, call, release, user, return_type, elementwise, returns_scalar, expand)
 
 An expression that calls a Julia function on whole columns, batches or groups of them.
 
 `return_type` is a borrowed series whose dtype is the one the function returns. If it is null, polars calls the function on dummy data to find out. `elementwise` promises that rows are independent, `returns_scalar` that the function returns one value per group.
 
+With `expand`, an expression that stands for several columns gives an input for each of them. Without it, there is one result for each of these columns.
+
 `release(user)` is called exactly once, whether this succeeds or not.
 
 If `call` is null, a query fails instead of calling the function. Julia needs that while it precompiles a package, which never ends once a thread of polars' has run Julia code. `release` can be null too, for the same reason.
+"""
+function polars_expr_map_columns(exprs, n, call, release, user, return_type, elementwise, returns_scalar, expand)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_map_columns(exprs::Ptr{Ptr{polars_expr_t}}, n::Csize_t, call::UdfCallback, release::UdfRelease, user::Ptr{Cvoid}, return_type::Ptr{polars_series_t}, elementwise::Bool, returns_scalar::Bool, expand::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_map_batches(exprs, n, call, release, user, return_type, elementwise, returns_scalar)
+
+[[`polars_expr_map_columns`](@ref)] without `expand`.
 """
 function polars_expr_map_batches(exprs, n, call, release, user, return_type, elementwise, returns_scalar)
     out = Ref{Ptr{polars_expr_t}}()

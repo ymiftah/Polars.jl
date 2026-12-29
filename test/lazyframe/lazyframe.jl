@@ -62,11 +62,10 @@ end
     # py-polars: lazyframe/test_lazyframe.py::test_type_coercion_cast_boolean_after_comparison
     ab = lazy(DataFrame((; a = [1], b = [2])))
     casts(expr) = occursin("cast", explain(with_columns(ab, alias(expr, "o"))))
-    # `!=`, `<=` and `>=` are built here as `not` of another comparison. With two casts, the plan keeps
-    # one of them, where upstream drops both.
+    # `!=`, `<=` and `>=` are built here as `not` of another comparison.
     for op in (!=, <=, >=)
         @test !casts(cast(op(col("a"), col("b")), Bool))
-        @test_broken !casts(cast(cast(op(col("a"), col("b")), Bool), Bool))
+        @test !casts(cast(cast(op(col("a"), col("b")), Bool), Bool))
     end
 end
 

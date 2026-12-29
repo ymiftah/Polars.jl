@@ -30,6 +30,7 @@
 # | type                                  | in the signature | passed to the C function  |
 # |:--------------------------------------|:-----------------|:--------------------------|
 # | `Expr`                                | without the type | `convert(Expr, x)`        |
+# | `Count`                               | without the type | `_count(x)`               |
 # | `AbstractString`, or it or `Nothing`  | as it is         | `_str(x)...`: two arguments |
 # | any other `Union{Nothing, T}`         | as it is         | `Nullable(x)`             |
 # | `Char`                                | as it is         | `codepoint(x)`            |
@@ -37,6 +38,9 @@
 #
 # `ccall` does the rest, see `src/arguments.jl`. An `Expr` loses its type so that a plain value can be given in
 # its place: `clip(col("x"), 0, 10)`. The first one, `expr::Expr`, can be a `Selector` too (`ExprLike`).
+#
+# A `Count` is an `Expr` that can only be a number, such as an index or a length. A string is the name of a
+# column then, as in Python: `Lists.get(col("x"), "index")`. As a literal, polars often takes it for a null.
 #
 # The C function must have its parameters in the order of the signature, positional arguments first. The macros
 # check their *number* only. So write a function by hand if its order is another one.
@@ -62,6 +66,7 @@ function _argument(node)
         error("cannot generate a wrapper with the argument `$node`")
     x, type = node.args
     type === :Expr && return x, :($(_here(:convert))($(_here(:Expr)), $x))
+    type === :Count && return x, :($(_here(:_count))($x))
     type === :Char && return node, :($(_here(:codepoint))($x))
     optional = _is(type, :curly) && type.args[1] === :Union && :Nothing in type.args
     (type === :AbstractString || (optional && :AbstractString in type.args)) &&
@@ -218,7 +223,7 @@ full name, such as `Lists.get`.
 An entry is the line that defines the C function in `c-polars/src/expr.rs`, plus a description:
 
   - `_binary` makes it `f(a::Expr, b::Expr)`, where `b` can also be a plain value, instead of `f(expr::Expr)`.
-  - `_list`, `_str` and `_dt` change nothing here. The module that the block is in is what counts.
+  - `_list`, `_arr`, `_str`, `_cat` and `_dt` change nothing here. The module that the block is in is what counts.
   - The method, `StringNameSpace::split`, is the name of the function, and makes the link to the documentation
     of polars.
   - `curried = true`, which Rust doesn't have, generates `f(b)` as well, for use with `|>`.
@@ -240,7 +245,7 @@ end
 """The definitions for the `entry` of [`@wrap_simple_ops`](@ref) at `line` of the module `mod`."""
 function _simple_op(mod::Module, line, entry)
     kind, arguments, options = _split_signature(entry)
-    kind = match(r"^gen_impl_expr(_binary)?(_list|_str|_dt)?!$", string(kind))
+    kind = match(r"^gen_impl_expr(_binary)?(_list|_arr|_str|_cat|_dt)?!$", string(kind))
     kind !== nothing && length(arguments) == 3 && _is(arguments[2], :(::)) ||
         error("@wrap_simple_ops: expected an entry such as `gen_impl_expr!(polars_expr_sum, Expr::sum, \"...\")`, got `$entry`")
     options in ([], [Base.Expr(:kw, :curried, true)]) ||

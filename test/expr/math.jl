@@ -187,8 +187,8 @@ end
     @test_throws PolarsError select(DataFrame((; a = UInt32[1, 2, 3, 4])), clip(col("a"), -1, 5))
 
     s = DataFrame((; a = [0, 1, 2], min = [1, missing, 1]))
-    # a string bound is a literal, not a column name as in py-polars
-    @test_throws PolarsError select(s, clip_min(col("a"), "min"))
+    @test collect(select(s, clip_min(col("a"), "min"))["a"]) == [1, 1, 2]
+    @test_throws PolarsError select(s, clip_min(col("a"), lit("min")))
 end
 
 # py-polars: datatypes/test_integer.py::test_integer_float_functions, ::test_int_negate_operation,

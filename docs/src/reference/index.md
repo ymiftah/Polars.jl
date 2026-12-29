@@ -18,6 +18,8 @@ This section provides the API reference for all public types, functions, and exp
 ## Expression namespaces
 
 - [List](@ref expr-list) — the `Lists` namespace for `List` columns.
+- [Array](@ref expr-array) — the `Arrays` namespace for `Array` columns.
+- [Categorical](@ref expr-categorical) — the `Categoricals` namespace for `Categorical` columns.
 - [String](@ref expr-string) — the `Strings` namespace for `String` columns.
 - [Datetime](@ref expr-datetime) — the `Dt` namespace for `Date`, `Datetime`, `Time`, and `Duration` columns.
 - [Struct](@ref expr-struct) — the `Structs` namespace for `Struct` columns.

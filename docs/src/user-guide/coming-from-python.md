@@ -65,6 +65,9 @@ The namespaces of expressions are modules, and `polars.selectors` is `Selectors`
 | `.str.to_uppercase()`, `.str.to_lowercase()` | `Strings.uppercase(expr)`, `Strings.lowercase(expr)` |
 | `.dt.year()`, `.dt.truncate("1mo")` | `Dt.year(expr)`, `Dt.truncate(expr, "1mo")` |
 | `.list.len()`, `.list.get(0)` | `Lists.lengths(expr)`, `Lists.get(expr, 0)` |
+| `.arr.len()`, `.arr.get(0)`, `.arr.to_list()` | `Arrays.lengths(expr)`, `Arrays.get(expr, 0)`, `Arrays.to_list(expr)` |
+| `.cat.get_categories()`, `.cat.len_chars()` | `Categoricals.get_categories(expr)`, `Categoricals.len_chars(expr)` |
+| `.list.eval(...)`, `.arr.eval(...)` | `Lists.apply(expr, ...)`, `Arrays.apply(expr, ...)` |
 | `.struct.field("x")` | `Structs.field_by_name(expr, "x")` |
 | `.name.suffix("_x")`, `.name.keep()`, `.name.to_uppercase()` | `suffix(expr, "_x")`, `keep_name(expr)`, `to_uppercase(expr)` |
 | `cs.numeric()`, `cs.by_name("a")` | `Selectors.numeric()`, `Selectors.by_name("a")` |
@@ -85,7 +88,10 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `.is_nan()`, `.is_null()` | `is_nan(expr)`, `is_null(expr)` |
 | `.cast(pl.Int64)`, `pl.String`, `pl.Date`, `pl.Datetime` | `cast(expr, Int64)`, `String`, `Date`, `DateTime` |
 | `df.join(other, on="k", how="left")` | `leftjoin(df, other, "k")`, and `innerjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin`, `crossjoin` |
+| `df.update(other, on="k")`, `df.merge_sorted(other, key="k")` | `update(df, other, "k")`, `merge_sorted(df, other, "k")` |
+| `pl.fold(acc, f, exprs)` | `fold(f, acc, exprs)` |
 | `df.sort("a", descending=True)` | `sort(df, "a"; rev = true)` |
+| `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `flatten(col("a"))` |
 | `df.unique(subset=["a"])` | `unique(df, "a")` |
 | `df.rename({"a": "x"})` | `rename(df, "a" => "x")` |
 | `pl.all()`, `pl.exclude("a")` | `col("*")` or `Selectors.all()`, `exclude("a")` |
@@ -113,7 +119,7 @@ select(
 
 ## A string is the name of a column, or a value
 
-As in Python, a string is a column where a column is expected (`select`, `group_by`, `sort`, `over`, the arguments of `coalesce` and of `concat_str`), and a value next to an operator or where a value is expected (`col("store") == "north"`, `fill_null`). Three cases differ:
+As in Python, a string is a column where a column is expected (`select`, `group_by`, `sort`, `over`, the arguments of `coalesce` and of `concat_str`, and in place of a number, as in `Lists.get(expr, "index")`), and a value next to an operator or where a value is expected (`col("store") == "north"`, `fill_null`). Three cases differ:
 
 | | Python | Julia |
 |---|---|---|
@@ -137,6 +143,7 @@ A null is `missing`, and a column with nulls is read as a `Vector{Union{Missing,
 | `None` | `missing` |
 | `pl.col("a").is_null()` | `col("a") \|> is_null`. `ismissing(col("a"))` is `false`, as an expression is not `missing` |
 | `pl.col("a") == None` (always null) | `col("a") == missing` (always null) |
+| `pl.col("a").eq_missing(pl.col("b"))` | `eq_missing(col("a"), col("b"))`, where two nulls are equal |
 | `pl.col("a").is_in([1, 2])` | `col("a") \|> is_in([1, 2])`. `col("a") in [1, 2]` is an error |
 
 ```@example python
@@ -192,18 +199,15 @@ An expression has no brackets, as in Python: write `get(expr, 0)` or `gather(exp
 
 | | Python | Julia |
 |---|---|---|
-| `cast` of a value that doesn't fit | an error (`strict=True`) | `missing`. Pass `strict = true` for the error |
-| `rank` | `method="average"` | `method = :dense` |
-| `ewm_mean`, `ewm_std`, `ewm_var` | `ignore_nulls=False` | `ignore_nulls = true` |
 | a whole number as a value | takes the type of the column: an `Int8` column plus `1` is `Int8`. `pl.lit(1)` is `Int32` | is an `Int64`: an `Int8` column plus `1` is `Int64`. Write `Int8(1)` to keep `Int8` |
 | a `Float32` column times `2` | `Float32` | `Float64`. Write `2.0f0` to keep `Float32` |
 | `describe` | numbers | text |
 
 ```@example python
 select(
-    DataFrame((; text = ["1", "x"], n = [10, 20])),
-    col("text") |> cast(Int64) |> alias("cast"),
-    col("n") |> rank |> alias("rank"),
+    DataFrame((; n = Int8[1, 2])),
+    (col("n") + 1) |> alias("Int64"),
+    (col("n") + Int8(1)) |> alias("Int8"),
 )
 ```
 

@@ -147,6 +147,8 @@ include("./expr/expr.jl")
 include("./expr/ranges.jl")
 include("./expr/statistics.jl")
 include("./expr/list.jl")
+include("./expr/array.jl")
+include("./expr/categorical.jl")
 include("./expr/string.jl")
 include("./expr/datetime.jl")
 include("./expr/udf.jl")
@@ -174,7 +176,7 @@ include("./io/ipc.jl")
 include("./io/json.jl")
 
 # `Expr` methods export themselves inline in src/expr/expr.jl, next to their definitions, rather than here --
-# see that file for the full list. The `Lists`/`Strings`/`Dt`/`Structs` namespace submodules
+# see that file for the full list. The `Lists`/`Arrays`/`Strings`/`Dt`/... namespace submodules
 # likewise export their own members from their own files, for qualified use (`Lists.get`, etc.).
 export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
     read_series, names, dtype, native_repr,
@@ -184,7 +186,8 @@ export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
     read_ipc, write_ipc, scan_ipc, sink_csv, sink_ipc,
     read_json, write_json, read_ndjson, write_ndjson, scan_ndjson, sink_ndjson,
     lazy, group_by, group_by_dynamic, rolling, agg, partition_by, concat,
-    innerjoin, leftjoin, rightjoin, outerjoin, semijoin, antijoin, crossjoin, join_asof, join_where, map_groups,
+    innerjoin, leftjoin, rightjoin, outerjoin, semijoin, antijoin, crossjoin, join_asof, join_where, update,
+    merge_sorted, map_groups,
     drop, rename, drop_nulls, with_row_index, explode, unpivot, unnest, nth,
     describe, pivot, upsample, hstack, vstack, transpose, get_column
 

@@ -61,6 +61,8 @@ select(
 Polars.Dt.truncate
 Polars.Dt.round
 Polars.Dt.offset_by
+Polars.Dt.month_start
+Polars.Dt.month_end
 Polars.Dt.strftime
 Polars.Dt.to_string
 ```
@@ -73,6 +75,7 @@ select(
     col("ts") |> Dt.truncate("1h") |> alias("trunc"),
     col("ts") |> Dt.round("1h") |> alias("rounded"),
     col("ts") |> Dt.offset_by("+1d") |> alias("plus_1d"),
+    col("ts") |> Dt.month_end |> alias("month_end"),
     col("ts") |> Dt.strftime("%Y-%m-%d") |> alias("formatted"),
 )
 ```

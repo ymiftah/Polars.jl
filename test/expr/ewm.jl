@@ -35,6 +35,16 @@ end
 
 ewm_of(x, f; kwargs...) = collect(select(DataFrame((; x)), alias(f(col("x"); kwargs...), "r"))["r"])
 
+# The same numbers as in Python, where `ignore_nulls` is `False` too.
+@testset "ewm: the defaults" begin
+    x = [1.0, missing, 4.0, 2.0]
+    for f in (ewm_mean, ewm_std, ewm_var)
+        @test isequal(ewm_of(x, f; alpha = 0.5), ewm_of(x, f; alpha = 0.5, adjust = true, min_samples = 1, ignore_nulls = false))
+        @test !isequal(ewm_of(x, f; alpha = 0.5), ewm_of(x, f; alpha = 0.5, ignore_nulls = true))
+    end
+    @test approx_or_missing(ewm_of(x, ewm_mean; alpha = 0.5), [1, missing, 3.4, 2.5384615384615383])
+end
+
 @testset "ewm_mean: min_samples counts non-null values" begin
     # py-polars: operations/test_ewm.py::test_ewm_mean_min_samples
     x = [1.0, missing, missing, missing]

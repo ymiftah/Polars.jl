@@ -2,7 +2,7 @@
 name = "c-polars"
 # Source of truth for the published libpolars version: the release workflow reads this to name the
 # tag, the tarballs, and the Artifacts.toml URLs. Bump it in the PR that changes the C ABI.
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 
 [lib]
@@ -38,8 +38,9 @@ polars-ops = { version = "0.55.2", features = ["round_series", "dtype-time"] }
 # `Strings.json_path_match`. `row_hash`: `hash`. `arg_where`: `arg_true`.
 # `nightly`: SIMD, as in the wheels of Python. Large CSV files are read about twice as fast with it. It needs
 # the compiler of `rust-toolchain`.
+# `array_count`/`array_to_struct`: `Arrays.count_matches`, `Arrays.to_struct`.
 # `list_arithmetic`/`array_arithmetic`: `+`, `*`, `diff`, `sum_horizontal`, ... of List and Array columns.
-polars = { version = "0.55.2", features = ["parquet", "lazy", "performant", "trigonometry", "abs", "round_series", "strings", "regex", "dynamic_group_by", "product", "propagate_nans", "is_in", "offset_by", "string_pad", "cum_agg", "diff", "rank", "pct_change", "semi_anti_join", "cross_join", "asof_join", "log", "sign", "dtype-decimal", "replace", "pivot", "top_k", "is_unique", "random", "ipc", "interpolate", "timezones", "decompress", "dtype-time", "meta", "dtype-duration", "aws", "gcp", "azure", "rolling_window", "moment", "is_between", "rle", "cov", "ewma", "cutqcut", "list_sets", "list_count", "list_gather", "list_drop_nulls", "list_sample", "list_to_struct", "dtype-array", "concat_str", "extract_groups", "json", "is_first_distinct", "is_last_distinct", "range", "dtype-i8", "dtype-i16", "dtype-u128", "dtype-i128", "list_arithmetic", "array_arithmetic", "nightly", "rolling_window_by", "mode", "approx_unique", "search_sorted", "repeat_by", "arg_where", "unique_counts", "iejoin", "to_dummies", "extract_jsonpath", "find_many", "index_of", "hist", "peaks", "row_hash"] }
+polars = { version = "0.55.2", features = ["parquet", "lazy", "performant", "trigonometry", "abs", "round_series", "strings", "regex", "dynamic_group_by", "product", "propagate_nans", "is_in", "offset_by", "string_pad", "cum_agg", "diff", "rank", "pct_change", "semi_anti_join", "cross_join", "asof_join", "log", "sign", "dtype-decimal", "replace", "pivot", "top_k", "is_unique", "random", "ipc", "interpolate", "timezones", "decompress", "dtype-time", "meta", "dtype-duration", "aws", "gcp", "azure", "rolling_window", "moment", "is_between", "rle", "cov", "ewma", "cutqcut", "list_sets", "list_count", "list_gather", "list_drop_nulls", "list_sample", "list_to_struct", "dtype-array", "concat_str", "extract_groups", "json", "is_first_distinct", "is_last_distinct", "range", "dtype-i8", "dtype-i16", "dtype-u128", "dtype-i128", "list_arithmetic", "array_arithmetic", "nightly", "rolling_window_by", "mode", "approx_unique", "search_sorted", "repeat_by", "arg_where", "unique_counts", "iejoin", "to_dummies", "extract_jsonpath", "find_many", "index_of", "hist", "peaks", "row_hash", "merge_sorted", "month_start", "month_end", "string_to_integer", "string_reverse", "array_count", "array_to_struct"] }
 
 # Optimize the vendored polars kernels even in dev: at the default opt-level 0, every dev/test/CI
 # run executes unoptimized kernels, which invalidates any live timing impression. This crate's own

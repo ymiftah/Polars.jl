@@ -28,8 +28,15 @@ _str(::Nothing) = (Ptr{UInt8}(C_NULL), 0)
 _str(s::String) = (s, ncodeunits(s)) # not `length`, which counts characters
 _str(s::AbstractString) = _str(String(s)) # whose length can be another one, if it isn't in UTF-8
 
-"""`path` with the home directory in the place of a `~` at its start."""
-_path(path::AbstractString) = path == "~" || startswith(path, "~/") ? expanduser(String(path)) : path
+"""
+`path` with the home directory in the place of a `~` at its start, which `expanduser` leaves on Windows. For
+`file:///C:/dir` there, polars would look for `/C:/dir`.
+"""
+function _path(path::AbstractString)
+    home = path == "~" || startswith(path, "~/") || (Sys.iswindows() && startswith(path, "~\\"))
+    home && return homedir() * chop(path; head = 1, tail = 0)
+    return Sys.iswindows() ? replace(path, r"^file:///(?=[A-Za-z]:)" => "") : path
+end
 
 """What a file can be read from instead of a path: its bytes, or an `IO` that gives them."""
 const InMemory = Union{IO, AbstractVector{UInt8}}

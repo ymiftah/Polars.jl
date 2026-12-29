@@ -533,6 +533,7 @@ end
             Polars.RUNNING_QUERIES[] = 0
             """,
     ]
+    Sys.iswindows() && startswith(name, "Ctrl-C") && continue # which sends the signal as Unix does
     threads = name == "a query in a finalizer" ? 1 : 2
     expected = name == "Ctrl-C without functions" ? "stopped, stopped, done" : "done"
     r = run_udf_script(script; threads)
@@ -763,4 +764,32 @@ end
     @test collect(collect_all([select(lf, double)])[1][:x]) == [2, 4, 6]
     # from a task of another thread too
     @test collect(fetch(Threads.@spawn collect_all([select(lf, double)]))[1][:x]) == [2, 4, 6]
+end
+
+# py-polars: functions/test_horizontal.py::test_fold_reduce_output_dtype_24011, dataframe/test_df.py::test_fold_filter
+@testset "fold: $engine" for engine in ENGINES
+    out(table, expr) = udf_values(table, expr; engine)
+    add(acc, x) = acc .+ x
+    xy = (; x = [0, 1, 2], y = [1.5, 2.5, 3.5])
+    @test out(xy, fold(add, lit(0), col("*"); return_type = Float64)) == [1.5, 3.5, 5.5]
+    @test out(xy, fold(add, 0, "x", "y")) == [1.5, 3.5, 5.5]
+    @test out(xy, fold(add, 0, ["x", col("y") * 2]; return_type = Float64)) == [3, 6, 9]
+    @test out(xy, fold(add, col("y"), "x"; return_type = Float64)) == [1.5, 3.5, 5.5]
+    @test out(xy, fold(add, 0, Selectors.numeric(); return_type = Float64)) == [1.5, 3.5, 5.5]
+    # in the order of the columns, which `-` shows
+    @test out(xy, fold((acc, x) -> acc .- 2 .* x, 100, "x", "y"; return_type = Float64)) == [97, 93, 89]
+    @test out((; a = ["x", "y"], b = ["é", missing]), fold((acc, s) -> acc .* coalesce.(s, "-"), "", "a", "b"; return_type = String)) == ["xé", "y-"]
+    # a string to start with is a value, also if there is a column of that name
+    @test out((; a = ["x", "y"], b = ["é", "z"]), fold((acc, s) -> acc .* s, "a", "b"; return_type = String)) == ["aé", "az"]
+
+    df = lazy(DataFrame((; a = [1, 2, 3], b = [0, 1, 2])))
+    rows(f) = Tables.rowtable(collect(filter(df, fold(f, true, col("a") > 1, col("b") > 1; return_type = Bool)); engine))
+    @test rows((a, b) -> a .& b) == [(a = 3, b = 2)]
+    @test rows((a, b) -> a .| b) == [(a = 1, b = 0), (a = 2, b = 1), (a = 3, b = 2)]
+
+    groups = agg(group_by(lazy(DataFrame((; g = [1, 1, 2], x = [1, 2, 3], y = [10, 20, 30]))), "g"), fold((acc, x) -> acc .+ sum(x), 0, "x", "y"; return_type = Int64, returns_scalar = true) |> alias("s"))
+    @test Tables.rowtable(sort(collect(groups; engine), "g")) == [(g = 1, s = 33), (g = 2, s = 33)]
+    @test out(xy, fold(add, 5)) == out(xy, fold(add, 5, [])) == out(xy, fold(add, 5, Selectors.string())) == [5]
+    @test contains(sprint(showerror, raised(() -> out(xy, fold(add, Selectors.string(), Selectors.string())))), "no column to call")
+    @test raised(() -> out(xy, fold((acc, x) -> error("no such thing"), 0, "x"; return_type = Int64))) isa Exception
 end

@@ -84,6 +84,8 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `Dt.time` | `Dt.time(...)` | Collides with `Base.time` |
 | `Strings.contains`, `replace`, `join`, `reverse` | `Strings.foo(...)` | Collide with `Base` names |
 | `Lists.head`, `tail`, `shift`, `gather`, `gather_every`, `sample_n`, `union`, `std`, `var`, `agg`, `get`, `contains`, `apply` | `Lists.foo(...)` | Collide with `Base` or top-level `Polars` names (and `apply` is qualified-only) |
+| `Arrays.head`, `tail`, `slice`, `shift`, `get`, `contains`, `mean`, `std`, `var`, `agg`, `apply`, `unique`, ... | `Arrays.foo(...)` | As for `Lists` |
+| `Categoricals.slice` | `Categoricals.slice(...)` | Collides with the top-level `slice` |
 | `Selectors.all`, `float`, `string`, `time`, `contains`, `empty` | `Selectors.foo(...)` | Collide with `Base` names |
 | `Meta` | `Polars.Meta.foo(...)` | Collides with exported `Base.Meta` |
 
@@ -98,8 +100,8 @@ Load one of the two with `import`, as in `using Polars; import DataFrames`, and 
 
 ## Feature coverage
 
-- Some optional Cargo features of upstream Polars are not enabled in the default build (e.g. `Strings.to_integer`, `Strings.reverse`, `Dt.month_start`, `Dt.month_end`). If you hit an `"activate 'X' feature"` error, please open an issue.
-- No `.arr` namespace for `Array` (fixed-size list) columns beyond `Selectors.array()`, `Lists.to_array`, and `concat_arr`.
+- Some optional Cargo features of upstream Polars are not enabled in the default build. If you hit an `"activate 'X' feature"` error, please open an issue.
+- There is no `Enum` type, and no Julia value makes an `Array` (fixed-size list) column directly: use `Lists.to_array` or `concat_arr`.
 
 ## Performance notes
 

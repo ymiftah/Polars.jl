@@ -207,3 +207,184 @@ end
         @test_throws PolarsError collect(select(twelve, reshape(col("a"), shape...)))
     end
 end
+
+# py-polars: operations/namespaces/array/test_array.py
+@testset "Arrays" begin
+    ones_only(expr, values, width = length(first(skipmissing(values)))) = ar_values(select(ar_array(values, width), expr))
+    a = col("a")
+
+    # ::test_arr_min_max, ::test_arr_mean_median_var_std
+    @testset "one number for each row" begin
+        nulls = [[3, 4], missing, [missing, 2]]
+        for (f, expected) in (
+                Arrays.max => [4, missing, 2], Arrays.min => [3, missing, 2],
+                Arrays.mean => [3.5, missing, 2], Arrays.median => [3.5, missing, 2],
+                Arrays.var => [0.5, missing, missing], Arrays.std => [sqrt(0.5), missing, missing],
+                Arrays.lengths => [2, missing, 2], Arrays.arg_max => [1, missing, 1], Arrays.arg_min => [0, missing, 1],
+                Arrays.first => [3, missing, missing], Arrays.last => [4, missing, 2], Arrays.n_unique => [2, missing, 2],
+            )
+            @test isequal(ones_only(f(a), nulls), expected)
+        end
+        @test ones_only(Arrays.var(a; ddof = 0), [[1, 2], [4, 1]]) == [0.25, 2.25]
+        @test ones_only(a |> Arrays.std(; ddof = 0), [[1, 2], [4, 1]]) == [0.5, 1.5]
+        @test ones_only(Arrays.n_unique(a), [[1, 1, 2], [3, 3, 3], [missing, missing, missing]]) == [2, 1, 1]
+
+        # ::test_arr_sum
+        for (data, expected) in (
+                [[1, missing], [missing, 3], [missing, missing]] => [1, 3, 0],
+                [Float32[1, 2], Float32[4, 3]] => Float32[3, 7],
+                [[true, missing], [missing, false], [true, true]] => [1, 0, 2],
+            )
+            @test ones_only(Arrays.sum(a), data) == expected
+        end
+
+        # ::test_array_any_all
+        flags = [[true, true], [false, true], [false, false], [missing, missing], [missing, true], [false, missing], missing]
+        @test isequal(ones_only(Arrays.any(a), flags), [true, true, false, false, true, false, missing])
+        @test isequal(ones_only(Arrays.all(a), flags), [true, false, false, true, true, false, missing])
+        @test isequal(ones_only(Arrays.any(a; ignore_nulls = false), flags), [true, true, false, missing, true, missing, missing])
+        @test isequal(ones_only(Arrays.all(a; ignore_nulls = false), flags), [true, false, false, missing, missing, false, missing])
+
+        # ::test_array_lengths_zwa
+        @test isequal(ones_only(Arrays.lengths(a), [Int[], missing], 0), [0, missing])
+    end
+
+    # ::test_arr_slice, ::test_arr_slice_on_series
+    @testset "slice, head and tail" begin
+        data = [[1, 2, 3, 4], [10, 2, 1, 2]]
+        for as_array in (true, false)
+            for (args, expected) in (
+                    (0, 1) => [[1], [10]], (1, 2) => [[2, 3], [2, 1]], (-1, 1) => [[4], [2]], (-3, 2) => [[2, 3], [2, 1]],
+                    (-5, 2) => [[1], [10]], (1,) => [[2, 3, 4], [2, 1, 2]], (-2,) => [[3, 4], [1, 2]],
+                )
+                out = select(ar_array(data, 4), Arrays.slice(a, args...; as_array), alias(a |> Arrays.slice(args...; as_array), "b"))
+                @test ar_dtype(out) == (as_array ? "array[i64, $(length(expected[1]))]" : "list[i64]")
+                @test ar_values(out) == ar_values(out, "b") == expected
+            end
+            for (f, n, expected) in (
+                    (Arrays.head, 2, [[1, 2], [10, 2]]), (Arrays.tail, 2, [[3, 4], [1, 2]]),
+                    (Arrays.head, 10, data), (Arrays.tail, 10, data),
+                )
+                @test ones_only(f(a, n; as_array), data) == ones_only(a |> f(n; as_array), data) == expected
+            end
+        end
+        @test ones_only(Arrays.head(a), data) == ones_only(Arrays.tail(a), data) == data # 5 at most
+        df = with_columns(ar_array(data, 4), alias(cast(lit([1, 3]), UInt32), "n"))
+        @test ar_values(select(df, Arrays.head(a, col("n")))) == [[1], [10, 2, 1]]
+        @test ar_values(select(df, Arrays.tail(a, col("n")))) == [[4], [2, 1, 2]]
+        @test ar_values(select(df, Arrays.slice(a, col("n"), 1))) == [[2], [2]]
+        @test ar_values(select(df, a |> Arrays.slice(col("n")))) == ar_values(select(df, Arrays.slice(a, "n")))
+        @test_throws PolarsError select(df, Arrays.head(a, col("n"); as_array = true))
+        # polars 0.55 can't make an array of a null, also in Python
+        gap = ar_array([[1, 2, 3], missing], 3)
+        @test_throws PolarsError select(gap, Arrays.head(a, 2; as_array = true))
+        @test isequal(ar_values(select(gap, Lists.to_array(Arrays.head(a, 2), 2))), [[1, 2], missing])
+    end
+
+    # ::test_array_sort, ::test_array_reverse, ::test_arr_unique, ::test_array_shift
+    @testset "the same items in another order" begin
+        data = [[2, missing, 1], [1, 3, 2], missing]
+        for (expr, expected) in (
+                Arrays.sort(a) => [[missing, 1, 2], [1, 2, 3], missing],
+                Arrays.sort(a; descending = true) => [[missing, 2, 1], [3, 2, 1], missing],
+                Arrays.sort(a; nulls_last = true) => [[1, 2, missing], [1, 2, 3], missing],
+                (a |> Arrays.sort(; descending = true, nulls_last = true)) => [[2, 1, missing], [3, 2, 1], missing],
+                Arrays.reverse(a) => [[1, missing, 2], [2, 3, 1], missing],
+                Arrays.shift(a, 1) => [[missing, 2, missing], [missing, 1, 3], missing],
+                (a |> Arrays.shift(-2)) => [[1, missing, missing], [2, missing, missing], missing],
+            )
+            out = select(ar_array(data, 3), expr)
+            @test ar_dtype(out) == "array[i64, 3]"
+            @test isequal(ar_values(out), expected)
+        end
+        df = with_columns(ar_array([[1, 2, 3], missing, [4, 5, 6], [7, 8, 9]], 3), alias(lit([missing, 1, 1, -2]), "n"))
+        @test isequal(ar_values(select(df, Arrays.shift(a, col("n")))), [missing, missing, [missing, 4, 5], [9, missing, missing]])
+        @test_throws PolarsError select(df, Arrays.shift(a, lit([1, 2])))
+
+        repeated = [[4, 3, 4], [1, 1, 1], missing, [missing, 2, missing]]
+        @test isequal(ones_only(Arrays.unique_stable(a), repeated, 3), [[4, 3], [1], missing, [missing, 2]])
+        @test isequal(sort.(skipmissing(ones_only(Arrays.unique(a), repeated, 3))), [[3, 4], [1], [2, missing]])
+    end
+
+    # ::test_array_get, ::test_array_get_null_on_oob, ::test_array_get_broadcast_26217
+    @testset "get" begin
+        data = [[1, 2, 3, 4], [5, 6, missing, missing], [7, 8, 9, 10]]
+        @test ones_only(Arrays.get(a, 1), data) == [2, 6, 8]
+        @test isequal(ones_only(a |> Arrays.get(-2), data), [3, missing, 9])
+        @test isequal(ones_only(Arrays.get(a, lit(missing)), data), [missing, missing, missing])
+        @test isequal(ones_only(Arrays.get(a, lit([1, -2, 0])), data), [2, missing, 7])
+        @test_throws PolarsError ones_only(Arrays.get(a, 100), data)
+        @test_throws PolarsError ones_only(Arrays.get(a, lit([1, -2, 100])), data)
+        @test isequal(ones_only(Arrays.get(a, 100; null_on_oob = true), data), [missing, missing, missing])
+        @test isequal(ones_only(a |> Arrays.get(lit([1, -2, 100]); null_on_oob = true), data), [2, missing, missing])
+        dates = [[Date(1999), Date(2000)], [Date(2001, 10, 1), missing], [missing, missing]]
+        @test isequal(ones_only(Arrays.get(a, lit([1, -2, 4]); null_on_oob = true), dates), [Date(2000), Date(2001, 10, 1), missing])
+    end
+
+    # ::test_arr_contains, ::test_array_count_matches, ::test_array_count_matches_wildcard_expansion
+    @testset "contains and count_matches" begin
+        data = [[1, 2, missing], [missing, missing, missing], missing]
+        @test isequal(ones_only(Arrays.contains(a, 1), data, 3), [true, false, missing])
+        @test isequal(ones_only(a |> Arrays.contains(1; nulls_equal = false), data, 3), [true, false, missing])
+        @test isequal(ones_only(Arrays.contains(a, lit(missing)), data, 3), [true, true, missing])
+        @test isequal(ones_only(Arrays.contains(a, lit(missing); nulls_equal = false), data, 3), [missing, missing, missing])
+        for (arrays, item) in (
+                [[1, 2], [3, missing], missing] => 1, [["a", "b"], ["c", missing], missing] => "a",
+                [[true, false], [false, missing], missing] => true,
+            )
+            @test isequal(ones_only(Arrays.count_matches(a, item), arrays), [1, 0, missing])
+            @test isequal(ones_only(a |> Arrays.count_matches(item), arrays), [1, 0, missing])
+        end
+        df = select(DataFrame((; a = [[1, 2]], b = [[3, 4]])), Lists.to_array(col("*"), 2))
+        df = select(df, Arrays.count_matches(col("*"), 3))
+        @test (collect(df["a"]), collect(df["b"])) == ([0], [1])
+    end
+
+    # ::test_array_join, ::test_array_join_unequal_lengths_22018
+    @testset "join" begin
+        data = [["a", missing, "b", missing], missing, [missing, missing, missing, missing], ["c", "d", "e", "f"]]
+        df = with_columns(ar_array(data, 4), alias(lit(["-", "&", " ", missing]), "s"))
+        out(expr) = ar_values(select(df, expr))
+        @test isequal(out(Arrays.join(a, "-")), ["a-b", missing, "", "c-d-e-f"])
+        @test isequal(out(Arrays.join(a, col("s"))), ["a-b", missing, "", missing])
+        @test isequal(out(a |> Arrays.join("-"; ignore_nulls = false)), [missing, missing, missing, "c-d-e-f"])
+        @test_throws PolarsError out(Arrays.join(a, lit([",", "-"])))
+        @test_throws PolarsError ones_only(Arrays.join(a, "-"), [[1, 2]])
+    end
+
+    # ::test_array_to_struct
+    @testset "to_list and to_struct" begin
+        df = ar_array([[1, 2, 3], [4, 5, missing]], 3)
+        out = select(df, Arrays.to_list(a))
+        @test ar_dtype(out) == "list[i64]" && isequal(ar_values(out), [[1, 2, 3], [4, 5, missing]])
+        @test isequal(ar_values(select(df, Arrays.to_struct(a))), [(field_0 = 1, field_1 = 2, field_2 = 3), (field_0 = 4, field_1 = 5, field_2 = missing)])
+        @test names(unnest(select(lazy(df), Arrays.to_struct(a, ["x", "é", "z"])), "a") |> collect) == ["x", "é", "z"]
+        @test collect(select(df, flatten(a))["a"])[1:5] == collect(explode(df, "a")["a"])[1:5] == 1:5
+    end
+
+    # datatypes/test_array.py::test_array_eval, operations/namespaces/array/test_eval.py
+    @testset "apply and agg" begin
+        data = [[1, 4], [8, 5], missing]
+        out = select(ar_array(data, 2), Arrays.apply(a, element() * 2))
+        @test ar_dtype(out) == "array[i64, 2]" && isequal(ar_values(out), [[2, 8], [16, 10], missing])
+        out = select(ar_array([[1, missing], [8, 5]], 2), Arrays.apply(a, drop_nulls(element()); as_list = true))
+        @test ar_dtype(out) == "list[i64]" && ar_values(out) == [[1], [8, 5]]
+        @test_throws PolarsError ones_only(Arrays.apply(a, drop_nulls(element())), [[1, missing], [8, 5]])
+        @test isequal(ones_only(Arrays.agg(a, max(element()) - min(element())), data), [3, 3, missing])
+        @test isequal(ones_only(Arrays.agg(a, drop_nulls(element())), [[1, missing], [8, 5]]), [[1], [8, 5]])
+    end
+
+    # ::test_schema_non_array
+    @testset "columns of another type" begin
+        text = lazy(DataFrame((; a = ["a", "b", "c"])))
+        for expr in (
+                Arrays.contains(a, "z"), Arrays.sum(a), Arrays.to_list(a), Arrays.to_struct(a), Arrays.unique(a), Arrays.all(a),
+                Arrays.any(a), Arrays.arg_max(a), Arrays.arg_min(a), Arrays.count_matches(a, "z"), Arrays.first(a), Arrays.get(a, 0),
+                Arrays.join(a, ""), Arrays.last(a), Arrays.lengths(a), Arrays.max(a), Arrays.mean(a), Arrays.median(a),
+                Arrays.min(a), Arrays.n_unique(a), Arrays.reverse(a), Arrays.shift(a, 1), Arrays.sort(a), Arrays.std(a),
+                Arrays.var(a), Arrays.slice(a, 0, 1), Arrays.apply(a, element()), Arrays.agg(a, element()),
+            )
+            @test_throws PolarsError collect_schema(select(text, expr))
+        end
+    end
+end

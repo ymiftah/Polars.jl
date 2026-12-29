@@ -173,3 +173,38 @@ end
     @test value(Lists.gather_every(l, 2; offset = 1)) == [20, 40]
     @test value(concat_str(s, lit("é"); separator = "-", ignore_nulls = true)) == "abcdef-é"
 end
+
+# A literal string in place of a number is a null for polars, often without an error.
+@testset "a string is the name of a column in place of a number" begin
+    df = DataFrame((; l = [[1, 2, 3], [4, 5, 6]], s = ["hello", "world"], x = [10, 20], n = [1, 2], m = [1, 0]))
+    df = with_columns(df, alias(Lists.to_array(col("l"), 3), "a"))
+    x, l, s, a = col("x"), col("l"), col("s"), col("a")
+    values(e) = collect(select(df, e)[:, 1])
+    for (f, expected) in (
+            (n -> Lists.get(l, n)) => [2, 6], (n -> l |> Lists.get(n)) => [2, 6],
+            (n -> Lists.shift(l, n)) => [[missing, 1, 2], [missing, missing, 4]],
+            (n -> Lists.head(l, n)) => [[1], [4, 5]], (n -> Lists.tail(l, n)) => [[3], [5, 6]],
+            (n -> Lists.slice(l, n, n)) => [[2], [6]], (n -> Lists.gather_every(l, n; offset = n)) => [[2, 3], [6]],
+            (n -> Lists.sample_n(l, n; seed = 1)) => nothing,
+            (n -> Arrays.get(a, n)) => [2, 6], (n -> Arrays.shift(a, n)) => [[missing, 1, 2], [missing, missing, 4]],
+            (n -> Arrays.head(a, n)) => [[1], [4, 5]], (n -> Arrays.tail(a, n)) => [[3], [5, 6]],
+            (n -> Arrays.slice(a, n, n)) => [[2], [6]], (n -> Arrays.slice(a, n)) => [[2, 3], [6]],
+            (n -> Strings.head(s, n)) => ["h", "wo"], (n -> Strings.tail(s, n)) => ["o", "ld"],
+            (n -> Strings.slice(s, n, n)) => ["e", "rl"], (n -> Strings.zfill(s, n)) => ["hello", "world"],
+            (n -> Strings.pad_start(s, n)) => ["hello", "world"], (n -> Strings.pad_end(s, n)) => ["hello", "world"],
+            (n -> clip(x, 0, n)) => [1, 2], (n -> clip_min(x, n)) => [10, 20], (n -> clip_max(x, n)) => [1, 2],
+            (n -> dot(x, n)) => [50], (n -> arctan2(x, n)) => atan.([10, 20], [1, 2]),
+        )
+        result = values(f("n"))
+        @test isequal(result, values(f(:n))) && isequal(result, values(f(col("n"))))
+        expected === nothing || @test isequal(result, expected)
+    end
+    @test values(gather(x, "m")) == [20, 10] && values(get(x, "m")) == [20, 10]
+    # These need a single number, which a column isn't. It was a null, and the result as well.
+    for f in (
+            n -> shift(x, n), n -> x |> shift(n), n -> shift_and_fill(x, n, 5), n -> shift_and_fill(x, n, lit(5)),
+            n -> diff(x, n), n -> pct_change(x, n), n -> sample_n(x, n), n -> extend_constant(x, 5, n),
+        )
+        @test_throws r"must be a (scalar|single) value" values(f("n"))
+    end
+end

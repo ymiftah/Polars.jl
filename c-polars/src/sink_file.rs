@@ -7,13 +7,14 @@
 //! - A query that fails returns its error while the tasks of its sinks are still running. These go
 //!   on to create and to write their files, over whatever the caller has put there in the meantime.
 //!
-//! So the files are opened here. A [`SinkFile`] hands on every error, and can't be written to
-//! anymore once the query is over.
+//! So the files are opened here. A [`SinkFile`] hands on every error, and is closed once the query is
+//! over. Windows removes a file only when nobody has it open anymore, so without that, what a failed
+//! query has written would still be there after Julia has removed it.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 
 use polars::io::utils::file::{Writable, WritableTrait};
 use polars::io::utils::mkdir::mkdir_recursive;
@@ -25,23 +26,44 @@ use polars_plan::prelude::PlanCallback;
 use polars_utils::file::close_file;
 use polars_utils::pl_path::PlRefPath;
 
+/// `None` once closed.
+type SharedFile = Mutex<Option<File>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+#[derive(Default)]
+struct Query {
+    is_over: RwLock<bool>,
+    files: Mutex<Vec<Weak<SharedFile>>>,
+}
+
 /// Whether the query that a sink belongs to is still running. Shared by all files of the sink.
 #[derive(Clone, Default)]
-pub(crate) struct SinkState(Arc<RwLock<bool>>);
+pub(crate) struct SinkState(Arc<Query>);
 
 impl SinkState {
     /// Fails if the query is over. If not, it can't be declared over while the result is alive.
     fn running(&self) -> io::Result<RwLockReadGuard<'_, bool>> {
-        let over = self.0.read().unwrap_or_else(|err| err.into_inner());
+        let over = self.0.is_over.read();
+        let over = over.unwrap_or_else(|err| err.into_inner());
         if *over {
             return Err(io::Error::other("the query of this sink is over"));
         }
         Ok(over)
     }
 
-    /// From when this returns, none of the sink's files is created or written to anymore.
+    /// From when this returns, none of the sink's files is created or written to anymore, and all of
+    /// them are closed.
     fn stop(&self) {
-        *self.0.write().unwrap_or_else(|err| err.into_inner()) = true;
+        let is_over = self.0.is_over.write();
+        *is_over.unwrap_or_else(|err| err.into_inner()) = true;
+        for file in lock(&self.0.files).drain(..) {
+            if let Some(file) = file.upgrade() {
+                lock(&file).take();
+            }
+        }
     }
 
     /// Calls `stop` when the result is dropped, which includes a panic.
@@ -59,18 +81,18 @@ impl Drop for StopOnDrop<'_> {
 }
 
 struct SinkFile {
-    /// `None` once closed.
-    file: Option<File>,
+    file: Arc<SharedFile>,
     /// The first error of a write, for `close` to repeat in case polars has dropped it.
     failed: Option<(io::ErrorKind, String)>,
     state: SinkState,
 }
 
 impl SinkFile {
-    fn file(&self) -> io::Result<&File> {
-        self.file
-            .as_ref()
-            .ok_or_else(|| io::Error::other("the file of this sink is closed"))
+    fn with_file<T>(&self, f: impl FnOnce(&File) -> io::Result<T>) -> io::Result<T> {
+        match lock(&self.file).as_ref() {
+            Some(file) => f(file),
+            None => Err(io::Error::other("the file of this sink is closed")),
+        }
     }
 }
 
@@ -78,7 +100,7 @@ impl io::Write for SinkFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let _running = self.state.running()?;
         loop {
-            match self.file()?.write(buf) {
+            match self.with_file(|mut file| file.write(buf)) {
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => {
                     self.failed
@@ -101,15 +123,16 @@ impl WritableTrait for SinkFile {
         if let Some((kind, message)) = self.failed.take() {
             return Err(io::Error::new(kind, message));
         }
-        self.file.take().map_or(Ok(()), close_file)
+        let file = lock(&self.file).take();
+        file.map_or(Ok(()), close_file)
     }
 
     fn sync_all(&self) -> io::Result<()> {
-        self.file()?.sync_all()
+        self.with_file(File::sync_all)
     }
 
     fn sync_data(&self) -> io::Result<()> {
-        self.file()?.sync_data()
+        self.with_file(File::sync_data)
     }
 }
 
@@ -123,15 +146,16 @@ fn open(
     match Writable::try_new(path, None, None, 1, None)? {
         Writable::Local(file) => {
             // `stop` waits for a running write. One to a pipe may take forever.
-            let regular = file.metadata()?.is_file();
+            let state = match file.metadata()?.is_file() {
+                true => state.clone(),
+                false => SinkState::default(),
+            };
+            let file = Arc::new(Mutex::new(Some(file)));
+            lock(&state.0.files).push(Arc::downgrade(&file));
             Ok(Writable::Dyn(Box::new(SinkFile {
-                file: Some(file),
+                file,
                 failed: None,
-                state: if regular {
-                    state.clone()
-                } else {
-                    SinkState::default()
-                },
+                state,
             })))
         }
         other => Ok(other),

@@ -1,3 +1,5 @@
+using TimeZones
+
 @testset "Dt.timestamp / Dt.epoch (py-polars test_epoch_matches_timestamp)" begin
     df = DataFrame((; dt = [DateTime(2001, 1, 1), DateTime(2001, 2, 1, 10, 8, 9)]))
 
@@ -26,10 +28,31 @@
     @test collect(r_curried[:ts]) == collect(r_ms[:ts])
 end
 
-@testset "Dt.month_start / Dt.month_end unavailable in this build (needs the month_start/month_end Cargo features)" begin
-    df = DataFrame((; d = [Date(2024, 3, 15)]))
-    @test_throws ErrorException Dt.month_start(col("d"))
-    @test_throws ErrorException Dt.month_end(col("d"))
+# py-polars: operations/namespaces/temporal/test_month_start_end.py
+@testset "Dt.month_start / Dt.month_end" begin
+    out(f, values) = collect(select(DataFrame((; t = values)), f(col("t")))["t"])
+    times = [DateTime(2022, 3, 15, 3), DateTime(2022, 3, 15, 3, 2, 1, 123), DateTime(2022, 3, 1), DateTime(2022, 3, 31), missing]
+    starts = [DateTime(2022, 3, 1, 3), DateTime(2022, 3, 1, 3, 2, 1, 123), DateTime(2022, 3, 1), DateTime(2022, 3, 1), missing]
+    ends = [DateTime(2022, 3, 31, 3), DateTime(2022, 3, 31, 3, 2, 1, 123), DateTime(2022, 3, 31), DateTime(2022, 3, 31), missing]
+    @test isequal(out(Dt.month_start, times), starts) && isequal(out(Dt.month_end, times), ends)
+    for time_unit in (:ms, :ns)
+        in_unit(f) = t -> f(cast_datetime(t; time_unit))
+        @test isequal(out(in_unit(Dt.month_start), times), starts) && isequal(out(in_unit(Dt.month_end), times), ends)
+    end
+    dates = [Date(2024, 2, 15), Date(2022, 3, 31)]
+    @test out(Dt.month_start, dates) == [Date(2024, 2, 1), Date(2022, 3, 1)]
+    @test out(Dt.month_end, dates) == [Date(2024, 2, 29), Date(2022, 3, 31)]
+    @test_throws PolarsError out(Dt.month_start, [Time(1, 2, 3)])
+    @test_throws PolarsError out(Dt.month_end, [Time(1, 2, 3)])
+
+    # ::test_month_end_ambiguous_start_24646, ::test_month_end_non_existent_start_24646
+    for (zone, day, last) in (
+            (tz"Pacific/Chatham", DateTime(1987, 3, 3, 2, 45), DateTime(1987, 3, 31, 2, 45)),
+            (tz"America/Havana", DateTime(1990, 4, 2, 0, 30), DateTime(1990, 4, 30, 0, 30)),
+        )
+        @test_throws PolarsError out(Dt.month_start, [ZonedDateTime(day, zone)])
+        @test out(Dt.month_end, [ZonedDateTime(day, zone)]) == [ZonedDateTime(last, zone)]
+    end
 end
 
 @testset "Dt.to_string: a Time, a non-ASCII format, the curried form and a format of the wrong kind" begin

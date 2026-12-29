@@ -1,5 +1,4 @@
-# Ported from py-polars operations/test_cast.py. py-polars casts strictly by default, so upstream's
-# default is `strict = true` here.
+# Ported from py-polars operations/test_cast.py. As there, a cast is strict by default.
 
 _cast_values(df, e) = collect(select(df, alias(e, "r"))[:r])
 _cast_column(v, dtype; kwargs...) = _cast_values(DataFrame((; a = v)), cast(col("a"), dtype; kwargs...))
@@ -14,8 +13,8 @@ _plain(v) = (DataFrame((; a = [v])), lit(v))
 # py-polars: operations/test_cast.py::test_string_date, ::test_invalid_string_date
 @testset "cast String to Date" begin
     @test _cast_column(["2021-01-01"], Date; strict = true) == [Date(2021, 1, 1)]
-    @test_throws PolarsError _cast_column(["2021-01-aa"], Date; strict = true)
-    @test isequal(_cast_column(["2021-01-aa"], Date), [missing])
+    @test_throws PolarsError _cast_column(["2021-01-aa"], Date)
+    @test isequal(_cast_column(["2021-01-aa"], Date; strict = false), [missing])
 end
 
 # py-polars: operations/test_cast.py::test_string_datetime, ::test_invalid_string_datetime
@@ -25,9 +24,9 @@ end
         @test _cast_column(strings, DateTime; time_unit = unit) ==
             [DateTime(2021, 12, 19, 0, 39, 57), DateTime(2022, 12, 19, 16, 39, 57)]
     end
-    # py-polars raises; a cast to DateTime is never strict here (docstring of `cast`)
     spaced = ["2021-12-19 00:39:57", "2022-12-19 16:39:57"]
-    @test isequal(_cast_column(spaced, DateTime; time_unit = :ns, strict = true), [missing, missing])
+    @test_throws PolarsError _cast_column(spaced, DateTime; time_unit = :ns)
+    @test isequal(_cast_column(spaced, DateTime; time_unit = :ns, strict = false), [missing, missing])
 end
 
 # py-polars: operations/test_cast.py::test_string_datetime_timezone
@@ -113,16 +112,10 @@ end
 # py-polars: operations/test_cast.py::test_cast_integer_to_decimal, ::test_invalid_cast_float_to_decimal
 @testset "cast to and from Decimal" begin
     @test _cast_values(DataFrame((; a = [1, 2, 3])), cast(cast_decimal(col("a"), 10, 2), String)) == ["1.00", "2.00", "3.00"]
-    # broken: py-polars raises, `cast_decimal` has no `strict` keyword and gives missing
     for v in (Inf, NaN)
         df = DataFrame((; a = [v]))
-        @test isequal(_cast_values(df, cast(cast_decimal(col("a"), 10, 2), String)), [missing])
-        @test_broken try
-            select(df, cast_decimal(col("a"), 10, 2))
-            false
-        catch e
-            e isa PolarsError
-        end
+        @test_throws PolarsError select(df, cast_decimal(col("a"), 10, 2))
+        @test isequal(_cast_values(df, cast(cast_decimal(col("a"), 10, 2; strict = false), String)), [missing])
     end
 end
 
@@ -134,6 +127,37 @@ end
     lists = DataFrame((; g = [1, 1, 2, 2], a = UInt8[1, 2, 3, 4]))
     lists = sort(collect(agg(group_by(lazy(lists), "g"), col("a"))), "g")
     @test _cast_values(lists, cast(col("a"), Vector{UInt8})) == [[0x01, 0x02], [0x03, 0x04]]
+end
+
+@testset "a value that doesn't fit: an error by default, `missing` with `strict = false`" begin
+    for (values, dtype, expected) in (
+            (["1", "x"], Int64, [1, missing]), ([1, 300], UInt8, [1, missing]), ([1.0, NaN], Int64, [1, missing]),
+            (["1.5", "x"], Float64, [1.5, missing]), (["1.50", "x"], Decimal{5, 2}, [dec"1.50", missing]),
+        )
+        @test_throws PolarsError _cast_column(values, dtype)
+        @test isequal(_cast_column(values, dtype; strict = false), expected)
+        df = DataFrame((; a = values))
+        @test isequal(collect(select(df, col("a") |> cast(dtype; strict = false))["a"]), expected)
+        @test_throws PolarsError cast(df, Dict("a" => dtype))
+        @test isequal(collect(cast(df, Dict("a" => dtype); strict = false)["a"]), expected)
+    end
+    # the casts that have options, whose values that don't fit are of other types
+    text = DataFrame((; a = ["x"]))
+    for (f, T) in (
+            (cast_datetime, DateTime), (cast_duration, Microsecond),
+            ((e...; kwargs...) -> cast_decimal(e..., 5, 2; kwargs...), Decimal{5, 2, Int128}),
+        )
+        @test_throws PolarsError select(text, f(col("a")))
+        @test_throws PolarsError select(text, col("a") |> f(; strict = true))
+        for e in (f(col("a"); strict = false), col("a") |> f(; strict = false))
+            out = select(text, e)["a"]
+            @test isequal(collect(out), [missing]) && eltype(out) == Union{Missing, T}
+        end
+    end
+    @test_throws PolarsError select(text, cast(col("a"), Nanosecond))
+    @test isequal(_cast_column(["x"], Nanosecond; strict = false), [missing])
+    @test_throws PolarsError select(DataFrame((; a = [1.5])), cast_categorical(col("a")))
+    @test isequal(_cast_values(DataFrame((; a = [1.5])), cast_categorical(col("a"); strict = false)), [missing])
 end
 
 # py-polars: operations/test_cast.py::test_invalid_bool_to_cat

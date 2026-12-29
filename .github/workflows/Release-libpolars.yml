@@ -13,6 +13,11 @@ name: Release libpolars
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the release, from main only. Without it, the libraries are only built and tested."
+        type: boolean
+        default: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -34,6 +39,13 @@ jobs:
             # macos-26 is 3 vCPU / 7 GB -- the tightest box in the matrix, and the one most likely
             # to OOM under codegen-units = 1. Drop to 1 if this row gets killed.
             build-jobs: 2
+          - target: x86_64-w64-mingw32 # Julia's name for Windows. The compiler is that of Visual C++.
+            runner: windows-2022
+            build-jobs: 2
+
+    defaults:
+      run:
+        shell: bash # also on Windows
 
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +64,9 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then
             sysctl -n hw.ncpu hw.memsize
             df -h /
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            nproc
+            df -h .
           else
             nproc
             free -g
@@ -71,7 +86,8 @@ jobs:
           cargo fetch --locked --target "$(rustc --print host-tuple)"
           cargo tree --locked --edges normal --prefix none --format '{p}: {l}, {r}' |
             grep -v '^c-polars ' | sed 's/ (proc-macro)//; s/ (\*)$//' | sort -u > "$licenses/crates.txt"
-          cd "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/
+          cargo_home=${CARGO_HOME:-$HOME/.cargo}
+          cd "${cargo_home//\\//}"/registry/src/*/
           # Without the GPL of programs and tests that aren't compiled, and of zstd, which is under the BSD license too
           sed -E 's/^([^ ]+) v([^ ]+): .*/\1-\2/' "$licenses/crates.txt" | while read -r crate; do
             find "$crate" -type f | grep -iE '/(licen[sc]e|copying|copyright|notice|unlicense)[^/]*$' |
@@ -97,6 +113,11 @@ jobs:
             # JLL convention. We dlopen by absolute path so this is not load-bearing today, but it
             # keeps the tarball drop-in compatible with a future Yggdrasil-built libpolars_jll.
             install_name_tool -id @rpath/libpolars.dylib staging/lib/libpolars.dylib
+          elif [ -f c-polars/target/release/polars.dll ]; then
+            # On Windows, a library has to be in `bin`, and cargo gives it no `lib` in front.
+            mkdir staging/bin
+            cp c-polars/target/release/polars.dll staging/bin/libpolars.dll
+            rmdir staging/lib
           else
             echo "::error::no built library found in c-polars/target/release/"
             ls -la c-polars/target/release/ || true
@@ -112,14 +133,44 @@ jobs:
         # expected set from include/polars.h, handles the macOS underscore prefix, and exempts
         # #[cfg]-gated symbols. An inline count has to be edited every time the ABI grows, and
         # silently blocks a release when it isn't.
-        run: python3 c-polars/check_header_drift.py --lib "$(ls staging/lib/libpolars.*)"
+        run: python3 c-polars/check_header_drift.py --lib "$(ls staging/*/libpolars.*)"
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1"
 
       - name: Package
         run: |
           set -euo pipefail
           version=$(grep -m1 '^version' c-polars/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
           echo "c-polars version: $version"
-          tar -czf "libpolars.v${version}.${{ matrix.target }}.tar.gz" -C staging .
+          # Not with `tar`: on Windows it can't mark the library as executable, which Pkg goes by.
+          python3 - "libpolars.v${version}.${{ matrix.target }}.tar.gz" <<'PYTHON'
+          import sys, tarfile
+
+          def entry(info):
+              is_library = info.name.endswith((".so", ".dylib", ".dll"))
+              info.mode = 0o755 if info.isdir() or is_library else 0o644
+              info.uid = info.gid = 0
+              info.uname = info.gname = ""
+              return info
+
+          with tarfile.open(sys.argv[1], "w:gz") as tar:
+              tar.add("staging", ".", filter=entry)
+          PYTHON
+
+      - name: Install it as a user would, and test the main operations with it
+        # Pkg unpacks the tarball and checks its contents, as it does with one from a release.
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '^version' c-polars/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+          mkdir dist user
+          cp libpolars.v*.tar.gz dist/
+          cp -r Project.toml src ext test user/
+          julia .github/scripts/update_artifacts_toml.jl "$version" dist user/Artifacts.toml "$(julia -e 'print(Sys.iswindows() ? "file:///" : "file://", replace(pwd(), "\\" => "/"), "/dist")')"
+          cd user
+          julia --project=. -e 'import Pkg; Pkg.instantiate(); using Polars; println(Polars.API.libpolars)'
+          julia --project=. test/smoke.jl
 
       - name: Report artifact sizes
         # Phase 1 exists partly to replace guesswork here: every size figure in the plan so far is
@@ -127,14 +178,14 @@ jobs:
         run: |
           set -euo pipefail
           echo "--- stripped library ---"
-          ls -l staging/lib/
+          ls -l staging/*/libpolars.*
           echo "--- tarball ---"
           ls -l libpolars.v*.tar.gz
           {
             echo "### ${{ matrix.target }}"
             echo ""
             echo '```'
-            du -h staging/lib/* libpolars.v*.tar.gz
+            du -h staging/*/libpolars.* libpolars.v*.tar.gz
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -146,6 +197,7 @@ jobs:
 
   publish:
     needs: build
+    if: inputs.publish && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     permissions:
       # Creating the release only. This job deliberately does NOT write to the repo -- see the
@@ -166,6 +218,11 @@ jobs:
           set -euo pipefail
           version=$(grep -m1 '^version' c-polars/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          # Another library under the same name would have another checksum than in Artifacts.toml.
+          if git ls-remote --exit-code --tags origin "libpolars-v$version"; then
+            echo "::error::libpolars v$version is published already"
+            exit 1
+          fi
           echo "releasing libpolars v$version"
           ls -l dist/
 
