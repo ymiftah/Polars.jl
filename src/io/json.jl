@@ -27,7 +27,7 @@ function read_json(
     )
     schema = _schema_frame(schema, "schema")
     overrides = _schema_frame(schema_overrides, "schema_overrides")
-    _check_source(source, nothing)
+    _check_source(source, nothing; several = false)
     # The function of older libraries serves what it can.
     source isa InMemory || infer_schema_length != 100 || schema !== nothing || overrides !== nothing ||
         return DataFrame(polars_dataframe_read_json(_str(_path(source))...))
@@ -52,8 +52,9 @@ end
                 storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
 Lazily scans a newline-delimited JSON (NDJSON/JSON Lines) file, glob pattern, or directory, without
-reading it into memory. `source` is a path, or the contents of one file: a `Vector{UInt8}`, or an `IO`,
-which is read to its end right away.
+reading it into memory. `source` is a path, a list of paths, or the contents of one file: a
+`Vector{UInt8}`, or an `IO`, which is read to its end right away. The files of a list are read one after the
+other into the same frame.
 
 - `n_rows`: only scan the first `n_rows` rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
@@ -97,9 +98,9 @@ function scan_ndjson(
             ignore_errors, low_memory, rechunk, _str(include_file_paths)...,
         )
         # The function of older libraries serves what it can.
-        if source isa InMemory || schema !== nothing || overrides !== nothing
+        if !(source isa AbstractString) || schema !== nothing || overrides !== nothing
             polars_lazy_frame_scan_ndjson_with_options(
-                _source(source)..., options..., something(schema, C_NULL), something(overrides, C_NULL),
+                _sources(source)..., options..., something(schema, C_NULL), something(overrides, C_NULL),
                 cloud_options
             )
         else
@@ -113,7 +114,7 @@ end
     read_ndjson(source; kwargs...)::DataFrame
 
 Reads a newline-delimited JSON (NDJSON/JSON Lines) file into a `DataFrame`. `source` is a path, a
-`Vector{UInt8}` with the contents of a file, or an `IO` to read them from. Accepts the same
+list of paths, a `Vector{UInt8}` with the contents of a file, or an `IO` to read them from. Accepts the same
 keyword options as [`scan_ndjson`](@ref).
 """
 read_ndjson(source; kwargs...) = collect(scan_ndjson(source; kwargs...))

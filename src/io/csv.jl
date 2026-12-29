@@ -59,8 +59,8 @@ _schema_series(T, name; option) = _empty_series(T, name; option)
              storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
 Lazily scans a CSV file, glob pattern, or directory of CSV files, without reading it into memory.
-`source` is a path, or the contents of one file: a `Vector{UInt8}`, or an `IO`, which is read to its
-end right away.
+`source` is a path, a list of paths, or the contents of one file: a `Vector{UInt8}`, or an `IO`, which is
+read to its end right away. The files of a list are read one after the other into the same frame.
 
 - `n_rows`: only scan the first `n_rows` rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
@@ -139,10 +139,10 @@ function scan_csv(
             rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns,
         )
         # The functions of older libraries serve what they can.
-        if source isa InMemory || !isempty(new_columns) || encoding !== :utf8
+        if !(source isa AbstractString) || !isempty(new_columns) || encoding !== :utf8
             names = isempty(new_columns) ? (C_NULL, C_NULL, 0) : _names(new_columns)
             polars_lazy_frame_scan_csv_with_options(
-                _source(source)..., options..., something(overrides, C_NULL), names..., encoding, cloud_options
+                _sources(source)..., options..., something(overrides, C_NULL), names..., encoding, cloud_options
             )
         elseif overrides === nothing
             polars_lazy_frame_scan_csv(_str(_path(source))..., options..., cloud_options)
@@ -156,7 +156,7 @@ end
 """
     read_csv(source; kwargs...)::DataFrame
 
-Reads a dataframe stored in a CSV file. `source` is a path, a `Vector{UInt8}` with the contents of a
+Reads a dataframe stored in a CSV file. `source` is a path, a list of paths, a `Vector{UInt8}` with the contents of a
 file, or an `IO` to read them from. Accepts the same keyword options as [`scan_csv`](@ref).
 """
 read_csv(source; kwargs...) = collect(scan_csv(source; kwargs...))

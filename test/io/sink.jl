@@ -35,7 +35,7 @@ end
     df = DataFrame((; a = [1]))
     cd(mktempdir()) do
         for write_ in (write_csv, write_ipc, write_json, write_ndjson, write_parquet)
-            @test_throws SystemError write_(joinpath("non", "existing", "path"), df)
+            @test_throws Union{SystemError, PolarsError} write_(joinpath("non", "existing", "path"), df)
         end
         @test !isdir("non")
     end

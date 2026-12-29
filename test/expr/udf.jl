@@ -316,10 +316,11 @@ end
             numbers = lazy(DataFrame((; a = 1:100_000)))
             # 10^10 rows, which would take minutes
             endless = select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") * col("b")))
-            for run in (() -> collect(endless; engine = :streaming), () -> collect_all([endless, endless]; engine = :streaming))
-                @async (sleep(0.5); ccall(:kill, Cint, (Cint, Cint), getpid(), Base.SIGINT))
+            for query in (() -> collect(endless; engine = :streaming), () -> collect_all([endless, endless]; engine = :streaming))
+                # From another process, as Julia might interrupt a task that sends it instead of the query.
+                Base.run(`sh -c "sleep 0.5; kill -INT \$(getpid())"`; wait = false)
                 try
-                    run()
+                    query()
                 catch err
                     err isa InterruptException && print("stopped, ")
                 end

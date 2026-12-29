@@ -1,4 +1,4 @@
-# Reading a file that is in memory: a `Vector{UInt8}` or an `IO`, in the place of a path.
+# Reading what isn't a single path: a `Vector{UInt8}` or an `IO` with the contents of a file, or several paths.
 
 # py-polars: io/test_scan.py::test_scan_in_memory, io/test_parquet.py::test_read_parquet_binary_bytes
 # py-polars: io/test_csv.py::test_empty_bytes
@@ -52,4 +52,31 @@
         @test err isa ArgumentError && contains(err.msg, "IOBuffer(text)")
         @test_throws "not a value of type `Nothing`" read(nothing)
     end
+end
+
+# py-polars: io/test_multiscan.py::test_include_file_paths, ::test_multiscan_row_index,
+# io/test_lazy_parquet.py::test_parquet_different_schema
+@testset "a list of paths" begin
+    dir = mktempdir()
+    frames = [DataFrame((; x = [i, 10i], s = ["é$i", "b"])) for i in 1:3]
+    for (write, read, scan) in (
+            (write_csv, read_csv, scan_csv), (write_parquet, read_parquet, scan_parquet),
+            (write_ipc, read_ipc, scan_ipc), (write_ndjson, read_ndjson, scan_ndjson),
+        )
+        paths = [joinpath(dir, "é $i $(nameof(write))") for i in 1:3]
+        foreach(write, paths, frames)
+        @test read(paths) == concat(frames)
+        @test read(paths[[3, 1]]) == concat(frames[[3, 1]]) # in the order of the list
+        @test read(paths[2:2]) == read(paths[2]) == frames[2]
+        @test read(view(paths, 1:2)) == read(split(join(paths[1:2], ","), ",")) == concat(frames[1:2])
+        df = collect(scan(paths; row_index_name = "i", n_rows = 5, include_file_paths = "path"))
+        @test df["i"] == 0:4 && df["path"] == paths[[1, 1, 2, 2, 3]]
+        @test collect(select(filter(scan(paths), col("x") >= 20), "x"); engine = :streaming)["x"] == [20, 30]
+        @test_throws ArgumentError read(String[])
+        @test_throws "not a value of type `Nothing`" read(Union{Nothing, String}[paths[1], nothing])
+        @test_throws PolarsError read([paths[1], joinpath(dir, "not there")])
+    end
+    write_csv(joinpath(dir, "other"), DataFrame((; y = [1])))
+    @test_throws PolarsError read_csv([joinpath(dir, "é 1 write_csv"), joinpath(dir, "other")])
+    @test_throws ArgumentError read_json([joinpath(dir, "é 1 write_ndjson")])
 end

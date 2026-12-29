@@ -16,7 +16,7 @@ use polars_plan::utils::expr_output_name;
 
 use crate::expr::polars_quantile_method_t;
 use crate::ffi_util::*;
-use crate::io::{build_ipc_writer_options, build_parquet_write_options};
+use crate::io::build_ipc_writer_options;
 use crate::series;
 use crate::types::*;
 use crate::value::{
@@ -131,76 +131,6 @@ pub unsafe extern "C" fn polars_dataframe_new_from_series(
 #[no_mangle]
 pub unsafe extern "C" fn polars_dataframe_destroy(df: *mut polars_dataframe_t) {
     Opaque::destroy(df);
-}
-
-/// The most rows that a row group can have if [`polars_dataframe_write_parquet`] writes `df` with
-/// this `row_group_size`.
-///
-/// Normally that is less than twice the `row_group_size`. But polars 0.55 merges the chunks of a frame
-/// if its first five are shorter than a row group, and then never splits one. This has to follow
-/// `chunk_df_for_writing` of polars-core.
-#[no_mangle]
-pub unsafe extern "C" fn polars_dataframe_longest_row_group(
-    df: *mut polars_dataframe_t,
-    row_group_size: usize,
-) -> usize {
-    let df = &(*df).inner;
-    let split = df.height().min(row_group_size.saturating_mul(2));
-    let Some(column) = df.columns().first() else {
-        return split;
-    };
-    if df.should_rechunk() {
-        return split; // it is written as a single chunk
-    }
-    let column = column.as_materialized_series();
-    if column
-        .chunk_lengths()
-        .take(5)
-        .any(|len| len >= row_group_size)
-    {
-        return split;
-    }
-    let (mut longest, mut rows) = (0, 0);
-    for len in column.chunk_lengths() {
-        rows += len;
-        longest = longest.max(rows);
-        if rows >= row_group_size {
-            rows = 0;
-        }
-    }
-    longest
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_dataframe_write_parquet(
-    df: *mut polars_dataframe_t,
-    user: *const c_void,
-    callback: IOCallback,
-    compression: polars_parquet_compression_t,
-    compression_level: *const i32,
-    statistics: bool,
-    row_group_size: *const usize,
-    data_page_size: *const usize,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let options = tri!(build_parquet_write_options(
-            compression,
-            compression_level,
-            statistics,
-            row_group_size,
-            data_page_size,
-        ));
-
-        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
-        let w = UserIOCallback(callback, user);
-        tri!(ParquetWriter::new(w)
-            .with_compression(options.compression)
-            .with_statistics(options.statistics)
-            .with_row_group_size(options.row_group_size)
-            .with_data_page_size(options.data_page_size)
-            .finish(df));
-        std::ptr::null()
-    })
 }
 
 #[no_mangle]
@@ -402,7 +332,7 @@ pub(crate) fn for_json(df: &DataFrame) -> DataFrame {
 }
 
 /// Writes `df` as a single top-level JSON array of objects (upstream's `JsonFormat::Json`), via
-/// the same `IOCallback` shape as `polars_dataframe_write_csv`/`_write_parquet`.
+/// the same `IOCallback` shape as `polars_dataframe_write_csv`.
 #[no_mangle]
 pub unsafe extern "C" fn polars_dataframe_write_json(
     df: *mut polars_dataframe_t,
@@ -420,7 +350,7 @@ pub unsafe extern "C" fn polars_dataframe_write_json(
 }
 
 /// Writes `df` as newline-delimited JSON (upstream's `JsonFormat::JsonLines`), via the same
-/// `IOCallback` shape as `polars_dataframe_write_csv`/`_write_parquet`.
+/// `IOCallback` shape as `polars_dataframe_write_csv`.
 #[no_mangle]
 pub unsafe extern "C" fn polars_dataframe_write_ndjson(
     df: *mut polars_dataframe_t,
