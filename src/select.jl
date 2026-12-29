@@ -163,5 +163,9 @@ end
 """A condition that is a value or a mask, not an expression, would end as a `MethodError` for a `Bool`."""
 _check_not_mask(expr) = nothing
 _check_not_mask(::Union{Bool, Missing, AbstractVector{<:Union{Bool, Missing}}}) = throw(
-    ArgumentError("filter takes expressions: use lit(mask) for a vector with a Bool for each row, and lit(true) for a single one")
+    ArgumentError(
+        "filter takes expressions: use lit(mask) for a vector with a Bool for each row, and lit(true) for a single one. " *
+            "If this was a condition on a column, it needs `col`: `col(\"a\") == \"x\"` and not `\"a\" == \"x\"`, " *
+            "`is_null(col(\"a\"))` and not `ismissing(col(\"a\"))`"
+    )
 )

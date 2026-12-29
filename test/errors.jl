@@ -203,3 +203,77 @@ end
         @test isequal(collect(select(df, expr)[:x]), [missing, missing, missing])
     end
 end
+
+"""The message of the error that `f` throws, with the hints that the REPL shows."""
+function error_text(f)
+    try
+        f()
+    catch e
+        return sprint(showerror, e)
+    end
+    return "no error"
+end
+
+# Code written as in py-polars: the error has to say what to write instead.
+@testset "errors: what to write instead of the Python form" begin
+    df = DataFrame((; a = [1, 2, missing], b = ["x", "y", "x"]))
+    a = col("a")
+    @testset "methods and properties" begin
+        @test contains(error_text(() -> a.sum()), "`sum(expr, ...)` or `expr |> sum`")
+        @test contains(error_text(() -> a.str.len_chars()), "Strings.f(expr, ...)")
+        @test contains(error_text(() -> a.dt), "Dt.f(expr, ...)")
+        @test contains(error_text(() -> a.name), "`prefix`, `suffix`")
+        @test contains(error_text(() -> Selectors.numeric().sum()), "expr |> sum")
+        @test contains(error_text(() -> df.filter(a > 1)), "`filter(df, ...)`")
+        @test contains(error_text(() -> df.shape), "`size(df)`")
+        @test contains(error_text(() -> df.columns), "`names(df)`")
+        @test contains(error_text(() -> df.a), "`df[\"a\"]`")
+        @test contains(error_text(() -> lazy(df).schema), "`collect_schema(lf)`")
+        @test contains(error_text(() -> lazy(df).collect()), "`collect(df, ...)`")
+        @test contains(error_text(() -> group_by(df, "b").agg(sum(a))), "agg(group_by(df, ...), ...)")
+        @test contains(error_text(() -> group_by(lazy(df), "b").agg(sum(a))), "agg(group_by(df, ...), ...)")
+        # the fields are still there
+        @test df.ptr != C_NULL && a.ptr != C_NULL && propertynames(df) == (:ptr, :column_names)
+    end
+    @testset "functions of Base on the name of a column, or on an expression" begin
+        @test contains(error_text(() -> select(df, sum("a"))), "sum(col(\"a\"))")
+        @test contains(error_text(() -> agg(group_by(df, "b"), first("a"))), "sum(col(\"a\"))")
+        @test contains(error_text(() -> filter(df, "b" == "x")), "`col(\"a\") == \"x\"`")
+        @test contains(error_text(() -> filter(df, ismissing(a))), "`is_null(col(\"a\"))`")
+        @test contains(error_text(() -> select(df, ismissing(a))), "is_null(col(\"a\"))")
+        @test contains(error_text(() -> filter(df, a in [1, 2])), "is_in(expr, values)")
+        @test contains(error_text(() -> filter(df, a ∈ (1, 2))), "is_in(expr, values)")
+        @test contains(error_text(() -> Selectors.numeric() in Set([1])), "is_in(expr, values)")
+        @test contains(error_text(() -> is_in(a, (1, 2))), "`[1, 2]`")
+        @test contains(error_text(() -> isnan(a)), "`is_nan(expr)`")
+        @test contains(error_text(() -> length(a)), "`len()`")
+        @test contains(error_text(() -> uppercase(col("b"))), "`to_uppercase(expr)`")
+        @test contains(error_text(() -> startswith(col("b"), "x")), "Strings.starts_with")
+        @test contains(error_text(() -> occursin("x", col("b"))), "Strings.contains")
+        @test contains(error_text(() -> a // 2), "`fld(a, b)`")
+        @test contains(error_text(() -> col(1)), "`nth(1)`")
+        @test contains(error_text(() -> cast(a, :Float64)), "cast(expr, Float64)")
+    end
+    @testset "arguments" begin
+        @test contains(error_text(() -> sort(df, "a"; descending = true)), "`rev = true`")
+        @test contains(error_text(() -> sort(df; by = "a")), "sort(df, \"a\", \"b\")")
+        @test contains(error_text(() -> innerjoin(df, df; on = "a")), "innerjoin(left, right, \"key\")")
+        @test contains(error_text(() -> join(df, df; on = "a", how = "left")), "`leftjoin`")
+        @test contains(error_text(() -> unique(df; subset = "b")), "unique(df, \"a\", \"b\")")
+        @test contains(error_text(() -> round(a; digits = 1)), "round(expr, 2)")
+        @test contains(error_text(() -> rename(df, Dict("a" => "z"))), "rename(df, \"a\" => \"x\"")
+        @test contains(error_text(() -> filter(df; a = 1)), "filter(df, col(\"a\") == 1)")
+        @test contains(error_text(() -> with_columns(df, "z" => a * 2)), "with_columns(df; double")
+        @test contains(error_text(() -> df |> select("a")), "@chain")
+        @test contains(error_text(() -> group_by(df, "b") |> agg(sum(a))), "agg(x, ...)")
+        @test contains(error_text(() -> length(df)), "size(df, 1)")
+        @test contains(error_text(() -> first(df, 2)), "head(df, n)")
+        @test contains(error_text(() -> [row for row in df]), "Tables.rows(df)")
+        @test contains(error_text(() -> read_csv("a,b\n1,2\n")), "IOBuffer(text)")
+        # no hint for what has nothing to do with polars
+        @test !contains(error_text(() -> length(nothing)), "polars") && !contains(error_text(() -> sort([1]; by2 = 1)), "Polars")
+    end
+    # what is accepted now
+    @test names(select(df, ("a", "b"))) == ["a", "b"]
+    @test names(select(df, a |> alias(:z), alias(a, :y))) == ["z", "y"]
+end

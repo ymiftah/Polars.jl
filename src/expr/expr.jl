@@ -163,6 +163,7 @@ Base.convert(::Type{Expr}, x) =
     throw(ArgumentError("a value of type `$(typeof(x))` can't be used in an expression$(_instead_of(x))"))
 
 _instead_of(x) = ""
+_instead_of(::Tuple) = ": use a vector for several values, as in `[1, 2]`"
 _instead_of(::Nothing) = ": use `missing` for a null, and `is_null` to find these"
 _instead_of(x::Symbol) = ": use `col($(repr(x)))` for the column, or $(repr(string(x))) for the string"
 _instead_of(::Real) = ": convert it to a type that polars has first, such as `Int64` or `Float64`"
@@ -354,9 +355,28 @@ _as_expr(x::Series) = convert(Expr, x)
 _as_expr(x) = throw(
     ArgumentError(
         "expected a column, given by its name, an expression or a selector, not a value of type `$(typeof(x))`. " *
-            "Use `lit` for a column of a single value"
+            _not_a_column(x)
     )
 )
+
+_not_a_column(x) = "Use `lit` for a column of a single value"
+
+# Base would compare the expression with each of the values, and fail on the first result, which is no `Bool`.
+for T in (:Array, :AbstractRange, :Tuple, :(Base.Any32), :Set) # one each, as Base has methods for these
+    @eval Base.in(::ExprLike, ::$T) =
+        throw(ArgumentError("`expr in values` can't be an expression: write `is_in(expr, values)` or `expr |> is_in(values)`"))
+end
+# `sum("a")` is the function of Base, of the characters of a string.
+_not_a_column(::AbstractChar) =
+    "A function of Base takes the name of a column for text, as in `sum(\"a\")`, `first(\"a\")` or `maximum(\"a\")`: " *
+    "write `sum(col(\"a\"))` or `col(\"a\") |> sum`"
+_not_a_column(::Bool) =
+    "A comparison with the name of a column is one of two strings, as in `\"a\" == \"x\"`, and `ismissing` and `in` are " *
+    "about the expression itself: write `col(\"a\") == \"x\"`, `is_null(col(\"a\"))` or `is_in(col(\"a\"), values)`. " *
+    "Use `lit` for a column of a single value"
+_not_a_column(::Pair) =
+    "Name a new column with `alias`, as in `col(\"a\") * 2 |> alias(\"double\")`, or with a keyword, as in " *
+    "`with_columns(df; double = col(\"a\") * 2)`"
 
 """
     nth(n::Int64)::Polars.Expr
@@ -396,6 +416,8 @@ function len()
 end
 
 @wrap_expr_method alias(expr::Expr, s::AbstractString) polars_expr_alias "Renames the result of this expression to a new name." curried = true
+alias(expr::ExprLike, name::Symbol) = alias(expr, String(name))
+alias(name::Symbol) = alias(String(name))
 @wrap_expr_method prefix(expr::Expr, s::AbstractString) polars_expr_prefix "Adds a prefix to the name of the resulting expression." curried = true
 @wrap_expr_method suffix(expr::Expr, s::AbstractString) polars_expr_suffix "Adds a suffix to the name of the resulting expression." curried = true
 @wrap_expr_method prefix_fields(expr::Expr, s::AbstractString) polars_expr_prefix_fields "Adds a prefix to every *field name* of a Struct-typed expression (contrast [`prefix`](@ref), which renames the expression's own output name, not its fields)." curried = true
@@ -505,7 +527,10 @@ function cast(
     end
 
     value_type = _plain_value_type_code(dtype)
-    value_type === nothing && error("could not cast to type $dtype")
+    value_type === nothing && error(
+        dtype isa Type ? "could not cast to type $dtype" :
+            "could not cast to $(repr(dtype)): the type to cast to is a Julia type, as in `cast(expr, Float64)`"
+    )
 
     return Expr((strict ? API.polars_expr_strict_cast : API.polars_expr_cast)(expr, value_type))
 end
@@ -1223,7 +1248,7 @@ form `drop`/`unique`/`drop_nulls` already accept), anything else contributes its
 level: a genuine list *value* reaches the plan through `lit`, which returns an `Expr` and so is
 never a `Vector` here."""
 _expr_flatten(x) = (_as_expr(x),)
-_expr_flatten(xs::AbstractVector) = (_as_expr(x) for x in xs)
+_expr_flatten(xs::Union{AbstractVector, Tuple}) = (_as_expr(x) for x in xs)
 _expr_flatten(x::Series) = (_as_expr(x),)
 
 """Coerces an iterable of column references (names, `Expr`s, `Selector`s, or `Vector`s of any of
