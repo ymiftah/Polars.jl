@@ -109,7 +109,7 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
         elseif f === filter && !isempty(kwargs)
             push!(hints, "A condition is an expression: `filter(df, col(\"a\") == 1)`.")
         end
-    elseif in_polars && f in (select, with_columns, agg, group_by, drop, drop_nulls, explode, unpivot, pivot, innerjoin, leftjoin)
+    elseif in_polars && f in (select, with_columns, agg, group_by, drop, drop_nulls, explode, unpivot, pivot)
         push!(
             hints, "What `$(nameof(f))` works on is its first argument: `$(nameof(f))(x, ...)`. A pipeline is " *
                 "`x |> x -> $(nameof(f))(x, ...)`, or `@chain x begin $(nameof(f))(...) end` with Chain.jl."

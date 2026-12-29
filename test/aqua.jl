@@ -24,6 +24,9 @@ using Aqua
         # whereas this can only capture calls that were already passing numbers or this
         # package's own `Expr`. Keeping bare `time(9, 30)` working is the whole point of
         # extending `Base.time` instead of defining a shadowing non-exported function.
-        piracies = (treat_as_own = [Base.time],),
+        #
+        # `rank(; method = :average)`, the curried form of `rank`, takes no positional argument, and `rank` is
+        # LinearAlgebra's. It has no such method, so no call of others changes.
+        piracies = (treat_as_own = [Base.time, Polars.rank],),
     )
 end

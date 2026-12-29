@@ -87,6 +87,15 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `Selectors.all`, `float`, `string`, `time`, `contains`, `empty` | `Selectors.foo(...)` | Collide with `Base` names |
 | `Meta` | `Polars.Meta.foo(...)` | Collides with exported `Base.Meta` |
 
+Some names are shared with other packages, so that they work for the types of both: the joins and `describe` with DataFrames.jl, `shuffle` with Random, and `dot` and `rank` with LinearAlgebra. These are still exported by two packages, and Julia reports them as not defined when both are loaded with `using`:
+
+| Package | Names |
+|---|---|
+| DataFrames.jl | `DataFrame`, `flatten`, `rename`, `select`, `unstack` |
+| StatsBase.jl | `entropy`, `rle` |
+
+Load one of the two with `import`, as in `using Polars; import DataFrames`, and write `DataFrames.select(...)` for its functions. Or choose for a single name: `using Polars: select`.
+
 ## Feature coverage
 
 - Some optional Cargo features of upstream Polars are not enabled in the default build (e.g. `Strings.to_integer`, `Strings.reverse`, `Dt.month_start`, `Dt.month_end`). If you hit an `"activate 'X' feature"` error, please open an issue.

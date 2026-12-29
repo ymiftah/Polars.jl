@@ -66,7 +66,8 @@ for (jl_name, how, description) in (
       `:right_left`.
     """
     @eval begin
-        $jl_name(a, b, expr; kwargs...) = $jl_name(a, b, expr, expr; kwargs...)
+        $jl_name(a::Union{DataFrame, LazyFrame}, b::Union{DataFrame, LazyFrame}, expr; kwargs...) =
+            $jl_name(a, b, expr, expr; kwargs...)
         $jl_name(a::DataFrame, b::DataFrame, exprs_a, exprs_b; kwargs...) =
             $jl_name(lazy(a), lazy(b), exprs_a, exprs_b; kwargs...) |> collect
         $jl_name(a::LazyFrame, b::LazyFrame, expr_a, expr_b; kwargs...) =
