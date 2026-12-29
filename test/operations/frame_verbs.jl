@@ -401,7 +401,7 @@ end
     @test size(count(df_schema_only)) == (1, 3)
 
     # a genuinely 0-column DataFrame: upstream's own hypothesis @example asserts shape (1, 0) for
-    # null_count on `pl.DataFrame()`. Our implementation is `collect ∘ null_count ∘ lazy`, and
+    # null_count on `pl.DataFrame((;))`. Our implementation is `collect ∘ null_count ∘ lazy`, and
     # LazyFrame::null_count()/count() on a 0-column input never emits a row to begin with, giving
     # (0, 0) instead -- upstream's eager `DataFrame.null_count()` goes through a *different* Rust
     # binding (`PyDataFrame.null_count`, not the lazy planner) that apparently special-cases this.
@@ -796,3 +796,32 @@ end
     r = collect(rename(lf, mapping...; strict = false))
     @test (collect(r[:x]), collect(r[:y])) == ([2], [1])
 end
+
+# py-polars: dataframe/test_df.py::test_hstack_dataframe, operations/test_rename.py::test_rename_df_lambda,
+# ::test_rename_lf_lambda
+@testset "hstack of two frames, and rename with a function" begin
+    df = DataFrame((; a = [1, 2], b = ["x", "y"]))
+
+    out = hstack(df, DataFrame((; c = [1.5, 2.5], d = [true, false])))
+    @test names(out) == ["a", "b", "c", "d"]
+    @test collect(out[:c]) == [1.5, 2.5]
+    @test hstack(df, DataFrame((;))) == df
+    @test_throws PolarsError hstack(df, df)
+    @test_throws PolarsError hstack(df, DataFrame((; c = [1])))
+
+    @test names(rename(uppercase, df)) == ["A", "B"]
+    abc = DataFrame((; a = [1], b = [2], c = [3]))
+    @test names(rename(name -> name == "a" ? "foo" : name == "b" ? "bar" : name, abc)) == ["foo", "bar", "c"]
+    out = rename(df) do name
+        Symbol(name, "_1")
+    end
+    @test names(out) == ["a_1", "b_1"]
+    @test collect(out[:b_1]) == ["x", "y"]
+    @test names(collect(rename(name -> name * name, lazy(df)))) == ["aa", "bb"]
+    @test_throws ArgumentError rename(length, df)
+    @test_throws PolarsError rename(name -> "same", df)
+
+    @test names(rename(df, Dict("a" => "z"))) == ["z", "b"]
+    @test names(collect(rename(lazy(df), Dict(:b => :y)))) == ["a", "y"]
+end
+

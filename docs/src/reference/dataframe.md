@@ -161,6 +161,12 @@ end
 end
 ```
 
+`rename` also takes a function of the old name, as its first argument:
+
+```@example dataframe
+rename(uppercase, orders)
+```
+
 ## Whole-frame computation
 
 `null_count`, `count`, and `fill_nan` (see [Expressions](@ref)) also have frame-level methods that apply across all columns:
@@ -309,6 +315,12 @@ concat([orders, orders])
 ```@docs
 hstack
 vstack
+```
+
+`concat` with `how = :align` joins the frames on the columns that all of them have, and sorts the rows by these:
+
+```@example dataframe
+concat([stores, DataFrame((; store = ["b", "c"], manager = ["Lenny", "Carl"]))]; how = :align)
 ```
 
 `hstack` and `vstack` are eager-only methods on `DataFrame`:

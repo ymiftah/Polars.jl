@@ -66,6 +66,8 @@ old and corresponding new column names. Renaming happens to all `existing` colum
 simultaneously, not iteratively. If `strict` is `true` (the default), every column in `existing`
 must be present when `rename` is called; otherwise, only those columns that are actually found
 are renamed (others are ignored).
+
+The names can also be given as pairs, `rename(df, "a" => "x", "b" => "y")`, or as a dictionary.
 """
 Base.rename(df::DataFrame, existing::Vector{<:ColId}, new::Vector{<:ColId}; strict::Bool = true) =
     Base.rename(lazy(df), existing, new; strict) |> collect
@@ -83,6 +85,37 @@ function Base.rename(lf::LazyFrame, pairs::Vararg{Pair{<:ColId, <:ColId}}; stric
     existing = ColId[k for (k, v) in pairs]
     new = ColId[v for (k, v) in pairs]
     return Base.rename(lf, existing, new; strict = strict)
+end
+
+Base.rename(df::Union{DataFrame, LazyFrame}, mapping::AbstractDict; strict::Bool = true) =
+    Base.rename(df, ColId[k for k in keys(mapping)], ColId[v for v in values(mapping)]; strict)
+
+"""
+    rename(f, lf::LazyFrame)::LazyFrame
+    rename(f, df::DataFrame)::DataFrame
+
+Rename columns in the frame, with a function that gets the name of each column as a `String` and returns
+the new one:
+
+```julia
+rename(uppercase, df)
+rename(df) do name
+    replace(name, " " => "_")
+end
+```
+
+Note: the names of a `LazyFrame` are those it has when `rename` is called, which resolves its schema.
+"""
+function Base.rename(f::Base.Callable, df::Union{DataFrame, LazyFrame})
+    existing = String.(first(_names_and_types(df)))
+    new = map(existing) do name
+        renamed = f(name)
+        renamed isa ColId || throw(
+            ArgumentError("the function given to rename must return a name, got `$(repr(renamed))` for \"$name\"")
+        )
+        String(renamed)
+    end
+    return Base.rename(df, existing, new)
 end
 
 """
@@ -132,8 +165,13 @@ Concatenate multiple frames. `how` selects the mode:
   (missing ones are filled with `missing`).
 - `:diagonal_relaxed`: `:diagonal` with the same supertype relaxation as `:vertical_relaxed`.
 - `:horizontal`: stack columns side by side. Shorter frames are filled up with `missing`.
+- `:align`, `:align_full`, `:align_inner`, `:align_left`, `:align_right`: combines frames horizontally,
+  auto-determining the common key columns and aligning rows with a join on them, of the kind that the
+  name says (`:align` is the same as `:align_full`). The common columns are coalesced, and the rows
+  sorted by them. Another column that several frames have, but not all, is an error.
 """
 function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
+    how in _ALIGN && return collect(_concat_aligned(map(lazy, frames), how))
     # As in `vstack`, any frame can follow one without columns.
     if how in (:vertical, :vertical_relaxed)
         start = findfirst(frame -> size(frame, 2) > 0, frames)
@@ -141,16 +179,50 @@ function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
     end
     return collect(concat(map(lazy, frames); how))
 end
-concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) =
+concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) = how in _ALIGN ? _concat_aligned(frames, how) :
     LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
+
+const _ALIGN = (:align, :align_full, :align_inner, :align_left, :align_right)
+
+"""The frames joined on the columns that all of them have, as `concat` of Python does it."""
+function _concat_aligned(frames::Vector{LazyFrame}, how::Symbol)
+    isempty(frames) && throw(ArgumentError("concat needs at least one frame"))
+    length(frames) == 1 && return only(frames)
+    names = [String.(first(_names_and_types(frame))) for frame in frames]
+    all_names = unique(reduce(vcat, names))
+    common = filter(name -> all(frame -> name in frame, names), all_names)
+    isempty(common) && throw(ArgumentError("`how = :$how` requires at least one column that all frames have"))
+    for name in all_names
+        n = count(frame -> name in frame, names)
+        1 < n < length(frames) && throw(
+            ArgumentError(
+                "`how = :$how` joins on the columns that all frames have, but \"$name\" is in $n of " *
+                    "$(length(frames)): rename it, or join the frames yourself"
+            )
+        )
+    end
+    on = Expr[_plain_col(name) for name in common]
+    join_frames = how === :align_inner ? innerjoin : how === :align_left ? leftjoin :
+        how === :align_right ? rightjoin : outerjoin
+    joined(a, b) = join_frames(a, b, on, on; maintain_order = :right_left, coalesce = :coalesce_columns)
+    # A full or an inner join gives the same whatever the order, so these are joined as a balanced tree.
+    out = how in (:align_left, :align_right) ? reduce(joined, frames) : _reduce_balanced(joined, frames)
+    return select(sort(out, on; stable = true), map(_exact_col, all_names))
+end
+
+_reduce_balanced(f, values) = length(values) == 1 ? only(values) :
+    f(_reduce_balanced(f, values[1:cld(end, 2)]), _reduce_balanced(f, values[(cld(end, 2) + 1):end]))
 
 """
     hstack(df::DataFrame, columns::Vector{<:Series})::DataFrame
+    hstack(df::DataFrame, other::DataFrame)::DataFrame
 
-Add multiple [`Series`](@ref) to `df`. The added series are required to have the same length.
+Add multiple [`Series`](@ref) to `df`, or the columns of another frame. The added series are required
+to have the same length.
 """
 hstack(df::DataFrame, columns::Vector{<:Series}) =
     DataFrame(polars_dataframe_hstack(df, columns, length(columns)))
+hstack(df::DataFrame, other::DataFrame) = hstack(df, Series[other[name] for name in names(other)])
 
 """
     vstack(df::DataFrame, other::DataFrame)::DataFrame
@@ -400,3 +472,4 @@ counterpart is [`fill_null`](@ref).
 """
 fill_nan(df::Union{DataFrame, LazyFrame}, value) =
     _apply(API.polars_lazy_frame_fill_nan, df, convert(Expr, value))
+
