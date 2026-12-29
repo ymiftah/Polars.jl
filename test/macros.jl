@@ -46,7 +46,7 @@ end
         m.sig.parameters[2].parameters[1] for m in methods(Base.cconvert)
             if m.module === Polars && m.sig <: Tuple{Any, Any, Symbol}
     ]
-    @test length(tables) == 28
+    @test length(tables) == 27
     for T in tables
         message = try
             Base.cconvert(T, :no_such_value)

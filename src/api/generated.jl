@@ -243,14 +243,6 @@ end
     PolarsRankMethodOrdinal = 4
 end
 
-@cenum polars_rolling_rank_method_t::UInt32 begin
-    PolarsRollingRankMethodAverage = 0
-    PolarsRollingRankMethodMin = 1
-    PolarsRollingRankMethodMax = 2
-    PolarsRollingRankMethodDense = 3
-    PolarsRollingRankMethodRandom = 4
-end
-
 @cenum polars_round_mode_t::UInt32 begin
     PolarsRoundModeHalfToEven = 0
     PolarsRoundModeHalfAwayFromZero = 1
@@ -2683,17 +2675,6 @@ end
 function polars_expr_rolling_quantile_by(expr, by, window_size, window_size_len, min_periods, closed, quantile, method)
     out = Ref{Ptr{polars_expr_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_quantile_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, quantile::Cdouble, method::polars_quantile_method_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
-    return out[]
-end
-
-"""
-    polars_expr_rolling_rank_by(expr, by, window_size, window_size_len, min_periods, closed, method, seed)
-
-`seed` is that of the method `Random`, and may be null.
-"""
-function polars_expr_rolling_rank_by(expr, by, window_size, window_size_len, min_periods, closed, method, seed)
-    out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_rank_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, method::polars_rolling_rank_method_t, seed::Ptr{UInt64}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 

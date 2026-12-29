@@ -296,7 +296,7 @@ end
     @test isempty(select(head(g, 0), e)[:s])
 end
 
-@testset "rolling_quantile_by and rolling_rank_by" begin
+@testset "rolling_quantile_by" begin
     df = DataFrame(
         (;
             dt = [
@@ -323,22 +323,6 @@ end
     @test run(rolling_median_by(a, "dt", "2d")) == run(rolling_quantile_by(a, "dt", "2d", 0.5; method = :linear))
     @test_throws ArgumentError rolling_quantile_by(a, "dt", "2d", 1.5)
     @test_throws ErrorException rolling_quantile_by(a, "dt", "2d", 0.5; method = :bogus)
-
-    # py-polars: ::test_rolling_rank_kernels_and_rolling, ::test_rolling_rank_needs_closed_right
-    @test run(rolling_rank_by(a, "dt", "3d")) == [1.0, 2.0, 2.0, 4.0, 1.0, 1.0]
-    @test isequal(run(a |> rolling_rank_by("dt", "3d"; closed = :both, min_samples = 2)), [missing, 2.0, 2.0, 4.0, 1.0, missing])
-    @test_throws PolarsError run(rolling_rank_by(a, "dt", "3d"; closed = :left))
-
-    # Values that are equal, which is where the methods differ.
-    ties = DataFrame((; i = [1, 2, 3, 4], x = [1, 1, 3, 3]))
-    rank(method; seed = nothing) = collect(select(ties, rolling_rank_by(col("x"), "i", "9i"; method, seed))[:x])
-    @test rank(:average) == [1.0, 1.5, 3.0, 3.5]
-    @test rank(:min) == [1, 1, 3, 3]
-    @test rank(:max) == [1, 2, 3, 4]
-    @test rank(:dense) == [1, 1, 2, 2]
-    @test rank(:random; seed = 1)[[1, 3]] == [1, 3] && rank(:random; seed = 1)[4] in (3, 4)
-    @test rank(:random; seed = 7) == rank(:random; seed = 7)
-    @test_throws ErrorException rolling_rank_by(col("x"), "i", "9i"; method = :ordinal)
 end
 
 @testset "rolling of an expression" begin

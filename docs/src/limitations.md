@@ -36,6 +36,7 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **`Lists.contains` and `is_in` on nested lists/structs with null lists:** raises an error if an entire list entry is `missing`. Filter out missing rows first.
 - **No `slice` keyword on joins:** upstream Polars panics on `JoinArgs.slice` in this version; apply `head`, `tail`, or `slice` after the join instead.
 - **`select` after `crossjoin` + `filter` on suffixed columns:** filtering on a suffixed column from a `crossjoin` and dropping that column in an immediately following `select` can raise a "not found" error. Keep the filtered column in `select` or `collect` before selecting.
+- **No `rolling_rank_by`:** upstream Polars gives wrong ranks if rows share a time and one of them is null, or if the time column isn't sorted. Use [`rank`](@ref) with [`rolling`](@ref) of an expression: `rank(col("x"); method = :average) |> last |> rolling("t"; period = "2d")`, on a sorted column without equal times.
 - **`Polars.Meta.is_literal` on temporal literals:** returns `false` for `lit(Date(...))`, `lit(Time(...))`, `lit(DateTime(...))`, and `lit(::Period)` because they are represented as casts over integer literals. Query results and optimization are unaffected.
 - **`Polars.Meta.tree_format` and `show_graph` on UDFs:** fail on `map_batches` and `map_elements` expressions because Polars cannot resolve their input types without a schema.
 

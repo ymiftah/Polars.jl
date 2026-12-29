@@ -2204,39 +2204,6 @@ try_expr_fn!(polars_expr_rolling_quantile_by(
     expr.rolling_quantile_by(by, method.to_quantile_method(), quantile, options)
 });
 
-c_enum! {
-    pub enum polars_rolling_rank_method_t => polars_compute::rolling::RollingRankMethod, fn to_rolling_rank_method {
-        PolarsRollingRankMethodAverage => Average,
-        PolarsRollingRankMethodMin => Min,
-        PolarsRollingRankMethodMax => Max,
-        PolarsRollingRankMethodDense => Dense,
-        PolarsRollingRankMethodRandom => Random,
-    }
-}
-
-try_expr_fn!(
-    /// `seed` is that of the method `Random`, and may be null.
-    polars_expr_rolling_rank_by(
-        expr: Expr,
-        by: Expr,
-        window_size: *const u8,
-        window_size_len: usize,
-        min_periods: usize,
-        closed: polars_closed_window_t,
-        method: polars_rolling_rank_method_t,
-        seed: *const u64,
-    ) => {
-        let params = RollingFnParams::Rank {
-            method: method.to_rolling_rank_method(),
-            seed: seed.as_ref().copied(),
-        };
-        let options = read_rolling_by_options(
-            window_size, window_size_len, min_periods, closed, Some(params),
-        )?;
-        expr.rolling_rank_by(by, options)
-    }
-);
-
 try_expr_fn!(
     /// `Expr::rolling`: `expr` over the windows `(t + offset, t + offset + period]` of `index_column`.
     polars_expr_rolling(

@@ -184,14 +184,6 @@ typedef enum polars_rank_method_t {
   PolarsRankMethodOrdinal,
 } polars_rank_method_t;
 
-typedef enum polars_rolling_rank_method_t {
-  PolarsRollingRankMethodAverage,
-  PolarsRollingRankMethodMin,
-  PolarsRollingRankMethodMax,
-  PolarsRollingRankMethodDense,
-  PolarsRollingRankMethodRandom,
-} polars_rolling_rank_method_t;
-
 typedef enum polars_round_mode_t {
   PolarsRoundModeHalfToEven,
   PolarsRoundModeHalfAwayFromZero,
@@ -2388,19 +2380,6 @@ const struct polars_error_t *polars_expr_rolling_quantile_by(const struct polars
                                                              double quantile,
                                                              enum polars_quantile_method_t method,
                                                              const struct polars_expr_t **out);
-
-/**
- * `seed` is that of the method `Random`, and may be null.
- */
-const struct polars_error_t *polars_expr_rolling_rank_by(const struct polars_expr_t *expr,
-                                                         const struct polars_expr_t *by,
-                                                         const uint8_t *window_size,
-                                                         uintptr_t window_size_len,
-                                                         uintptr_t min_periods,
-                                                         enum polars_closed_window_t closed,
-                                                         enum polars_rolling_rank_method_t method,
-                                                         const uint64_t *seed,
-                                                         const struct polars_expr_t **out);
 
 /**
  * `Expr::rolling`: `expr` over the windows `(t + offset, t + offset + period]` of `index_column`.

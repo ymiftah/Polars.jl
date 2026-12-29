@@ -482,36 +482,8 @@ end
     min_samples::Integer = 1, closed::Symbol = :right, method::Symbol = :nearest,
 )
 
-"""
-    rolling_rank_by(expr::Polars.Expr, by, window_size; method::Symbol=:average,
-                    seed::Union{Nothing,Integer}=nothing, min_samples::Integer=1,
-                    closed::Symbol=:right)::Polars.Expr
-
-Compute a rolling rank based on another column: the rank of each value among those of its window. See
-[`rolling_mean_by`](@ref) for the meaning of `by`, `window_size`, `min_samples`, and `closed`.
-
-`method` is how values that are equal are ranked: `:average` (default), `:min`, `:max`, `:dense`, or
-`:random`, for which `seed` makes the result reproducible.
-
-Note: the default of `method` is that of this function in polars, `:average`, while that of
-[`rank`](@ref) is `:dense`.
-"""
-function rolling_rank_by(
-        expr::ExprLike, by, window_size::DurationLike;
-        method::Symbol = :average, seed::Union{Nothing, Integer} = nothing,
-        min_samples::Integer = 1, closed::Symbol = :right
-    )
-    options = _rolling_by(by, window_size, min_samples, closed)
-    return Expr(API.polars_expr_rolling_rank_by(expr, options..., method, Nullable(seed)))
-end
-
-@curry rolling_rank_by(
-    by, window_size::DurationLike; method::Symbol = :average, seed::Union{Nothing, Integer} = nothing,
-    min_samples::Integer = 1, closed::Symbol = :right,
-)
-
 export rolling_mean_by, rolling_sum_by, rolling_min_by, rolling_max_by, rolling_median_by,
-    rolling_std_by, rolling_var_by, rolling_quantile_by, rolling_rank_by
+    rolling_std_by, rolling_var_by, rolling_quantile_by
 
 """
     rolling(expr::Polars.Expr, index_column; period, offset=nothing, closed::Symbol=:right)::Polars.Expr

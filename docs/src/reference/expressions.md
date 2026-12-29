@@ -260,7 +260,6 @@ rolling_median_by
 rolling_std_by
 rolling_var_by
 rolling_quantile_by
-rolling_rank_by
 ewm_mean
 ewm_std
 ewm_var
