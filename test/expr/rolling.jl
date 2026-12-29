@@ -223,3 +223,155 @@ end
         @test isequal(rolled(df, e), expected)
     end
 end
+
+# Expected values from py-polars 1.43.2 unless a comment says otherwise.
+@testset "rolling_*_by: each function, `closed`, `min_samples`" begin
+    df = DataFrame(
+        (;
+            d = [Date(2020, 1, 1), Date(2020, 1, 2), Date(2020, 1, 3), Date(2020, 1, 4), Date(2020, 1, 6)],
+            x = [2, 1, 2, 4, 2],
+        )
+    )
+    run(e) = collect(select(df, alias(e, "r"))[:r])
+    x = col("x")
+
+    # py-polars: operations/rolling/test_rolling.py::test_rolling_by_date, ::test_rolling_kernels_and_rolling
+    @test run(rolling_sum_by(x, "d", "2d")) == [2, 3, 3, 6, 2]
+    @test run(rolling_mean_by(x, "d", "2d")) == [2.0, 1.5, 1.5, 3.0, 2.0]
+    @test run(rolling_min_by(x, "d", "2d")) == [2, 1, 1, 2, 2]
+    @test run(rolling_max_by(x, "d", "2d")) == [2, 2, 2, 4, 2]
+    @test run(rolling_median_by(x, "d", "3d")) == [2.0, 1.5, 2.0, 2.0, 3.0]
+    @test isequal(run(rolling_var_by(x, "d", "2d")), [missing, 0.5, 0.5, 2.0, missing])
+    @test isequal(run(rolling_std_by(x, "d", "2d")), [missing, sqrt(0.5), sqrt(0.5), sqrt(2.0), missing])
+    @test run(rolling_var_by(x, "d", "2d"; ddof = 0)) == [0.0, 0.25, 0.25, 1.0, 0.0]
+    @test run(rolling_std_by(x, "d", "2d"; ddof = 0)) == [0.0, 0.5, 0.5, 1.0, 0.0]
+
+    # An empty window is null, also for the sum: that of polars 0.55.2, and what upstream's test says.
+    @test isequal(run(rolling_sum_by(x, "d", "2d"; closed = :left)), [missing, 2, 3, 3, 4])
+    @test run(rolling_sum_by(x, "d", "2d"; closed = :both)) == [2, 3, 5, 7, 6]
+    @test isequal(run(rolling_sum_by(x, "d", "2d"; closed = :none)), [missing, 2, 1, 2, missing])
+    @test isequal(run(rolling_min_by(x, "d", "2d"; closed = :none)), [missing, 2, 1, 2, missing])
+    @test isequal(run(rolling_sum_by(x, "d", "2d"; min_samples = 2)), [missing, 3, 3, 6, missing])
+    @test isequal(run(rolling_mean_by(x, "d", "2d"; min_samples = 2, closed = :both)), [missing, 1.5, 5 / 3, 7 / 3, 3.0])
+
+    # The forms of `by` and `window_size`, and the curried form.
+    @test run(rolling_sum_by(x, col("d"), Day(2))) == [2, 3, 3, 6, 2]
+    @test run(x |> rolling_sum_by(:d, Day(1) + Hour(24); closed = :both)) == [2, 3, 5, 7, 6]
+    @test run(x |> rolling_var_by("d", "2d"; ddof = 0)) == [0.0, 0.25, 0.25, 1.0, 0.0]
+    @test collect(select(df, Selectors.by_name("x") |> rolling_max_by("d", "2d"))[:x]) == [2, 2, 2, 4, 2]
+
+    @test_throws ErrorException rolling_sum_by(x, "d", "2d"; closed = :bogus)
+    @test_throws ArgumentError rolling_sum_by(x, 3, "2d")
+    @test_throws PolarsError run(rolling_sum_by(x, "d", "2 days"))
+    @test_throws PolarsError run(rolling_sum_by(x, "d", "-2d"))
+    # py-polars: ::test_rolling_by_invalid, ::test_rolling_by_non_temporal_window_size
+    @test_throws PolarsError run(rolling_min_by(x, "d", "2i"))
+    @test_throws PolarsError run(rolling_min_by(x, cast(x, Int16), "2i"))
+    @test_throws PolarsError run(rolling_sum_by(cast(x, String), "d", "2d"))
+end
+
+@testset "rolling_*_by: an integer column, a `by` that isn't sorted or has nulls, groups" begin
+    # py-polars: operations/rolling/test_rolling.py::test_rolling_by_integer
+    idf = DataFrame((; i = [1, 2, 3, 5, 8], v = [1, 2, 3, 4, 5]))
+    @test collect(select(idf, rolling_sum_by(col("v"), "i", "2i"))[:v]) == [1, 3, 5, 4, 5]
+    @test_throws PolarsError select(idf, rolling_sum_by(col("v"), "i", "2d"))
+
+    df = DataFrame((; t = [Date(2020, 1, 3), Date(2020, 1, 1), Date(2020, 1, 2)], x = [4, 1, 2]))
+    @test collect(select(df, rolling_sum_by(col("x"), "t", "2d"))[:x]) == [6, 1, 3]
+
+    # py-polars 1.43.2 panics here. polars 0.55.2 gives a null for the row.
+    with_null = DataFrame((; t = [Date(2020, 1, 1), missing, Date(2020, 1, 2)], x = [1, 2, 4]))
+    @test isequal(collect(select(with_null, rolling_sum_by(col("x"), "t", "2d"))[:x]), [1, missing, 5])
+
+    g = DataFrame(
+        (;
+            g = ["a", "b", "a", "b", "a"], x = [1, 2, 3, 4, 5],
+            t = [Date(2020, 1, 1), Date(2020, 1, 1), Date(2020, 1, 2), Date(2020, 1, 3), Date(2020, 1, 3)],
+        )
+    )
+    e = col("x") |> rolling_sum_by("t", "2d") |> alias("s")
+    @test with_columns(g, over(e, "g"))[:s] == [1, 2, 4, 4, 8]
+    @test agg(group_by(g, "g"; maintain_order = true), e)[:s] == [[1, 4, 8], [2, 4]]
+    @test collect(select(lazy(g), e); engine = :streaming)[:s] == [3, 3, 6, 12, 12]
+    @test isempty(select(head(g, 0), e)[:s])
+end
+
+@testset "rolling_quantile_by and rolling_rank_by" begin
+    df = DataFrame(
+        (;
+            dt = [
+                DateTime(2020, 1, 1, 13, 45, 48), DateTime(2020, 1, 1, 16, 42, 13), DateTime(2020, 1, 1, 16, 45, 9),
+                DateTime(2020, 1, 2, 18, 12, 48), DateTime(2020, 1, 3, 19, 45, 32), DateTime(2020, 1, 8, 23, 16, 43),
+            ],
+            a = [3, 7, 5, 9, 2, 1],
+        )
+    )
+    run(e) = collect(select(df, alias(e, "r"))[:r])
+    a = col("a")
+
+    # py-polars: operations/rolling/test_rolling.py::test_rolling_kernels_and_rolling (quantile 0.2 there)
+    @test run(rolling_quantile_by(a, "dt", "2d", 0.3)) == [3.0, 3.0, 5.0, 5.0, 2.0, 1.0]
+    @test run(rolling_quantile_by(a, "dt", "2d", 0.3; method = :lower)) == [3.0, 3.0, 3.0, 3.0, 2.0, 1.0]
+    @test run(rolling_quantile_by(a, "dt", "2d", 0.3; method = :higher)) == [3.0, 7.0, 5.0, 5.0, 9.0, 1.0]
+    @test run(rolling_quantile_by(a, "dt", "2d", 0.3; method = :midpoint)) == [3.0, 5.0, 4.0, 4.0, 5.5, 1.0]
+    @test run(rolling_quantile_by(a, "dt", "2d", 0.3; method = :linear)) ≈ [3.0, 4.2, 4.2, 4.8, 4.1, 1.0]
+    @test run(rolling_quantile_by(a, "dt", "2d", 0.3; method = :equiprobable)) == [3.0, 3.0, 3.0, 5.0, 2.0, 1.0]
+    @test isequal(
+        run(a |> rolling_quantile_by("dt", Day(2), 0.3; min_samples = 3, closed = :left)),
+        [missing, missing, missing, 5.0, missing, missing]
+    )
+    @test run(rolling_median_by(a, "dt", "2d")) == run(rolling_quantile_by(a, "dt", "2d", 0.5; method = :linear))
+    @test_throws ArgumentError rolling_quantile_by(a, "dt", "2d", 1.5)
+    @test_throws ErrorException rolling_quantile_by(a, "dt", "2d", 0.5; method = :bogus)
+
+    # py-polars: ::test_rolling_rank_kernels_and_rolling, ::test_rolling_rank_needs_closed_right
+    @test run(rolling_rank_by(a, "dt", "3d")) == [1.0, 2.0, 2.0, 4.0, 1.0, 1.0]
+    @test isequal(run(a |> rolling_rank_by("dt", "3d"; closed = :both, min_samples = 2)), [missing, 2.0, 2.0, 4.0, 1.0, missing])
+    @test_throws PolarsError run(rolling_rank_by(a, "dt", "3d"; closed = :left))
+
+    # Values that are equal, which is where the methods differ.
+    ties = DataFrame((; i = [1, 2, 3, 4], x = [1, 1, 3, 3]))
+    rank(method; seed = nothing) = collect(select(ties, rolling_rank_by(col("x"), "i", "9i"; method, seed))[:x])
+    @test rank(:average) == [1.0, 1.5, 3.0, 3.5]
+    @test rank(:min) == [1, 1, 3, 3]
+    @test rank(:max) == [1, 2, 3, 4]
+    @test rank(:dense) == [1, 1, 2, 2]
+    @test rank(:random; seed = 1)[[1, 3]] == [1, 3] && rank(:random; seed = 1)[4] in (3, 4)
+    @test rank(:random; seed = 7) == rank(:random; seed = 7)
+    @test_throws ErrorException rolling_rank_by(col("x"), "i", "9i"; method = :ordinal)
+end
+
+@testset "rolling of an expression" begin
+    df = DataFrame(
+        (;
+            d = [Date(2020, 1, 1), Date(2020, 1, 2), Date(2020, 1, 3), Date(2020, 1, 4), Date(2020, 1, 6)],
+            x = [2, 1, 2, 4, 2],
+        )
+    )
+    run(e) = collect(select(df, alias(e, "r"))[:r])
+    total = sum(col("x"))
+
+    @test run(rolling(total, "d"; period = "2d")) == [2, 3, 3, 6, 2]
+    @test run(total |> rolling(:d; period = Day(2), closed = :left)) == [0, 2, 3, 3, 4]
+    @test run(rolling(total, col("d"); period = "2d", closed = :both)) == [2, 3, 5, 7, 6]
+    @test run(rolling(total, "d"; period = "2d", closed = :none)) == [0, 2, 1, 2, 0]
+    # The window starts at the row, and leaves it out.
+    @test run(rolling(total, "d"; period = "2d", offset = "0d")) == [3, 6, 4, 2, 0]
+    @test run(rolling(total, "d"; period = Day(2), offset = Day(-1), closed = :both)) == [3, 5, 7, 6, 2]
+    # py-polars: operations/test_rolling.py::test_rolling_non_aggregation_24012
+    @test run(rolling(col("x"), "d"; period = "2d")) == [[2], [2, 1], [1, 2], [2, 4], [2]]
+    # The same as `rolling` of the frame.
+    @test run(rolling(total, "d"; period = "3d")) == agg(rolling(df, "d"; period = "3d"), total)[:x]
+
+    # py-polars: operations/test_rolling.py::test_rolling_in_group_by
+    g = DataFrame((; b = [1, 1, 2], a = [1, 2, 3], i = [0, 1, 2]))
+    e = col("a") |> sum |> rolling("i"; period = "2i")
+    @test select(g, e)[:a] == [1, 3, 5]
+    @test agg(group_by(g, "b"; maintain_order = true), e)[:a] == [[1, 3], [3]]
+    @test with_columns(g, over(e, "b"))[:a] == [1, 3, 3]
+    @test collect(select(lazy(g), e); engine = :streaming)[:a] == [1, 3, 5]
+
+    @test_throws UndefKeywordError rolling(total, "d")
+    @test_throws PolarsError run(rolling(total, "d"; period = "-2d"))
+    @test_throws PolarsError select(sort(df, "x"), rolling(total, "d"; period = "2d"))
+end

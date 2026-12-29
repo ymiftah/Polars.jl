@@ -251,11 +251,25 @@ Base.cconvert(::Type{polars_rank_method_t}, method::Symbol) = _enum_lookup(
     :dense => API.PolarsRankMethodDense,
     :ordinal => API.PolarsRankMethodOrdinal,
 )
+Base.cconvert(::Type{polars_rolling_rank_method_t}, method::Symbol) = _enum_lookup(
+    method, "rolling rank method",
+    :average => API.PolarsRollingRankMethodAverage,
+    :min => API.PolarsRollingRankMethodMin,
+    :max => API.PolarsRollingRankMethodMax,
+    :dense => API.PolarsRollingRankMethodDense,
+    :random => API.PolarsRollingRankMethodRandom,
+)
 Base.cconvert(::Type{polars_round_mode_t}, mode::Symbol) = _enum_lookup(
     mode, "round mode",
     :half_to_even => API.PolarsRoundModeHalfToEven,
     :half_away_from_zero => API.PolarsRoundModeHalfAwayFromZero,
     :to_zero => API.PolarsRoundModeToZero,
+)
+Base.cconvert(::Type{polars_search_sorted_side_t}, side::Symbol) = _enum_lookup(
+    side, "side",
+    :any => API.PolarsSearchSortedSideAny,
+    :left => API.PolarsSearchSortedSideLeft,
+    :right => API.PolarsSearchSortedSideRight,
 )
 Base.cconvert(::Type{polars_start_by_t}, start_by::Symbol) = _enum_lookup(
     start_by, "start_by",
