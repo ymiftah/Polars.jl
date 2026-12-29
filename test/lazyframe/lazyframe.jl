@@ -29,6 +29,8 @@ end
     wxyz = lazy(DataFrame((; a = [1, 2, 3, 4], b = ["w", "x", "y", "z"])))
     @test _lf_eq(select(wxyz, gather_every(col("*"), 2)), (; a = [1, 3], b = ["w", "y"]))
     @test _lf_eq(select(wxyz, gather_every(col("*"), 2; offset = 1)), (; a = [2, 4], b = ["x", "z"]))
+    @test _lf_eq(gather_every(wxyz, 2), (; a = [1, 3], b = ["w", "y"]))
+    @test _lf_eq(gather_every(wxyz, 2; offset = 1), (; a = [2, 4], b = ["x", "z"]))
 end
 
 @testset "LazyFrame: from_epoch" begin

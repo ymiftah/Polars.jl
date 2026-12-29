@@ -76,6 +76,7 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `item` | `Polars.item(...)` | Generic, collision-prone name |
 | `version` | `Polars.version()` | Generic, collision-prone name |
 | `kurtosis` | `Polars.kurtosis(...)` | Left open for StatsBase.jl |
+| `sample` | `Polars.sample(df; ...)` | Left open for StatsBase.jl |
 | `cut` | `Polars.cut(...)` | Left open for CategoricalArrays.jl |
 | `lt` | `Base.lt(...)` | Collides with unexported `Base.lt` |
 | `Dt.time` | `Dt.time(...)` | Collides with `Base.time` |

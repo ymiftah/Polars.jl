@@ -17,3 +17,13 @@ import StatsBase
     @test val(StatsBase.skewness(col("x"); bias = false)) ==
         val(Polars.skew(col("x"); bias = false))
 end
+
+@testset "StatsBase.sample of a DataFrame" begin
+    df = DataFrame((; a = collect(0:9)))
+    # StatsBase exports `sample`, so with both packages loaded it is the one to call
+    @test StatsBase.sample(df, 3; seed = 1) == Polars.sample(df, 3; seed = 1)
+    @test StatsBase.sample(df; fraction = 0.5, seed = 2, shuffle = true) == Polars.sample(df; fraction = 0.5, seed = 2, shuffle = true)
+    @test size(StatsBase.sample(df)) == (1, 1)
+    # the methods of StatsBase for vectors still work
+    @test StatsBase.sample([7, 7, 7], 2) == [7, 7]
+end

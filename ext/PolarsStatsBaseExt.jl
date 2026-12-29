@@ -16,4 +16,8 @@ StatsBase.kurtosis(expr::Polars.Expr; fisher::Bool = true, bias::Bool = true) =
 # exists, but accepting the StatsBase spelling keeps the two moment functions symmetric.
 StatsBase.skewness(expr::Polars.Expr; bias::Bool = true) = Polars.skew(expr; bias)
 
+# `Polars.sample` isn't exported either, as StatsBase exports a `sample` of its own.
+StatsBase.sample(df::Polars.DataFrame, n::Union{Nothing, Integer} = nothing; options...) =
+    Polars.sample(df, n; options...)
+
 end

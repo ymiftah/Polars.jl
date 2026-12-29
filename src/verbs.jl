@@ -473,3 +473,95 @@ counterpart is [`fill_null`](@ref).
 fill_nan(df::Union{DataFrame, LazyFrame}, value) =
     _apply(API.polars_lazy_frame_fill_nan, df, convert(Expr, value))
 
+"""
+    Polars.sample(df::DataFrame, n=nothing; fraction=nothing, with_replacement::Bool=false,
+                  shuffle::Union{Nothing,Bool}=nothing, seed::Union{Nothing,Integer}=nothing)::DataFrame
+
+Sample `n` rows from this `DataFrame`, or a `fraction` of them. Without either, one row.
+
+- `n`: number of rows to return, also as a keyword: `Polars.sample(df; n = 3)`.
+- `fraction`: fraction of rows to return, rounded down to a whole number of rows. It can be more than 1
+  if `with_replacement` is `true`.
+- `with_replacement`: allow rows to be sampled more than once.
+- `shuffle`: `true` shuffles the sampled rows, `false` keeps them in the order they have in the frame.
+  With `nothing` (the default) their order is whatever is fastest, neither that of the frame nor
+  fully random.
+- `seed`: seed for the random number generator. Without it, the result is another one every time.
+
+Note: `sample` isn't exported, as StatsBase.jl has a function of that name. With StatsBase loaded,
+`sample(df; ...)` is this function too.
+
+Note: a negative `fraction` is an error. Python returns no rows for it.
+"""
+function sample(
+        df::DataFrame, n_rows::Union{Nothing, Integer} = nothing;
+        n::Union{Nothing, Integer} = n_rows, fraction::Union{Nothing, Real} = nothing,
+        with_replacement::Bool = false, shuffle::Union{Nothing, Bool} = nothing,
+        seed::Union{Nothing, Integer} = nothing
+    )
+    if fraction !== nothing
+        n === nothing || throw(ArgumentError("cannot specify both `n` and `fraction`"))
+        0 <= fraction < Inf || throw(ArgumentError("fraction must be a number that isn't negative, got $fraction"))
+        rows = size(df, 1) * Float64(fraction)
+        n = rows < typemax(Int) ? trunc(Int, rows) : typemax(Int)
+    end
+    n = something(n, 1)
+    n isa Bool && throw(ArgumentError("n must be a number of rows, got $n"))
+    n >= 0 || throw(ArgumentError("n must not be negative, got $n"))
+    return DataFrame(polars_dataframe_sample_n(df, n, with_replacement, Nullable(shuffle), Nullable(seed)))
+end
+
+"""
+    gather_every(lf::LazyFrame, n::Integer; offset::Integer=0)::LazyFrame
+    gather_every(df::DataFrame, n::Integer; offset::Integer=0)::DataFrame
+
+Take every `n`th row of the frame and return as a new frame. `offset` is the starting index, 0-based.
+"""
+gather_every(df::Union{DataFrame, LazyFrame}, n::Integer; offset::Integer = 0) =
+    select(df, gather_every(col("*"), n; offset))
+
+"""
+    is_duplicated(df::DataFrame)::Series
+
+Get a mask of all the duplicated rows in the `DataFrame`: `true` for every row that is equal to another
+one in all columns.
+"""
+is_duplicated(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, false))
+
+"""
+    is_unique(df::DataFrame)::Series
+
+Get a mask of all the unique rows in the `DataFrame`: `true` for every row that no other one is equal
+to in all columns.
+"""
+is_unique(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, true))
+
+"""
+    n_unique(df::DataFrame; subset=nothing)::Int
+
+Return the number of unique rows, or the number of unique row-subsets.
+
+- `subset`: one or more columns or expressions that define what to count: a name, an expression, a
+  [`Selector`](@ref), or a vector of them. All columns if it is `nothing`.
+
+`null` counts as a value of its own. To count the unique values of each column instead, use
+`select(df, col("*") |> n_unique)`.
+
+Note: a `Selector` counts the rows that differ in the columns it selects, like a vector of their names.
+"""
+function n_unique(df::DataFrame; subset = nothing)
+    expr = if subset === nothing
+        as_struct(col("*"))
+    elseif subset isa Selector
+        as_struct(subset)
+    elseif subset isa AbstractVector
+        length(subset) == 1 && !(only(subset) isa Selector) ? _as_expr(only(subset)) : as_struct(subset)
+    else
+        _as_expr(subset)
+    end
+    # A frame without columns has no rows.
+    size(df, 2) == 0 && subset === nothing && return 0
+    counted = select(df, n_unique(expr))
+    return size(counted, 1) == 0 ? 0 : Int(counted[1][1])
+end
+

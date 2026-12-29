@@ -825,3 +825,78 @@ end
     @test names(collect(rename(lazy(df), Dict(:b => :y)))) == ["a", "y"]
 end
 
+# py-polars: operations/test_random.py::test_sample_df, ::test_sample_empty_df,
+# ::test_sample_no_shuffle_preserves_order_23557
+@testset "Polars.sample of a DataFrame" begin
+    df = DataFrame((; a = collect(0:9), b = string.(0:9)))
+
+    # the values that Python gives for these seeds
+    @test collect(Polars.sample(df, 3; seed = 1)[:a]) == [8, 6, 1]
+    @test collect(Polars.sample(df; n = 3, seed = 1)[:b]) == ["8", "6", "1"]
+    @test collect(Polars.sample(df; fraction = 0.35, seed = 1)[:a]) == [8, 6, 1]
+    @test collect(Polars.sample(df, 12; with_replacement = true, seed = 1)[:a]) == [8, 7, 1, 7, 1, 5, 9, 5, 0, 1, 9, 3]
+    @test collect(Polars.sample(df; fraction = 1.0, seed = 7)[:a]) == 0:9
+    @test collect(Polars.sample(df; fraction = 1.0, seed = 7, shuffle = true)[:a]) == [8, 5, 3, 9, 0, 7, 2, 1, 4, 6]
+
+    @test size(Polars.sample(df)) == (1, 2)
+    @test size(Polars.sample(df, 0)) == (0, 2)
+    @test size(Polars.sample(df; fraction = 1.25, with_replacement = true)) == (12, 2)
+    # without a seed, two samples differ (once in 10^6 they don't)
+    @test Polars.sample(df, 10; shuffle = true) != Polars.sample(df, 10; shuffle = true)
+
+    empty = head(df, 0)
+    @test size(Polars.sample(empty, 3; with_replacement = true)) == (0, 2)
+    @test size(Polars.sample(empty; fraction = 0.4)) == (0, 2)
+
+    @test_throws PolarsError Polars.sample(df, 12)
+    @test_throws PolarsError Polars.sample(df; fraction = 1.2)
+    @test_throws PolarsError Polars.sample(empty)
+    @test_throws ArgumentError Polars.sample(df, 2; fraction = 0.5)
+    @test_throws ArgumentError Polars.sample(df, -1)
+    @test_throws ArgumentError Polars.sample(df; fraction = -0.5)
+    @test_throws ArgumentError Polars.sample(df; fraction = NaN)
+end
+
+# py-polars: dataframe/test_df.py::test_gather_every, lazyframe/test_lazyframe.py::test_gather_every
+@testset "gather_every of a frame" begin
+    df = DataFrame((; a = collect(0:9), b = string.(0:9)))
+    @test collect(gather_every(df, 3)[:a]) == [0, 3, 6, 9]
+    @test collect(gather_every(df, 3; offset = 1)[:b]) == ["1", "4", "7"]
+    @test collect(collect(gather_every(lazy(df), 4; offset = 2))[:a]) == [2, 6]
+    @test size(gather_every(df, 20; offset = 11)) == (0, 2)
+    @test_throws PolarsError gather_every(df, 0)
+end
+
+# py-polars: operations/unique/test_is_unique.py::test_is_unique, operations/unique/test_n_unique.py::test_n_unique_subsets
+@testset "is_duplicated, is_unique and n_unique of a DataFrame" begin
+    df = DataFrame((; a = [1, 2, 2, missing, missing, 1], b = ["x", "y", "y", missing, missing, "z"]))
+
+    @test is_duplicated(df) isa Series
+    @test collect(is_duplicated(df)) == [false, true, true, true, true, false]
+    @test collect(is_unique(df)) == [true, false, false, false, false, true]
+    @test isempty(is_duplicated(head(df, 0)))
+    @test_throws PolarsError is_duplicated(DataFrame((;)))
+    @test_throws PolarsError is_unique(DataFrame((;)))
+
+    @test n_unique(df) === 4
+    @test n_unique(df; subset = "a") == 3
+    @test n_unique(df; subset = :b) == 4
+    @test n_unique(df; subset = ["a"]) == 3
+    @test n_unique(df; subset = ["a", "b"]) == 4
+    @test n_unique(df; subset = fld(col("a"), 2)) == 3
+    @test n_unique(df; subset = [fld(col("a"), 2), col("b")]) == 4
+    @test n_unique(df; subset = Selectors.numeric()) == 3
+    @test n_unique(df; subset = Selectors.all()) == 4
+    foo = DataFrame((; foo = [1, 2, 2], bar = [6, 7, 7]))
+    @test collect(is_unique(foo)) == [true, false, false]
+    @test n_unique(foo) == 2
+    abc = DataFrame((; a = [1, 1, 2, 3, 4, 5], b = [0.5, 0.5, 1.0, 2.0, 3.0, 3.0], c = [true, true, true, false, true, true]))
+    @test n_unique(abc) == 5
+    @test n_unique(abc; subset = ["b", "c"]) == 4
+    @test n_unique(abc; subset = col("c")) == 2
+    @test n_unique(abc; subset = [fld(col("a"), 2), col("c") | (col("b") >= 2)]) == 3
+    @test n_unique(head(df, 0)) == 0
+    @test n_unique(DataFrame((;))) == 0
+    @test_throws PolarsError n_unique(df; subset = "nope")
+end
+
