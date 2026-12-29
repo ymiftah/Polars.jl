@@ -25,12 +25,7 @@ struct Selector
 end
 
 function Base.show(io::IO, expr::Expr)
-    text = try
-        String(_written_bytes((user, callback) -> API.polars_expr_show(expr, user, callback)))
-    catch # a library that doesn't have this yet
-        "Polars.Expr(...)"
-    end
-    return print(io, text)
+    return print(io, String(_written_bytes((user, callback) -> API.polars_expr_show(expr, user, callback))))
 end
 Base.show(io::IO, selector::Selector) = print(io, "Selector: ", selector.expr)
 

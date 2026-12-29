@@ -338,7 +338,7 @@ end
                 GC.@preserve out out_err done begin
                     err = Polars._start(endless, :streaming, cglobal(:uv_async_send), done.handle, out, out_err)
                     Polars.polars_error(err)
-                    Polars._interrupt_queries()
+                    Polars.API.polars_interrupt_queries()
                     wait(done)
                 end
                 message = try; Polars.polars_error(out_err[]); catch err; err.message; end
