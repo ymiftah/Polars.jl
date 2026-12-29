@@ -185,3 +185,30 @@ end
         @test_throws PolarsError collect(q)
     end
 end
+
+# polars compares a Date with a Datetime as Datetimes of the unit of the second. In nanoseconds, the dates
+# outside of 1678-2262 would become nulls.
+@testset "dates far away next to a DateTime" begin
+    dates = [Date(2024, 1, 1), Date(9999, 12, 31), Date(1600, 1, 1), missing]
+    value = DateTime(2024, 1, 1)
+    df = DataFrame((; d = dates, t = [ismissing(d) ? d : DateTime(d) for d in dates]))
+    result(e) = collect(select(df, e)[1])
+    for column in (col("d"), col("t")), op in (==, !=, <, <=, >, >=)
+        @test isequal(result(op(column, value)), [ismissing(d) ? missing : op(DateTime(d), value) for d in dates])
+        @test isequal(result(op(lit(value), column)), [ismissing(d) ? missing : op(value, DateTime(d)) for d in dates])
+    end
+    @test collect(filter(df, col("d") >= value)["d"]) == dates[1:2]
+    @test isequal(result(is_between(col("d"), value, DateTime(9999, 12, 31))), [true, true, false, missing])
+    @test isequal(result(fill_null(col("t"), value)), [DateTime.(dates[1:3]); value])
+    @test isequal(result(when(col("d") > value, col("d"), value)), [value, DateTime(9999, 12, 31), value, value])
+    @test isequal(result(col("d") - value), [Microsecond(0); Microsecond.(DateTime.(dates[2:3]) .- value); missing])
+end
+
+# py-polars gives the same
+@testset "a nanosecond column next to a DateTime" begin
+    epoch = Dates.value(Nanosecond(DateTime(2024) - DateTime(1970)))
+    df = select(DataFrame((; t = epoch .+ [-1, 0, 1, 999, 1000])), cast_datetime(col("t"); time_unit = :ns))
+    result(op) = Int.(collect(select(df, op(col("t"), DateTime(2024)))[1]))
+    @test result(==) == [0, 1, 1, 1, 0] && result(<) == [1, 0, 0, 0, 0] && result(<=) == [1, 1, 1, 1, 0]
+    @test result(>=) == [0, 1, 1, 1, 1] && result(>) == [0, 0, 1, 1, 1]
+end

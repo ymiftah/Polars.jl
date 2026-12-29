@@ -161,9 +161,9 @@ this — their docstrings stay implementation notes for maintainers, as today.
   same FFI parameter but always passes `false` — verified live that polars' IPC multi-scan source
   ignores `ExtraColumnsPolicy::Ignore` in this polars version, unlike parquet's identical plumbing.
   The reference schema (for either policy) is whichever file is scanned first.
-- **`DateTime` columns are `:us`, `DateTime` literals are `:ns`, on purpose** — polars compares two
-  Datetimes at the *coarser* of their units, so a coarse literal silently truncates a finer column
-  (`filter` returns wrong rows), while joins need equal units. `src/arrow/write.jl` converts
+- **`DateTime` columns and literals are `:us`, on purpose, as in py-polars** — a `:ns` literal makes nulls of
+  the dates outside 1678–2262 of a `Date` column that it is compared with, silently. The price: a `:ns`
+  column is compared with a literal at microseconds. `src/arrow/write.jl` converts
   `DateTime` at every nesting level because Arrow.jl's own choice is `:ms`.
 - **Decimals go to polars with 38 digits, on purpose** — `dec"1.25"` is a `Decimal{3, 2}`, and polars gives
   null for its sum with a `Decimal{3, 1}` if that needs a fourth digit (py-polars sends 38 too).

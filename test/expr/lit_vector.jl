@@ -63,7 +63,7 @@ end
     one_of(e) = select(DataFrame(NamedTuple()), alias(e, "l"))[:l]
     for value in (
             DateTime(1678, 1, 1), DateTime(1969, 12, 31, 23, 59, 59, 999), DateTime(1970),
-            DateTime(2024, 2, 29, 13, 14, 15, 16), DateTime(2262, 1, 1),
+            DateTime(2024, 2, 29, 13, 14, 15, 16), DateTime(2262, 1, 1), DateTime(1), DateTime(9999, 12, 31),
         )
         @test collect(one_of(lit(value))) == [value]
     end
@@ -108,7 +108,8 @@ end
 
     # not in the range of nanoseconds
     for year in (1600, 2300)
-        @test_throws InexactError lit(ZonedDateTime(DateTime(year), tz"UTC"))
+        value = ZonedDateTime(DateTime(year), tz"UTC")
+        @test collect(select(DataFrame(NamedTuple()), lit(value))[1]) == [value]
     end
 end
 

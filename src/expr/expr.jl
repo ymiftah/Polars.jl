@@ -138,16 +138,15 @@ function Base.convert(::Type{Expr}, t::Dates.Time)
     return cast(convert(Expr, ns), Dates.Time)
 end
 function Base.convert(::Type{Expr}, dt::DateTime)
-    # Nanoseconds since 1970-01-01, although a `DateTime` *column* is sent as microseconds: polars
-    # compares two Datetimes at the coarser of their units, so a coarser literal would truncate a
-    # nanosecond column and get the comparison wrong. The price is the ~1678-2262 range of an Int64
-    # of nanoseconds. See docs/src/limitations.md.
-    ns = Dates.Nanosecond(dt - DateTime(1970, 01, 01)).value
-    return cast_datetime(convert(Expr, ns); time_unit = :ns, time_zone = nothing)
+    # Microseconds since 1970-01-01, as in a column of `DateTime`s, and as in py-polars. In nanoseconds, an
+    # Int64 goes from 1678 to 2262 only, and polars makes a null of each `Date` outside of that when it
+    # compares a column of these with the literal, such as of the 9999-12-31 that stands for "no end".
+    us = Dates.Microsecond(dt - DateTime(1970, 01, 01)).value
+    return cast_datetime(convert(Expr, us); time_unit = :us, time_zone = nothing)
 end
 Base.convert(::Type{Expr}, p::Dates.Nanosecond) =
     cast_duration(convert(Expr, Dates.value(p)); time_unit = :ns)
-# In nanoseconds if they fit, like a `DateTime`. Polars computes in the coarser of two units, so a
+# In nanoseconds if they fit. Polars computes in the coarser of two units, so a
 # literal in a coarser one would round the values of the column. A finer one is itself converted.
 function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
     try
@@ -1274,11 +1273,13 @@ export gather_every
 
 """
     filter(expr::Polars.Expr, predicate)::Polars.Expr
+    expr |> filter(predicate)
 
 Filters `expr`'s own values by `predicate`, both evaluated in the same context -- typically inside
 [`agg`](@ref)/[`over`](@ref), e.g. `filter(col("x"), col("x") > 0) |> sum`. `predicate`
 accepts anything `_as_expr` does (an `Expr`, a [`Selector`](@ref), or a column-name
-`String`/`Symbol`).
+`String`/`Symbol`). In the piped form it is an `Expr` or a `Selector`:
+`col("x") |> filter(col("x") > 0) |> sum`.
 
 Distinct from `filter` on a `LazyFrame`/`DataFrame`, which filters a whole frame's rows -- this
 filters one expression's values without touching the rest of the row.
@@ -1294,6 +1295,9 @@ end
 # ::Union{SubString{String},String})` in src/select.jl, same reasoning.
 Base.filter(expr::ExprLike, predicate::Union{SubString{String}, String}) =
     Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
+# In a pipe, `filter(predicate)` is given what to filter, an expression or a frame. The `filter(f)` of Base
+# would pass it as the second argument: the values of the predicate, filtered by the column.
+Base.filter(predicate::ExprLike) = x -> filter(x, predicate)
 
 """
     sort(expr::Polars.Expr; rev::Bool=false, nulls_last::Bool=false, multithreaded::Bool=true)::Polars.Expr
