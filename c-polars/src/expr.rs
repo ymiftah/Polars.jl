@@ -11,9 +11,9 @@ use polars_ops::series::InterpolationMethod;
 use polars_plan::dsl::dt::DateLikeNameSpace;
 use polars_plan::dsl::functions::{
     all_horizontal, any_horizontal, as_struct, coalesce, concat_arr, concat_list, concat_str, cov,
-    date_range, datetime, datetime_range, duration, format_str, int_range, max_horizontal,
-    mean_horizontal, min_horizontal, pearson_corr, spearman_rank_corr, sum_horizontal, time_range,
-    DatetimeArgs, DurationArgs,
+    date_range, datetime, datetime_range, duration, format_str, int_range, int_ranges,
+    max_horizontal, mean_horizontal, min_horizontal, pearson_corr, spearman_rank_corr,
+    sum_horizontal, time_range, DatetimeArgs, DurationArgs,
 };
 use polars_plan::dsl::DataTypeExpr;
 use polars_plan::prelude::Literal;
@@ -72,6 +72,11 @@ expr_fn!(
     /// An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the
     /// integer or float column it is combined with, or a wider one if it doesn't fit in there.
     polars_expr_literal_untyped_int(value: i64) => lit(value)
+);
+
+expr_fn!(
+    /// A float without a type of its own, as `polars_expr_literal_untyped_int` is for an integer.
+    polars_expr_literal_untyped_float(value: f64) => lit(value)
 );
 
 expr_fn!(polars_expr_literal_null() => Expr::Literal(LiteralValue::untyped_null()));
@@ -2121,3 +2126,219 @@ gen_selector_combinator!(polars_expr_selector_union, Union);
 gen_selector_combinator!(polars_expr_selector_difference, Difference);
 gen_selector_combinator!(polars_expr_selector_exclusive_or, ExclusiveOr);
 gen_selector_combinator!(polars_expr_selector_intersect, Intersect);
+
+/// The options of a window over the values of another column: `rolling_mean_by` and the like.
+unsafe fn read_rolling_by_options(
+    window_size: *const u8,
+    window_size_len: usize,
+    min_periods: usize,
+    closed: polars_closed_window_t,
+    fn_params: Option<RollingFnParams>,
+) -> Result<RollingOptionsDynamicWindow, Failed> {
+    Ok(RollingOptionsDynamicWindow {
+        window_size: Duration::try_parse(read_str(window_size, window_size_len)?)?,
+        min_periods,
+        closed_window: closed.to_closed_window(),
+        fn_params,
+    })
+}
+
+macro_rules! gen_rolling_by {
+    ($n:ident, $f:ident) => {
+        try_expr_fn!($n(
+            expr: Expr,
+            by: Expr,
+            window_size: *const u8,
+            window_size_len: usize,
+            min_periods: usize,
+            closed: polars_closed_window_t,
+        ) => {
+            let options =
+                read_rolling_by_options(window_size, window_size_len, min_periods, closed, None)?;
+            expr.$f(by, options)
+        });
+    };
+}
+
+gen_rolling_by!(polars_expr_rolling_mean_by, rolling_mean_by);
+gen_rolling_by!(polars_expr_rolling_sum_by, rolling_sum_by);
+gen_rolling_by!(polars_expr_rolling_min_by, rolling_min_by);
+gen_rolling_by!(polars_expr_rolling_max_by, rolling_max_by);
+gen_rolling_by!(polars_expr_rolling_median_by, rolling_median_by);
+
+macro_rules! gen_rolling_var_by {
+    ($n:ident, $f:ident) => {
+        try_expr_fn!($n(
+            expr: Expr,
+            by: Expr,
+            window_size: *const u8,
+            window_size_len: usize,
+            min_periods: usize,
+            closed: polars_closed_window_t,
+            ddof: u8,
+        ) => {
+            let params = RollingFnParams::Var(RollingVarParams { ddof });
+            let options = read_rolling_by_options(
+                window_size, window_size_len, min_periods, closed, Some(params),
+            )?;
+            expr.$f(by, options)
+        });
+    };
+}
+
+gen_rolling_var_by!(polars_expr_rolling_var_by, rolling_var_by);
+gen_rolling_var_by!(polars_expr_rolling_std_by, rolling_std_by);
+
+try_expr_fn!(polars_expr_rolling_quantile_by(
+    expr: Expr,
+    by: Expr,
+    window_size: *const u8,
+    window_size_len: usize,
+    min_periods: usize,
+    closed: polars_closed_window_t,
+    quantile: f64,
+    method: polars_quantile_method_t,
+) => {
+    let options =
+        read_rolling_by_options(window_size, window_size_len, min_periods, closed, None)?;
+    expr.rolling_quantile_by(by, method.to_quantile_method(), quantile, options)
+});
+
+c_enum! {
+    pub enum polars_rolling_rank_method_t => polars_compute::rolling::RollingRankMethod, fn to_rolling_rank_method {
+        PolarsRollingRankMethodAverage => Average,
+        PolarsRollingRankMethodMin => Min,
+        PolarsRollingRankMethodMax => Max,
+        PolarsRollingRankMethodDense => Dense,
+        PolarsRollingRankMethodRandom => Random,
+    }
+}
+
+try_expr_fn!(
+    /// `seed` is that of the method `Random`, and may be null.
+    polars_expr_rolling_rank_by(
+        expr: Expr,
+        by: Expr,
+        window_size: *const u8,
+        window_size_len: usize,
+        min_periods: usize,
+        closed: polars_closed_window_t,
+        method: polars_rolling_rank_method_t,
+        seed: *const u64,
+    ) => {
+        let params = RollingFnParams::Rank {
+            method: method.to_rolling_rank_method(),
+            seed: seed.as_ref().copied(),
+        };
+        let options = read_rolling_by_options(
+            window_size, window_size_len, min_periods, closed, Some(params),
+        )?;
+        expr.rolling_rank_by(by, options)
+    }
+);
+
+try_expr_fn!(
+    /// `Expr::rolling`: `expr` over the windows `(t + offset, t + offset + period]` of `index_column`.
+    polars_expr_rolling(
+        expr: Expr,
+        index_column: Expr,
+        period: *const u8,
+        period_len: usize,
+        offset: *const u8,
+        offset_len: usize,
+        closed: polars_closed_window_t,
+    ) => {
+        let period = Duration::try_parse(read_str(period, period_len)?)?;
+        let offset = Duration::try_parse(read_str(offset, offset_len)?)?;
+        expr.rolling(index_column, period, offset, closed.to_closed_window())
+    }
+);
+
+try_expr_fn!(polars_expr_mode(expr: Expr, maintain_order: bool) => expr.mode(maintain_order));
+gen_impl_expr!(polars_expr_approx_n_unique, Expr::approx_n_unique);
+gen_impl_expr!(polars_expr_unique_counts, Expr::unique_counts);
+gen_impl_expr!(polars_expr_peak_min, Expr::peak_min);
+gen_impl_expr!(polars_expr_peak_max, Expr::peak_max);
+gen_impl_expr!(
+    polars_expr_arg_where,
+    polars_plan::dsl::functions::arg_where
+);
+gen_impl_expr_binary!(polars_expr_index_of, Expr::index_of);
+gen_impl_expr_binary!(polars_expr_repeat_by, Expr::repeat_by);
+
+try_expr_fn!(polars_expr_hash(expr: Expr, k0: u64, k1: u64, k2: u64, k3: u64) => {
+    expr.hash(k0, k1, k2, k3)
+});
+
+c_enum! {
+    pub enum polars_search_sorted_side_t => SearchSortedSide, fn to_search_sorted_side {
+        PolarsSearchSortedSideAny => Any,
+        PolarsSearchSortedSideLeft => Left,
+        PolarsSearchSortedSideRight => Right,
+    }
+}
+
+try_expr_fn!(polars_expr_search_sorted(
+    expr: Expr,
+    element: Expr,
+    side: polars_search_sorted_side_t,
+    descending: bool,
+) => {
+    expr.search_sorted(element, side.to_search_sorted_side(), descending)
+});
+
+try_expr_fn!(
+    /// `bins` and `bin_count` may be null.
+    polars_expr_hist(
+        expr: Expr,
+        bins: *const polars_expr_t,
+        bin_count: *const usize,
+        include_category: bool,
+        include_breakpoint: bool,
+    ) => {
+        let bins = bins.as_ref().map(|bins| bins.inner.clone());
+        expr.hist(bins, bin_count.as_ref().copied(), include_category, include_breakpoint)
+    }
+);
+
+try_expr_fn!(
+    /// The dtype is that of `dtype`, whose values aren't read.
+    polars_expr_str_json_decode(expr: Expr, dtype: *const polars_series_t) => {
+        expr.str().json_decode((*dtype).inner.dtype().clone())
+    }
+);
+
+gen_impl_expr_binary_str!(
+    polars_expr_str_json_path_match,
+    StringNameSpace::json_path_match
+);
+
+try_expr_fn!(polars_expr_str_contains_any(
+    expr: Expr,
+    patterns: Expr,
+    ascii_case_insensitive: bool,
+) => {
+    expr.str().contains_any(patterns, ascii_case_insensitive)
+});
+
+try_expr_fn!(polars_expr_str_to_time(
+    expr: Expr,
+    format: *const u8,
+    format_len: usize,
+    strict: bool,
+) => {
+    let options = StrptimeOptions {
+        format: read_opt_str(format, format_len)?,
+        strict,
+        exact: true,
+        cache: true,
+    };
+    expr.str().to_time(options)
+});
+
+try_expr_fn!(
+    /// A list of the integers from `start` to `end` (exclusive) for each row. `pl.int_ranges`.
+    polars_expr_int_ranges(start: Expr, end: Expr, step: Expr, dtype: polars_value_type_t) => {
+        int_ranges(start, end, step, dtype.to_dtype()?)
+    }
+);
