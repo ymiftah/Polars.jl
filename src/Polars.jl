@@ -9,9 +9,6 @@ const PhysicalDType = Union{
     Bool, Int8, Int16, Int32, Int64, UInt8,
     UInt16, UInt32, UInt64, Float32, Float64,
 }
-# Types that libpolars 0.9.1 has no function to get a single value of, neither on its own nor as a field of
-# a struct, so these are read in bulk instead: much slower for a single element. Later versions have one.
-const BulkOnlyType = Union{Float16, Int128, UInt128, Decimal}
 
 const ColId = Union{AbstractString, Symbol}
 
