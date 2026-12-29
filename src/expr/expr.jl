@@ -409,7 +409,8 @@ nth(n) = Expr(polars_expr_nth(n))
     element()::Polars.Expr
 
 A placeholder for "the values in this group", used to build the `agg` expression passed to
-[`pivot`](@ref) -- e.g. `element() |> sum`, `element() |> first`.
+[`pivot`](@ref) -- e.g. `element() |> sum`, `element() |> first`. In [`Arrays.apply`](@ref Polars.Arrays.apply),
+[`Arrays.agg`](@ref Polars.Arrays.agg), `Lists.apply` and `Lists.agg`, it stands for the items of a row.
 """
 function element()
     return Expr(API.polars_expr_element())

@@ -51,6 +51,9 @@ module Arrays
     negative. Without a `length`, these are all items up to the end.
 
     The result is a list. With `as_array`, it is an array, and `offset` and `length` have to be numbers.
+
+    Note: with `as_array`, polars 0.55 raises an error if a subarray is `missing`. `Lists.to_array` works then:
+    `Lists.to_array(Arrays.slice(expr, 1, 2), 2)`.
     """
     function slice(expr::ExprLike, offset, length = nothing; as_array::Bool = false)
         length = something(length, typemax(Int64))
@@ -64,7 +67,7 @@ module Arrays
         head(n; as_array::Bool=false)::Base.Callable
 
     Get the head of every subarray: its first `n` items, as a list, or, with `as_array`, as an array. `n`
-    has to be a number then.
+    has to be a number then. See the note of [`slice`](@ref Polars.Arrays.slice) for `missing` subarrays.
     """
     head(expr::ExprLike, n = 5; as_array::Bool = false) = slice(expr, 0, n; as_array)
     head(n; as_array::Bool = false) = expr -> head(expr, n; as_array)
@@ -74,7 +77,7 @@ module Arrays
         tail(n; as_array::Bool=false)::Base.Callable
 
     Get the tail of every subarray: its last `n` items, as a list, or, with `as_array`, as an array. `n`
-    has to be a number then.
+    has to be a number then. See the note of [`slice`](@ref Polars.Arrays.slice) for `missing` subarrays.
     """
     tail(expr::ExprLike, n = 5; as_array::Bool = false) = slice(expr, _from_end(n), n; as_array)
     tail(n; as_array::Bool = false) = expr -> tail(expr, n; as_array)
@@ -97,9 +100,9 @@ module Arrays
     """
         apply(expr::Polars.Expr, evaluation; as_list::Bool=false)::Polars.Expr
 
-    Run `evaluation` on the items of every subarray, which are [`element`](@ref) in it. The result has as
-    many items for every row, unless `as_list` is `true`, which gives lists: `Arrays.apply(col("x"),
-    element() |> drop_nulls; as_list = true)`. This is `arr.eval` of polars.
+    Run `evaluation` on the items of every subarray, which are [`element`](@ref Polars.element) in it. The
+    result has as many items for every row, unless `as_list` is `true`, which gives lists:
+    `Arrays.apply(col("x"), element() |> drop_nulls; as_list = true)`. This is `arr.eval` of polars.
 
     Use [`Arrays.agg`](@ref Polars.Arrays.agg) if there is a single result for every subarray.
     """
@@ -108,8 +111,8 @@ module Arrays
     """
         agg(expr::Polars.Expr, evaluation)::Polars.Expr
 
-    Run `evaluation` on the items of every subarray, which are [`element`](@ref) in it, and give its single
-    result as it is, or a list if there are several.
+    Run `evaluation` on the items of every subarray, which are [`element`](@ref Polars.element) in it, and
+    give its single result as it is, or a list if there are several.
     """
     @wrap_expr_method agg(expr::Expr, evaluation::Expr) polars_expr_arr_agg
 

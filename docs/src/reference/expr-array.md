@@ -43,7 +43,7 @@ Polars.Arrays.to_struct
 ```@example arrays
 points = select(
     DataFrame((; xyz = [[3, 1, 4], [1, 5, 9]])),
-    col("xyz") |> Lists.to_array(3),
+    Lists.to_array(col("xyz"), 3),
 )
 select(
     points,

@@ -274,6 +274,10 @@ end
         @test ar_values(select(df, Arrays.tail(a, col("n")))) == [[4], [2, 1, 2]]
         @test ar_values(select(df, Arrays.slice(a, col("n"), 1))) == [[2], [2]]
         @test_throws PolarsError select(df, Arrays.head(a, col("n"); as_array = true))
+        # polars 0.55 can't make an array of a null, also in Python
+        gap = ar_array([[1, 2, 3], missing], 3)
+        @test_throws PolarsError select(gap, Arrays.head(a, 2; as_array = true))
+        @test isequal(ar_values(select(gap, Lists.to_array(Arrays.head(a, 2), 2))), [[1, 2], missing])
     end
 
     # ::test_array_sort, ::test_array_reverse, ::test_arr_unique, ::test_array_shift
