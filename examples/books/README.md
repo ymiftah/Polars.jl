@@ -37,6 +37,8 @@ Where a default differs from Python's (see below), the port passes the argument,
 ## Behaviour that can surprise
 
 - `rank` defaults to `:dense` and `ewm_mean` to `ignore_nulls = true`, as in Rust. Python has `average` and `False`.
+- `first(gb)` of the groups of a `DataFrame` is the first group, as `gb` is a collection of them. What Python calls `gb.first()` is
+  `agg(gb, first(col("*")))`, or `first(gb)` of lazy groups.
 - `Strings.strip_chars(col("x"))` returns a function, not an expression. Write `Strings.strip_chars(col("x"), lit(missing))`;
   `select` says so.
 - `sum("x")`, `max("x")` and `first("x")` with the name of a column are Julia's functions of the text `"x"`. `sum` and `max`
@@ -47,15 +49,12 @@ Where a default differs from Python's (see below), the port passes the argument,
 **Every day**
 
 - CSV files in an encoding other than UTF-8 (`encoding = :utf8_lossy` replaces the bytes that aren't).
-- The shortcuts of `group_by` (`sum`, `head`, `len`) and `map_groups`.
-- `DataFrame` versions of `sample`, `gather_every`, `is_duplicated`, `is_unique` and `n_unique`; `hstack` of two frames; `rename` with a function.
 
 **Data in and out**
 
 - Delta Lake and Iceberg. Reading the Parquet files of a Delta table directly also reads replaced rows: 684 instead of 171 here.
 - Excel, databases, Avro and DuckDB have no functions of their own, but XLSX.jl, SQLite.jl, Avro.jl and DuckDB.jl work with
   `DataFrame(…)` and give the same results (c02, c10, g06). Other databases weren't tested.
-- JSON held in a text column (`json_decode`, `json_path_match`).
 
 **Types**
 
@@ -63,9 +62,8 @@ Where a default differs from Python's (see below), the port passes the argument,
 
 **Functions**
 
-- Expressions: `mode`, `hash`, `approx_n_unique`, `search_sorted`, `unique_counts`, `repeat_by`, `arg_true`, `rolling`, `rolling_map`,
-  `contains_any`, `to_time`, `int_ranges`, `datetime_ranges`, `len` of a column.
-- Frames: `align_frames`, `concat` with `align`, `unstack`, `collect_all`, `estimated_size`, `glimpse`, `profile`, `set_sorted`.
+- Expressions: `rolling_map`, `datetime_ranges`, `len` of a column.
+- Frames: `align_frames`, `profile`.
 - Tools: settings for how tables print, a picture of a query plan (`explain` gives text), `assert_frame_equal`.
 
 The cloud chapter (c11) needs accounts, so its cells weren't run.

@@ -72,3 +72,53 @@ function describe(df::DataFrame; percentiles::AbstractVector{<:Real} = [0.25, 0.
     table = merge((; statistic = stat_names), map(collect, Tables.columntable(stats_df)))
     return DataFrame(table)
 end
+
+"""
+    glimpse(df::DataFrame; max_items_per_column::Integer=10, max_colname_length::Integer=50)
+    glimpse(io::IO, df::DataFrame; ...)
+
+Print a dense preview of the `DataFrame`.
+
+The formatting shows one line per column so that wide dataframes display cleanly. Each line shows the
+column name, the data type, and the first few values.
+
+- `max_items_per_column`: maximum number of items to show per column.
+- `max_colname_length`: maximum length of the displayed column names; values that exceed this value are
+  truncated with a trailing ellipsis.
+
+Note: prints to `stdout`, or to `io`, and returns `nothing`. For the text as a `String`, use
+`sprint(glimpse, df)`.
+
+Note: types and values are written as Julia shows them (`Int64`, `"a"`, `missing`), not as Python does
+(`i64`, `'a'`, `null`).
+"""
+glimpse(df::DataFrame; options...) = glimpse(stdout, df; options...)
+function glimpse(io::IO, df::DataFrame; max_items_per_column::Integer = 10, max_colname_length::Integer = 50)
+    max_items_per_column >= 0 || throw(ArgumentError("max_items_per_column must not be negative"))
+    max_colname_length >= 1 || throw(ArgumentError("max_colname_length must be at least 1"))
+    names, types = _names_and_types(df)
+    names = map(String.(names)) do name
+        length(name) > max_colname_length ? first(name, max_colname_length - 1) * "…" : name
+    end
+    types = ["<$(nomissing(T))>" for T in types]
+    table = _TextTable(head(df, max_items_per_column))
+    println(io, "Rows: ", size(df, 1))
+    println(io, "Columns: ", size(df, 2))
+    name_width = maximum(textwidth, names; init = 0)
+    type_width = maximum(textwidth, types; init = 0)
+    for (i, (name, type)) in enumerate(zip(names, types))
+        print(io, "\$ ", rpad(name, name_width), ' ', lpad(type, type_width))
+        for (j, value) in enumerate(Tables.getcolumn(table, i))
+            print(io, j == 1 ? " " : ", ")
+            _glimpse_value(IOContext(io, :compact => true), value)
+        end
+        println(io)
+    end
+    return nothing
+end
+
+# Text in quotes, and the other single values as `print` writes them: a date as 2020-01-01.
+_glimpse_value(io::IO, value) = print(io, value)
+_glimpse_value(io::IO, value::Union{AbstractString, AbstractVector, NamedTuple}) = _print_cell(io, value)
+
+export glimpse

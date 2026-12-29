@@ -66,6 +66,8 @@ old and corresponding new column names. Renaming happens to all `existing` colum
 simultaneously, not iteratively. If `strict` is `true` (the default), every column in `existing`
 must be present when `rename` is called; otherwise, only those columns that are actually found
 are renamed (others are ignored).
+
+The names can also be given as pairs, `rename(df, "a" => "x", "b" => "y")`, or as a dictionary.
 """
 Base.rename(df::DataFrame, existing::Vector{<:ColId}, new::Vector{<:ColId}; strict::Bool = true) =
     Base.rename(lazy(df), existing, new; strict) |> collect
@@ -83,6 +85,37 @@ function Base.rename(lf::LazyFrame, pairs::Vararg{Pair{<:ColId, <:ColId}}; stric
     existing = ColId[k for (k, v) in pairs]
     new = ColId[v for (k, v) in pairs]
     return Base.rename(lf, existing, new; strict = strict)
+end
+
+Base.rename(df::Union{DataFrame, LazyFrame}, mapping::AbstractDict; strict::Bool = true) =
+    Base.rename(df, ColId[k for k in keys(mapping)], ColId[v for v in values(mapping)]; strict)
+
+"""
+    rename(f, lf::LazyFrame)::LazyFrame
+    rename(f, df::DataFrame)::DataFrame
+
+Rename columns in the frame, with a function that gets the name of each column as a `String` and returns
+the new one:
+
+```julia
+rename(uppercase, df)
+rename(df) do name
+    replace(name, " " => "_")
+end
+```
+
+Note: the names of a `LazyFrame` are those it has when `rename` is called, which resolves its schema.
+"""
+function Base.rename(f::Base.Callable, df::Union{DataFrame, LazyFrame})
+    existing = String.(first(_names_and_types(df)))
+    new = map(existing) do name
+        renamed = f(name)
+        renamed isa ColId || throw(
+            ArgumentError("the function given to rename must return a name, got `$(repr(renamed))` for \"$name\"")
+        )
+        String(renamed)
+    end
+    return Base.rename(df, existing, new)
 end
 
 """
@@ -132,8 +165,13 @@ Concatenate multiple frames. `how` selects the mode:
   (missing ones are filled with `missing`).
 - `:diagonal_relaxed`: `:diagonal` with the same supertype relaxation as `:vertical_relaxed`.
 - `:horizontal`: stack columns side by side. Shorter frames are filled up with `missing`.
+- `:align`, `:align_full`, `:align_inner`, `:align_left`, `:align_right`: combines frames horizontally,
+  auto-determining the common key columns and aligning rows with a join on them, of the kind that the
+  name says (`:align` is the same as `:align_full`). The common columns are coalesced, and the rows
+  sorted by them. Another column that several frames have, but not all, is an error.
 """
 function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
+    how in _ALIGN && return collect(_concat_aligned(map(lazy, frames), how))
     # As in `vstack`, any frame can follow one without columns.
     if how in (:vertical, :vertical_relaxed)
         start = findfirst(frame -> size(frame, 2) > 0, frames)
@@ -141,16 +179,50 @@ function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
     end
     return collect(concat(map(lazy, frames); how))
 end
-concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) =
+concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) = how in _ALIGN ? _concat_aligned(frames, how) :
     LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
+
+const _ALIGN = (:align, :align_full, :align_inner, :align_left, :align_right)
+
+"""The frames joined on the columns that all of them have, as `concat` of Python does it."""
+function _concat_aligned(frames::Vector{LazyFrame}, how::Symbol)
+    isempty(frames) && throw(ArgumentError("concat needs at least one frame"))
+    length(frames) == 1 && return only(frames)
+    names = [String.(first(_names_and_types(frame))) for frame in frames]
+    all_names = unique(reduce(vcat, names))
+    common = filter(name -> all(frame -> name in frame, names), all_names)
+    isempty(common) && throw(ArgumentError("`how = :$how` requires at least one column that all frames have"))
+    for name in all_names
+        n = count(frame -> name in frame, names)
+        1 < n < length(frames) && throw(
+            ArgumentError(
+                "`how = :$how` joins on the columns that all frames have, but \"$name\" is in $n of " *
+                    "$(length(frames)): rename it, or join the frames yourself"
+            )
+        )
+    end
+    on = Expr[_plain_col(name) for name in common]
+    join_frames = how === :align_inner ? innerjoin : how === :align_left ? leftjoin :
+        how === :align_right ? rightjoin : outerjoin
+    joined(a, b) = join_frames(a, b, on, on; maintain_order = :right_left, coalesce = :coalesce_columns)
+    # A full or an inner join gives the same whatever the order, so these are joined as a balanced tree.
+    out = how in (:align_left, :align_right) ? reduce(joined, frames) : _reduce_balanced(joined, frames)
+    return select(sort(out, on; stable = true), map(_exact_col, all_names))
+end
+
+_reduce_balanced(f, values) = length(values) == 1 ? only(values) :
+    f(_reduce_balanced(f, values[1:cld(end, 2)]), _reduce_balanced(f, values[(cld(end, 2) + 1):end]))
 
 """
     hstack(df::DataFrame, columns::Vector{<:Series})::DataFrame
+    hstack(df::DataFrame, other::DataFrame)::DataFrame
 
-Add multiple [`Series`](@ref) to `df`. The added series are required to have the same length.
+Add multiple [`Series`](@ref) to `df`, or the columns of another frame. The added series are required
+to have the same length.
 """
 hstack(df::DataFrame, columns::Vector{<:Series}) =
     DataFrame(polars_dataframe_hstack(df, columns, length(columns)))
+hstack(df::DataFrame, other::DataFrame) = hstack(df, Series[other[name] for name in names(other)])
 
 """
     vstack(df::DataFrame, other::DataFrame)::DataFrame
@@ -400,3 +472,141 @@ counterpart is [`fill_null`](@ref).
 """
 fill_nan(df::Union{DataFrame, LazyFrame}, value) =
     _apply(API.polars_lazy_frame_fill_nan, df, convert(Expr, value))
+
+"""
+    Polars.sample(df::DataFrame, n=nothing; fraction=nothing, with_replacement::Bool=false,
+                  shuffle::Union{Nothing,Bool}=nothing, seed::Union{Nothing,Integer}=nothing)::DataFrame
+
+Sample `n` rows from this `DataFrame`, or a `fraction` of them. Without either, one row.
+
+- `n`: number of rows to return, also as a keyword: `Polars.sample(df; n = 3)`.
+- `fraction`: fraction of rows to return, rounded down to a whole number of rows. It can be more than 1
+  if `with_replacement` is `true`.
+- `with_replacement`: allow rows to be sampled more than once.
+- `shuffle`: `true` shuffles the sampled rows, `false` keeps them in the order they have in the frame.
+  With `nothing` (the default) their order is whatever is fastest, neither that of the frame nor
+  fully random.
+- `seed`: seed for the random number generator. Without it, the result is another one every time.
+
+Note: `sample` isn't exported, as StatsBase.jl has a function of that name. With StatsBase loaded,
+`sample(df; ...)` is this function too.
+
+Note: a negative `fraction` is an error. Python returns no rows for it.
+"""
+function sample(
+        df::DataFrame, n_rows::Union{Nothing, Integer} = nothing;
+        n::Union{Nothing, Integer} = n_rows, fraction::Union{Nothing, Real} = nothing,
+        with_replacement::Bool = false, shuffle::Union{Nothing, Bool} = nothing,
+        seed::Union{Nothing, Integer} = nothing
+    )
+    if fraction !== nothing
+        n === nothing || throw(ArgumentError("cannot specify both `n` and `fraction`"))
+        0 <= fraction < Inf || throw(ArgumentError("fraction must be a number that isn't negative, got $fraction"))
+        rows = size(df, 1) * Float64(fraction)
+        n = rows < typemax(Int) ? trunc(Int, rows) : typemax(Int)
+    end
+    n = something(n, 1)
+    n isa Bool && throw(ArgumentError("n must be a number of rows, got $n"))
+    n >= 0 || throw(ArgumentError("n must not be negative, got $n"))
+    return DataFrame(polars_dataframe_sample_n(df, n, with_replacement, Nullable(shuffle), Nullable(seed)))
+end
+
+"""
+    gather_every(lf::LazyFrame, n::Integer; offset::Integer=0)::LazyFrame
+    gather_every(df::DataFrame, n::Integer; offset::Integer=0)::DataFrame
+
+Take every `n`th row of the frame and return as a new frame. `offset` is the starting index, 0-based.
+"""
+gather_every(df::Union{DataFrame, LazyFrame}, n::Integer; offset::Integer = 0) =
+    select(df, gather_every(col("*"), n; offset))
+
+"""
+    is_duplicated(df::DataFrame)::Series
+
+Get a mask of all the duplicated rows in the `DataFrame`: `true` for every row that is equal to another
+one in all columns.
+"""
+is_duplicated(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, false))
+
+"""
+    is_unique(df::DataFrame)::Series
+
+Get a mask of all the unique rows in the `DataFrame`: `true` for every row that no other one is equal
+to in all columns.
+"""
+is_unique(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, true))
+
+"""
+    n_unique(df::DataFrame; subset=nothing)::Int
+
+Return the number of unique rows, or the number of unique row-subsets.
+
+- `subset`: one or more columns or expressions that define what to count: a name, an expression, a
+  [`Selector`](@ref), or a vector of them. All columns if it is `nothing`.
+
+`null` counts as a value of its own. To count the unique values of each column instead, use
+`select(df, col("*") |> n_unique)`.
+
+Note: a `Selector` counts the rows that differ in the columns it selects, like a vector of their names.
+"""
+function n_unique(df::DataFrame; subset = nothing)
+    expr = if subset === nothing
+        as_struct(col("*"))
+    elseif subset isa Selector
+        as_struct(subset)
+    elseif subset isa AbstractVector
+        length(subset) == 1 && !(only(subset) isa Selector) ? _as_expr(only(subset)) : as_struct(subset)
+    else
+        _as_expr(subset)
+    end
+    # A frame without columns has no rows.
+    size(df, 2) == 0 && subset === nothing && return 0
+    counted = select(df, n_unique(expr))
+    return size(counted, 1) == 0 ? 0 : Int(counted[1][1])
+end
+
+"""
+    estimated_size(df::DataFrame, unit::Symbol=:b)::Union{Int, Float64}
+
+Returns an estimation of the total (heap) allocated size of the `DataFrame` in bytes, or in `unit`:
+`:b`, `:kb`, `:mb`, `:gb` or `:tb`, which count in steps of 1024.
+
+This estimation is the sum of the size of its buffers and validity, including nested arrays. Multiple
+arrays may share buffers and bitmaps, so the size of two frames is not the sum of the sizes computed
+here. A sliced array reports the size of the whole buffer it is a slice of, so this is an upper bound.
+"""
+function estimated_size(df::DataFrame, unit::Symbol = :b)
+    size = Int(polars_dataframe_estimated_size(df))
+    scale = _enum_lookup(unit, "unit", :b => 1, :kb => 1024, :mb => 1024^2, :gb => 1024^3, :tb => 1024^4)
+    return unit === :b ? size : size / scale
+end
+
+export estimated_size
+
+"""
+    set_sorted(lf::LazyFrame, column, more_columns...; descending::Bool=false, nulls_last::Bool=false)::LazyFrame
+    set_sorted(df::DataFrame, column; descending::Bool=false, nulls_last::Bool=false)::DataFrame
+
+Flag a column as sorted. This can speed up future operations.
+
+- `descending`: whether the column is sorted in descending order.
+- `nulls_last`: whether the nulls are at the end.
+
+!!! warning
+    This can lead to incorrect results if the data is NOT sorted! Use with care.
+
+Note: a `DataFrame` takes a single column, as in Python: several would suggest that it is sorted by their
+values combined, which is not what the flag says.
+"""
+set_sorted(df::DataFrame, column::ColId; descending::Bool = false, nulls_last::Bool = false) =
+    collect(set_sorted(lazy(df), column; descending, nulls_last))
+function set_sorted(
+        lf::LazyFrame, column::ColId, more_columns::ColId...; descending::Bool = false, nulls_last::Bool = false
+    )
+    columns = ColId[column, more_columns...]
+    missing_names = setdiff(String.(columns), String.(first(_names_and_types(lf))))
+    isempty(missing_names) || throw(ArgumentError("set_sorted: no column called $(join(repr.(missing_names), ", "))"))
+    return LazyFrame(polars_lazy_frame_set_sorted(lf, _names(columns)..., descending, nulls_last))
+end
+
+export set_sorted

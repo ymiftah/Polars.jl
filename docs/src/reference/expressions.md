@@ -37,10 +37,19 @@ skew
 Polars.kurtosis
 count
 n_unique
+approx_n_unique
 Base.first
 Base.last
 prod
 value_counts
+unique_counts
+Polars.mode
+```
+
+`Polars.mode` is not exported, as StatsBase.jl has a function of this name; with StatsBase.jl loaded, bare `mode` also works. It returns every value that occurs most often:
+
+```@example expressions
+select(DataFrame((; x = [1, 2, 2, 3, 3])), col("x") |> Polars.mode(; maintain_order = true))
 ```
 
 ```@example expressions
@@ -241,6 +250,16 @@ rolling_min
 rolling_max
 rolling_std
 rolling_var
+rolling_median
+rolling_quantile
+rolling_mean_by
+rolling_sum_by
+rolling_min_by
+rolling_max_by
+rolling_median_by
+rolling_std_by
+rolling_var_by
+rolling_quantile_by
 ewm_mean
 ewm_std
 ewm_var
@@ -386,6 +405,18 @@ select(
 )
 ```
 
+A window can also be a length of time, or a distance in another column, rather than a number of rows. The `rolling_*_by` functions take the column and the length. [`rolling`](@ref) does the same for any expression: it is evaluated on the rows of each window.
+
+```@example expressions
+df_by = DataFrame((; date = Date(2024, 1, 1) .+ Day.([0, 1, 2, 3, 5]), x = [2, 1, 2, 4, 2]))
+with_columns(
+    df_by,
+    col("x") |> rolling_sum_by("date", Day(2)) |> alias("sum_2d"),
+    col("x") |> rolling_mean_by("date", "2d"; closed = :both) |> alias("mean_both"),
+    col("x") |> max |> rolling("date"; period = Day(3)) |> alias("max_3d"),
+)
+```
+
 ```@example expressions
 df_ewm = DataFrame((; x = [2.0, 5.0, 3.0]))
 select(
@@ -417,6 +448,15 @@ over
 as_struct
 sample_n
 sample_frac
+Polars.sample
+index_of
+arg_true
+arg_where
+search_sorted
+peak_min
+peak_max
+repeat_by
+hash_values
 rle
 rle_id
 arg_unique
@@ -472,6 +512,18 @@ select(
 )
 ```
 
+Finding positions (`index_of`, `arg_true` and `search_sorted` return 0-based positions, like `arg_sort`):
+
+```@example expressions
+df_pos = DataFrame((; x = [1, 3, 3, 5, 8]))
+select(
+    df_pos,
+    col("x") |> index_of(3) |> alias("index_of"),
+    col("x") |> search_sorted(4) |> alias("search_sorted"),
+    (col("x") > 2) |> arg_true |> implode |> alias("arg_true"),
+)
+```
+
 Run-length encoding (`rle` and `rle_id`):
 
 ```@example expressions
@@ -489,6 +541,7 @@ select(df_rle, col("x"), col("x") |> rle_id |> alias("run_id"))
 Polars.cut
 qcut
 qcut_uniform
+hist
 ```
 
 With CategoricalArrays.jl loaded, bare `cut` also works.
@@ -594,7 +647,11 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `replace_strict` | `replace_strict(old, new; default)` |
 | `is_between` | `is_between(lower, upper; closed)` |
 | `top_k`, `bottom_k` | `top_k(k)`, `bottom_k(k)` |
-| `sample_n`, `sample_frac` | `sample_n(n; ...)`, `sample_frac(frac; ...)` |
+| `sample_n`, `sample_frac`, `Polars.sample` | `sample_n(n; ...)`, `sample_frac(frac; ...)`, `Polars.sample(; n, fraction, ...)` |
+| `rolling_mean_by`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile`/`rank` | `rolling_mean_by(by, window_size; ...)`, `rolling_quantile_by(by, window_size, q; ...)`, ... |
+| `rolling(expr, index_column; period, ...)` | `rolling(index_column; period, ...)` (a column name only) |
+| `index_of`, `search_sorted`, `repeat_by` | `index_of(element)`, `search_sorted(element; ...)`, `repeat_by(by)` (a number or a column name) |
+| `Polars.mode`, `hist`, `hash_values` | `Polars.mode(; maintain_order)`, `hist(; bins, bin_count, ...)`, `hash_values(; seed, ...)` |
 | `rolling_mean`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile` | `rolling_mean(window_size; ...)`, `rolling_quantile(window_size, q; ...)`, ... |
 | `ewm_mean`, `ewm_std`, `ewm_var` | `ewm_mean(; alpha, ...)`, `ewm_std(; alpha, ...)`, `ewm_var(; alpha, ...)` |
 | `Polars.cut`, `qcut`, `qcut_uniform` | `Polars.cut(breaks; ...)`, `qcut(probs; ...)`, `qcut_uniform(n_bins; ...)` |

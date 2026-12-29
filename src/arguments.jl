@@ -47,9 +47,16 @@ _source(source::InMemory) = (bytes = _bytes(source); (Ptr{UInt8}(C_NULL), 0, byt
 """
     _check_source(source, storage_options)
 
-Fails for what can't be meant: `storage_options` for a file in memory, and text in the place of a path.
+Fails for what can't be meant: `storage_options` for a file in memory, and text or `nothing` in the place
+of a path.
 """
 function _check_source(source, storage_options)
+    source isa Union{InMemory, AbstractString} || throw(
+        ArgumentError(
+            "expected the path of a file, or its contents as an `IO` or a `Vector{UInt8}`, not a value of type " *
+                "`$(typeof(source))`"
+        )
+    )
     source isa InMemory && storage_options !== nothing &&
         throw(ArgumentError("storage_options are for a path, not for a file in memory"))
     source isa AbstractString && occursin('\n', source) && throw(
@@ -295,6 +302,12 @@ Base.cconvert(::Type{polars_round_mode_t}, mode::Symbol) = _enum_lookup(
     :half_to_even => API.PolarsRoundModeHalfToEven,
     :half_away_from_zero => API.PolarsRoundModeHalfAwayFromZero,
     :to_zero => API.PolarsRoundModeToZero,
+)
+Base.cconvert(::Type{polars_search_sorted_side_t}, side::Symbol) = _enum_lookup(
+    side, "side",
+    :any => API.PolarsSearchSortedSideAny,
+    :left => API.PolarsSearchSortedSideLeft,
+    :right => API.PolarsSearchSortedSideRight,
 )
 Base.cconvert(::Type{polars_start_by_t}, start_by::Symbol) = _enum_lookup(
     start_by, "start_by",

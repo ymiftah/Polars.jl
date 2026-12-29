@@ -41,6 +41,17 @@ collect(lf)
 collect(lf; engine = :streaming)
 ```
 
+To run several queries at once, so that what they have in common is computed only once:
+
+```@docs
+collect_all
+```
+
+```@example lazyframe
+totals, rows = collect_all([select(lf, col("x") |> sum), filter(lf, col("x") > 1)])
+totals
+```
+
 ## Cloning a plan
 
 ```@docs
@@ -76,4 +87,4 @@ println(explain(lf))
 Polars.LazyGroupBy
 ```
 
-Returned by `group_by`, `group_by_dynamic`, and `rolling` on a `LazyFrame`. Pass it to [`agg`](@ref) to produce a `LazyFrame` of grouped aggregations.
+Returned by `group_by`, `group_by_dynamic`, and `rolling` on a `LazyFrame`. Pass it to [`agg`](@ref) to produce a `LazyFrame` of grouped aggregations, or to one of the shortcuts (`sum`, `len`, `head`, ...) listed under [Aggregation and group-by](@ref).

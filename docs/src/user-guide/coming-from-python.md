@@ -24,6 +24,7 @@ Everything that is a method in Python is a function here, and a chain of methods
 | `pl.col("qty").sum().alias("total")` | `col("qty") \|> sum \|> alias("total")`, or `alias(sum(col("qty")), "total")` |
 | `df.filter(pl.col("qty") > 1)` | `filter(df, col("qty") > 1)` |
 | `df.group_by("store").agg(pl.len())` | `agg(group_by(df, "store"), len())` |
+| `df.group_by("store").sum()` | `sum(group_by(df, "store"))` |
 | `df.with_columns(total=pl.col("qty") * pl.col("price"))` | `with_columns(df; total = col("qty") * col("price"))` |
 | `pl.when(a).then(x).otherwise(y)` | `when(a, x, y)` |
 | `pl.when(a).then(x).when(b).then(y)` | `when(a => x, b => y)` |

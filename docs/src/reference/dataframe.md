@@ -79,6 +79,17 @@ Polars.native_repr
 print(Polars.native_repr(orders))
 ```
 
+```@docs
+glimpse
+estimated_size
+```
+
+`glimpse` prints one line per column, which suits a frame with many of them:
+
+```@example dataframe
+glimpse(orders)
+```
+
 ## Manipulation and selection
 
 Every verb below accepts `Expr` values, [`Selector`](@ref Polars.Selector)s, or plain column names (`String`/`Symbol`).
@@ -167,6 +178,32 @@ end
 end
 ```
 
+`rename` also takes a function of the old name, as its first argument:
+
+```@example dataframe
+rename(uppercase, orders)
+```
+
+```@docs
+set_sorted
+```
+
+### Sampling and duplicates
+
+`gather_every(df, n; offset)` keeps every `n`th row. `is_duplicated(df)` and `is_unique(df)` return a `Bool` [`Series`](@ref) that marks the rows that are equal to another one, or to none, and `n_unique(df; subset)` counts the distinct rows. These three are for a `DataFrame` only; their docstrings are with the expression functions of the same name in [Expressions](@ref).
+
+```@docs
+Polars.sample
+```
+
+```@example dataframe
+Polars.sample(orders, 2; seed = 1)
+```
+
+```@example dataframe
+n_unique(orders; subset = "store")
+```
+
 ## Whole-frame computation
 
 `null_count`, `count`, and `fill_nan` (see [Expressions](@ref)) also have frame-level methods that apply across all columns:
@@ -190,6 +227,42 @@ partition_by
 @chain orders begin
     group_by("store"; maintain_order = true)
     agg((col("qty") * col("price")) |> sum |> alias("revenue"))
+end
+```
+
+For one aggregation of every column that isn't a key, there are shortcuts on the result of `group_by`, for both `GroupBy` and `LazyGroupBy`:
+
+| Shortcut | Same as |
+|---|---|
+| `sum(gb)`, `mean(gb)`, `median(gb)`, `min(gb)`, `max(gb)`, `n_unique(gb)` | `agg(gb, col("*") \|> sum)`, ... |
+| `first(gb)`, `last(gb)` of lazy groups only: `first` of the groups of a `DataFrame` is the first group | `agg(gb, col("*") \|> first)`, ... |
+| `quantile(gb, q; method)` | `agg(gb, quantile(col("*"), q; method))` |
+| `all(gb)` | `agg(gb, col("*"))`: a list of the values of each group |
+| `len(gb; name = "len")`, `count(gb)` | `agg(gb, len() \|> alias(name))`: the rows of each group |
+| `head(gb, n)`, `tail(gb, n)` | the first or last `n` rows of each group |
+
+```@example dataframe
+@chain orders begin
+    group_by("store"; maintain_order = true)
+    len
+end
+```
+
+```@example dataframe
+@chain orders begin
+    select("store", "qty", "price")
+    group_by("store"; maintain_order = true)
+    sum
+end
+```
+
+```@docs
+map_groups
+```
+
+```@example dataframe
+map_groups(group_by(orders, "store"; maintain_order = true)) do group
+    head(sort(group, "price"), 1)
 end
 ```
 
@@ -255,6 +328,17 @@ innerjoin(orders, stores, "store")
 
 See [Joins and concatenation](@ref) in the user guide for additional join and `join_asof` examples.
 
+### Inequality joins
+
+```@docs
+join_where
+```
+
+```@example dataframe
+discounts = DataFrame((; min_qty = [2, 3], discount = [0.1, 0.2]))
+join_where(orders, discounts, col("qty") >= col("min_qty"))
+```
+
 ## Combining frames
 
 ```@docs
@@ -268,6 +352,12 @@ concat([orders, orders])
 ```@docs
 hstack
 vstack
+```
+
+`concat` with `how = :align` joins the frames on the columns that all of them have, and sorts the rows by these:
+
+```@example dataframe
+concat([stores, DataFrame((; store = ["b", "c"], manager = ["Lenny", "Carl"]))]; how = :align)
 ```
 
 `hstack` and `vstack` are eager-only methods on `DataFrame`:
@@ -324,6 +414,22 @@ people = DataFrame((;
     info = [(name = "Alice", age = 30), (name = "Bob", age = 25)],
 ))
 unnest(people, "info")
+```
+
+```@docs
+to_dummies
+```
+
+```@example dataframe
+to_dummies(orders, "product")
+```
+
+```@docs
+unstack
+```
+
+```@example dataframe
+unstack(select(orders, "qty"); step = 2)
 ```
 
 ```@docs

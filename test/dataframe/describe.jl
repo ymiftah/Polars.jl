@@ -76,3 +76,28 @@ end
     @test r[:statistic] == ["count", "null_count", "mean", "std", "min", "max"]
     @test parse.(Float64, collect(r[:numeric])) ≈ [3, 1, 4 / 3, 0.5773502691896257, 1, 2]
 end
+
+# py-polars: dataframe/test_glimpse.py::test_glimpse, ::test_glimpse_colname_length, ::test_glimpse_items_length
+@testset "glimpse" begin
+    df = DataFrame((; foo = [1, 2, missing], bar = ["a", "b", "a"], ham = [1.5, NaN, 1.5], d = [Date(2020, 1, 1), missing, missing]))
+    @test sprint(glimpse, df) == """
+        Rows: 3
+        Columns: 4
+        \$ foo   <Int64> 1, 2, missing
+        \$ bar  <String> "a", "b", "a"
+        \$ ham <Float64> 1.5, NaN, 1.5
+        \$ d      <Date> 2020-01-01, missing, missing
+        """
+    @test sprint(io -> glimpse(io, df; max_items_per_column = 1, max_colname_length = 2)) == """
+        Rows: 3
+        Columns: 4
+        \$ f…   <Int64> 1
+        \$ b…  <String> "a"
+        \$ h… <Float64> 1.5
+        \$ d     <Date> 2020-01-01
+        """
+    nested = DataFrame((; l = [[1, 2], [3]], s = [(x = 1, y = "a"), (x = 2, y = "b")]))
+    @test endswith(sprint(glimpse, nested), "[1, 2], [3]\n\$ s " * "<@NamedTuple{x::Union{Missing, Int64}, y::Union{Missing, String}}> (x = 1, y = \"a\"), (x = 2, y = \"b\")\n")
+    @test sprint(glimpse, DataFrame((;))) == "Rows: 0\nColumns: 0\n"
+    @test_throws ArgumentError glimpse(devnull, df; max_colname_length = 0)
+end

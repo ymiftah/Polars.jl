@@ -50,5 +50,6 @@
             e
         end
         @test err isa ArgumentError && contains(err.msg, "IOBuffer(text)")
+        @test_throws "not a value of type `Nothing`" read(nothing)
     end
 end

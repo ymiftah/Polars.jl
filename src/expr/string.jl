@@ -1,5 +1,5 @@
 module Strings
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, implode
 
     @wrap_simple_ops begin
         gen_impl_expr_str!(polars_expr_str_to_uppercase, StringNameSpace::uppercase, "Converts each string of `expr` to uppercase.")
@@ -12,6 +12,7 @@ module Strings
 
         gen_impl_expr_binary_str!(polars_expr_str_starts_with, StringNameSpace::starts_with, "Row-wise boolean flag: `true` where `a` starts with the literal (non-regex) substring `b`.\n\n!!! note \"Has a curried form\"\n    `starts_with(pat)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
         gen_impl_expr_binary_str!(polars_expr_str_ends_with, StringNameSpace::ends_with, "Row-wise boolean flag: `true` where `a` ends with the literal (non-regex) substring `b`.\n\n!!! note \"Has a curried form\"\n    `ends_with(pat)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
+        gen_impl_expr_binary_str!(polars_expr_str_json_path_match, StringNameSpace::json_path_match, "Extract the first match from a JSON string using the JSONPath `b`, such as `\"\$.a\"`, as a String: `null` if there is none, or if the string is not valid JSON.\n\n!!! note \"Has a curried form\"\n    `json_path_match(json_path)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
         gen_impl_expr_binary_str!(polars_expr_str_contains_literal, StringNameSpace::contains_literal, "Row-wise boolean flag: `true` where `a` contains the literal (non-regex) substring `b`. For a regex match, use [`contains`](@ref).\n\n!!! note \"Has a curried form\"\n    `contains_literal(pat)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
 
         gen_impl_expr_binary_str!(polars_expr_str_strip_chars, StringNameSpace::strip_chars, "Removes any leading/trailing characters of `a` that appear in `b` (a string of characters to strip, not a substring to match).\n\n!!! note \"Has a curried form\"\n    `strip_chars(chars)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
@@ -85,6 +86,62 @@ module Strings
     ) polars_expr_str_to_datetime curried = true
 
     """
+        to_time(expr::Polars.Expr; format::Union{Nothing,AbstractString}=nothing,
+                strict::Bool=true)::Polars.Expr
+
+    Convert a String column into a Time column. See [`to_date`](@ref) for `format` and `strict`.
+    """
+    @wrap_expr_method to_time(
+        expr::Expr; format::Union{Nothing, AbstractString} = nothing, strict::Bool = true
+    ) polars_expr_str_to_time curried = true
+
+    """
+        json_decode(expr::Polars.Expr, dtype::Type)::Polars.Expr
+
+    Parse string values as JSON, into the type `dtype`: a Julia type such as `Vector{Int64}`, or the type
+    of a `NamedTuple` for a `Struct` column (see [Struct](@ref expr-struct)), whose fields are the keys
+    to read. A key that is not a field is ignored, and a field that is not a key is `missing`. A string
+    that is not valid JSON is an error.
+
+    ```julia
+    select(df, col("json") |> Strings.json_decode(@NamedTuple{a::Int64, b::Vector{String}}))
+    ```
+
+    Note: `dtype` is required, as the type of a column has to be known before the strings are read.
+    """
+    function json_decode(expr::ExprLike, dtype::Type)
+        return Expr(API.polars_expr_str_json_decode(expr, parentmodule(@__MODULE__)._empty_series(dtype, "dtype"; option = "dtype")))
+    end
+    @curry json_decode(dtype::Type)
+
+    """
+        contains_any(expr::Polars.Expr, patterns; ascii_case_insensitive::Bool=false)::Polars.Expr
+
+    Uses aho-corasick to find many patterns: `true` where the string contains any of `patterns`, which
+    are plain substrings and not regular expressions.
+
+    - `patterns`: a vector of strings, or an expression that evaluates to a list of them, such as
+      `col("patterns") |> implode`.
+    - `ascii_case_insensitive`: Enable ASCII-aware case insensitive matching. When this option is
+      enabled, searching will be performed without respect to case for ASCII letters (a-z and A-Z) only.
+    """
+    function contains_any(expr::ExprLike, patterns; ascii_case_insensitive::Bool = false)
+        return Expr(API.polars_expr_str_contains_any(expr, _patterns(patterns), ascii_case_insensitive))
+    end
+    @curry contains_any(patterns; ascii_case_insensitive::Bool = false)
+
+    # A list of all patterns in one value, which is what polars wants. It only still accepts a column of them.
+    _patterns(patterns::AbstractVector{<:Union{Missing, AbstractString}}) =
+        implode(convert(Expr, collect(Union{Missing, String}, patterns)))
+    _patterns(patterns::ExprLike) = convert(Expr, patterns)
+    _patterns(patterns) = throw(
+        ArgumentError(
+            "expected the patterns as a vector of strings, such as `[\"a\", \"b\"]`, or as an expression, " *
+                "such as `col(\"patterns\")`, got $(repr(patterns))"
+        )
+    )
+
+    """
         replace_n(expr::Polars.Expr, pat, value, n::Integer; literal::Bool=false)::Polars.Expr
 
     Replaces the first `n` matches of `pat` with `value` (a negative `n` behaves like
@@ -156,7 +213,8 @@ module Strings
     # (`Strings.contains`, etc.); `using Polars.Strings` would otherwise clash with those.
     # `to_integer` is unavailable in this build (see above), so is left unexported too.
     export slice, replace_all, extract, count_matches, to_date, to_datetime,
-        pad_start, pad_end, find, replace_n, splitn, split_exact, extract_groups
+        pad_start, pad_end, find, replace_n, splitn, split_exact, extract_groups,
+        to_time, json_decode, contains_any
 end # module Strings
 
 export Strings

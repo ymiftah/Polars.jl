@@ -11,6 +11,7 @@ use polars_core::utils::arrow::{
     array::StructArray,
     ffi::{self, ArrowArray, ArrowSchema},
 };
+use polars_plan::plans::{HintIR, Sorted};
 use polars_plan::utils::expr_output_name;
 
 use crate::expr::polars_quantile_method_t;
@@ -1565,4 +1566,239 @@ pub unsafe extern "C" fn polars_lazy_group_by_agg(
 ) -> *mut polars_lazy_frame_t {
     let exprs = read_exprs(exprs, nexprs);
     make_lazy_frame((*gb).inner.clone().agg(&exprs))
+}
+
+/// Returns the first `n` rows of each group.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_group_by_head(
+    gb: *mut polars_lazy_group_by_t,
+    n: usize,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        *out = make_lazy_frame((*gb).inner.clone().head(Some(n)));
+        std::ptr::null()
+    })
+}
+
+/// Returns the last `n` rows of each group.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_group_by_tail(
+    gb: *mut polars_lazy_group_by_t,
+    n: usize,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        *out = make_lazy_frame((*gb).inner.clone().tail(Some(n)));
+        std::ptr::null()
+    })
+}
+
+/// Joins `a` and `b` on the rows for which all of the `predicates` hold, which are evaluated on the columns
+/// of both: those of `b` that `a` has too under their name with the suffix.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_join_where(
+    a: *mut polars_lazy_frame_t,
+    b: *mut polars_lazy_frame_t,
+    predicates: *const *const polars_expr_t,
+    n_predicates: usize,
+    suffix: *const u8,
+    suffix_len: usize,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let predicates = read_exprs(predicates, n_predicates);
+        let mut builder = (*a).inner.clone().join_builder().with((*b).inner.clone());
+        if let Some(suffix) = tri!(read_opt_str(suffix, suffix_len)) {
+            builder = builder.suffix(suffix);
+        }
+        *out = make_lazy_frame(builder.join_where(predicates));
+        std::ptr::null()
+    })
+}
+
+/// Converts the `names` columns, or all of them if `all_columns`, to one column of 0 and 1 for each of
+/// their values.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_dataframe_to_dummies(
+    df: *mut polars_dataframe_t,
+    names: *const *const u8,
+    lens: *const usize,
+    n: usize,
+    all_columns: bool,
+    separator: *const u8,
+    separator_len: usize,
+    drop_first: bool,
+    drop_nulls: bool,
+    out: *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let names = tri!(read_names(names, lens, n));
+        let separator = tri!(read_opt_str(separator, separator_len));
+        let separator = separator.as_deref();
+        let df = &(*df).inner;
+        let result = if all_columns {
+            df.to_dummies(separator, drop_first, drop_nulls)
+        } else {
+            let names = names.iter().map(|name| name.as_str()).collect();
+            df.columns_to_dummies(names, separator, drop_first, drop_nulls)
+        };
+        *out = make_dataframe(tri!(result));
+        std::ptr::null()
+    })
+}
+
+/// Samples `n` rows. Without a `seed`, they are others every time. Without `shuffle`, their order is
+/// whatever is fastest.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_sample_n(
+    df: *mut polars_dataframe_t,
+    n: usize,
+    with_replacement: bool,
+    shuffle: *const bool,
+    seed: *const u64,
+    out: *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let shuffle = shuffle.as_ref().copied();
+        let seed = seed.as_ref().copied();
+        let result = (*df)
+            .inner
+            .sample_n_literal(n, with_replacement, shuffle, seed);
+        *out = make_dataframe(tri!(result));
+        std::ptr::null()
+    })
+}
+
+/// A mask of the rows that are equal to another one, or of those that are not if `unique`.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_is_duplicated(
+    df: *mut polars_dataframe_t,
+    unique: bool,
+    out: *mut *mut polars_series_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let df = &(*df).inner;
+        let mask = tri!(if unique {
+            df.is_unique()
+        } else {
+            df.is_duplicated()
+        });
+        *out = series::make_series(mask.into_series());
+        std::ptr::null()
+    })
+}
+
+/// An estimation of the total (heap) allocated size of the frame, in bytes.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_estimated_size(
+    df: *mut polars_dataframe_t,
+    out: *mut usize,
+) -> *const polars_error_t {
+    guard_error(|| {
+        *out = (*df).inner.estimated_size();
+        std::ptr::null()
+    })
+}
+
+/// One plan that runs all the `frames`, so that what they have in common is computed once.
+pub(crate) unsafe fn all_frames(
+    frames: *const *mut polars_lazy_frame_t,
+    n: usize,
+) -> PolarsResult<polars_lazy_frame_t> {
+    let frames = if n == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(frames, n)
+    };
+    polars_ensure!(
+        frames.iter().all(|frame| (**frame).sink.is_none()),
+        InvalidOperation: "a query that writes to a file can't be one of several to collect"
+    );
+    let flags = match frames.first() {
+        Some(frame) => (**frame).inner.get_current_optimizations(),
+        None => OptFlags::default(),
+    };
+    let inputs = frames
+        .iter()
+        .map(|frame| (**frame).inner.logical_plan.clone())
+        .collect();
+    Ok(polars_lazy_frame_t {
+        inner: LazyFrame::from_logical_plan(DslPlan::SinkMultiple { inputs }, flags),
+        sink: None,
+    })
+}
+
+/// Runs `all`, which [`all_frames`] made of `n` frames. `out` receives an array of `n` frames, to be freed
+/// like that of [`polars_dataframe_partition_by`].
+pub(crate) unsafe fn collect_all(
+    all: &polars_lazy_frame_t,
+    n: usize,
+    engine: polars_engine_t,
+    out: *mut *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let engine = match engine {
+            polars_engine_t::PolarsEngineAuto => Engine::Auto,
+            polars_engine_t::PolarsEngineStreaming => Engine::Streaming,
+            polars_engine_t::PolarsEngineInMemory => Engine::InMemory,
+        };
+        let frames = if n == 0 {
+            Vec::new()
+        } else {
+            match tri!(all.inner.clone().collect_with_engine(engine)) {
+                QueryResult::Multiple(frames) => frames,
+                QueryResult::Single(_) => return make_error("expected a result for each query"),
+            }
+        };
+        if frames.len() != n {
+            return make_error(format!("expected {n} results, got {}", frames.len()));
+        }
+        let handles: Box<[_]> = frames.into_iter().map(make_dataframe).collect();
+        *out = Box::into_raw(handles).cast();
+        std::ptr::null()
+    })
+}
+
+/// Collects the `n` `frames` at once, so that what they have in common is computed once. `out` receives an
+/// array of `n` frames. Each is the caller's, and the array itself is freed by
+/// [`polars_dataframe_array_free`].
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_collect_all(
+    frames: *const *mut polars_lazy_frame_t,
+    n: usize,
+    engine: polars_engine_t,
+    out: *mut *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let all = tri!(all_frames(frames, n));
+        collect_all(&all, n, engine, out)
+    })
+}
+
+/// Tells polars that the frame is sorted by each of the `names` columns, without checking it.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_set_sorted(
+    df: *mut polars_lazy_frame_t,
+    names: *const *const u8,
+    lens: *const usize,
+    n: usize,
+    descending: bool,
+    nulls_last: bool,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let sorted: Vec<_> = tri!(read_names(names, lens, n))
+            .into_iter()
+            .map(|column| Sorted {
+                column,
+                descending: Some(descending),
+                nulls_last: Some(nulls_last),
+            })
+            .collect();
+        let hinted = tri!((*df).inner.clone().hint(HintIR::Sorted(sorted.into())));
+        *out = make_lazy_frame(hinted);
+        std::ptr::null()
+    })
 }

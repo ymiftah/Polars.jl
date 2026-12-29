@@ -263,3 +263,129 @@ end
         @test isapprox(collect(out16["x"]), collect(out64["x"]); rtol = 1.0e-3, atol = 1.0e-4)
     end
 end
+
+# py-polars: operations/test_group_by.py::test_group_by_shorthands, ::test_group_by_shorthand_quantile
+@testset "group_by shortcuts: ports of py-polars" begin
+    df = DataFrame((; a = [1, 2, 3, 4, 5], b = ["a", "a", "b", "b", "b"], c = [missing, 1, missing, 1, missing]))
+    rows(out) = collect(zip(out[:b], out[:a], out[:c]))
+    for (f, expected) in (
+            (all, [("a", [1, 2], [missing, 1]), ("b", [3, 4, 5], [missing, 1, missing])]),
+            (max, [("a", 2, 1), ("b", 5, 1)]),
+            (mean, [("a", 1.5, 1.0), ("b", 4.0, 1.0)]),
+            (median, [("a", 1.5, 1.0), ("b", 4.0, 1.0)]),
+            (min, [("a", 1, 1), ("b", 3, 1)]),
+            (n_unique, [("a", 2, 2), ("b", 3, 2)]),
+            (gb -> quantile(gb, 0.5), [("a", 2.0, 1.0), ("b", 4.0, 1.0)]),
+        )
+        @test isequal(rows(f(group_by(df, "b"; maintain_order = true))), expected)
+        @test isequal(rows(collect(f(group_by(lazy(df), "b"; maintain_order = true)))), expected)
+    end
+    for (f, expected) in ((first, [("a", 1, missing), ("b", 3, missing)]), (last, [("a", 2, 1), ("b", 5, missing)]))
+        @test isequal(rows(collect(f(group_by(lazy(df), "b"; maintain_order = true)))), expected)
+    end
+    @test collect(len(group_by(df, "b"; maintain_order = true))[:len]) == [2, 3]
+end
+
+# The values are those of py-polars 1.43 for this frame.
+@testset "group_by shortcuts" begin
+    df = DataFrame(
+        (;
+            g = ["b", "a", "b", "a", "c", missing], x = [1, 2, missing, 4, 5, 6],
+            y = [1.5, NaN, 3.0, missing, 5.0, 6.0], s = ["p", "q", "r", "s", missing, "u"],
+        )
+    )
+    gb = group_by(df, "g"; maintain_order = true)
+    keys = ["b", "a", "c", missing]
+
+    # each is `agg(gb, f(col("*")))`: the keys stay, every other column is aggregated
+    for (f, x, s) in (
+            (min, [1, 2, 5, 6], ["p", "q", missing, "u"]),
+            (max, [1, 4, 5, 6], ["r", "s", missing, "u"]),
+            (mean, [1.0, 3.0, 5.0, 6.0], [missing, missing, missing, missing]),
+            (median, [1.0, 3.0, 5.0, 6.0], [missing, missing, missing, missing]),
+            (n_unique, [2, 2, 1, 1], [2, 2, 1, 1]),
+        )
+        out = f(gb)
+        @test names(out) == ["g", "x", "y", "s"]
+        @test isequal(collect(out[:g]), keys)
+        @test isequal(collect(out[:x]), x)
+        @test isequal(collect(out[:s]), s)
+    end
+    @test isequal(collect(mean(gb)[:y]), [2.25, NaN, 5.0, 6.0])
+    # a String column has no sum, as in Python
+    @test_throws PolarsError sum(gb)
+    numbers = group_by(select(df, "g", "x", "y"), "g"; maintain_order = true)
+    @test isequal(collect(sum(numbers)[:x]), [1, 6, 5, 6])
+    @test isequal(collect(sum(numbers)[:y]), [4.5, NaN, 5.0, 6.0])
+
+    @test isequal(collect(quantile(gb, 0.5)[:x]), [1.0, 4.0, 5.0, 6.0])
+    @test isequal(collect(quantile(gb, 0.25; method = :linear)[:x]), [1.0, 2.5, 5.0, 6.0])
+    @test isequal(collect(all(gb)[:x]), [[1, missing], [2, 4], [5], [6]])
+
+    # `len` and `count` count rows, nulls included
+    @test names(len(gb)) == ["g", "len"]
+    @test collect(len(gb)[:len]) == [2, 2, 1, 1]
+    @test collect(len(gb; name = "n")[:n]) == [2, 2, 1, 1]
+    @test names(count(gb)) == ["g", "count"]
+    @test collect(count(gb)[:count]) == [2, 2, 1, 1]
+
+    # `head` and `tail` keep rows, not one value per group
+    @test isequal(collect(head(gb, 1)[:x]), [1, 2, 5, 6])
+    @test isequal(collect(tail(gb, 1)[:x]), [missing, 4, 5, 6])
+    @test size(head(gb)) == (6, 4)
+    @test isequal(collect(sort(tail(gb), "g", "x")[:x]), [6, 2, 4, missing, 1, 5])
+    @test_throws ArgumentError head(gb, -1)
+    @test_throws ArgumentError tail(gb, -1)
+
+    # a key that is an expression, and a lazy frame
+    odd = group_by(df, alias(col("x") % 2, "odd"); maintain_order = true)
+    @test names(head(odd, 1)) == ["odd", "g", "x", "y", "s"]
+    @test isequal(collect(len(odd)[:len]), [2, 3, 1])
+    lazy_gb = group_by(lazy(df), "g"; maintain_order = true)
+    @test len(lazy_gb) isa Polars.LazyFrame
+    @test collect(collect(len(lazy_gb))[:len]) == [2, 2, 1, 1]
+    @test isequal(collect(collect(head(lazy_gb, 1))[:s]), ["p", "q", missing, "u"])
+    @test isequal(collect(collect(max(lazy_gb))[:x]), [1, 4, 5, 6])
+    # `first` and `last` are for lazy groups only: `first` of the groups of a DataFrame is the first group
+    @test isequal(collect(collect(first(lazy_gb))[:x]), [1, 2, 5, 6])
+    @test isequal(collect(collect(last(lazy_gb))[:x]), [missing, 4, 5, 6])
+    @test isequal(collect(collect(last(lazy_gb))[:s]), ["r", "s", missing, "u"])
+    @test first(gb) isa Pair
+    @test first(first(gb)) == (; g = "b")
+    @test_throws MethodError last(gb)
+
+    # without rows there are no groups, but the columns are there
+    @test size(head(group_by(head(df, 0), "g"), 2)) == (0, 4)
+    @test size(len(group_by(head(df, 0), "g"))) == (0, 2)
+
+    # windows too
+    t = DataFrame((; t = [1, 2, 3, 4], v = [1, 2, 3, 4]))
+    @test collect(sum(group_by_dynamic(t, "t"; every = "2i"))[:v]) == [1, 5, 4]
+end
+
+# py-polars: operations/map/test_map_groups.py::test_map_groups, ::test_map_groups_empty
+@testset "map_groups" begin
+    df = DataFrame((; g = ["b", "a", "b", "a", "c"], x = [1, 2, 3, 4, 5]))
+    gb = group_by(df, "g"; maintain_order = true)
+
+    out = map_groups(group -> head(sort(group, "x"; rev = true), 1), gb)
+    @test collect(out[:g]) == ["b", "a", "c"]
+    @test collect(out[:x]) == [3, 4, 5]
+    # with a `do` block, and returning other columns than the group has
+    out = map_groups(gb) do group
+        select(group, first(col("g")), alias(sum(col("x")), "total"))
+    end
+    @test names(out) == ["g", "total"]
+    @test collect(out[:total]) == [4, 6, 5]
+
+    # py-polars: operations/map/test_map_groups.py::test_map_groups
+    abc = DataFrame((; a = ["a", "b", "a", "b", "b", "c"], b = [1, 2, 3, 4, 5, 6], c = [6, 5, 4, 3, 2, 1]))
+    out = map_groups(group -> select(group, sum(col("c"))), group_by(abc, "a"; maintain_order = true))
+    @test collect(out[:c]) == [10, 10, 1]
+
+    @test_throws ArgumentError map_groups(group -> 1, gb)
+    @test_throws ErrorException map_groups(group -> error("no"), gb)
+    @test_throws PolarsError map_groups(group -> group[:g][1] == "a" ? select(group, "x") : group, gb)
+    @test_throws ArgumentError map_groups(identity, group_by(head(df, 0), "g"))
+    @test_throws MethodError map_groups(identity, group_by(lazy(df), "g"))
+end

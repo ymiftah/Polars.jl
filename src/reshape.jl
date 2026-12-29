@@ -170,3 +170,85 @@ function Base.transpose(
     names = _names(something(new_col_names, String[]))
     return DataFrame(polars_dataframe_transpose(df, _str(keep_names_as)..., names...))
 end
+
+"""
+    to_dummies(df::DataFrame, columns=nothing; separator::AbstractString="_", drop_first::Bool=false,
+               drop_nulls::Bool=false)::DataFrame
+
+Create dummy variables: each of `columns` is replaced by one column of 0 and 1 for each of its values,
+called `"<column><separator><value>"`, which has a 1 in the rows with that value.
+
+- `columns`: a name, a vector of names or a [`Selector`](@ref). All columns if it is `nothing`.
+- `separator`: what goes between the name of the column and the value.
+- `drop_first`: leave out the column of the first value of each, so that the others are independent.
+- `drop_nulls`: make no column for `null`, which is otherwise called `"<column><separator>null"`.
+
+```julia
+to_dummies(DataFrame((; foo = [1, 2], bar = ["a", "b"])), "bar")
+```
+"""
+function to_dummies(
+        df::DataFrame, columns::Union{Nothing, ColId, AbstractVector{<:ColId}, Selector} = nothing;
+        separator::AbstractString = "_", drop_first::Bool = false, drop_nulls::Bool = false
+    )
+    selected = columns === nothing ? String[] :
+        columns isa Selector ? names(select(head(df, 0), columns)) : String.(_name_vector(columns))
+    missing_names = setdiff(selected, names(df))
+    isempty(missing_names) || throw(ArgumentError("to_dummies: no column called $(join(repr.(missing_names), ", "))"))
+    out = polars_dataframe_to_dummies(
+        df, _names(selected)..., columns === nothing, _str(separator)..., drop_first, drop_nulls
+    )
+    return DataFrame(out)
+end
+
+export to_dummies
+
+"""
+    unstack(df::DataFrame; step::Integer, how::Symbol=:vertical, columns=nothing, fill_values=missing)::DataFrame
+
+Unstack a long table to a wide form without doing an aggregation. This can be much faster than a
+[`pivot`](@ref), because it can skip the grouping phase.
+
+- `step`: number of rows in the unstacked frame, or of the new columns for each column with
+  `how = :horizontal`.
+- `how`: direction of the unstack, `:vertical` (the default) or `:horizontal`: whether the values of a
+  column fill the new ones column by column, or row by row.
+- `columns`: the columns to include, as in [`select`](@ref): a name, a [`Selector`](@ref), or a vector
+  of names. All of them if it is `nothing`.
+- `fill_values`: what fills the last new column up if the rows don't divide evenly: one value for all
+  columns, or a vector with one for each.
+
+The new columns are called `"<column>_<number>"`, counting from 0.
+
+```julia
+unstack(DataFrame((; x = 1:5)); step = 2)   # x_0 = [1, 2], x_1 = [3, 4], x_2 = [5, missing]
+```
+"""
+function unstack(df::DataFrame; step::Integer, how::Symbol = :vertical, columns = nothing, fill_values = missing)
+    step > 0 || throw(ArgumentError("step must be positive, got $step"))
+    how in (:vertical, :horizontal) ||
+        throw(ArgumentError("unknown how $(repr(how)), expected one of (:vertical, :horizontal)"))
+    columns === nothing || (df = select(df, columns))
+    height, width = size(df)
+    height == 0 && throw(ArgumentError("cannot unstack a DataFrame without rows"))
+    n_rows, n_cols = how === :vertical ? (step, cld(height, step)) : (cld(height, step), step)
+    column_names = names(df)
+    n_fill = n_cols * n_rows - height
+    if n_fill > 0
+        fills = fill_values isa AbstractVector ? fill_values : fill(fill_values, width)
+        length(fills) == width ||
+            throw(ArgumentError("expected a fill value for each of the $width columns, got $(length(fills))"))
+        df = select(df, Expr[extend_constant(_exact_col(name), value, n_fill) for (name, value) in zip(column_names, fills)])
+    end
+    if how === :horizontal
+        order = _unused_name(column_names)
+        df = drop(sort(with_columns(df, alias(int_range(0, n_cols * n_rows) % n_cols, order)), _exact_col(order)), order)
+    end
+    slices = Expr[
+        alias(slice(_exact_col(name), i * n_rows, n_rows), string(name, '_', lpad(i, ndigits(n_cols), '0')))
+            for name in column_names for i in 0:(n_cols - 1)
+    ]
+    return select(df, slices)
+end
+
+export unstack

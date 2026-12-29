@@ -21,8 +21,13 @@ use polars_plan::prelude::{
 };
 
 use crate::{
-    dataframe::polars_lazy_frame_collect, expr::make_expr, ffi_util::*, guard_error, make_error,
-    polars_error_t, series::make_series, types::*, value::polars_value_type_t,
+    dataframe::{all_frames, collect_all, polars_lazy_frame_collect},
+    expr::make_expr,
+    ffi_util::*,
+    guard_error, make_error, polars_error_t,
+    series::make_series,
+    types::*,
+    value::polars_value_type_t,
 };
 
 /// Calls the user's function on `n` series. Takes ownership of every handle in `inputs`, on failure
@@ -343,8 +348,14 @@ struct Query {
     engine: polars_engine_t,
     notify: CollectNotify,
     handle: *mut c_void,
-    out: *mut *mut polars_dataframe_t,
+    out: QueryOut,
     out_err: *mut *const polars_error_t,
+}
+
+/// Where the result of a query goes: one frame, or an array of this many of them.
+enum QueryOut {
+    One(*mut *mut polars_dataframe_t),
+    All(usize, *mut *mut *mut polars_dataframe_t),
 }
 
 // SAFETY: the caller leaves the pointers alone until `notify` is called.
@@ -364,7 +375,10 @@ impl Query {
         let Query { engine, out, .. } = self;
         let mut frame = self.frame;
         // The frame is dropped in here too, before anyone hears that the query is done.
-        *self.out_err = guard_error(move || polars_lazy_frame_collect(&mut frame, engine, out));
+        *self.out_err = guard_error(move || match out {
+            QueryOut::One(out) => polars_lazy_frame_collect(&mut frame, engine, out),
+            QueryOut::All(n, out) => collect_all(&frame, n, engine, out),
+        });
         // Before `notify`, or the caller's next query might find no idle thread.
         idle_threads().push(thread.clone());
         (self.notify)(self.handle);
@@ -419,7 +433,33 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_async(
             engine,
             notify,
             handle,
-            out,
+            out: QueryOut::One(out),
+            out_err,
+        };
+        tri!(query.start());
+        std::ptr::null()
+    })
+}
+
+/// [`polars_lazy_frame_collect_all`](crate::dataframe::polars_lazy_frame_collect_all) on another thread,
+/// as [`polars_lazy_frame_collect_async`] is for a single query. `out` receives the array of `n` frames.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_collect_all_async(
+    frames: *const *mut polars_lazy_frame_t,
+    n: usize,
+    engine: polars_engine_t,
+    notify: CollectNotify,
+    handle: *mut c_void,
+    out: *mut *mut *mut polars_dataframe_t,
+    out_err: *mut *const polars_error_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let query = Query {
+            frame: tri!(all_frames(frames, n)),
+            engine,
+            notify,
+            handle,
+            out: QueryOut::All(n, out),
             out_err,
         };
         tri!(query.start());

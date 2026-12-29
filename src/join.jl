@@ -94,6 +94,48 @@ crossjoin(
 ) = _join(a, b, Expr[], Expr[], API.PolarsJoinTypeCross; suffix, maintain_order)
 
 """
+    join_where(a::LazyFrame, b::LazyFrame, predicates...; suffix=nothing)::LazyFrame
+    join_where(a::DataFrame, b::DataFrame, predicates...; suffix=nothing)::DataFrame
+
+Perform a join based on one or multiple (in)equality predicates, such as `col("dur") < col("time")`.
+
+This performs an inner join, so only rows where all predicates are true are included in the result,
+and a row from either frame may be included multiple times in the result. The row order of the input
+frames is not preserved.
+
+- `predicates`: (in)equality conditions to join the two frames on, also as a single vector. To accept the
+  rows for which one of several holds, combine them with `|` into one. When a column name occurs in both
+  frames, the predicate has to name the one of `b` with the suffix: `col("time") < col("time_right")`.
+  The name without the suffix is the column of `a`.
+- `suffix`: appended to the name of a column of `b` that `a` has too (upstream default: `"_right"`,
+  applied when `suffix` is left `nothing`).
+
+```julia
+join_where(east, west, col("dur") < col("time"), col("rev") < col("cost"))
+```
+"""
+join_where(a::DataFrame, b::DataFrame, predicates...; suffix::Union{Nothing, AbstractString} = nothing) =
+    join_where(lazy(a), lazy(b), predicates...; suffix) |> collect
+function join_where(a::LazyFrame, b::LazyFrame, predicates...; suffix::Union{Nothing, AbstractString} = nothing)
+    foreach(predicates) do predicate
+        predicate isa AbstractVector ? foreach(_check_join_predicate, predicate) : _check_join_predicate(predicate)
+    end
+    predicates = _expr_vector(predicates)
+    isempty(predicates) && throw(
+        ArgumentError("join_where needs at least one predicate, such as `col(\"a\") < col(\"b\")`")
+    )
+    return LazyFrame(polars_lazy_frame_join_where(a, b, predicates, length(predicates), _str(suffix)...))
+end
+
+"""A predicate that is a value is a mistake: `"a" < "b"` with the names of two columns is a `Bool`."""
+_check_join_predicate(predicate) = nothing
+_check_join_predicate(predicate::Union{Bool, Missing}) = throw(
+    ArgumentError(
+        "join_where takes predicates that are expressions, such as `col(\"a\") < col(\"b\")`, got `$predicate`"
+    )
+)
+
+"""
     join_asof(a, b, on; by=String[], by_left=String[], by_right=String[], strategy::Symbol=:backward,
               tolerance=nothing, allow_eq::Bool=true, check_sortedness::Bool=true,
               suffix=nothing, nulls_equal::Bool=false)
