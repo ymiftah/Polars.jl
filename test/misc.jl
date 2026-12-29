@@ -23,7 +23,7 @@ end
 @testset "nth: two that pick the same column raise" begin
     df = DataFrame((; a = [1, 2], b = [3, 4], c = [5, 6]))
     # a clean PolarsError, not a crash (py-polars functions/test_nth.py::test_nth_duplicate)
-    @test_throws PolarsError select(df, nth(1), nth(1))
+    @test_throws PolarsError select(df, nth(0), nth(0))
 end
 
 @testset "collect(::DataFrame) raises a message that names the right fix" begin

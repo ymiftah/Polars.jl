@@ -147,14 +147,14 @@ Conditions are combined with `&` and `|`, which bind more tightly than compariso
 
 ## Positions: from 1 and from 0
 
-Positions that you write to pick a row or a column *of a frame* count from 1, as everywhere in Julia. Positions *inside an expression* are passed to polars as they are and count from 0, as in Python, and so do the positions that polars returns.
+**Square brackets count from 1, as everywhere in Julia. Functions count from 0, as in Python, and -1 is the last.** The positions that polars returns count from 0 as well.
 
 | | Python | Julia |
 |---|---|---|
 | a value of a frame | `df[0, "qty"]` | `df[1, "qty"]` |
 | rows and columns of a frame | `df[1:3]`, `df[:, 0]` | `df[2:3, :]`, `df[:, 1]` |
 | an element of a `Series` | `s[0]` | `s[1]` |
-| the first column in a query | `pl.nth(0)`, `cs.by_index(0)` | `nth(1)`, `Selectors.by_index(1)` |
+| the first column in a query | `pl.nth(0)`, `cs.by_index(0)` | `nth(0)`, `Selectors.by_index(0)` |
 | the last column | `pl.nth(-1)` | `nth(-1)` |
 | part of a frame | `df.slice(1, 2)` | `slice(df, 1, 2)`: from 0 |
 | the row index | `df.with_row_index()` starts at 0 | `with_row_index(df, "index")` starts at 0 |
@@ -168,7 +168,7 @@ Positions that you write to pick a row or a column *of a frame* count from 1, as
 | columns of a CSV file without a header | `column_1`, `column_2` | the same |
 
 ```@example python
-df[1, "store"], collect(select(df, nth(1))[1])
+df[1, "store"], collect(select(df, nth(0))[1])
 ```
 
 ```@example python
@@ -179,7 +179,14 @@ select(
 )
 ```
 
-So the result of `arg_sort` can be passed to `gather`, but not to `df[rows, :]` without adding 1.
+So the result of `arg_sort` can be passed to `gather`, but in brackets it needs a 1 added. Polars returns positions as unsigned integers, and these are an error in brackets, so that they aren't taken for ones that count from 1:
+
+```@example python
+i = select(df, arg_max(col("price")))[1, 1]
+i, df[Int(i) + 1, :]
+```
+
+An expression has no brackets, as in Python: write `get(expr, 0)` or `gather(expr, [0, 2])`.
 
 ## Defaults that differ
 

@@ -97,15 +97,10 @@ instead, use [`as_expr`](@ref Selectors.as_expr): `as_expr(integer()) - as_expr(
 | `struct_()`, `list()`, `array()`, `nested()` | nested dtypes (`struct_`/`list`/`array` match any inner type) |
 | `by_dtype(dtypes...)` | explicit Julia dtype(s), e.g. `by_dtype(Int64, String)` |
 | `by_name(names...; strict=true)` | explicit column names |
-| `by_index(indices...; strict=true)` | explicit column positions (1-based, see below) |
+| `by_index(indices...; strict=true)` | explicit column positions, counting from 0 |
 | `matches(pattern)` | column names matching a regex |
 | `as_expr(selector)` | not a selector: the expression for the columns `selector` selects |
 | `starts_with(prefixes...)`, `ends_with(suffixes...)`, `contains(substrings...)` | column names by literal substring (regex-escaped internally, not user-facing regex) |
-
-!!! note "`by_index` is 1-based"
-    1-based indexing is the convention everywhere else in this package, matching
-    [`Polars.nth`](@ref). Negative indices count back from the end (`by_index(-1)` is the last
-    column, same as `nth(-1)`).
 """
 module Selectors
 
@@ -354,20 +349,16 @@ module Selectors
     """
         by_index(indices::Integer...; strict::Bool=true)::Selector
 
-    Selects columns by position. **1-based**, matching this package's own [`Polars.nth`](@ref). Negative
-    indices count from the end (`by_index(-1)` is the last column, same as `nth(-1)`). If `strict`
-    (default), an out-of-range index raises a `PolarsError`; if not, it is silently skipped.
+    Selects columns by position, counting from 0 as [`Polars.nth`](@ref) does: `by_index(0)` is the first
+    column. Negative indices count from the end: `by_index(-1)` is the last one. If `strict` (default), an
+    out-of-range index raises a `PolarsError`; if not, it is silently skipped.
 
-    Note: an index of `0` is an `ArgumentError` whatever `strict` is, since there is no column 0 in
-    one-based indexing.
+    Note: brackets count from 1, as everywhere in Julia, so `df[:, 1:3]` has the columns of
+    `by_index(0:2...)`. Before Polars.jl 0.11, `by_index` counted from 1 as well.
     """
     function by_index(indices::Vector{<:Integer}; strict::Bool = true)
-        any(iszero, indices) && throw(
-            ArgumentError("by_index is 1-based: indices must be ≥ 1 (or negative to count from the end), got 0")
-        )
-        zero_based = Int64[i < 0 ? Int64(i) : Int64(i) - 1 for i in indices]
-        out = API.polars_expr_selector_by_index(zero_based, length(zero_based), strict)
-        return _wrap(out)
+        indices = convert(Vector{Int64}, indices)
+        return _wrap(API.polars_expr_selector_by_index(indices, length(indices), strict))
     end
     by_index(indices::Integer...; strict::Bool = true) = by_index(collect(Int, indices); strict)
 

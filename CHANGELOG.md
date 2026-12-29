@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- **`nth` and `Selectors.by_index` count from 0, as in Python and as all other functions here do. `nth(1)` is now the second column, without an error: subtract 1 from the positive positions in your code.** Negative ones stay as they are. Brackets still count from 1.
+- An unsigned integer as the number of a row, in `df[i, :]` or `series[i]`, is an error. These come from functions such as `arg_max` and `arg_sort`, which count from 0, so they gave the row before the right one. Write `Int(i) + 1` for a position, and `Int(i)` for a number that counts from 1, such as a length.
 - `print(df)` and `string(df)` give the table instead of one line with the size.
 - `write_parquet` into a folder that doesn't exist raises a `PolarsError` instead of a `SystemError`.
 - A `nothing` in the values of a column raises an `ArgumentError`, which says to use `missing`, instead of a `PolarsError`.

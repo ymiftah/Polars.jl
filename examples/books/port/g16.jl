@@ -2,7 +2,7 @@
 using CategoricalArrays
 value("g16-01", string(Polars.version()), string(Polars.version()))
 trips = read_parquet("data/citibike/*.parquet")
-show(stdout, MIME"text/plain"(), select(head(trips, 5), nth(1), nth(2), nth(3), nth(4))); println()
+show(stdout, MIME"text/plain"(), select(head(trips, 5), nth(0), nth(1), nth(2), nth(3))); println()
 ran("g16-02", trips)
 skip("g16-03", "plotting", "import altair")
 duration_h = Dt.total_seconds(col("duration")) / 3600

@@ -73,8 +73,8 @@ exclude
 select(df, Selectors.starts_with("f"))
 ```
 
-!!! note "1-based indexing"
-    `Selectors.by_index` uses Julia's 1-based indexing (matching [`nth`](@ref)), unlike Python Polars' 0-based `cs.by_index`. Negative indices count from the end (`Selectors.by_index(-1)` is the last column).
+!!! note "Positions count from 0"
+    `Selectors.by_index(0)` is the first column and `Selectors.by_index(-1)` the last one, as in Python and as for [`nth`](@ref). Only brackets count from 1: `df[:, 1]` is the first column. See [Positions: from 1 and from 0](@ref).
 
 ## Set operations
 

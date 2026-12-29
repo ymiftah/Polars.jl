@@ -15,8 +15,8 @@ trips = sort(read_csv("data/citibike/202403-citibike-tripdata.csv"; options...),
 println("read_csv: ", round(time() - t; digits = 2), " s")
 value("g01-08", size(trips, 1), 2663295)
 
-gap("g01-09", "df[:, 1:4]: some columns by position"; workaround = "select(df, Selectors.by_index(1:4))")
-foreach(r -> println(devnull, select(trips, Selectors.by_index(collect(r)))), (1:4, 5:8, 9:13))
+gap("g01-09", "df[:, 1:4]: some columns by position"; workaround = "select(df, Selectors.by_index(0:3))")
+foreach(r -> println(devnull, select(trips, Selectors.by_index(collect(r .- 1)))), (1:4, 5:8, 9:13))
 ran("g01-09")
 skip("g01-10", "docs", "shell command")
 
@@ -91,7 +91,7 @@ trips = select(
     "neighborhood_end", "borough_start", "borough_end", "lat_start", "lon_start", "lat_end", "lon_end", "distance",
 )
 ran("g01-19")
-foreach(r -> println(devnull, select(trips, Selectors.by_index(collect(r)))), (1:4, 5:7, 8:11, 12:16))
+foreach(r -> println(devnull, select(trips, Selectors.by_index(collect(r .- 1)))), (1:4, 5:7, 8:11, 12:16))
 ran("g01-20")
 
 trips_per_day = agg(group_by_dynamic(sort(trips, "datetime_start"), "datetime_start", ["borough_start"]; every = "1d"), len() |> alias("num_trips"))

@@ -50,3 +50,23 @@
     @test names(odd[:, ["*", "^a"]]) == ["*", "^a"]
     @test names(odd[1:1, :]) == ["*", "^a", "ab"]
 end
+
+@testset "positions of polars, which count from 0, are refused in brackets" begin
+    df = DataFrame((; x = [10, 30, 20], y = ["a", "b", "c"]))
+    positions(e) = select(df, e |> alias("i"))["i"]
+    i, order = positions(arg_max(col("x")))[1], positions(arg_sort(col("x")))
+    @test i === 0x00000001 && df[Int(i) + 1, :] == (x = 30, y = "b")
+    @test collect(df[Int.(order) .+ 1, "x"]) == [10, 20, 30]
+    maybe = positions(when(col("x") > 10, lit(UInt32(1)), lit(missing)))
+    @test eltype(maybe) == Union{Missing, UInt32}
+    for rows in (i, order, collect(order), maybe, 0x01:0x02, 0x02, UInt64[1])
+        for f in (() -> df[rows, :], () -> df[rows, ["x"]], () -> df[rows, "x"], () -> df["x"][rows])
+            @test_throws "count from 0" f()
+        end
+    end
+    @test_throws "`Int(i) + 1`" Polars.item(df, i, "x")
+    @test_throws "`Int.(i) .+ 1`" df[order, :]
+    # other vectors have the errors that they had
+    @test_throws "can't select rows by a value of type" df[[missing], :]
+    @test df[Int8(2), "x"] == df["x"][Int32(2)] == 30
+end

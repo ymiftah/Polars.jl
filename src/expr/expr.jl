@@ -395,16 +395,13 @@ _not_a_column(::Pair) =
     nth(n::Int64)::Polars.Expr
 
 Returns an expression referencing the nth column in a dataframe.
-The `n` argument is *one indexing based*, meaning that columns start at 1.
-Negative numbers reference columns starting from the end.
+`n` counts from 0: `nth(0)` is the first column. Negative numbers reference columns starting from the
+end: `nth(-1)` is the last one.
 
-Note: `n = 0` is an `ArgumentError`, since there is no column 0 in one-based indexing.
+Note: brackets count from 1, as everywhere in Julia, so `df[:, 1]` is the column of `nth(0)`. Before
+Polars.jl 0.11, `nth` counted from 1 as well.
 """
-function nth(n)
-    iszero(n) && throw(ArgumentError("nth is 1-based: n must be ≥ 1 (or negative to count from the end), got 0"))
-    n_zero = n < 0 ? n : n - 1
-    return Expr(polars_expr_nth(n_zero))
-end
+nth(n) = Expr(polars_expr_nth(n))
 
 """
     element()::Polars.Expr
@@ -722,7 +719,7 @@ end
     gen_impl_expr!(polars_expr_implode, Expr::implode, "Collects every value of `expr` in the current context (or per group, inside `agg`) into a single `List` value (see [List](@ref expr-list)).")
     gen_impl_expr!(polars_expr_reverse, Expr::reverse, "Reverses the row order of `expr`'s values.")
 
-    gen_impl_expr!(polars_expr_arg_unique, Expr::arg_unique, "The row indices of the first occurrence of each distinct value of `expr`, in order of first appearance.")
+    gen_impl_expr!(polars_expr_arg_unique, Expr::arg_unique, "The row indices of the first occurrence of each distinct value of `expr`, counting from 0, in order of first appearance.")
     gen_impl_expr!(polars_expr_to_physical, Expr::to_physical, "The physical (storage) representation of `expr` -- e.g. a `Date` becomes its `Int32` days-since-epoch, a `Categorical` its `UInt32` index. Leaves already-physical dtypes unchanged.")
     gen_impl_expr!(polars_expr_lower_bound, Expr::lower_bound, "A single-row column holding the smallest value `expr`'s dtype can represent.")
     gen_impl_expr!(polars_expr_upper_bound, Expr::upper_bound, "A single-row column holding the largest value `expr`'s dtype can represent.")
@@ -1159,7 +1156,7 @@ export sort_by
 """
     arg_sort(expr::Polars.Expr; descending::Bool=false, nulls_last::Bool=false)::Polars.Expr
 
-Returns the index values that would sort `expr`.
+Returns the index values that would sort `expr`, counting from 0.
 """
 @wrap_expr_method arg_sort(
     expr::Expr; descending::Bool = false, nulls_last::Bool = false

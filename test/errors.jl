@@ -251,7 +251,8 @@ end
         @test contains(error_text(() -> startswith(col("b"), "x")), "Strings.starts_with")
         @test contains(error_text(() -> occursin("x", col("b"))), "Strings.contains")
         @test contains(error_text(() -> a // 2), "`fld(a, b)`")
-        @test contains(error_text(() -> col(1)), "`nth(1)`")
+        @test contains(error_text(() -> col(1)), "`nth(0)`")
+        @test contains(error_text(() -> a[1]), "`get(expr, 0)`")
         @test contains(error_text(() -> cast(a, :Float64)), "cast(expr, Float64)")
     end
     @testset "arguments" begin

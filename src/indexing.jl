@@ -13,7 +13,9 @@ The given rows of the given columns, as a `DataFrame`.
 - `rows`: a range or a vector of positions, a vector with a `Bool` for each row, or `:` for all of
   them. A single position gives the row as a `NamedTuple`, or the value if there is a single column too.
 
-Rows and columns count from 1. To select rows by a condition, [`filter`](@ref) is faster than a
+Rows and columns count from 1. The positions that polars returns count from 0, such as those of
+[`arg_max`](@ref) and [`arg_sort`](@ref). They are unsigned integers, which are an error as the number of a
+row: write `Int(i) + 1` for such a position. To select rows by a condition, [`filter`](@ref) is faster than a
 vector of `Bool`s, and allows it to be `missing`.
 """
 Base.getindex(df::DataFrame, ::Colon) = df
@@ -42,6 +44,29 @@ end
 _rows(df, rows::AbstractVector{Union{Missing, Bool}}, columns) = throw(
     ArgumentError("can't select rows by a vector with `missing` in it: use `coalesce.(rows, false)`, or `filter`")
 )
+
+# Every position that polars returns is unsigned and counts from 0. Taken as one that counts from 1, it gives the
+# row before, or an error only if it is 0. Julia code has next to no other unsigned numbers of rows.
+const _UnsignedVector = Union{
+    AbstractVector{<:Unsigned}, AbstractVector{Union{Missing, UInt32}}, AbstractVector{Union{Missing, UInt64}},
+}
+Base.getindex(::Series, i::Unsigned) = _unsigned_index(i)
+Base.getindex(::Series, i::_UnsignedVector) = _unsigned_index(i)
+Base.getindex(::Series, i::UnitRange{<:Unsigned}) = _unsigned_index(i)
+Base.getindex(::DataFrame, row::Unsigned, ::_Columns) = _unsigned_index(row)
+_rows(_, rows::_UnsignedVector, _) = _unsigned_index(rows)
+@noinline function _unsigned_index(i)
+    int = i isa AbstractVector ? "Int.(i)" : "Int(i)"
+    plus = i isa AbstractVector ? ".+" : "+"
+    throw(
+        ArgumentError(
+            "can't index with a `$(nomissing(eltype(i)))`, which polars returns for positions. These count from 0 (`arg_max`, `arg_sort`, " *
+                "`with_row_index`, ...). Brackets count from 1: write `$int $plus 1` for such a position, or `$int` if it " *
+                "counts from 1 already, as a length or a rank does"
+        )
+    )
+end
+
 _rows(df, rows, columns) = throw(ArgumentError("can't select rows by a value of type `$(typeof(rows))`"))
 
 Base.axes(df::DataFrame) = map(Base.OneTo, size(df))

@@ -100,18 +100,18 @@ end
 end
 
 # py-polars: functions/test_nth.py::test_nth, ::test_nth_duplicate
-@testset "nth: parametrized cases (1-based) and duplicates" begin
+@testset "nth: parametrized cases and duplicates" begin
     df = DataFrame((; a = [1, 2], b = [3, 4], c = [5, 6]))
     for (exprs, expected) in [
-            ((nth(1),), ["a"]), ((nth(-1),), ["c"]), ((nth(3), nth(2)), ["c", "b"]),
-            ((nth(3), nth(-2), nth(1)), ["c", "b", "a"]),
-            ((Selectors.by_index(3, -2, 1),), ["c", "b", "a"]),
+            ((nth(0),), ["a"]), ((nth(-1),), ["c"]), ((nth(2), nth(1)), ["c", "b"]),
+            ((nth(2), nth(-2), nth(0)), ["c", "b", "a"]),
+            ((Selectors.by_index(2, -2, 0),), ["c", "b", "a"]),
         ]
         r = select(df, exprs...)
         @test names(r) == expected
         @test all(collect(r[n]) == collect(df[n]) for n in expected)
     end
     one = DataFrame((; a = [1, 2]))
-    @test_throws PolarsError select(one, nth(1), nth(1))
-    @test_throws PolarsError select(one, Selectors.by_index(1, 1))
+    @test_throws PolarsError select(one, nth(0), nth(0))
+    @test_throws PolarsError select(one, Selectors.by_index(0, 0))
 end

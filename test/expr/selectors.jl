@@ -63,29 +63,26 @@ end
     @test_throws MethodError exclude("a", Int64)
 end
 
-@testset "Selectors.by_index: 1-based, negative, cross-checked against nth" begin
+@testset "Selectors.by_index: from 0, negative, cross-checked against nth" begin
     df = DataFrame((; a = [1, 2, 3], b = [4, 5, 6], c = [7, 8, 9]))
 
-    for i in (1, -1)
-        @test names(select(df, S.by_index(i))) == names(select(df, nth(i)))
+    for (i, name) in (0 => "a", 1 => "b", 2 => "c", -1 => "c", -3 => "a")
+        @test names(select(df, S.by_index(i))) == names(select(df, nth(i))) == [name]
     end
-    # there is no column 0 in 1-based indexing; it used to silently select the *last* column
-    @test_throws ArgumentError nth(0)
-    @test_throws ArgumentError S.by_index(0)
-    @test_throws ArgumentError S.by_index(1, 0; strict = false)
 
-    @test names(select(df, S.by_index(1, 3))) == ["a", "c"]
+    @test names(select(df, S.by_index(0, 2))) == ["a", "c"]
     # `ByIndex` (like `ByName`) returns columns in call order, not schema order -- verified live,
     # not assumed (it would be an easy, wrong guess that these come back schema-sorted instead).
-    @test names(select(df, S.by_index(3, 1))) == ["c", "a"]
-    @test names(select(df, S.by_index(-1, 1))) == ["c", "a"]
+    @test names(select(df, S.by_index(2, 0))) == ["c", "a"]
+    @test names(select(df, S.by_index(-1, 0))) == ["c", "a"]
 
     # strict (default): an out-of-range index raises
-    @test_throws PolarsError select(df, S.by_index(99))
+    @test_throws PolarsError select(df, S.by_index(3))
+    @test_throws PolarsError select(df, nth(3))
     @test_throws PolarsError select(df, S.by_index([99]))
 
     # non-strict: an out-of-range index is silently skipped
-    @test names(select(df, S.by_index(99; strict = false))) == String[]
+    @test names(select(df, S.by_index(3; strict = false))) == String[]
 
     # zero indices is a legitimate selector matching zero columns, not an error
     @test size(select(df, S.by_index())) == (0, 0)
@@ -290,13 +287,13 @@ end
     # `Integer` on the way in.
     df = DataFrame((; a = [1], b = [2], c = [3]))
 
-    @test names(select(df, S.by_index(Int32(1), Int32(3)))) == ["a", "c"]
-    @test names(select(df, S.by_index(Int8(2)))) == ["b"]
-    @test names(select(df, S.by_index(UInt16(1)))) == ["a"]
+    @test names(select(df, S.by_index(Int32(0), Int32(2)))) == ["a", "c"]
+    @test names(select(df, S.by_index(Int8(1)))) == ["b"]
+    @test names(select(df, S.by_index(UInt16(0)))) == ["a"]
     @test names(select(df, S.by_index(Int32(-1)))) == ["c"]
 
     # the vector form keeps working for any Integer element type
-    @test names(select(df, S.by_index(Int32[1, 2]))) == ["a", "b"]
+    @test names(select(df, S.by_index(Int32[0, 1]))) == ["a", "b"]
 end
 
 @testset "Selectors.as_expr: compute with the selected columns" begin
@@ -429,15 +426,15 @@ selector_names(df, selector) = names(select(df, selector))
         @test selector_names(py, S.by_dtype(T)) == [name]
     end
 
-    @test selector_names(df, S.by_index(1)) == ["abc"]
-    @test selector_names(df, nth(1)) == ["abc"]
-    @test names(select(df, nth(1), nth(2), nth(3))) == ["abc", "bbb", "cde"]
-    @test selector_names(df, S.by_index(1, 2, 3)) == ["abc", "bbb", "cde"]
+    @test selector_names(df, S.by_index(0)) == ["abc"]
+    @test selector_names(df, nth(0)) == ["abc"]
+    @test names(select(df, nth(0), nth(1), nth(2))) == ["abc", "bbb", "cde"]
+    @test selector_names(df, S.by_index(0, 1, 2)) == ["abc", "bbb", "cde"]
     @test selector_names(df, S.by_index(-1)) == ["qqR"]
     @test selector_names(df, S.by_index(-3, -2, -1)) == ["Lmn", "opp", "qqR"]
-    @test selector_names(df, S.by_index(collect(1:3))) == ["abc", "bbb", "cde"]
-    @test selector_names(df, S.by_index([1; -3:-1])) == ["abc", "Lmn", "opp", "qqR"]
-    @test selector_names(df, ~S.by_index(collect(1:2:length(names(df))))) == ["bbb", "def", "fgg", "JJK", "opp"]
+    @test selector_names(df, S.by_index(collect(0:2))) == ["abc", "bbb", "cde"]
+    @test selector_names(df, S.by_index([0; -3:-1])) == ["abc", "Lmn", "opp", "qqR"]
+    @test selector_names(df, ~S.by_index(collect(0:2:(length(names(df)) - 1)))) == ["bbb", "def", "fgg", "JJK", "opp"]
     @test_throws PolarsError select(df, S.by_index(1000))
     @test_throws MethodError S.by_index("one")
     @test_throws MethodError S.by_index(["two", "three"])
