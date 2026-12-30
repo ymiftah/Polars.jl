@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.13.0
+
+### Breaking
+
+Where a call gave another result than the same one in Python, it now gives that of Python:
+
+- **A number has no type of its own.** An `Int8` column plus `1` is `Int8`, a `Float32` column times `2.5` is `Float32`, and `lit(1)` alone is an `Int32`. The results were `Int64` and `Float64` before. This is about `Int64` and `Float64` values, the types of numbers that you just write. For a value with a type, write `lit(1; dtype = Int64)` or `Int16(1)`.
+- **A string is the name of a column next to `-`, `*`, `/`, `^`, `&` and `|`, in `is_between`, and in `when`.** It was a value before. Write `lit("text")` for a value. Next to `+` and in comparisons, it still is one.
+- **`shift(expr)`, `pct_change(expr)`, `head(expr)` and others with an expression alone use their defaults,** such as 1 row, instead of taking the expression for the number. So with `|>`, the argument can't be an expression: write `shift(col("a"), col("n"))` instead of `col("a") |> shift(col("n"))`.
+- **A `Dates` period is a length of time in microseconds,** as a `timedelta` is, except for a `Nanosecond`. Next to a column in nanoseconds, use a `Nanosecond` if you need all digits.
+- **A dictionary with names as keys is a struct,** instead of a list of its pairs. Rows with other fields than the first one are combined, with `missing` for the fields that aren't there. The names of a `Dict` are sorted, as it has no order.
+- **A column without values, such as `[]`, or only `missing` has the type `Missing`** instead of being an error.
+- **The values of an `@enum` are those of an `Enum` column,** in the order of the enum, instead of an error.
+- **`unpivot(df, on; index)` takes the columns to unpivot first.** Without `on`, these are all the others, and with an empty one, none.
+- **`Strings.to_datetime` takes the time unit from the format:** milliseconds for `%.3f` and nanoseconds for `%.9f`. Write `time_unit = :us` for what it did before.
+- **`describe` gives numbers as numbers** instead of text, for more kinds of columns, and with the values that Python gives.
+- **`sample_n` and `sample_frac` don't sort the sample by default.** With a `seed`, they give the values of Python. Write `shuffle = false` for the order of the column.
+- **`head(df, -2)` and `tail(df, -2)` leave out 2 rows,** instead of being an error. For a `LazyFrame`, they still are.
+- **`drop_nulls(df, String[])` drops nothing.** It looked at all columns before, as `drop_nulls(df)` does.
+
+### New
+
+- **The names of Python's options are accepted next to those of Julia:** `descending`, `maintain_order`, `subset`, `by`, `on`, `left_on`, `right_on`, `group_by`, `window_size`, `decimals`, `base`, `time_unit`, `literal`, `allow_exact_matches` and others. `write_parquet(df, path)` and the other functions that write take the frame first too.
+- **Options:** `nulls_last` for each of the columns to sort by, `top_k(...; reverse)`, `Strings.to_datetime(...; time_zone, ambiguous)`, `Strings.split(...; inclusive)`, `Dt.second(...; fractional)`, `hive_schema` and `try_parse_hive_dates`, `columns` for `read_csv`, `read_parquet` and `read_ipc`, `coalesce` for all joins, `on_columns` and the name of an aggregation for `pivot`, `seed` for a random `rank`, `cast(df, "a" => Float64)`, and the unit, time zone, width or elements for `Selectors.datetime`, `duration`, `array` and `list`.
+- **Selectors for the names of columns:** `drop`, `unique`, `drop_nulls`, `unpivot`, `pivot`, `explode` and others accept a `Selector`.
+- `value_counts` and `n_unique` of a `Series`, `describe` of a `Series` and a `LazyFrame`, `slice` with a negative length, `clamp`, `asin`, `acos`, `atan`, `asinh`, `acosh` and `atanh` of an expression, `Matrix(df)` and `copy(df)`.
+- **`Enum` columns:** `cast_enum` casts to strings that can only be one of the categories given, and that are sorted in the order of these. The categories can also come from a Julia `@enum`.
+- **Reading CSV files:** `read_csv` and `scan_csv` take `null_values` (several values, or one for each column), `schema`, `infer_schema`, `decimal_comma`, `eol_char`, `skip_lines` and `raise_if_empty`.
+- **Partitioned files:** `sink_csv`, `sink_ipc` and `sink_ndjson` take a `PartitionByKey`, as `sink_parquet` does.
+- **Business days:** `business_day_count`, `Dt.add_business_days` and `Dt.is_business_day`, and `Dt.days_in_month`.
+- **Text:** `Strings.replace_many`, `extract_many`, `find_many`, `encode`, `decode` and `normalize`.
+- **Expressions:** `is_close` and `≈`, `is_sorted`, `round_sig_figs` and `trunc`.
+- **Frames:** `drop_nans`, `isempty(df)` and `cor(df)`.
+
+### Fixed
+
+- `fill_null(expr, -1)` and `when(condition, expr, -1)` turned a `UInt64` column into `Float64`, without all of its digits.
+- `Strings.json_decode` with a `Period`, such as `Second`, took the number for milliseconds. `datetime("year", "month", "day")` gave `missing`.
+- `mean`, `std` and `quantile` of a `Series` of decimals were rounded to the digits of the values.
+- Calls that work in Python and were an error: `min_horizontal(col("a"), 0)`, `concat_list` with numbers, `Strings.slice(expr, -4)` and `Lists.slice` without a length, `qcut(expr, 4)`, `len(expr)`, `Dt.combine` with a `Time`, `cast(expr, Vector{String})`, `col("a") & 1` for a `UInt64`, `DataFrame()`, `DataFrame(series)`, and a value of a CategoricalArray next to a column.
+- Reading the result of `is_in` for a column of structs or lists with nulls was an error.
+- Reading a whole `Categorical` or `Enum` column takes a tenth of the time or less.
+- Calling an expression by mistake, as in `col("a")(1)`, has an error that says so. On Julia 1.12, showing the error could take forever.
+- Names of columns can have a NUL character, as those of a CSV file in UTF-16 do.
+- An error of polars names the options as they are called in Julia, and a type that polars doesn't have, such as a `Month` or a `Set`, gives an error that says what to use.
+
 ## 0.12.0
 
 ### Breaking

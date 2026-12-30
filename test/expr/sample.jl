@@ -14,7 +14,7 @@
     @test length(r_wr[:s]) == 30
 
     for seed in 0:4
-        @test issorted(select(df, sample_n(col("x"), 15; seed))[:x])
+        @test issorted(select(df, sample_n(col("x"), 15; shuffle = false, seed))[:x])
         @test !issorted(select(df, sample_n(col("x"), 15; shuffle = true, seed))[:x])
     end
 
@@ -63,4 +63,20 @@ end
     @test_throws ArgumentError Polars.sample(a; n = 3, fraction = 0.5)
     @test_throws PolarsError run(Polars.sample(a; n = 30))
     @test_throws PolarsError run(Polars.sample(a; fraction = 1.5))
+end
+
+# With a seed, the values and their order are those of Python.
+@testset "the same sample as in Python" begin
+    df = DataFrame((; a = 0:9))
+    a = col("a")
+    column(e) = collect(select(df, alias(e, "r"))["r"])
+    @test column(sample_n(a, 4; seed = 1)) == [9, 5, 0, 7] == column(a |> sample_n(4; seed = 1))
+    @test column(sample_n(a, 4; seed = 1, shuffle = false)) == [0, 5, 7, 9]
+    @test column(sample_n(a, 4; seed = 1, with_replacement = true)) == [8, 7, 1, 7]
+    @test column(sample_frac(a, 0.3; seed = 3)) == [0, 5, 8] == column(Polars.sample(a; fraction = 0.3, seed = 3))
+    @test collect(Polars.sample(df, 4; seed = 1)["a"]) == [9, 5, 0, 7]
+    ties = DataFrame((; a = fill(1, 5)))
+    @test collect(select(ties, rank(a; method = :random, seed = 1))["a"]) == [3, 4, 2, 5, 1]
+    @test collect(select(ties, rank(a; method = :random, seed = 2, descending = true))["a"]) == [1, 5, 4, 3, 2]
+    @test sort(collect(select(ties, rank(a; method = :random))["a"])) == 1:5
 end

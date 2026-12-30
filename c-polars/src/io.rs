@@ -18,7 +18,7 @@ use crate::dataframe::{for_json, with_own_lock};
 use crate::ffi_util::*;
 use crate::sink_file::{file_provider, sink_target, SinkState};
 use crate::types::*;
-use crate::{guard_error, make_error, polars_error_t, Failed};
+use crate::{guard_error, polars_error_t, Failed};
 
 /// `CsvWriterOptions::batch_size`, a fixed internal chunking knob this wrapper doesn't expose as
 /// a user-facing option. `1024` is a compile-time-checked non-zero constant, so this can never
@@ -266,6 +266,40 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_parquet_sources(
     })
 }
 
+/// Sets the types of the partition columns of a hive partitioned dataset, for a scan of Parquet or IPC files.
+/// `schema` is a frame with these columns, or null, and `try_parse_dates` whether to look for dates and
+/// times in the columns that it doesn't have.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_scan_set_hive_types(
+    lf: *mut polars_lazy_frame_t,
+    schema: *const polars_dataframe_t,
+    try_parse_dates: bool,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let mut lf = (*lf).inner.clone();
+        let mut plan = &mut lf.logical_plan;
+        // A row index comes after the scan.
+        while let DslPlan::MapFunction { input, .. } = plan {
+            plan = Arc::make_mut(input);
+        }
+        let DslPlan::Scan {
+            unified_scan_args,
+            cached_ir,
+            ..
+        } = plan
+        else {
+            return crate::make_error("not a scan of files");
+        };
+        let options = &mut unified_scan_args.hive_options;
+        options.schema = schema.as_ref().map(|df| df.inner.schema().clone());
+        options.try_parse_dates = try_parse_dates;
+        *cached_ir = Default::default();
+        *out = make_lazy_frame(lf);
+        std::ptr::null()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn scan_parquet(
     sources: ScanSources,
@@ -363,163 +397,11 @@ unsafe fn scan_parquet(
     }
 }
 
+/// Scans the CSV files at `n_paths` paths. If `n_paths` is 0, the contents of one file are at `data`.
+/// `schema_overrides` is a frame whose columns have the types to use for the columns of these names.
+/// `n_new_columns` names replace those of the first columns.
 #[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_scan_csv(
-    path: *const u8,
-    pathlen: usize,
-    n_rows: *const usize,
-    row_index_name: *const u8,
-    row_index_name_len: usize,
-    row_index_offset: u32,
-    has_header: bool,
-    separator: u8,
-    quote_char: *const u8,
-    comment_prefix: *const u8,
-    comment_prefix_len: usize,
-    skip_rows: usize,
-    skip_rows_after_header: usize,
-    null_value: *const u8,
-    null_value_len: usize,
-    missing_is_null: bool,
-    truncate_ragged_lines: bool,
-    try_parse_dates: bool,
-    infer_schema_length: *const usize,
-    ignore_errors: bool,
-    low_memory: bool,
-    rechunk: bool,
-    cache: bool,
-    glob: bool,
-    include_file_paths: *const u8,
-    include_file_paths_len: usize,
-    allow_missing_columns: bool,
-    cloud_options: *const polars_cloud_options_t,
-    out: *mut *mut polars_lazy_frame_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        polars_lazy_frame_scan_csv_with_options(
-            &path,
-            &pathlen,
-            1,
-            std::ptr::null(),
-            0,
-            n_rows,
-            row_index_name,
-            row_index_name_len,
-            row_index_offset,
-            has_header,
-            separator,
-            quote_char,
-            comment_prefix,
-            comment_prefix_len,
-            skip_rows,
-            skip_rows_after_header,
-            null_value,
-            null_value_len,
-            missing_is_null,
-            truncate_ragged_lines,
-            try_parse_dates,
-            infer_schema_length,
-            ignore_errors,
-            low_memory,
-            rechunk,
-            cache,
-            glob,
-            include_file_paths,
-            include_file_paths_len,
-            allow_missing_columns,
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            polars_csv_encoding_t::PolarsCsvEncodingUtf8,
-            cloud_options,
-            out,
-        )
-    })
-}
-
-/// [`polars_lazy_frame_scan_csv`] that also takes `schema_overrides`: a frame whose columns have the
-/// names and types to read the file's columns as, or null. Its rows don't matter.
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_schema(
-    path: *const u8,
-    pathlen: usize,
-    n_rows: *const usize,
-    row_index_name: *const u8,
-    row_index_name_len: usize,
-    row_index_offset: u32,
-    has_header: bool,
-    separator: u8,
-    quote_char: *const u8,
-    comment_prefix: *const u8,
-    comment_prefix_len: usize,
-    skip_rows: usize,
-    skip_rows_after_header: usize,
-    null_value: *const u8,
-    null_value_len: usize,
-    missing_is_null: bool,
-    truncate_ragged_lines: bool,
-    try_parse_dates: bool,
-    infer_schema_length: *const usize,
-    ignore_errors: bool,
-    low_memory: bool,
-    rechunk: bool,
-    cache: bool,
-    glob: bool,
-    include_file_paths: *const u8,
-    include_file_paths_len: usize,
-    allow_missing_columns: bool,
-    schema_overrides: *const polars_dataframe_t,
-    cloud_options: *const polars_cloud_options_t,
-    out: *mut *mut polars_lazy_frame_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        polars_lazy_frame_scan_csv_with_options(
-            &path,
-            &pathlen,
-            1,
-            std::ptr::null(),
-            0,
-            n_rows,
-            row_index_name,
-            row_index_name_len,
-            row_index_offset,
-            has_header,
-            separator,
-            quote_char,
-            comment_prefix,
-            comment_prefix_len,
-            skip_rows,
-            skip_rows_after_header,
-            null_value,
-            null_value_len,
-            missing_is_null,
-            truncate_ragged_lines,
-            try_parse_dates,
-            infer_schema_length,
-            ignore_errors,
-            low_memory,
-            rechunk,
-            cache,
-            glob,
-            include_file_paths,
-            include_file_paths_len,
-            allow_missing_columns,
-            schema_overrides,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            polars_csv_encoding_t::PolarsCsvEncodingUtf8,
-            cloud_options,
-            out,
-        )
-    })
-}
-
-/// [`polars_lazy_frame_scan_csv_with_schema`] with more options, and for the files at `n_paths` paths. If
-/// `paths` is null, the file is the `datalen` bytes in memory at `data`. `new_columns` are `n_new_columns` names for the first columns,
-/// instead of those of the header or of `column_1`, ...
-#[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_options(
     paths: *const *const u8,
     path_lens: *const usize,
@@ -559,6 +441,115 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_options(
     cloud_options: *const polars_cloud_options_t,
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
+    guard_error(|| {
+        polars_lazy_frame_scan_csv_with_format(
+            paths,
+            path_lens,
+            n_paths,
+            data,
+            datalen,
+            n_rows,
+            row_index_name,
+            row_index_name_len,
+            row_index_offset,
+            has_header,
+            separator,
+            quote_char,
+            comment_prefix,
+            comment_prefix_len,
+            skip_rows,
+            skip_rows_after_header,
+            null_value,
+            null_value_len,
+            missing_is_null,
+            truncate_ragged_lines,
+            try_parse_dates,
+            infer_schema_length,
+            ignore_errors,
+            low_memory,
+            rechunk,
+            cache,
+            glob,
+            include_file_paths,
+            include_file_paths_len,
+            allow_missing_columns,
+            schema_overrides,
+            new_columns,
+            new_column_lens,
+            n_new_columns,
+            encoding,
+            0,
+            b'\n',
+            false,
+            true,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            cloud_options,
+            out,
+        )
+    })
+}
+
+/// [`polars_lazy_frame_scan_csv_with_options`] with the rest of the options of `pl.scan_csv`. `null_values`
+/// take the place of `null_value`: those of all columns, or with as many `null_value_columns`, one for
+/// each of these. `schema` is an empty frame with the names and types of all columns.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
+    paths: *const *const u8,
+    path_lens: *const usize,
+    n_paths: usize,
+    data: *const u8,
+    datalen: usize,
+    n_rows: *const usize,
+    row_index_name: *const u8,
+    row_index_name_len: usize,
+    row_index_offset: u32,
+    has_header: bool,
+    separator: u8,
+    quote_char: *const u8,
+    comment_prefix: *const u8,
+    comment_prefix_len: usize,
+    skip_rows: usize,
+    skip_rows_after_header: usize,
+    null_value: *const u8,
+    null_value_len: usize,
+    missing_is_null: bool,
+    truncate_ragged_lines: bool,
+    try_parse_dates: bool,
+    infer_schema_length: *const usize,
+    ignore_errors: bool,
+    low_memory: bool,
+    rechunk: bool,
+    cache: bool,
+    glob: bool,
+    include_file_paths: *const u8,
+    include_file_paths_len: usize,
+    allow_missing_columns: bool,
+    schema_overrides: *const polars_dataframe_t,
+    new_columns: *const *const u8,
+    new_column_lens: *const usize,
+    n_new_columns: usize,
+    encoding: polars_csv_encoding_t,
+    skip_lines: usize,
+    eol_char: u8,
+    decimal_comma: bool,
+    raise_if_empty: bool,
+    null_values: *const *const u8,
+    null_value_lens: *const usize,
+    n_null_values: usize,
+    null_value_columns: *const *const u8,
+    null_value_column_lens: *const usize,
+    n_null_value_columns: usize,
+    schema: *const polars_dataframe_t,
+    cloud_options: *const polars_cloud_options_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
     // See the matching comment on `polars_lazy_frame_scan_parquet` above: `reader.finish()` is
     // also purely lazy DSL node construction (no file content is read yet), but is guarded as
     // defense-in-depth the same way.
@@ -566,6 +557,21 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_options(
         let row_index_name = tri!(read_opt_str(row_index_name, row_index_name_len));
         let comment_prefix = tri!(read_opt_str(comment_prefix, comment_prefix_len));
         let null_value = tri!(read_opt_str(null_value, null_value_len));
+        let null_values = tri!(read_names(null_values, null_value_lens, n_null_values));
+        let null_value_columns = tri!(read_names(
+            null_value_columns,
+            null_value_column_lens,
+            n_null_value_columns
+        ));
+        let null_values = if !null_value_columns.is_empty() {
+            Some(NullValues::Named(
+                null_value_columns.into_iter().zip(null_values).collect(),
+            ))
+        } else if !null_values.is_empty() {
+            Some(NullValues::AllColumns(null_values))
+        } else {
+            null_value.map(NullValues::AllColumnsSingle)
+        };
         let include_file_paths = tri!(read_opt_str(include_file_paths, include_file_paths_len));
         let (sources, cloud_options) =
             match read_sources(paths, path_lens, n_paths, data, datalen, cloud_options) {
@@ -584,8 +590,13 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_options(
             .with_quote_char(quote_char.as_ref().copied())
             .with_comment_prefix(comment_prefix)
             .with_skip_rows(skip_rows)
+            .with_skip_lines(skip_lines)
+            .with_eol_char(eol_char)
+            .with_decimal_comma(decimal_comma)
+            .with_raise_if_empty(raise_if_empty)
+            .with_schema(schema.as_ref().map(|df| df.inner.schema().clone()))
             .with_skip_rows_after_header(skip_rows_after_header)
-            .with_null_values(null_value.map(NullValues::AllColumnsSingle))
+            .with_null_values(null_values)
             .with_missing_is_null(missing_is_null)
             .with_truncate_ragged_lines(truncate_ragged_lines)
             .with_try_parse_dates(try_parse_dates)
@@ -932,6 +943,91 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet(
     })
 }
 
+/// How a partitioned sink cuts up a query, the arguments that these functions have in common.
+struct Partitions {
+    keys: Vec<Expr>,
+    include_keys: bool,
+    max_rows_per_file: IdxSize,
+    approximate_bytes_per_file: u64,
+}
+
+impl Partitions {
+    unsafe fn read(
+        keys: *const *const polars_expr_t,
+        n_keys: usize,
+        include_keys: bool,
+        max_rows_per_file: *const u64,
+        approximate_bytes_per_file: *const u64,
+    ) -> PolarsResult<Self> {
+        let keys = read_exprs(keys, n_keys);
+        polars_ensure!(!keys.is_empty(), InvalidOperation: "partitioning by keys requires at least one key");
+        let max_rows_per_file = match max_rows_per_file.as_ref() {
+            Some(&n) => IdxSize::try_from(n).map_err(|_| {
+                PolarsError::InvalidOperation(
+                    format!("max_rows_per_file {n} exceeds the maximum representable row count")
+                        .into(),
+                )
+            })?,
+            None => 0,
+        };
+        Ok(Self {
+            keys,
+            include_keys,
+            max_rows_per_file,
+            approximate_bytes_per_file: approximate_bytes_per_file.as_ref().copied().unwrap_or(0),
+        })
+    }
+
+    fn destination(
+        &self,
+        base_path: &str,
+        extension: &'static str,
+        state: &SinkState,
+    ) -> SinkDestination {
+        SinkDestination::Partitioned {
+            base_path: PlRefPath::new(base_path),
+            file_path_provider: file_provider(base_path, extension, state),
+            partition_strategy: PartitionStrategy::Keyed {
+                keys: self.keys.clone(),
+                include_keys: self.include_keys,
+                keys_pre_grouped: false,
+            },
+            max_rows_per_file: self.max_rows_per_file,
+            approximate_bytes_per_file: self.approximate_bytes_per_file,
+        }
+    }
+}
+
+/// A query that writes the rows of `lf` to one file for each partition, in directories below `base_path`.
+/// The names of the files end in `extension`.
+fn sink_to_partitions(
+    mut lf: LazyFrame,
+    base_path: &str,
+    partitions: Partitions,
+    file_format: FileWriteFormat,
+    extension: &'static str,
+    maintain_order: bool,
+    cloud_options: Option<CloudOptions>,
+) -> PolarsResult<*mut polars_lazy_frame_t> {
+    lf.collect_schema()?; // see `sink_to_file`
+    let state = SinkState::default();
+    let sink_type = partitions.destination(base_path, extension, &state);
+    let sink_args = UnifiedSinkArgs {
+        // `mkdir` has no effect on partitioned sinks -- the partitioned file provider always
+        // recursively creates each partition's parent directory regardless of this flag
+        // (confirmed in polars-stream's `FileProvider::open_file`), so there is nothing
+        // meaningful to thread through here.
+        mkdir: false,
+        maintain_order,
+        cloud_options: cloud_options.map(Arc::new),
+        ..Default::default()
+    };
+    Ok(make_sink(
+        lf.sink(sink_type, file_format, sink_args)?,
+        state,
+    ))
+}
+
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn polars_lazy_frame_sink_parquet_partitioned(
@@ -954,12 +1050,13 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet_partitioned(
 ) -> *const polars_error_t {
     guard_error(|| {
         let base_path = tri!(read_str(base_path, base_pathlen));
-        let keys = read_exprs(keys, n_keys);
-        if keys.is_empty() {
-            return make_error(PolarsError::InvalidOperation(
-                "sink_parquet partitioned by keys requires at least one key".into(),
-            ));
-        }
+        let partitions = tri!(Partitions::read(
+            keys,
+            n_keys,
+            include_keys,
+            max_rows_per_file,
+            approximate_bytes_per_file
+        ));
         let options = tri!(build_parquet_write_options(
             compression,
             compression_level,
@@ -968,45 +1065,15 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet_partitioned(
             data_page_size,
         ));
         let cloud_options = tri!(resolve_cloud_options(base_path, cloud_options));
-
-        let max_rows_per_file = match max_rows_per_file.as_ref() {
-            Some(&n) => tri!(
-                IdxSize::try_from(n).map_err(|_| PolarsError::InvalidOperation(
-                    format!("max_rows_per_file {n} exceeds the maximum representable row count")
-                        .into()
-                ))
-            ),
-            None => 0,
-        };
-        let approximate_bytes_per_file = approximate_bytes_per_file.as_ref().copied().unwrap_or(0);
-
-        let mut lf = with_own_lock(&(*lf).inner);
-        tri!(lf.collect_schema()); // see `sink_to_file`
-        let state = SinkState::default();
-        let sink_type = SinkDestination::Partitioned {
-            base_path: PlRefPath::new(base_path),
-            file_path_provider: file_provider(base_path, "parquet", &state),
-            partition_strategy: PartitionStrategy::Keyed {
-                keys,
-                include_keys,
-                keys_pre_grouped: false,
-            },
-            max_rows_per_file,
-            approximate_bytes_per_file,
-        };
-        let file_format = FileWriteFormat::Parquet(Arc::new(options));
-        let sink_args = UnifiedSinkArgs {
-            // `mkdir` has no effect on partitioned sinks -- the partitioned file provider always
-            // recursively creates each partition's parent directory regardless of this flag
-            // (confirmed in polars-stream's `FileProvider::open_file`), so there is nothing
-            // meaningful to thread through here.
-            mkdir: false,
+        *out = tri!(sink_to_partitions(
+            with_own_lock(&(*lf).inner),
+            base_path,
+            partitions,
+            FileWriteFormat::Parquet(Arc::new(options)),
+            "parquet",
             maintain_order,
-            cloud_options: cloud_options.map(Arc::new),
-            ..Default::default()
-        };
-        let sunk = tri!(lf.sink(sink_type, file_format, sink_args));
-        *out = make_sink(sunk, state);
+            cloud_options
+        ));
         std::ptr::null()
     })
 }
@@ -1183,6 +1250,132 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ipc(
     })
 }
 
+/// `sink_csv` into one file for each partition, as `sink_parquet_partitioned`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_lazy_frame_sink_csv_partitioned(
+    lf: *mut polars_lazy_frame_t,
+    base_path: *const u8,
+    base_pathlen: usize,
+    keys: *const *const polars_expr_t,
+    n_keys: usize,
+    include_keys: bool,
+    max_rows_per_file: *const u64,
+    approximate_bytes_per_file: *const u64,
+    include_header: bool,
+    include_bom: bool,
+    separator: u8,
+    quote_char: u8,
+    null_value: *const u8,
+    null_value_len: usize,
+    line_terminator: *const u8,
+    line_terminator_len: usize,
+    quote_style: polars_quote_style_t,
+    date_format: *const u8,
+    date_format_len: usize,
+    time_format: *const u8,
+    time_format_len: usize,
+    datetime_format: *const u8,
+    datetime_format_len: usize,
+    float_precision: *const usize,
+    decimal_comma: bool,
+    compression: polars_csv_compression_t,
+    compression_level: *const u32,
+    maintain_order: bool,
+    cloud_options: *const polars_cloud_options_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let base_path = tri!(read_str(base_path, base_pathlen));
+        let partitions = tri!(Partitions::read(
+            keys,
+            n_keys,
+            include_keys,
+            max_rows_per_file,
+            approximate_bytes_per_file
+        ));
+        let options = tri!(build_csv_writer_options(
+            include_header,
+            include_bom,
+            separator,
+            quote_char,
+            null_value,
+            null_value_len,
+            line_terminator,
+            line_terminator_len,
+            quote_style,
+            date_format,
+            date_format_len,
+            time_format,
+            time_format_len,
+            datetime_format,
+            datetime_format_len,
+            float_precision,
+            decimal_comma,
+            compression,
+            compression_level,
+        ));
+        let cloud_options = tri!(resolve_cloud_options(base_path, cloud_options));
+        *out = tri!(sink_to_partitions(
+            with_own_lock(&(*lf).inner),
+            base_path,
+            partitions,
+            FileWriteFormat::Csv(options),
+            "csv",
+            maintain_order,
+            cloud_options
+        ));
+        std::ptr::null()
+    })
+}
+
+/// `sink_ipc` into one file for each partition, as `sink_parquet_partitioned`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_lazy_frame_sink_ipc_partitioned(
+    lf: *mut polars_lazy_frame_t,
+    base_path: *const u8,
+    base_pathlen: usize,
+    keys: *const *const polars_expr_t,
+    n_keys: usize,
+    include_keys: bool,
+    max_rows_per_file: *const u64,
+    approximate_bytes_per_file: *const u64,
+    compression: polars_ipc_compression_t,
+    compression_level: *const i32,
+    record_batch_size: *const usize,
+    maintain_order: bool,
+    cloud_options: *const polars_cloud_options_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let base_path = tri!(read_str(base_path, base_pathlen));
+        let partitions = tri!(Partitions::read(
+            keys,
+            n_keys,
+            include_keys,
+            max_rows_per_file,
+            approximate_bytes_per_file
+        ));
+        let options = tri!(build_ipc_writer_options(
+            compression,
+            compression_level,
+            record_batch_size
+        ));
+        let cloud_options = tri!(resolve_cloud_options(base_path, cloud_options));
+        *out = tri!(sink_to_partitions(
+            with_own_lock(&(*lf).inner),
+            base_path,
+            partitions,
+            FileWriteFormat::Ipc(options),
+            "ipc",
+            maintain_order,
+            cloud_options
+        ));
+        std::ptr::null()
+    })
+}
+
 /// Whether the JSON writer may mix up the nulls of a column of type `dtype`, see `for_json`.
 fn needs_for_json(dtype: &DataType) -> bool {
     match dtype {
@@ -1206,6 +1399,63 @@ fn json_lines(rows: Column) -> PolarsResult<Column> {
     Ok(StringChunked::from_iter_values(rows.name().clone(), lines.lines()).into_column())
 }
 
+/// How to write the rows of `lf` as NDJSON: the query and the format to do it with. The JSON sink cuts up
+/// the columns before it writes them, see `for_json`, so some are made into lines here. If the rows are
+/// partitioned, those of `lf` then have the keys next to the line, and the file is to leave them out.
+fn json_format(
+    mut lf: LazyFrame,
+    partitions: Option<&mut Partitions>,
+) -> PolarsResult<(LazyFrame, FileWriteFormat)> {
+    if !lf.collect_schema()?.iter_values().any(needs_for_json) {
+        return Ok((lf, FileWriteFormat::NDJson(NDJsonWriterOptions::default())));
+    }
+    let line = |columns: Selector| {
+        as_struct(vec![columns.as_expr()]).map(json_lines, |_, row| {
+            Ok(Field::new(row.name().clone(), DataType::String))
+        })
+    };
+    lf = match partitions {
+        None => lf.select([line(all())]),
+        Some(partitions) => {
+            // The keys become columns below, so let polars check them as keys first.
+            lf.clone()
+                .sink(
+                    partitions.destination("", "jsonl", &SinkState::default()),
+                    FileWriteFormat::NDJson(NDJsonWriterOptions::default()),
+                    UnifiedSinkArgs::default(),
+                )?
+                .collect_schema()?;
+            let keys = std::mem::take(&mut partitions.keys);
+            let names: Vec<PlSmallStr> = (lf.clone().select(keys.clone()).collect_schema()?)
+                .iter_names_cloned()
+                .collect();
+            let columns = if partitions.include_keys {
+                all()
+            } else {
+                all().exclude_cols(names.clone())
+            };
+            let mut line_name = PlSmallStr::from_static("line");
+            while names.contains(&line_name) {
+                line_name = format!("{line_name}_").into();
+            }
+            partitions.keys = names.iter().map(|name| col(name.clone())).collect();
+            partitions.include_keys = false;
+            let mut row = vec![line(columns).alias(line_name)];
+            row.extend(partitions.keys.iter().cloned());
+            lf.with_columns(keys).select(row)
+        }
+    };
+    let options = CsvWriterOptions {
+        include_header: false,
+        serialize_options: Arc::new(SerializeOptions {
+            quote_style: QuoteStyle::Never,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    Ok((lf, FileWriteFormat::Csv(options)))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson(
     lf: *mut polars_lazy_frame_t,
@@ -1219,27 +1469,54 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson(
     guard_error(|| {
         let path = tri!(read_str(path, pathlen));
         let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
-        let mut lf = with_own_lock(&(*lf).inner);
-        let mut file_format = FileWriteFormat::NDJson(NDJsonWriterOptions::default());
-        // The JSON sink cuts up the columns before it writes them, see `for_json`.
-        if tri!(lf.collect_schema()).iter_values().any(needs_for_json) {
-            lf = lf.select([as_struct(vec![all().as_expr()]).map(json_lines, |_, row| {
-                Ok(Field::new(row.name().clone(), DataType::String))
-            })]);
-            file_format = FileWriteFormat::Csv(CsvWriterOptions {
-                include_header: false,
-                serialize_options: Arc::new(SerializeOptions {
-                    quote_style: QuoteStyle::Never,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            });
-        }
+        let lf = with_own_lock(&(*lf).inner);
+        let (lf, file_format) = tri!(json_format(lf, None));
         *out = tri!(sink_to_file(
             lf,
             path,
             file_format,
             mkdir,
+            maintain_order,
+            cloud_options
+        ));
+        std::ptr::null()
+    })
+}
+
+/// `sink_ndjson` into one file for each partition, as `sink_parquet_partitioned`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson_partitioned(
+    lf: *mut polars_lazy_frame_t,
+    base_path: *const u8,
+    base_pathlen: usize,
+    keys: *const *const polars_expr_t,
+    n_keys: usize,
+    include_keys: bool,
+    max_rows_per_file: *const u64,
+    approximate_bytes_per_file: *const u64,
+    maintain_order: bool,
+    cloud_options: *const polars_cloud_options_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let base_path = tri!(read_str(base_path, base_pathlen));
+        let mut partitions = tri!(Partitions::read(
+            keys,
+            n_keys,
+            include_keys,
+            max_rows_per_file,
+            approximate_bytes_per_file
+        ));
+        let lf = with_own_lock(&(*lf).inner);
+        let (lf, file_format) = tri!(json_format(lf, Some(&mut partitions)));
+        let cloud_options = tri!(resolve_cloud_options(base_path, cloud_options));
+        *out = tri!(sink_to_partitions(
+            lf,
+            base_path,
+            partitions,
+            file_format,
+            "jsonl",
             maintain_order,
             cloud_options
         ));

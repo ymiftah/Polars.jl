@@ -85,3 +85,20 @@ end
     )
     @test _hive_same(read_parquet(root), df)
 end
+
+# The values are those of Python.
+@testset "hive_schema and try_parse_hive_dates: $scan" for (scan, write) in ((scan_parquet, write_parquet), (scan_ipc, write_ipc))
+    root = mktempdir()
+    for (i, (code, day)) in enumerate(("001" => "2024-01-01", "010" => "2024-02-01"))
+        _hive_put(root, DataFrame((; x = [i])), "code=$code", "day=$day", "data.bin"; write)
+    end
+    read(; options...) = sort(collect(scan(root; options...)), "x")
+    inferred = read()
+    @test collect(inferred["code"]) == [1, 10] && collect(inferred["day"]) == [Date(2024, 1, 1), Date(2024, 2, 1)]
+    @test collect(read(try_parse_hive_dates = false)["day"]) == ["2024-01-01", "2024-02-01"]
+    for schema in (Dict("code" => String, "day" => Date), ["code" => String, "day" => Date], Dict(:code => String, :day => Date))
+        df = read(hive_schema = schema)
+        @test collect(df["code"]) == ["001", "010"] && collect(df["day"]) == [Date(2024, 1, 1), Date(2024, 2, 1)]
+    end
+    @test collect(filter(scan(root; hive_schema = Dict("code" => String, "day" => String)), col("code") == "010"))["x"][1] == 2
+end

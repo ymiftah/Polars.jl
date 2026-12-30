@@ -59,19 +59,14 @@ end
     @test_broken size(drop(df, ["*"])) == (3, 0)
 end
 
-# py-polars: operations/test_drop.py::test_drop_nulls_empty_subset
-@testset "drop_nulls: empty explicit subset does NOT no-op here (py-polars test_drop_nulls_empty_subset diverges)" begin
-    # Upstream distinguishes subset=None (check all columns, the default) from subset=[]
-    # (explicitly check zero columns -> nothing can be null -> unchanged). Our FFI layer collapses
-    # both onto the same `None` (see `c-polars/src/ffi_util.rs::selector_by_name_opt`'s doc
-    # comment), so an explicitly-empty `String[]` here means "check all columns", the same as
-    # omitting the argument -- not upstream's no-op. Confirmed live: both give the same (smaller)
-    # result on a frame where every row has a null somewhere.
-    df = DataFrame((; a = [1, missing], b = [missing, 2]))
-    r_explicit_empty = drop_nulls(df, String[])
-    r_default = drop_nulls(df)
-    @test size(r_explicit_empty) == size(r_default) == (0, 2)
-    @test_broken size(drop_nulls(df, String[])) == (2, 2)  # upstream: explicit [] is a no-op
+# py-polars: operations/test_drop.py::test_drop_nulls_empty_subset, ::test_drop_nans_empty_subset
+@testset "drop_nulls, drop_nans: an empty subset drops nothing" begin
+    df = DataFrame((; a = [1.0, missing, NaN], b = [missing, 2.0, 3.0]))
+    @test size(drop_nulls(df)) == (1, 2) && size(drop_nans(df)) == (2, 2)
+    for drop in (drop_nulls, drop_nans), empty in (String[], Symbol[])
+        @test isequal(drop(df, empty), df)
+        @test isequal(collect(drop(lazy(df), empty)), df)
+    end
 end
 
 @testset "rename" begin
@@ -92,10 +87,8 @@ end
     r_default = Base.tail(df)
     @test size(r_default) == (5, 1) # default n=5, matching head's default
 
-    # a negative n must raise a clear ArgumentError, not the bare `InexactError` that leaked
-    # through before this was fixed alongside test/lazyframe/head.jl's identical `head` case (the
-    # underlying FFI takes an unsigned `usize`, so there's no `height + n` convenience here)
-    @test_throws ArgumentError Base.tail(df, -2)
+    @test Base.tail(df, -2)[:x] == 3:10 # all but the first two
+    @test_throws ArgumentError Base.tail(lazy(df), -2)
 end
 
 @testset "upsample" begin
@@ -498,7 +491,7 @@ end
     df = DataFrame([Series("^a.*\$", [1, 2]), Series("*", [3, 4]), Series("ab", [5, 6])])
     d = describe(df)
     @test names(d) == ["statistic", "^a.*\$", "*", "ab"]
-    @test collect(d["^a.*\$"])[3] == "1.5"
+    @test collect(d["^a.*\$"])[3] == 1.5
     p = prod(df)
     @test names(p) == names(df)
     @test [p[i][1] for i in 1:3] == [2, 12, 30]
@@ -509,10 +502,10 @@ end
 @testset "describe of a Decimal column" begin
     df = select(DataFrame((; a = [1, 2, 6])), alias(cast_decimal(col("a"), 10, 2), "d"))
     stats = Dict(zip(collect(describe(df)[:statistic]), collect(describe(df)[:d])))
-    @test parse(Float64, stats["mean"]) == 3
-    @test parse(Float64, stats["min"]) == 1
-    @test parse(Float64, stats["max"]) == 6
-    @test parse(Float64, stats["std"]) ≈ sqrt(7)
+    @test stats["mean"] == 3
+    @test stats["min"] == 1
+    @test stats["max"] == 6
+    @test stats["std"] ≈ sqrt(7)
 end
 
 @testset "Column names can be any AbstractString" begin
@@ -919,4 +912,30 @@ end
     @test contains(explain(set_sorted(lazy(df), "a"; descending = true)), "descending: true, nulls_last: false")
     @test contains(explain(set_sorted(lazy(df), "a"; nulls_last = true)), "descending: false, nulls_last: true")
     @test_throws ArgumentError set_sorted(df, "nope")
+end
+
+# py-polars: dataframe/test_df.py::test_drop_nans, ::test_is_empty; operations/test_statistics.py::test_corr
+@testset "drop_nans, isempty and cor of a frame" begin
+    df = DataFrame((; foo = [1.0, NaN, 2.0, missing], bar = [NaN, 1.0, 2.0, 3.0], ham = ["a", "b", missing, "d"]))
+    @test isequal(collect(drop_nans(df)["bar"]), [2.0, 3.0])
+    @test isequal(collect(drop_nans(df, "foo")["foo"]), [1.0, 2.0, missing])
+    @test isequal(collect(drop_nans(df, [:bar])["bar"]), [1.0, 2.0, 3.0])
+    @test isequal(collect(drop_nans(lazy(df), "foo", "bar")), drop_nans(df))
+    @test_throws PolarsError drop_nans(df, "nope")
+
+    @test !isempty(df) && isempty(filter(df, col("ham") == "z")) && isempty(DataFrame(Series[]))
+
+    df = DataFrame((; a = [1, 2, 4], b = [-1.0, 23.0, 8.0]))
+    out = cor(df)
+    @test names(out) == ["a", "b"]
+    @test collect(out["a"]) ≈ [1.0, 0.18898223650461357] && collect(out["b"]) ≈ [0.18898223650461357, 1.0]
+    @test collect(cor(df; label = "column")["column"]) == ["a", "b"]
+    @test names(cor(df; label = "column")) == ["column", "a", "b"]
+    @test isequal(collect(cor(DataFrame((; a = [1, 2, 4, 3], b = [-1.0, 23.0, 8.0, missing])))["a"])[2], out[2, "a"])
+    @test_throws ArgumentError cor(DataFrame((; a = ["x", "y"], b = [1, 2])))
+    # any names
+    out = cor(DataFrame(["" => [1, 2, 4], "column_0" => [-1.0, 23.0, 8.0]]); label = :x)
+    @test names(out) == ["x", "", "column_0"] && collect(out["x"]) == ["", "column_0"]
+    @test size(cor(DataFrame(Series[]))) == (0, 0)
+    @test collect(cor(DataFrame((; a = [true, false], b = [1, 2])))["b"]) ≈ [-1.0, 1.0]
 end

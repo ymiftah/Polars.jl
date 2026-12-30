@@ -85,14 +85,11 @@ end
 
 # py-polars: operations/arithmetic/test_list.py::test_list_arithmetic_literal_dtype
 # py-polars: operations/arithmetic/test_array.py::test_array_arithmetic_literal_dtype
-# A Julia number is a literal of its own type (`1` is an Int64), where a Python number takes the type of
-# the column (see `convert(Expr, ::Int64)` in src/expr/expr.jl). A literal of the column's type gives
-# upstream's dtype.
+# As in Python, a plain number takes the type of the column. One with a type of its own widens it.
 @testset "dtype of arithmetic between List or Array columns and literals" begin
     df = DataFrame((; a = [Float32[0]]))
     julia_types = Dict("f64" => Float64, "f32" => Float32)
-    # Julia's literal, and upstream's, in the column's type
-    for (value, dtype) in ((1, "f64"), (1.0f0, "f32"))
+    for (value, dtype) in ((1, "f32"), (1.0, "f32"), (1.0f0, "f32"), (lit(1.0; dtype = Float64), "f64"))
         lf = select(lazy(df), col("a") + value)
         @test nonmissingtype(only(collect_schema(lf).types)) == Vector{Union{Missing, julia_types[dtype]}}
         @test la_dtype(collect(lf)) == "list[$dtype]"

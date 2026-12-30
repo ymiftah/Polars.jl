@@ -153,3 +153,23 @@ end
         @test isequal(collect(r["x"]), [3, 2, 1, missing])
     end
 end
+
+# py-polars: operations/test_is_sorted.py::test_is_sorted
+@testset "is_sorted" begin
+    run(values; options...) = only(collect(select(DataFrame((; x = values)), is_sorted(col("x"); options...))["x"]))
+    @test run([1, 2, 2, 3]) && !run([1, 3, 2]) && !run([3, 2, 1])
+    @test run([3, 2, 1]; rev = true) && !run([1, 2]; rev = true)
+    @test run([3, 2, 1]; rev = nothing) && run([1, 2, 3]; rev = nothing) && !run([1, 3, 2]; rev = nothing)
+    @test run([missing, 1, 2]) && !run([1, 2, missing]) && !run([missing, 1, 2]; nulls_last = true)
+    @test run([1, 2, missing]; nulls_last = true) && run([1, 2, missing]; nulls_last = nothing)
+    @test !run([1, missing, 2]; nulls_last = nothing)
+    @test run(["a", "b"]) && run(Int[]) && run(["é"])
+    df = DataFrame((; g = [1, 1, 2, 2], x = [1, 2, 4, 3]))
+    @test collect(sort(agg(group_by(df, "g"), col("x") |> is_sorted()), "g")["x"]) == [true, false]
+    # whatever `sort` gives is sorted
+    values = [3, missing, 1, 2]
+    for rev in (false, true), nulls_last in (false, true)
+        df = select(DataFrame((; x = values)), sort(col("x"); rev, nulls_last))
+        @test only(collect(select(df, is_sorted(col("x"); rev, nulls_last))["x"]))
+    end
+end

@@ -38,6 +38,9 @@ function _path(path::AbstractString)
     return Sys.iswindows() ? replace(path, r"^file:///(?=[A-Za-z]:)" => "") : path
 end
 
+_only_char(c::AbstractChar) = c
+_only_char(s::AbstractString) = length(s) == 1 ? only(s) : throw(ArgumentError("expected a single character, got $(repr(s))"))
+
 """What a file can be read from instead of a path: its bytes, or an `IO` that gives them."""
 const InMemory = Union{IO, AbstractVector{UInt8}}
 
@@ -330,6 +333,12 @@ Base.cconvert(::Type{polars_round_mode_t}, mode::Symbol) = _enum_lookup(
     :half_away_from_zero => API.PolarsRoundModeHalfAwayFromZero,
     :to_zero => API.PolarsRoundModeToZero,
 )
+Base.cconvert(::Type{polars_roll_t}, roll::Symbol) = _enum_lookup(
+    roll, "roll",
+    :raise => API.PolarsRollRaise,
+    :forward => API.PolarsRollForward,
+    :backward => API.PolarsRollBackward,
+)
 Base.cconvert(::Type{polars_search_sorted_side_t}, side::Symbol) = _enum_lookup(
     side, "side",
     :any => API.PolarsSearchSortedSideAny,
@@ -353,6 +362,18 @@ Base.cconvert(::Type{polars_time_unit_t}, time_unit::Symbol) = _enum_lookup(
     :ns => API.PolarsTimeUnitNanosecond,
     :us => API.PolarsTimeUnitMicrosecond,
     :ms => API.PolarsTimeUnitMillisecond,
+)
+Base.cconvert(::Type{polars_transfer_encoding_t}, encoding::Symbol) = _enum_lookup(
+    encoding, "encoding",
+    :hex => API.PolarsTransferEncodingHex,
+    :base64 => API.PolarsTransferEncodingBase64,
+)
+Base.cconvert(::Type{polars_unicode_form_t}, form::Symbol) = _enum_lookup(
+    form, "normal form",
+    :NFC => API.PolarsUnicodeFormNfc,
+    :NFKC => API.PolarsUnicodeFormNfkc,
+    :NFD => API.PolarsUnicodeFormNfd,
+    :NFKD => API.PolarsUnicodeFormNfkd,
 )
 Base.cconvert(::Type{polars_unique_keep_t}, keep::Symbol) = _enum_lookup(
     keep, "keep strategy",

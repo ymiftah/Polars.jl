@@ -1,5 +1,5 @@
 module Arrays
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _count, _names, cast
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _column_or_value, _names, cast
 
     @wrap_simple_ops begin
         gen_impl_expr_arr!(polars_expr_arr_max, ArrayNameSpace::max, "Compute the maximum of the items in every subarray.")
@@ -32,11 +32,19 @@ module Arrays
     @wrap_expr_method any(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_any "Whether any item of every subarray is `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `true` and one is null."
     @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_all "Whether all items of every subarray are `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `false` and one is null."
 
-    @wrap_expr_method sort(expr::Expr; descending::Bool = false, nulls_last::Bool = false) polars_expr_arr_sort "Sort the items of every subarray." curried = true
+    """
+        sort(expr::Polars.Expr; descending::Bool=false, nulls_last::Bool=false)::Polars.Expr
+        sort(; descending::Bool=false, nulls_last::Bool=false)::Base.Callable
 
-    @wrap_expr_method get(expr::Expr, index::Count; null_on_oob::Bool = false) polars_expr_arr_get "Get items in every sub-array by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an index that is out of bounds raises an error; if `true`, it gives `missing`." curried = true
+    Sort the items of every subarray. `descending` can also be called `rev`.
+    """
+    sort(expr::ExprLike; rev::Bool = false, descending::Bool = rev, nulls_last::Bool = false) =
+        Expr(API.polars_expr_arr_sort(expr, descending, nulls_last))
+    sort(; options...) = expr -> sort(expr; options...)
 
-    @wrap_expr_method shift(expr::Expr, n::Count) polars_expr_arr_shift "Shift the items of every sub-array by `n` (to the front if it is negative), filling the vacated positions with `missing`." curried = true
+    @wrap_expr_method get(expr::Expr, index::ColumnOrValue; null_on_oob::Bool = false) polars_expr_arr_get "Get items in every sub-array by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an index that is out of bounds raises an error; if `true`, it gives `missing`." curried = true
+
+    @wrap_expr_method shift(expr::Expr, n::ColumnOrValue = 1) polars_expr_arr_shift "Shift the items of every sub-array by `n` (to the front if it is negative), filling the vacated positions with `missing`." curried = true
 
     @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_arr_join "Join all string items in a sub-array and place a separator between them. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, one null makes the whole result null. It is an error if the items aren't strings." curried = true
 
@@ -63,34 +71,34 @@ module Arrays
     """
     function slice(expr::ExprLike, offset, length = nothing; as_array::Bool = false)
         length = something(length, typemax(Int64))
-        return Expr(API.polars_expr_arr_slice(expr, _count(offset), _count(length), as_array))
+        return Expr(API.polars_expr_arr_slice(expr, _column_or_value(offset), _column_or_value(length), as_array))
     end
     slice(offset; as_array::Bool = false) = expr -> slice(expr, offset, nothing; as_array)
     slice(offset, length; as_array::Bool = false) = expr -> slice(expr, offset, length; as_array)
 
     """
         head(expr::Polars.Expr, n=5; as_array::Bool=false)::Polars.Expr
-        head(n; as_array::Bool=false)::Base.Callable
+        head(n=5; as_array::Bool=false)::Base.Callable
 
     Get the head of every subarray: its first `n` items, as a list, or, with `as_array`, as an array. `n`
     has to be a number then. See the notes of [`slice`](@ref Polars.Arrays.slice).
     """
     head(expr::ExprLike, n = 5; as_array::Bool = false) = slice(expr, 0, n; as_array)
-    head(n; as_array::Bool = false) = expr -> head(expr, n; as_array)
+    head(n = 5; as_array::Bool = false) = expr -> head(expr, n; as_array)
 
     """
         tail(expr::Polars.Expr, n=5; as_array::Bool=false)::Polars.Expr
-        tail(n; as_array::Bool=false)::Base.Callable
+        tail(n=5; as_array::Bool=false)::Base.Callable
 
     Get the tail of every subarray: its last `n` items, as a list, or, with `as_array`, as an array. `n`
     has to be a number then. See the notes of [`slice`](@ref Polars.Arrays.slice).
     """
     tail(expr::ExprLike, n = 5; as_array::Bool = false) = slice(expr, _from_end(n), n; as_array)
-    tail(n; as_array::Bool = false) = expr -> tail(expr, n; as_array)
+    tail(n = 5; as_array::Bool = false) = expr -> tail(expr, n; as_array)
 
     # As a number, `as_array` can use it. An expression can be of an unsigned type, which has no negative.
     _from_end(n::Integer) = -Int64(n)
-    _from_end(n) = 0 - cast(_count(n), Int64)
+    _from_end(n) = 0 - cast(_column_or_value(n), Int64)
 
     """
         to_struct(expr::Polars.Expr, names=nothing)::Polars.Expr

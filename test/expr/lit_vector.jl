@@ -34,11 +34,11 @@ end
     @test eltype(r[:literal]) == Int64
 end
 
-# Julia integers keep their type (src/expr/expr.jl, comment above `convert(Expr, ::Int64)`), so
-# there is no Int32 for the small ones.
+# An `Int64` or a `Float64` has no type of its own, as a Python number (src/expr/expr.jl, comment above
+# `convert(Expr, ::Int64)`). By itself, it is the smallest of Int32, Int64 and so on that holds it.
 # py-polars: functions/test_lit.py::test_lit_int_return_type, ::test_numpy_lit
 # py-polars: expr/test_literal.py::test_literal_integer_20807
-@testset "integer and float literals have the type of the Julia value" begin
+@testset "the type of integer and float literals" begin
     one_of(x) = select(DataFrame(NamedTuple()), alias(lit(x), "l"))[:l]
     for x in (
             Int64(typemin(Int32)), Int64(typemin(Int32)) - 1, Int64(typemax(Int32)), 2^31,
@@ -46,7 +46,7 @@ end
             UInt16(1), Int32(1), UInt32(1), Int64(1), UInt64(1),
         )
         s = one_of(x)
-        @test eltype(s) == typeof(x)
+        @test eltype(s) == (x isa Int64 && typemin(Int32) <= x <= typemax(Int32) ? Int32 : typeof(x))
         @test collect(s) == [x]
     end
     for i in (0, 52, 53, 62)
@@ -137,8 +137,7 @@ end
     end
 end
 
-# `lit(10)` is an Int64 (src/expr/expr.jl, comment above `convert(Expr, ::Int64)`), where
-# py-polars' untyped literal takes the type of the other side, or is an Int32 by itself.
+# `lit(10)` takes the type of the other side, or is an Int32 by itself.
 # py-polars: expr/test_literal.py::test_floordiv_mod
 @testset "floor division and mod of literals" begin
     cases = Any[
@@ -153,8 +152,8 @@ end
         )
         @test isequal(collect(r[:q]), [q])
         @test isequal(collect(r[:m]), [m])
-        @test nonmissingtype(eltype(r[:q])) == promote_type(N, D)
-        @test nonmissingtype(eltype(r[:m])) == promote_type(N, D)
+        T = N == Int64 ? Int32 : N
+        @test nonmissingtype(eltype(r[:q])) == nonmissingtype(eltype(r[:m])) == T
     end
 end
 

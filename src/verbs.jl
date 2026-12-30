@@ -3,6 +3,29 @@ _name_vector(name::ColId) = [name]
 _name_vector(names::AbstractVector{<:ColId}) = names
 
 """
+    _selected_names(df, columns)::Vector{String}
+
+The names of the columns of `df` that `columns` stands for, a collection of names, regular expressions such as
+`"^a.*\$"`, types, `col`s, selectors, or vectors of these. A plain name is taken as it is, whether `df` has it
+or not. Anything else looks up the names of `df`.
+"""
+function _selected_names(df::Union{DataFrame, LazyFrame}, columns)
+    names = String[]
+    for column in columns
+        if column isa ColId && column ∉ ("*", :*) && !Selectors._is_pattern(column)
+            push!(names, String(column))
+        elseif column isa Union{AbstractVector, Tuple} && !(column isa Series)
+            append!(names, _selected_names(df, column))
+        else
+            selected = select(lazy(df), Selectors.as_expr(Selectors._selector(column)))
+            append!(names, first(_names_and_types(selected)))
+        end
+    end
+    return unique!(names)
+end
+_selected_names(df::Union{DataFrame, LazyFrame}, column::Union{ColId, Type, ExprLike}) = _selected_names(df, (column,))
+
+"""
     _exact_col(name)::Expr
 
 The column of that name, also if it is `*` or looks like a regex (starts with `^`), which `col`
@@ -11,49 +34,42 @@ expands. For names that come from a frame.
 _exact_col(name) = Selectors.as_expr(Selectors.by_name(String(name)))
 
 """
-    unique(lf::LazyFrame, subset::Vector{String}=String[]; keep::Symbol=:any, maintain_order::Bool=false)::LazyFrame
-    unique(df::DataFrame, subset::Vector{String}=String[]; keep::Symbol=:any, maintain_order::Bool=false)::DataFrame
+    unique(lf::LazyFrame, subset...; keep::Symbol=:any, maintain_order::Bool=false)::LazyFrame
+    unique(df::DataFrame, subset...; keep::Symbol=:any, maintain_order::Bool=false)::DataFrame
 
-Drop non-unique rows, considering only `subset` columns if provided (all columns otherwise).
+Drop non-unique rows, considering only `subset` if provided (all columns otherwise): names of columns,
+expressions or selectors, or a vector of these. It can also be a keyword.
 `keep` selects which duplicate to retain: `:first`, `:last`, `:none` (drop all duplicates), or
 `:any` (default — no order guarantee, allows more optimization).
 
 With `maintain_order=true`, the order of kept rows is maintained; with `maintain_order=false` (the
 default), the order of the kept rows may change.
 """
-Base.unique(df::DataFrame, subset::Vector{<:ColId} = String[]; keep::Symbol = :any, maintain_order::Bool = false) =
-    unique(lazy(df), subset; keep, maintain_order) |> _collect_eager(df)
-function Base.unique(
-        lf::LazyFrame, subset::Vector{<:ColId} = String[];
-        keep::Symbol = :any, maintain_order::Bool = false
-    )
-    return LazyFrame(polars_lazy_frame_unique(lf, _names(subset)..., keep, maintain_order))
+Base.unique(df::DataFrame, subset...; kwargs...) = unique(lazy(df), subset...; kwargs...) |> _collect_eager(df)
+function Base.unique(lf::LazyFrame, columns...; subset = columns, keep::Symbol = :any, maintain_order::Bool = false)
+    subset = _expr_vector(subset === nothing ? () : subset isa Tuple ? subset : (subset,))
+    isempty(subset) && return LazyFrame(polars_lazy_frame_unique(lf, _names(String[])..., keep, maintain_order))
+    if all(Meta.is_column, subset)
+        names = map(Meta.output_name, subset)
+        return LazyFrame(polars_lazy_frame_unique(lf, _names(names)..., keep, maintain_order))
+    end
+    return LazyFrame(polars_lazy_frame_unique_by_exprs(lf, subset, length(subset), keep, maintain_order))
 end
-
-function Base.unique(df::LazyFrame, subset::Vararg{ColId}; keep::Symbol = :any, maintain_order::Bool = false)
-    return Base.unique(df, collect(subset); keep, maintain_order)
-end
-Base.unique(df::DataFrame, subset::Vararg{ColId}; keep::Symbol = :any, maintain_order::Bool = false) =
-    Base.unique(lazy(df), subset...; keep, maintain_order) |> _collect_eager(df)
 
 """
-    drop(lf::LazyFrame, columns::Vector{String}; strict::Bool=true)::LazyFrame
-    drop(df::DataFrame, columns::Vector{String}; strict::Bool=true)::DataFrame
-    drop(df, column, columns...; strict::Bool=true)
+    drop(lf::LazyFrame, columns...; strict::Bool=true)::LazyFrame
+    drop(df::DataFrame, columns...; strict::Bool=true)::DataFrame
 
-Removes the given columns from the frame. It's better to only [`select`](@ref) the columns you
+Removes the given columns from the frame: names, selectors, or vectors of these. It's better to only [`select`](@ref) the columns you
 need and let projection pushdown optimize away the unneeded columns.
 
 If `strict` is `true` (the default), any given column not in the schema raises a
 [`PolarsError`](@ref); otherwise unknown names are silently ignored, matching [`rename`](@ref)'s
 own `strict` convention.
 """
-drop(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...; strict::Bool = true) =
-    drop(df, ColId[column, columns...]; strict)
-drop(df::DataFrame, columns::Vector{<:ColId}; strict::Bool = true) =
-    drop(lazy(df), columns; strict) |> _collect_eager(df)
-drop(lf::LazyFrame, columns::Vector{<:ColId}; strict::Bool = true) =
-    LazyFrame(polars_lazy_frame_drop(lf, _names(columns)..., strict))
+drop(df::DataFrame, columns...; strict::Bool = true) = drop(lazy(df), columns...; strict) |> _collect_eager(df)
+drop(lf::LazyFrame, columns...; strict::Bool = true) =
+    LazyFrame(polars_lazy_frame_drop(lf, _names(_selected_names(lf, columns))..., strict))
 
 import Base: rename
 
@@ -107,7 +123,7 @@ end
 Note: the names of a `LazyFrame` are those it has when `rename` is called, which resolves its schema.
 """
 function Base.rename(f::Base.Callable, df::Union{DataFrame, LazyFrame})
-    existing = String.(first(_names_and_types(df)))
+    existing = first(_names_and_types(df))
     new = map(existing) do name
         renamed = f(name)
         renamed isa ColId || throw(
@@ -119,23 +135,40 @@ function Base.rename(f::Base.Callable, df::Union{DataFrame, LazyFrame})
 end
 
 """
-    drop_nulls(lf::LazyFrame, subset::Vector{String}=String[])::LazyFrame
-    drop_nulls(df::DataFrame, subset::Vector{String}=String[])::DataFrame
-    drop_nulls(df, column, columns...)
+    drop_nulls(lf::LazyFrame, subset...)::LazyFrame
+    drop_nulls(df::DataFrame, subset...)::DataFrame
 
-Drop rows containing one or more `null` values, considering only `subset` columns (all columns if
-not provided).
-
-Note: an explicitly-empty `subset` behaves the same as omitting it (checks *all* columns) rather
-than py-polars' `subset=[]`, which checks zero columns and is therefore a no-op — this wrapper has
-no way to distinguish "not provided" from "provided empty" once both collapse to an empty
-`Vector`.
+Drop rows containing one or more `null` values, considering only the columns `subset`, which are names,
+selectors, or vectors of these (all columns if
+not provided). An empty `subset` drops nothing.
 """
-drop_nulls(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...) =
-    drop_nulls(df, ColId[column, columns...])
-drop_nulls(df::DataFrame, subset::Vector{<:ColId} = String[]) = drop_nulls(lazy(df), subset) |> _collect_eager(df)
-drop_nulls(lf::LazyFrame, subset::Vector{<:ColId} = String[]) =
-    LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(subset)...))
+drop_nulls(df::DataFrame, columns...; options...) = drop_nulls(lazy(df), columns...; options...) |> _collect_eager(df)
+function drop_nulls(lf::LazyFrame, columns...; subset = isempty(columns) ? nothing : columns)
+    subset === nothing && return LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(String[])...))
+    subset isa Tuple || (subset = (subset,))
+    subset isa Tuple{Nothing} && return drop_nulls(lf)
+    names = _selected_names(lf, subset)
+    return isempty(names) ? lf : LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(names)...))
+end
+
+"""
+    drop_nans(lf::LazyFrame, subset...)::LazyFrame
+    drop_nans(df::DataFrame, subset...)::DataFrame
+
+Drop rows containing one or more `NaN` values, considering only the columns `subset`, which are names,
+selectors, or vectors of these (all columns with
+floating-point numbers if not provided). An empty `subset` drops nothing.
+
+Note: a row with a `missing` stays. Use [`drop_nulls`](@ref) for these.
+"""
+drop_nans(df::DataFrame, columns...; options...) = drop_nans(lazy(df), columns...; options...) |> _collect_eager(df)
+function drop_nans(lf::LazyFrame, columns...; subset = isempty(columns) ? nothing : columns)
+    subset === nothing && return LazyFrame(polars_lazy_frame_drop_nans(lf, _names(String[])...))
+    subset isa Tuple || (subset = (subset,))
+    subset isa Tuple{Nothing} && return drop_nans(lf)
+    names = _selected_names(lf, subset)
+    return isempty(names) ? lf : LazyFrame(polars_lazy_frame_drop_nans(lf, _names(names)...))
+end
 
 """
     with_row_index(lf::LazyFrame, name::String="index"; offset::Integer=0)::LazyFrame
@@ -153,10 +186,11 @@ with_row_index(lf::LazyFrame, name::ColId = "index"; offset::Integer = 0) =
     LazyFrame(polars_lazy_frame_with_row_index(lf, _str(String(name))..., offset, true))
 
 """
-    concat(frames::Vector{LazyFrame}; how::Symbol=:vertical)::LazyFrame
-    concat(frames::Vector{DataFrame}; how::Symbol=:vertical)::DataFrame
+    concat(frames; how::Symbol=:vertical)
+    concat(frame, frames...; how::Symbol=:vertical)
 
-Concatenate multiple frames. `how` selects the mode:
+Concatenate multiple frames: a vector or another collection of `DataFrame`s, or of `LazyFrame`s. `how`
+selects the mode:
 - `:vertical` (default): stack rows, matching columns by position -- every frame must have
   identical column names/order.
 - `:vertical_relaxed`: like `:vertical`, but matching columns are cast to their common supertype
@@ -169,7 +203,25 @@ Concatenate multiple frames. `how` selects the mode:
   auto-determining the common key columns and aligning rows with a join on them, of the kind that the
   name says (`:align` is the same as `:align_full`). The common columns are coalesced, and the rows
   sorted by them. Another column that several frames have, but not all, is an error.
+
+Several `Series` give one `Series` with the name of the first. They need the same type, and `how` has to be
+`:vertical`.
 """
+function concat(frames; how::Symbol = :vertical)
+    frames = [frame for frame in frames]
+    isempty(frames) && throw(ArgumentError("concat needs at least one frame"))
+    for F in (DataFrame, LazyFrame, Series)
+        all(frame -> frame isa F, frames) && return concat(convert(Vector{F}, frames); how)
+    end
+    throw(ArgumentError("concat takes only `DataFrame`s, only `LazyFrame`s or only `Series`, not $(join(unique(map(_type_name, frames)), ", ", " and "))"))
+end
+concat(frame::Union{DataFrame, LazyFrame, Series}, frames::Union{DataFrame, LazyFrame, Series}...; how::Symbol = :vertical) =
+    concat([frame, frames...]; how)
+function concat(series::Vector{Series}; how::Symbol = :vertical)
+    how === :vertical || throw(ArgumentError("concat: several `Series` can only have `how = :vertical`"))
+    return concat([_from_series([name(first(series))], Series[s]) for s in series])[1]
+end
+_type_name(x) = nameof(typeof(x))
 function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
     how in _ALIGN && return collect(_concat_aligned(map(lazy, frames), how))
     # As in `vstack`, any frame can follow one without columns.
@@ -205,7 +257,7 @@ const _ALIGN = (:align, :align_full, :align_inner, :align_left, :align_right)
 function _concat_aligned(frames::Vector{LazyFrame}, how::Symbol)
     isempty(frames) && throw(ArgumentError("concat needs at least one frame"))
     length(frames) == 1 && return only(frames)
-    names = [String.(first(_names_and_types(frame))) for frame in frames]
+    names = [first(_names_and_types(frame)) for frame in frames]
     all_names = unique(reduce(vcat, names))
     common = filter(name -> all(frame -> name in frame, names), all_names)
     isempty(common) && throw(ArgumentError("`how = :$how` requires at least one column that all frames have"))
@@ -292,17 +344,23 @@ _fillable(::Dates.Period) = Selectors.duration()
 """
     cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool=true)::LazyFrame
     cast(df::DataFrame, dtypes::AbstractDict; strict::Bool=true)::DataFrame
+    cast(df, columns => dtype, more...; strict::Bool=true)
 
-Cast the columns named in `dtypes` (a mapping of column name to Julia type, same spellings
-[`Polars.cast`](@ref) accepts on a single `Expr`) to their new dtype, leaving every other column
-unchanged, resulting in a new frame with updated dtypes. If `strict` is `true` (default), a value that
+Cast columns to the types that `dtypes` has for them, as [`Polars.cast`](@ref) does it for an `Expr`, leaving
+every other column unchanged, resulting in a new frame with updated dtypes. The keys are the names of columns,
+[`Selectors`](@ref), or types: `cast(df, Int64 => Float64)` casts all columns of `Int64`. If `strict` is `true` (default), a value that
 can't be cast raises a `PolarsError`. If `false`, it becomes `missing`.
 """
-function cast(df::LazyFrame, dtypes::AbstractDict; strict::Bool = true)
-    exprs = Expr[cast(_exact_col(name), dtype; strict) for (name, dtype) in dtypes]
+cast(df::Union{DataFrame, LazyFrame}, dtypes::AbstractDict; strict::Bool = true) = cast(df, dtypes...; strict)
+function cast(df::LazyFrame, dtype::Pair, dtypes::Pair...; strict::Bool = true)
+    exprs = Expr[
+        cast(_exact_col(name), T; strict) for (columns, T) in (dtype, dtypes...)
+            for name in (columns isa ColId ? (columns,) : _selected_names(df, columns))
+    ]
     return with_columns(df, exprs...)
 end
-cast(df::DataFrame, dtypes::AbstractDict; strict::Bool = true) = cast(lazy(df), dtypes; strict) |> _collect_eager(df)
+cast(df::DataFrame, dtypes::Pair...; strict::Bool = true) = cast(lazy(df), dtypes...; strict) |> _collect_eager(df)
+cast(df::LazyFrame; strict::Bool = true) = df
 
 """
     cast(df::LazyFrame, dtype::Type; strict::Bool=true)::LazyFrame
@@ -438,20 +496,20 @@ function Base.prod(df::LazyFrame)
     exprs = Expr[]
     for (name, T) in zip(_names_and_types(df)...)
         e = nomissing(T) <: Real ? Base.prod(_exact_col(name)) : lit(missing)
-        push!(exprs, alias(e, String(name)))
+        push!(exprs, alias(e, name))
     end
     return select(df, exprs...)
 end
 Base.prod(df::DataFrame) = Base.prod(lazy(df)) |> _collect_eager(df)
 
 """
-    limit(df::LazyFrame, n::Integer)::LazyFrame
-    limit(df::DataFrame, n::Integer)::DataFrame
+    limit(df::LazyFrame, n::Integer=5)::LazyFrame
+    limit(df::DataFrame, n::Integer=5)::DataFrame
 
 Limit `df` to the first `n` rows. An alias for [`head`](@ref).
 """
-limit(df::LazyFrame, n::Integer) = head(df, n)
-limit(df::DataFrame, n::Integer) = head(df, n)
+limit(df::LazyFrame, n::Integer = 5) = head(df, n)
+limit(df::DataFrame, n::Integer = 5) = head(df, n)
 
 export limit
 
@@ -557,8 +615,10 @@ is_unique(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, true))
 
 """
     n_unique(df::DataFrame; subset=nothing)::Int
+    n_unique(series::Series)::Int
 
-Return the number of unique rows, or the number of unique row-subsets.
+Return the number of unique rows, or the number of unique row-subsets. For a `Series`, it is the number of its unique
+values.
 
 - `subset`: one or more columns or expressions that define what to count: a name, an expression, a
   [`Selector`](@ref), or a vector of them. All columns if it is `nothing`.
@@ -584,6 +644,8 @@ function n_unique(df::DataFrame; subset = nothing)
     return size(counted, 1) == 0 ? 0 : Int(counted[1][1])
 end
 
+n_unique(series::Series) = n_unique(DataFrame([series]))
+
 """
     estimated_size(df::DataFrame, unit::Symbol=:b)::Union{Int, Float64}
 
@@ -608,7 +670,7 @@ export estimated_size
 
 Flag a column as sorted. This can speed up future operations.
 
-- `descending`: whether the column is sorted in descending order.
+- `descending`, or `rev`: whether the column is sorted in descending order.
 - `nulls_last`: whether the nulls are at the end.
 
 !!! warning
@@ -617,15 +679,42 @@ Flag a column as sorted. This can speed up future operations.
 Note: a `DataFrame` takes a single column, as in Python: several would suggest that it is sorted by their
 values combined, which is not what the flag says.
 """
-set_sorted(df::DataFrame, column::ColId; descending::Bool = false, nulls_last::Bool = false) =
-    _collect_eager(set_sorted(lazy(df), column; descending, nulls_last), df)
+set_sorted(df::DataFrame, column::ColId; options...) = _collect_eager(set_sorted(lazy(df), column; options...), df)
 function set_sorted(
-        lf::LazyFrame, column::ColId, more_columns::ColId...; descending::Bool = false, nulls_last::Bool = false
+        lf::LazyFrame, column::ColId, more_columns::ColId...; rev::Bool = false, descending::Bool = rev, nulls_last::Bool = false
     )
     columns = ColId[column, more_columns...]
-    missing_names = setdiff(String.(columns), String.(first(_names_and_types(lf))))
+    missing_names = setdiff(String.(columns), first(_names_and_types(lf)))
     isempty(missing_names) || throw(ArgumentError("set_sorted: no column called $(join(repr.(missing_names), ", "))"))
     return LazyFrame(polars_lazy_frame_set_sorted(lf, _names(columns)..., descending, nulls_last))
 end
 
 export set_sorted
+
+"""
+    cor(df::DataFrame; label::Union{Nothing,AbstractString,Symbol}=nothing)::DataFrame
+
+Return pairwise Pearson product-moment correlation coefficients between columns: a frame with a row and a
+column for each column of `df`, in the same order. All columns have to be numeric. `label` is the name of
+one more column, with the name of the column of each row.
+
+Note: a row where one of the two columns is `missing` doesn't count for their coefficient.
+"""
+function Statistics.cor(df::DataFrame; label::Union{Nothing, ColId} = nothing)
+    columns = names(df)
+    for name in columns
+        T = nonmissingtype(eltype(df[name]))
+        T <: Real || throw(ArgumentError("`cor` needs numeric columns, but column $(repr(name)) has the type $T"))
+    end
+    n = length(columns)
+    pairs = [(i, j) for j in 1:n for i in 1:j]
+    row = select(df, [alias(cor(_exact_col(columns[i]), _exact_col(columns[j])), "$i $j") for (i, j) in pairs])
+    out = Matrix{Union{Missing, Float64}}(missing, n, n)
+    for (i, j) in pairs
+        out[i, j] = out[j, i] = row[1, "$i $j"]
+    end
+    # Not from a vector of `Series`: that would give a column without a name another one.
+    result = Pair{String, AbstractVector}[name => out[:, j] for (j, name) in enumerate(columns)]
+    label === nothing || pushfirst!(result, String(label) => columns)
+    return isempty(result) ? DataFrame(Series[]) : DataFrame(result)
+end

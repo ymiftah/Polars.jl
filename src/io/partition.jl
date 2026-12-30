@@ -5,7 +5,8 @@
                    max_rows_per_file::Union{Nothing,Integer}=nothing,
                    approximate_bytes_per_file::Union{Nothing,Integer}=nothing)
 
-A Hive-style partitioning scheme for [`sink_parquet`](@ref): rather than a single output file,
+A Hive-style partitioning scheme for [`sink_parquet`](@ref), [`sink_csv`](@ref), [`sink_ipc`](@ref) and
+[`sink_ndjson`](@ref): rather than a single output file,
 writes one file per distinct combination of `by`'s values, under directories named
 `key=value/` beneath `base_path` (e.g. `base_path/year=2024/month=1/00000000.parquet`).
 
@@ -19,7 +20,7 @@ writes one file per distinct combination of `by`'s values, under directories nam
   otherwise exceed this many rows / approximate bytes. `nothing` (default) means unlimited --
   exactly one file per partition.
 
-Passed as the `path` argument to [`sink_parquet`](@ref) in place of a plain path string.
+Passed as the `path` argument to these functions in place of a plain path string.
 
 Note: it is an error if two partitions have the same directory. That happens on macOS and Windows, whose file
 systems usually ignore case, if two values of a key differ only in case, such as `"a"` and `"A"`. Partition by
@@ -47,4 +48,19 @@ function PartitionByKey(
         max_rows_per_file === nothing ? nothing : Int(max_rows_per_file),
         approximate_bytes_per_file === nothing ? nothing : Int(approximate_bytes_per_file)
     )
+end
+
+"""
+Runs the query that `sink(partitions, cloud_options)` makes, which writes to the partitions of `target`.
+`partitions` are the C arguments that all of these functions have in common.
+"""
+function _sink_partitions(sink::F, target::PartitionByKey, storage_options) where {F}
+    return _overwriting_directory(target.base_path) do base_path
+        partitions = (
+            _str(base_path)..., target.by, length(target.by), target.include_key,
+            Nullable(target.max_rows_per_file), Nullable(target.approximate_bytes_per_file),
+        )
+        out = _with_cloud_options(cloud_options -> sink(partitions, cloud_options), storage_options)
+        collect(LazyFrame(out); engine = :streaming)
+    end
 end

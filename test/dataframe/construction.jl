@@ -86,7 +86,11 @@ end
     @test_throws ArgumentError DataFrame((; x = [big(1)]))
     @test_throws PolarsError DataFrame((; x = [v"1.0"]))
     @test_throws ArgumentError DataFrame((; x = Any[1, "two"]))
-    @test_throws ArgumentError DataFrame((; x = Any[])) # nothing to infer a type from
+    # As in Python, a column of no values, or a list of them, has nulls, since there is no type to tell.
+    @test eltype(DataFrame((; x = Any[]))["x"]) == Missing
+    @test isequal(collect(DataFrame((; x = [[], []]))["x"]), [[], []])
+    @test isequal(collect(DataFrame([(a = 1, b = []), (a = 2, b = [3])])["b"]), [[], [3]])
+    @test collect(select(DataFrame((; a = [1])), is_in(col("a"), []))["a"]) == [false]
 
     # A struct is a struct column, mutable or not: its fields are copied at construction.
     m = MutableColumnElement(1)
@@ -108,7 +112,9 @@ end
     @test collect(DataFrame((; x = Float16[1.5]))[:x]) == Float16[1.5]
     @test collect(DataFrame((; x = split("a b")))[:x]) == ["a", "b"]
     @test DataFrame((; x = [(1, "a"), (2, "b")]))[:x][2] == NamedTuple{(Symbol(1), Symbol(2))}((2, "b"))
-    @test DataFrame((; x = [Dict("k" => 1)]))[:x][1] == [(key = "k", value = 1)]
+    # A dictionary with names is a struct. With other keys, it is a list of its pairs.
+    @test DataFrame((; x = [Dict("k" => 1)]))[:x][1] == (; k = 1)
+    @test DataFrame((; x = [Dict(2 => 1)]))[:x][1] == [(key = 2, value = 1)]
     @test names(DataFrame((;))) == String[]
 
     # Dates a nanosecond DateTime could not hold.
@@ -225,7 +231,8 @@ end
     @test isequal(stored(['a', missing, '∀']), ["a", missing, "∀"])
     @test stored([[:x], Symbol[]]) == [["x"], String[]]
     @test stored([(; s = :x)]) == [(; s = "x")]
-    @test stored([Dict(:k => 1)]) == [[(; key = "k", value = 1)]]
+    @test stored([Dict(:k => :v)]) == [(; k = "v")]
+    @test stored([Dict('k' => :v)]) == [[(; key = "k", value = "v")]]
 end
 
 @testset "A column of mixed types gets the type they have in common" begin
@@ -241,8 +248,10 @@ end
     # rows whose fields differ in type
     @test stored([(; a = 1), (; a = 2.5)]) == [(; a = 1.0), (; a = 2.5)]
     @test isequal(stored([(; a = [1]), (; a = [missing]), (; a = missing)]), [(; a = [1]), (; a = [missing]), (; a = missing)])
-    @test stored([Dict("a" => 1), Dict("b" => 2.5)]) == [[(; key = "a", value = 1.0)], [(; key = "b", value = 2.5)]]
-    for bad in (Any[1, "a"], [(; a = 1), (; b = 2)], Any[(; a = Any[1, "x"])], [Dict{String, Any}("a" => 1, "b" => "x")])
+    @test isequal(stored([Dict("a" => 1), Dict("b" => 2.5)]), [(; a = 1, b = missing), (; a = missing, b = 2.5)])
+    @test isequal(stored([(; a = 1), (; b = 2)]), [(; a = 1, b = missing), (; a = missing, b = 2)])
+    @test stored([Dict{String, Any}("a" => 1, "b" => "x")]) == [(; a = 1, b = "x")]
+    for bad in (Any[1, "a"], Any[(; a = Any[1, "x"])], [Dict{Int, Any}(1 => 1, 2 => "x")])
         e = try
             DataFrame((; a = bad))
         catch e
@@ -265,4 +274,66 @@ end
 @testset "nothing is no null, and the error says what is" begin
     @test_throws "missing" DataFrame((; a = [1, nothing, 3]))
     @test_throws "missing" DataFrame((; a = Union{Missing, Nothing}[nothing, missing]))
+end
+
+@testset "rows with other fields, and single values" begin
+    # As in Python, the rows are combined, with nulls where one has no such field.
+    for rows in (
+            [(a = 1, b = "x"), (a = 2, c = 1.5)], [Dict("a" => 1, "b" => "x"), Dict("a" => 2, "c" => 1.5)],
+            [Dict(:a => 1, :b => "x"), Dict(:a => 2, :c => 1.5)],
+        )
+        df = DataFrame(rows)
+        @test Set(names(df)) == Set(["a", "b", "c"])
+        @test collect(df["a"]) == [1, 2] && isequal(collect(df["b"]), ["x", missing]) && isequal(collect(df["c"]), [missing, 1.5])
+    end
+    # A `Dict` has no order, so its names are sorted.
+    many = Dict(name => [1] for name in ["q", "b", "z", "a", "m"])
+    @test names(DataFrame(many)) == names(DataFrame([Dict(name => 1 for name in keys(many))])) == ["a", "b", "m", "q", "z"]
+    @test fieldnames(typeof(DataFrame((; s = [Dict("z" => 1, "a" => 2)]))["s"][1])) == (:a, :z)
+    # An integer and a float are floats, and a number and a string are strings, among the rows only.
+    @test collect(DataFrame([(a = 1,), (a = 2.5,)])["a"]) == [1.0, 2.5]
+    @test collect(DataFrame([(a = 1,), (a = "x",)])["a"]) == ["1", "x"]
+    # A single value fills the column.
+    df = DataFrame((; a = [1, 2], b = "x", c = missing, d = 1.5, e = Date(2024)))
+    @test collect(df["b"]) == ["x", "x"] && isequal(collect(df["c"]), [missing, missing]) && collect(df["d"]) == [1.5, 1.5]
+    @test collect(df["e"]) == [Date(2024), Date(2024)]
+    @test size(DataFrame((; a = 1, b = "x"))) == (1, 2)
+    # `nothing` isn't a null
+    @test_throws "Use `missing` for a null" DataFrame((; a = [[1, 2], [nothing]]))
+    @test_throws "use `missing` for a null" DataFrame((; a = nothing))
+end
+
+@enum ConstructionColor red green blue
+
+@testset "the values of an @enum" begin
+    df = DataFrame((; color = [green, missing, red], n = 1:3))
+    @test isequal(collect(df["color"]), ["green", missing, "red"])
+    @test collect(sort(df, "color"; nulls_last = true)["n"]) == [3, 1, 2] # in the order of the enum, not of the alphabet
+    @test collect(filter(df, col("color") == green)["n"]) == [1]
+    @test collect(filter(df, is_in(col("color"), [red, blue]))["n"]) == [3]
+    @test collect(filter(df, col("color") < green)["n"]) == [3]
+    @test isequal(collect(Series("c", [red, missing])), ["red", missing])
+    @test isempty(collect(filter(df, col("color") == "purple")["n"])) # which is not in the enum
+    @test_throws PolarsError filter(df, col("color") < "purple")
+    @test collect(DataFrame((; a = [[red], [blue, green]]))["a"]) == [["red"], ["blue", "green"]]
+end
+
+@testset "a name with a NUL character" begin
+    df = select(DataFrame((; a = [1], c = [2])), alias(col("a"), "a\0b"), col("c"))
+    @test names(df) == ["a\0b", "c"]
+    @test collect(df["a\0b"]) == [1] && collect(df[1]) == [1]
+    @test names(select(df, col("a\0b") + 1)) == ["a\0b"]
+    @test collect(select(df, as_struct(col("a\0b"), col("c")) |> alias("s"))["s"])[1] == NamedTuple{(Symbol("a\U10ffff" * "b"), :c)}((1, 2))
+end
+
+@testset "types that polars doesn't have" begin
+    for (values, message) in (
+            [Month(1)] => "a `Month` can't be a value of a column", [Year(1), missing] => "a `Year` can't be",
+            [Set([1])] => "`collect` it for a list", [col("a")] => "a `Polars.Expr` can't be", [sin] => "can't be a value of a column",
+            [DataFrame((; a = [1]))] => "a `DataFrame` can't be",
+        )
+        @test_throws ArgumentError DataFrame((; a = values))
+        @test_throws message DataFrame((; a = values))
+        @test_throws message Series("a", values)
+    end
 end

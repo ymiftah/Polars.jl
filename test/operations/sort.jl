@@ -189,3 +189,19 @@ end
         @test isequal(collect(zip(r[:x], r[:y])), sort(rows; lt))
     end
 end
+
+# From py-polars: dataframe `sort`, expression `sort_by`
+@testset "nulls_last for each of the columns" begin
+    df = DataFrame((; g = ["b", missing, "a", missing], v = [1, missing, missing, 2], i = 1:4))
+    order(x) = collect(x["i"])
+    @test order(sort(df, "g", "v"; nulls_last = [true, false])) == [3, 1, 2, 4]
+    @test order(sort(df, "g", "v"; nulls_last = [false, true])) == [4, 2, 3, 1]
+    @test order(sort(df, "g", "v"; nulls_last = true)) == [3, 1, 4, 2]
+    @test order(sort(df, "g", "v"; nulls_last = [true, false], rev = [true, false])) == [1, 3, 2, 4]
+    @test order(collect(sort(lazy(df), "g", "v"; nulls_last = [true, true]))) == [3, 1, 4, 2]
+    @test_throws ArgumentError sort(df, "g", "v"; nulls_last = [true])
+    by(; options...) = collect(select(df, sort_by(col("i"), "g", "v"; options...))["i"])
+    @test by(nulls_last = [true, false]) == [3, 1, 2, 4]
+    @test by(nulls_last = [false, true], descending = [false, true]) == [4, 2, 3, 1]
+    @test_throws ArgumentError by(nulls_last = [true, false, true])
+end

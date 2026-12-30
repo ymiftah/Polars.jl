@@ -174,20 +174,21 @@ end
     t = DateTime(2024, 1, 2, 3, 4, 5, 678)
     table = (;
         plain = [t], nullable = [t, missing][1:1], list = [[t]], nested = [[[t]]],
-        named = [(a = t, b = 1)], tuple = [(t, 1)], dict = [Dict("k" => t)], any = Any[t],
+        named = [(a = t, b = 1)], tuple = [(t, 1)], dict = [Dict("k" => t)], int_dict = [Dict(1 => t)], any = Any[t],
         any_list = Any[Any[t]], zoned = [ZonedDateTime(t, tz"UTC")],
         # an abstract type inside a concrete one, as parsed JSON has
         any_in_list = [Any[t]], any_in_dict = [Dict{String, Any}("k" => [t])], any_in_tuple = Any[(t, missing)],
     )
     @test exported_formats(table) == [
-        "tsu:", "tsu:", "+L(tsu:)", "+L(+L(tsu:))", "+s(tsu:,l)", "+s(tsu:,l)", "+L(+s(U,tsu:))",
-        "tsu:", "+L(tsu:)", "tsu:UTC", "+L(tsu:)", "+L(+s(U,+L(tsu:)))", "+s(tsu:,n)",
+        "tsu:", "tsu:", "+L(tsu:)", "+L(+L(tsu:))", "+s(tsu:,l)", "+s(tsu:,l)", "+s(tsu:)", "+L(+s(l,tsu:))",
+        "tsu:", "+L(tsu:)", "tsu:UTC", "+L(tsu:)", "+s(+L(tsu:))", "+s(tsu:,n)",
     ]
     df = DataFrame(table)
     @test df[:plain][1] == t
     @test only(df[:list][1]) == t
     @test df[:named][1] == (a = t, b = 1)
-    @test df[:dict][1][1] == (key = "k", value = t)
+    @test df[:dict][1] == (k = t,)
+    @test df[:int_dict][1][1] == (key = 1, value = t)
     @test df[:zoned][1] == ZonedDateTime(t, tz"UTC")
 end
 
@@ -312,7 +313,7 @@ end
         @test names(transpose(df; new_col_names = [:r1, :r2, :r3])) == ["r1", "r2", "r3"]
 
         @test size(explode(lists, [:l])) == (3, 2)
-        long = unpivot(wide, [:id]; on = [:m, :n])
+        long = unpivot(wide, [:m, :n]; index = [:id])
         @test size(long) == (4, 3)
 
         # selector/struct paths marshal names through the same helper

@@ -1,5 +1,5 @@
-# Partitioned sinks, ported from py-polars' io/test_partition.py. Only Parquet can be partitioned,
-# and only by key: a constant key stands in for upstream's partitioning by size alone, and puts the
+# Partitioned sinks, ported from py-polars' io/test_partition.py. Files can be partitioned only by
+# key: a constant key stands in for upstream's partitioning by size alone, and puts the
 # files under `literal=1/`.
 
 _part_files(dir) = sort(reduce(vcat, [joinpath.(root, files) for (root, _, files) in walkdir(dir)]; init = String[]))
@@ -111,4 +111,63 @@ end
 @testset "PartitionByKey rejects an aggregating key" begin
     dir = mktempdir()
     @test_throws PolarsError sink_parquet(DataFrame((; a = [1])), PartitionByKey(dir; by = sum(col("a"))))
+end
+
+# py-polars: io/test_partition.py::test_partition_by_key, ::test_max_size_partition
+@testset "PartitionByKey for other formats: $ext" for (sink, read_files, ext) in (
+        (sink_csv, scan_csv, "csv"), (sink_ipc, scan_ipc, "ipc"), (sink_ndjson, scan_ndjson, "jsonl"),
+    )
+    df = DataFrame((; a = [i % 4 for i in 0:6], b = ["é$i" for i in 0:6]))
+    dir = mktempdir()
+    sink(lazy(df), PartitionByKey(dir; by = "a"))
+    @test _part_files(dir) == [joinpath(dir, "a=$v", "00000000.$ext") for v in 0:3]
+    options = ext == "ipc" ? (; hive_partitioning = false) : (;)
+    for v in 0:3
+        out = collect(read_files(joinpath(dir, "a=$v", "00000000.$ext"); options...))
+        @test sort(collect(out["b"])) == ["é$i" for i in v:4:6]
+        @test names(out) == ["a", "b"] && all(==(v), collect(out["a"]))
+    end
+    dir = mktempdir()
+    sink(df, PartitionByKey(dir; by = "a", include_key = false, max_rows_per_file = 1))
+    @test length(_part_files(dir)) == 7
+    out = collect(read_files(joinpath(dir, "a=3", "00000000.$ext"); options...))
+    @test names(out) == ["b"] && collect(out["b"]) == ["é3"]
+    # several keys, and an expression
+    dir = mktempdir()
+    sink(DataFrame((; a = [1])), PartitionByKey(dir; by = [alias(col("a"), "b"), alias(col("a") + 42, "c")]))
+    @test _part_files(dir) == [joinpath(dir, "b=1", "c=43", "00000000.$ext")]
+end
+
+@testset "PartitionByKey with the options of the format" begin
+    df = DataFrame((; k = [1, 1], x = [1.5, missing]))
+    dir = mktempdir()
+    sink_csv(df, PartitionByKey(dir; by = "k", include_key = false); separator = ';', decimal_comma = true, null_value = "NA")
+    @test read(only(_part_files(dir)), String) == "x\n1,5\nNA\n"
+    dir = mktempdir()
+    sink_ipc(df, PartitionByKey(dir; by = "k"); compression = :zstd)
+    @test isequal(read_ipc(only(_part_files(dir)); hive_partitioning = false), df)
+    # nested values, which polars 0.55 writes wrongly after a filter if it isn't worked around
+    df = DataFrame((; k = [1, 2, 1], x = [[1, 2], [3], [4, missing]], y = [(; a = 1), (; a = 2), (; a = 3)]))
+    dir = mktempdir()
+    sink_ndjson(df, PartitionByKey(dir; by = "k"))
+    @test read.(_part_files(dir), String) == [
+        "{\"k\":1,\"x\":[1,2],\"y\":{\"a\":1}}\n{\"k\":1,\"x\":[4,null],\"y\":{\"a\":3}}\n",
+        "{\"k\":2,\"x\":[3],\"y\":{\"a\":2}}\n",
+    ]
+    dir = mktempdir()
+    sink_ndjson(df, PartitionByKey(dir; by = "k", include_key = false))
+    @test read(first(_part_files(dir)), String) == "{\"x\":[1,2],\"y\":{\"a\":1}}\n{\"x\":[4,null],\"y\":{\"a\":3}}\n"
+    @test_throws PolarsError sink_csv(DataFrame((; k = [1], x = [[1]])), PartitionByKey(mktempdir(); by = "k"))
+    # py-polars: io/test_partition.py::test_sink_partitioned_forbid_non_elementwise_key_expr_25535
+    # A key has to be elementwise, also if nested values make us compute it before the sink.
+    df = select(df, "k", s = concat_list(as_struct("k")))
+    for key in (sum(col("k")), cum_sum(col("k")), over(sum(col("k")), "k"))
+        dir = joinpath(mktempdir(), "out")
+        @test_throws PolarsError sink_ndjson(select(df, "k"), PartitionByKey(dir; by = alias(key, "key")))
+        @test_throws PolarsError sink_ndjson(df, PartitionByKey(dir; by = alias(key, "key")))
+        @test !ispath(dir)
+    end
+    dir = mktempdir()
+    sink_ndjson(df, PartitionByKey(dir; by = alias(col("k") + 1, "key"), include_key = false))
+    @test read(first(_part_files(dir)), String) == "{\"k\":1,\"s\":[{\"k\":1}]}\n{\"k\":1,\"s\":[{\"k\":1}]}\n"
 end

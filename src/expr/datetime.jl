@@ -1,6 +1,7 @@
 module Dt
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, _duration_string, cast, floor_div
-    using Dates: Period, CompoundPeriod
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, _column_or_value, _duration_string, _holidays, _week_mask,
+        _WEEK_MASK, cast, floor_div
+    using Dates: Date, Period, CompoundPeriod
 
     @wrap_simple_ops begin
         gen_impl_expr_dt!(polars_expr_dt_year, DateLikeNameSpace::year, "Extracts the year component of each Date/Datetime value in `expr`.")
@@ -8,7 +9,6 @@ module Dt
         gen_impl_expr_dt!(polars_expr_dt_day, DateLikeNameSpace::day, "Extracts the day-of-month component (1-31) of each Date/Datetime value in `expr`.")
         gen_impl_expr_dt!(polars_expr_dt_hour, DateLikeNameSpace::hour, "Extracts the hour component (0-23) of each Datetime value in `expr`.")
         gen_impl_expr_dt!(polars_expr_dt_minute, DateLikeNameSpace::minute, "Extracts the minute component (0-59) of each Datetime value in `expr`.")
-        gen_impl_expr_dt!(polars_expr_dt_second, DateLikeNameSpace::second, "Extracts the second component (0-59) of each Datetime value in `expr`.")
         gen_impl_expr_dt!(polars_expr_dt_weekday, DateLikeNameSpace::weekday, "Day of the week for each Date/Datetime value in `expr`: `1` (Monday) through `7` (Sunday), ISO 8601 numbering.")
         gen_impl_expr_dt!(polars_expr_dt_ordinal_day, DateLikeNameSpace::ordinal_day, "Day of the year (1-366) for each Date/Datetime value in `expr`.")
         gen_impl_expr_dt!(polars_expr_dt_week, DateLikeNameSpace::week, "ISO week number (1-53) for each Date/Datetime value in `expr`.")
@@ -25,6 +25,7 @@ module Dt
         gen_impl_expr_dt!(polars_expr_dt_millennium, DateLikeNameSpace::millennium, "Millennium (e.g. `3` for years 2001-3000) of each Date/Datetime value in `expr`.")
         gen_impl_expr_dt!(polars_expr_dt_month_start, DateLikeNameSpace::month_start, "Roll backward to the first day of the month. The time of day stays as it is.")
         gen_impl_expr_dt!(polars_expr_dt_month_end, DateLikeNameSpace::month_end, "Roll forward to the last day of the month. The time of day stays as it is.")
+        gen_impl_expr_dt!(polars_expr_dt_days_in_month, DateLikeNameSpace::days_in_month, "Number of days in the month of each Date/Datetime value in `expr`: 28 to 31.")
         gen_impl_expr_dt!(polars_expr_dt_base_utc_offset, DateLikeNameSpace::base_utc_offset, "The base (non-DST) UTC offset of each Datetime value in `expr`, as a `Dates.Millisecond`-valued Duration. Requires a time-zone-aware Datetime; see [`replace_time_zone`](@ref).")
         gen_impl_expr_dt!(polars_expr_dt_dst_offset, DateLikeNameSpace::dst_offset, "The additional daylight-saving-time UTC offset of each Datetime value in `expr` (zero outside DST), as a `Dates.Millisecond`-valued Duration. Requires a time-zone-aware Datetime; see [`replace_time_zone`](@ref).")
 
@@ -48,16 +49,13 @@ module Dt
     export strftime
 
     """
-        to_string(expr::Polars.Expr, format::String)::Polars.Expr
+        to_string(expr::Polars.Expr, format::String="iso")::Polars.Expr
 
     Formats a Date/Datetime/Duration/Time expression using a `chrono`-style format string
-    (e.g. `"%Y-%m-%d"`). Upstream's current name for [`strftime`](@ref), which the underlying
-    polars method is itself defined in terms of (`DateLikeNameSpace::strftime` just calls
-    `to_string`) -- a plain alias sharing the same `polars_expr_dt_strftime` C binding rather than
-    a second identical shim.
+    (e.g. `"%Y-%m-%d"`), or by default as in ISO 8601. The same as [`strftime`](@ref), which has no default.
     """
-    to_string(expr::ExprLike, format::AbstractString) = strftime(expr, format)
-    @curry to_string(format::AbstractString)
+    to_string(expr::ExprLike, format::AbstractString = "iso") = strftime(expr, format)
+    @curry to_string(format::AbstractString = "iso")
 
     export to_string
 
@@ -68,6 +66,8 @@ module Dt
     (1970-01-01) for each Date/Datetime value in `expr`.
     """
     @wrap_expr_method timestamp(expr::Expr; time_unit::Symbol = :us) polars_expr_dt_timestamp curried = true
+    timestamp(expr::ExprLike, time_unit::Symbol) = timestamp(expr; time_unit)
+    timestamp(time_unit::Symbol) = timestamp(; time_unit)
 
     export timestamp
 
@@ -79,6 +79,8 @@ module Dt
     [`with_time_unit`](@ref), which relabels without rescaling.
     """
     @wrap_expr_method cast_time_unit(expr::Expr; time_unit::Symbol) polars_expr_dt_cast_time_unit curried = true
+    cast_time_unit(expr::ExprLike, time_unit::Symbol) = cast_time_unit(expr; time_unit)
+    cast_time_unit(time_unit::Symbol) = cast_time_unit(; time_unit)
 
     export cast_time_unit
 
@@ -94,14 +96,15 @@ module Dt
     export with_time_unit
 
     """
-        combine(expr::Polars.Expr, time::Polars.Expr; time_unit::Symbol=:us)::Polars.Expr
+        combine(expr::Polars.Expr, time; time_unit::Symbol=:us)::Polars.Expr
 
     Combines a Date/Datetime `expr` with a Time `time`, producing a new Datetime at the given
-    `time_unit` (one of `:ns`, `:us` (default), `:ms`).
+    `time_unit` (one of `:ns`, `:us` (default), `:ms`). `time` is a `Dates.Time`, or an expression or the name of
+    a column with one for each row.
     """
-    combine(expr::ExprLike, time::ExprLike; time_unit::Symbol = :us) =
-        Expr(API.polars_expr_dt_combine(expr, time, time_unit))
-    @curry combine(time::ExprLike; time_unit::Symbol = :us)
+    combine(expr::ExprLike, time; time_unit::Symbol = :us) =
+        Expr(API.polars_expr_dt_combine(expr, _column_or_value(time), time_unit))
+    @curry combine(time; time_unit::Symbol = :us)
 
     export combine
 
@@ -138,6 +141,18 @@ module Dt
 
     @wrap_expr_method total_minutes(expr::Expr; fractional::Bool = false) polars_expr_dt_total_minutes "Total number of whole minutes represented by each Duration value in `expr` (truncated toward zero). Pass `fractional=true` for the exact value as a `Float64` instead." curried = true
     export total_minutes
+
+    """
+        second(expr::Polars.Expr; fractional::Bool=false)::Polars.Expr
+
+    Extract seconds from underlying Datetime representation: the second number from 0 to 59, or, if `fractional`,
+    one with the milliseconds and smaller parts as well, as a `Float64`.
+    """
+    function second(expr::ExprLike; fractional::Bool = false)
+        seconds = Expr(API.polars_expr_dt_second(expr))
+        return fractional ? cast(seconds, Float64) + nanosecond(expr) / 1.0e9 : seconds
+    end
+    export second
 
     @wrap_expr_method total_seconds(expr::Expr; fractional::Bool = false) polars_expr_dt_total_seconds "Total number of whole seconds represented by each Duration value in `expr` (truncated toward zero). Pass `fractional=true` for the exact value as a `Float64` instead." curried = true
     export total_seconds
@@ -189,11 +204,45 @@ module Dt
 
     @wrap_expr_method replace(
         expr::Expr;
-        year::Expr = missing, month::Expr = missing, day::Expr = missing, hour::Expr = missing,
-        minute::Expr = missing, second::Expr = missing, microsecond::Expr = missing,
+        year::ColumnOrValue = missing, month::ColumnOrValue = missing, day::ColumnOrValue = missing,
+        hour::ColumnOrValue = missing, minute::ColumnOrValue = missing, second::ColumnOrValue = missing,
+        microsecond::ColumnOrValue = missing,
         ambiguous::Expr = "raise"
-    ) polars_expr_dt_replace "Replaces the given date/time components of each value in `expr` with new ones. Each of `year`/`month`/`day`/`hour`/`minute`/`second`/`microsecond` may be a plain integer or a full column expression; the default `missing` keeps that component's existing value unchanged. `ambiguous` controls how a resulting local time that occurs twice (e.g. a DST fall-back) is resolved, same values as [`replace_time_zone`](@ref)'s `ambiguous`." curried = true
+    ) polars_expr_dt_replace "Replaces the given date/time components of each value in `expr` with new ones. Each of `year`/`month`/`day`/`hour`/`minute`/`second`/`microsecond` may be a number, an expression or the name of a column; the default `missing` keeps that component's existing value unchanged. `ambiguous` controls how a resulting local time that occurs twice (e.g. a DST fall-back) is resolved, same values as [`replace_time_zone`](@ref)'s `ambiguous`." curried = true
     export replace
+
+    """
+        add_business_days(expr::Polars.Expr, n; week_mask=(true, true, true, true, true, false, false),
+                          holidays=Date[], roll::Symbol=:raise)::Polars.Expr
+
+    Add a given number of business days to each Date/Datetime value of `expr`. `n` is a number, or an
+    expression with one for each row, and can be negative.
+
+    - `week_mask`: which days of the week are business days, from Monday to Sunday.
+    - `holidays`: a vector of `Date`s that are no business days, or an expression with a list of them for
+      each row.
+    - `roll`: what to do with a value that isn't a business day itself: `:raise` an error, or go
+      `:forward` to the next or `:backward` to the previous business day before adding.
+    """
+    function add_business_days(
+            expr::ExprLike, n; week_mask = _WEEK_MASK, holidays = Date[], roll::Symbol = :raise
+        )
+        return Expr(API.polars_expr_dt_add_business_days(expr, _column_or_value(n), _week_mask(week_mask), _holidays(holidays), roll))
+    end
+    @curry add_business_days(n; week_mask = _WEEK_MASK, holidays = Date[], roll::Symbol = :raise)
+
+    """
+        is_business_day(expr::Polars.Expr; week_mask=(true, true, true, true, true, false, false),
+                        holidays=Date[])::Polars.Expr
+
+    Determine whether days are business days. `week_mask` and `holidays` are those of
+    [`add_business_days`](@ref).
+    """
+    is_business_day(expr::ExprLike; week_mask = _WEEK_MASK, holidays = Date[]) =
+        Expr(API.polars_expr_dt_is_business_day(expr, _week_mask(week_mask), _holidays(holidays)))
+    @curry is_business_day(; week_mask = _WEEK_MASK, holidays = Date[])
+
+    export add_business_days, is_business_day
 end # module Dt
 
 export Dt

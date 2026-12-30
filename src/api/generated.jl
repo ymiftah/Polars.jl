@@ -250,6 +250,12 @@ end
     PolarsRankMethodOrdinal = 4
 end
 
+@cenum polars_roll_t::UInt32 begin
+    PolarsRollForward = 0
+    PolarsRollBackward = 1
+    PolarsRollRaise = 2
+end
+
 @cenum polars_round_mode_t::UInt32 begin
     PolarsRoundModeHalfToEven = 0
     PolarsRoundModeHalfAwayFromZero = 1
@@ -286,6 +292,18 @@ end
     PolarsTimeUnitMicrosecond = 1
     PolarsTimeUnitMillisecond = 2
     PolarsTimeUnitInvalid = 3
+end
+
+@cenum polars_transfer_encoding_t::UInt32 begin
+    PolarsTransferEncodingHex = 0
+    PolarsTransferEncodingBase64 = 1
+end
+
+@cenum polars_unicode_form_t::UInt32 begin
+    PolarsUnicodeFormNfc = 0
+    PolarsUnicodeFormNfkc = 1
+    PolarsUnicodeFormNfd = 2
+    PolarsUnicodeFormNfkd = 3
 end
 
 @cenum polars_unique_keep_t::UInt32 begin
@@ -594,6 +612,15 @@ function polars_lazy_frame_sort(df, exprs, nexprs, descending, nulls_last, maint
 end
 
 """
+    polars_lazy_frame_sort_nulls_last(df, exprs, nexprs, descending, nulls_last, maintain_order)
+
+As [`polars_lazy_frame_sort`](@ref), but with a `nulls_last` for each of the `exprs`.
+"""
+function polars_lazy_frame_sort_nulls_last(df, exprs, nexprs, descending, nulls_last, maintain_order)
+    return @ccall gc_safe = true libpolars.polars_lazy_frame_sort_nulls_last(df::Ptr{polars_lazy_frame_t}, exprs::Ptr{Ptr{polars_expr_t}}, nexprs::Csize_t, descending::Ptr{Bool}, nulls_last::Ptr{Bool}, maintain_order::Bool)::Cvoid
+end
+
+"""
     polars_lazy_frame_concat(lfs, n, how)
 
 `how` selects the concat mode.
@@ -782,6 +809,17 @@ function polars_lazy_frame_unique(lf, names, lens, n, keep, maintain_order)
     return out[]
 end
 
+"""
+    polars_lazy_frame_unique_by_exprs(lf, exprs, n, keep, maintain_order)
+
+As [`polars_lazy_frame_unique`](@ref), but for expressions, which can be selectors.
+"""
+function polars_lazy_frame_unique_by_exprs(lf, exprs, n, keep, maintain_order)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_unique_by_exprs(lf::Ptr{polars_lazy_frame_t}, exprs::Ptr{Ptr{polars_expr_t}}, n::Csize_t, keep::polars_unique_keep_t, maintain_order::Bool, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_lazy_frame_drop(lf, names, lens, n, strict)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_drop(lf::Ptr{polars_lazy_frame_t}, names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, strict::Bool, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
@@ -797,6 +835,12 @@ end
 function polars_lazy_frame_drop_nulls(lf, names, lens, n)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_drop_nulls(lf::Ptr{polars_lazy_frame_t}, names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_lazy_frame_drop_nans(lf, names, lens, n)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_drop_nans(lf::Ptr{polars_lazy_frame_t}, names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 
@@ -1262,6 +1306,17 @@ function polars_expr_strict_cast_categorical(expr)
 end
 
 """
+    polars_expr_cast_enum(expr, categories, lens, n, strict)
+
+Casts to an `Enum` with `n` categories, which have to be different ones.
+"""
+function polars_expr_cast_enum(expr, categories, lens, n, strict)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_cast_enum(expr::Ptr{polars_expr_t}, categories::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, strict::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
     polars_expr_datetime(year, month, day, hour, minute, second, microsecond, time_unit, tz, tz_len, ambiguous, ambiguous_len)
 
 Component-wise `Datetime` constructor (`pl.datetime`). `ambiguous` controls how a DST fall-back local time resolves; passed through as a string-literal expression, matching upstream's own `DatetimeArgs::ambiguous: Expr` field.
@@ -1535,6 +1590,15 @@ end
 
 function polars_expr_sort_by(expr, by, n_by, descending, nulls_last, maintain_order)
     return @ccall gc_safe = true libpolars.polars_expr_sort_by(expr::Ptr{polars_expr_t}, by::Ptr{Ptr{polars_expr_t}}, n_by::Csize_t, descending::Ptr{Bool}, nulls_last::Bool, maintain_order::Bool)::Ptr{polars_expr_t}
+end
+
+"""
+    polars_expr_sort_by_nulls_last(expr, by, n_by, descending, nulls_last, maintain_order)
+
+As [`polars_expr_sort_by`](@ref), but with a `nulls_last` for each of the `by`.
+"""
+function polars_expr_sort_by_nulls_last(expr, by, n_by, descending, nulls_last, maintain_order)
+    return @ccall gc_safe = true libpolars.polars_expr_sort_by_nulls_last(expr::Ptr{polars_expr_t}, by::Ptr{Ptr{polars_expr_t}}, n_by::Csize_t, descending::Ptr{Bool}, nulls_last::Ptr{Bool}, maintain_order::Bool)::Ptr{polars_expr_t}
 end
 
 function polars_expr_quantile(expr, quantile, method)
@@ -1982,8 +2046,16 @@ function polars_expr_rank(expr, method, descending)
     return @ccall gc_safe = true libpolars.polars_expr_rank(expr::Ptr{polars_expr_t}, method::polars_rank_method_t, descending::Bool)::Ptr{polars_expr_t}
 end
 
+function polars_expr_rank_random(expr, descending, seed)
+    return @ccall gc_safe = true libpolars.polars_expr_rank_random(expr::Ptr{polars_expr_t}, descending::Bool, seed::Ptr{UInt64})::Ptr{polars_expr_t}
+end
+
 function polars_expr_sample_n(expr, n, with_replacement, shuffle, seed)
     return @ccall gc_safe = true libpolars.polars_expr_sample_n(expr::Ptr{polars_expr_t}, n::Ptr{polars_expr_t}, with_replacement::Bool, shuffle::Bool, seed::Ptr{UInt64})::Ptr{polars_expr_t}
+end
+
+function polars_expr_sample_any_order(expr, amount, is_fraction, with_replacement, seed)
+    return @ccall gc_safe = true libpolars.polars_expr_sample_any_order(expr::Ptr{polars_expr_t}, amount::Ptr{polars_expr_t}, is_fraction::Bool, with_replacement::Bool, seed::Ptr{UInt64})::Ptr{polars_expr_t}
 end
 
 function polars_expr_sample_frac(expr, frac, with_replacement, shuffle, seed)
@@ -2469,6 +2541,10 @@ function polars_expr_str_split(a, b)
     return @ccall gc_safe = true libpolars.polars_expr_str_split(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
+function polars_expr_str_split_inclusive(a, b)
+    return @ccall gc_safe = true libpolars.polars_expr_str_split_inclusive(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
 function polars_expr_str_extract_all(a, b)
     return @ccall gc_safe = true libpolars.polars_expr_str_extract_all(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
@@ -2594,6 +2670,17 @@ function polars_expr_str_to_datetime(expr, format, format_len, time_unit, strict
     return out[]
 end
 
+"""
+    polars_expr_str_to_datetime_in_zone(expr, format, format_len, time_unit, tz, tz_len, strict, exact, ambiguous)
+
+As [`polars_expr_str_to_datetime`](@ref), but into a time zone. `ambiguous` is what to do with a time that the zone has twice.
+"""
+function polars_expr_str_to_datetime_in_zone(expr, format, format_len, time_unit, tz, tz_len, strict, exact, ambiguous)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_to_datetime_in_zone(expr::Ptr{polars_expr_t}, format::Ptr{UInt8}, format_len::Csize_t, time_unit::polars_time_unit_t, tz::Ptr{UInt8}, tz_len::Csize_t, strict::Bool, exact::Bool, ambiguous::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_expr_str_to_integer(a, base, dtype, strict)
     out = Ref{Ptr{polars_expr_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_expr_str_to_integer(a::Ptr{polars_expr_t}, base::Ptr{polars_expr_t}, dtype::polars_value_type_t, strict::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
@@ -2606,6 +2693,10 @@ end
 
 function polars_expr_dt_month_end(a)
     return @ccall gc_safe = true libpolars.polars_expr_dt_month_end(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_dt_days_in_month(a)
+    return @ccall gc_safe = true libpolars.polars_expr_dt_days_in_month(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
 function polars_expr_dt_year(a)
@@ -2955,6 +3046,48 @@ function polars_expr_selector_dtype_any_of(value_types, n)
     return out[]
 end
 
+"""
+    polars_expr_selector_dtypes_of(series, n)
+
+The columns with the dtype of any of these series, whose values aren't read.
+"""
+function polars_expr_selector_dtypes_of(series, n)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_selector_dtypes_of(series::Ptr{Ptr{polars_series_t}}, n::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_selector_duration(ns, us, ms)
+
+Duration columns with one of the units.
+"""
+function polars_expr_selector_duration(ns, us, ms)
+    return @ccall gc_safe = true libpolars.polars_expr_selector_duration(ns::Bool, us::Bool, ms::Bool)::Ptr{polars_expr_t}
+end
+
+"""
+    polars_expr_selector_datetime(ns, us, ms, zones, zone_lens, n_zones, naive)
+
+Datetime columns with one of the units, and with one of the time zones, where `"*"` is any of them. Those without a time zone are selected if `naive`.
+"""
+function polars_expr_selector_datetime(ns, us, ms, zones, zone_lens, n_zones, naive)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_selector_datetime(ns::Bool, us::Bool, ms::Bool, zones::Ptr{Ptr{UInt8}}, zone_lens::Ptr{Csize_t}, n_zones::Csize_t, naive::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_selector_nested_of(inner, is_array, width)
+
+List columns, or Array columns if `is_array`, whose elements have a dtype that `inner` selects, and with that `width`. Null pointers stand for any.
+"""
+function polars_expr_selector_nested_of(inner, is_array, width)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_selector_nested_of(inner::Ptr{polars_expr_t}, is_array::Bool, width::Ptr{Csize_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_expr_selector_union(a, b)
     out = Ref{Ptr{polars_expr_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_expr_selector_union(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
@@ -3096,6 +3229,17 @@ function polars_expr_hist(expr, bins, bin_count, include_category, include_break
 end
 
 """
+    polars_expr_cast_to_dtype_of(expr, dtype, strict)
+
+Casts to the dtype of `dtype`, whose values aren't read.
+"""
+function polars_expr_cast_to_dtype_of(expr, dtype, strict)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_cast_to_dtype_of(expr::Ptr{polars_expr_t}, dtype::Ptr{polars_series_t}, strict::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
     polars_expr_str_json_decode(expr, dtype)
 
 The dtype is that of `dtype`, whose values aren't read.
@@ -3133,6 +3277,99 @@ function polars_expr_int_ranges(start, _end, step, dtype)
     return out[]
 end
 
+function polars_expr_str_replace_many(expr, patterns, replace_with, ascii_case_insensitive, leftmost)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_replace_many(expr::Ptr{polars_expr_t}, patterns::Ptr{polars_expr_t}, replace_with::Ptr{polars_expr_t}, ascii_case_insensitive::Bool, leftmost::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_str_extract_many(expr, patterns, ascii_case_insensitive, overlapping, leftmost)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_extract_many(expr::Ptr{polars_expr_t}, patterns::Ptr{polars_expr_t}, ascii_case_insensitive::Bool, overlapping::Bool, leftmost::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_str_find_many(expr, patterns, ascii_case_insensitive, overlapping, leftmost)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_find_many(expr::Ptr{polars_expr_t}, patterns::Ptr{polars_expr_t}, ascii_case_insensitive::Bool, overlapping::Bool, leftmost::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_str_encode(expr, encoding)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_encode(expr::Ptr{polars_expr_t}, encoding::polars_transfer_encoding_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_str_decode(expr, encoding, strict)
+
+The result is a Binary column.
+"""
+function polars_expr_str_decode(expr, encoding, strict)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_decode(expr::Ptr{polars_expr_t}, encoding::polars_transfer_encoding_t, strict::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_str_normalize(expr, form)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_normalize(expr::Ptr{polars_expr_t}, form::polars_unicode_form_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_business_day_count(start, _end, week_mask, holidays)
+
+`week_mask` has 7 values. `holidays` is a list of dates. `pl.business\\_day\\_count`.
+"""
+function polars_expr_business_day_count(start, _end, week_mask, holidays)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_business_day_count(start::Ptr{polars_expr_t}, _end::Ptr{polars_expr_t}, week_mask::Ptr{Bool}, holidays::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_dt_add_business_days(expr, n, week_mask, holidays, roll)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_dt_add_business_days(expr::Ptr{polars_expr_t}, n::Ptr{polars_expr_t}, week_mask::Ptr{Bool}, holidays::Ptr{polars_expr_t}, roll::polars_roll_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_dt_is_business_day(expr, week_mask, holidays)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_dt_is_business_day(expr::Ptr{polars_expr_t}, week_mask::Ptr{Bool}, holidays::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_is_close(expr, other, abs_tol, rel_tol, nans_equal)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_is_close(expr::Ptr{polars_expr_t}, other::Ptr{polars_expr_t}, abs_tol::Cdouble, rel_tol::Cdouble, nans_equal::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_is_sorted(expr, descending, nulls_last)
+
+`descending` or `nulls_last` is null if either order is fine.
+"""
+function polars_expr_is_sorted(expr, descending, nulls_last)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_is_sorted(expr::Ptr{polars_expr_t}, descending::Ptr{Bool}, nulls_last::Ptr{Bool}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_round_sig_figs(expr, digits)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_round_sig_figs(expr::Ptr{polars_expr_t}, digits::Int32, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+function polars_expr_truncate(expr, decimals)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_truncate(expr::Ptr{polars_expr_t}, decimals::UInt32, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_lazy_frame_scan_parquet(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, parallel, low_memory, rechunk, cache, glob, use_statistics, allow_missing_columns, allow_extra_columns, include_file_paths, include_file_paths_len, hive_partitioning, cast_policy, cloud_options)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_parquet(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, parallel::polars_parquet_parallel_strategy_t, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, use_statistics::Bool, allow_missing_columns::Bool, allow_extra_columns::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, hive_partitioning::Ptr{Bool}, cast_policy::Ptr{polars_cast_columns_policy_t}, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
@@ -3150,31 +3387,36 @@ function polars_lazy_frame_scan_parquet_sources(paths, path_lens, n_paths, data,
     return out[]
 end
 
-function polars_lazy_frame_scan_csv(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, cloud_options)
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
-    return out[]
-end
-
 """
-    polars_lazy_frame_scan_csv_with_schema(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, cloud_options)
+    polars_lazy_frame_scan_set_hive_types(lf, schema, try_parse_dates)
 
-[[`polars_lazy_frame_scan_csv`](@ref)] that also takes `schema_overrides`: a frame whose columns have the names and types to read the file's columns as, or null. Its rows don't matter.
+Sets the types of the partition columns of a hive partitioned dataset, for a scan of Parquet or IPC files. `schema` is a frame with these columns, or null, and `try_parse_dates` whether to look for dates and times in the columns that it doesn't have.
 """
-function polars_lazy_frame_scan_csv_with_schema(path, pathlen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, cloud_options)
+function polars_lazy_frame_scan_set_hive_types(lf, schema, try_parse_dates)
     out = Ref{Ptr{polars_lazy_frame_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv_with_schema(path::Ptr{UInt8}, pathlen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, schema_overrides::Ptr{polars_dataframe_t}, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_set_hive_types(lf::Ptr{polars_lazy_frame_t}, schema::Ptr{polars_dataframe_t}, try_parse_dates::Bool, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 
 """
     polars_lazy_frame_scan_csv_with_options(paths, path_lens, n_paths, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, new_columns, new_column_lens, n_new_columns, encoding, cloud_options)
 
-[[`polars_lazy_frame_scan_csv_with_schema`](@ref)] with more options, and for the files at `n_paths` paths. If `paths` is null, the file is the `datalen` bytes in memory at `data`. `new_columns` are `n_new_columns` names for the first columns, instead of those of the header or of `column_1`, ...
+Scans the CSV files at `n_paths` paths. If `n_paths` is 0, the contents of one file are at `data`. `schema_overrides` is a frame whose columns have the types to use for the columns of these names. `n_new_columns` names replace those of the first columns.
 """
 function polars_lazy_frame_scan_csv_with_options(paths, path_lens, n_paths, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, new_columns, new_column_lens, n_new_columns, encoding, cloud_options)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv_with_options(paths::Ptr{Ptr{UInt8}}, path_lens::Ptr{Csize_t}, n_paths::Csize_t, data::Ptr{UInt8}, datalen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, schema_overrides::Ptr{polars_dataframe_t}, new_columns::Ptr{Ptr{UInt8}}, new_column_lens::Ptr{Csize_t}, n_new_columns::Csize_t, encoding::polars_csv_encoding_t, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_scan_csv_with_format(paths, path_lens, n_paths, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, new_columns, new_column_lens, n_new_columns, encoding, skip_lines, eol_char, decimal_comma, raise_if_empty, null_values, null_value_lens, n_null_values, null_value_columns, null_value_column_lens, n_null_value_columns, schema, cloud_options)
+
+[[`polars_lazy_frame_scan_csv_with_options`](@ref)] with the rest of the options of `pl.scan\\_csv`. `null_values` take the place of `null_value`: those of all columns, or with as many `null_value_columns`, one for each of these. `schema` is an empty frame with the names and types of all columns.
+"""
+function polars_lazy_frame_scan_csv_with_format(paths, path_lens, n_paths, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, new_columns, new_column_lens, n_new_columns, encoding, skip_lines, eol_char, decimal_comma, raise_if_empty, null_values, null_value_lens, n_null_values, null_value_columns, null_value_column_lens, n_null_value_columns, schema, cloud_options)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv_with_format(paths::Ptr{Ptr{UInt8}}, path_lens::Ptr{Csize_t}, n_paths::Csize_t, data::Ptr{UInt8}, datalen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, schema_overrides::Ptr{polars_dataframe_t}, new_columns::Ptr{Ptr{UInt8}}, new_column_lens::Ptr{Csize_t}, n_new_columns::Csize_t, encoding::polars_csv_encoding_t, skip_lines::Csize_t, eol_char::UInt8, decimal_comma::Bool, raise_if_empty::Bool, null_values::Ptr{Ptr{UInt8}}, null_value_lens::Ptr{Csize_t}, n_null_values::Csize_t, null_value_columns::Ptr{Ptr{UInt8}}, null_value_column_lens::Ptr{Csize_t}, n_null_value_columns::Csize_t, schema::Ptr{polars_dataframe_t}, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 
@@ -3236,9 +3478,42 @@ function polars_lazy_frame_sink_ipc(lf, path, pathlen, compression, compression_
     return out[]
 end
 
+"""
+    polars_lazy_frame_sink_csv_partitioned(lf, base_path, base_pathlen, keys, n_keys, include_keys, max_rows_per_file, approximate_bytes_per_file, include_header, include_bom, separator, quote_char, null_value, null_value_len, line_terminator, line_terminator_len, quote_style, date_format, date_format_len, time_format, time_format_len, datetime_format, datetime_format_len, float_precision, decimal_comma, compression, compression_level, maintain_order, cloud_options)
+
+`sink_csv` into one file for each partition, as `sink_parquet_partitioned`.
+"""
+function polars_lazy_frame_sink_csv_partitioned(lf, base_path, base_pathlen, keys, n_keys, include_keys, max_rows_per_file, approximate_bytes_per_file, include_header, include_bom, separator, quote_char, null_value, null_value_len, line_terminator, line_terminator_len, quote_style, date_format, date_format_len, time_format, time_format_len, datetime_format, datetime_format_len, float_precision, decimal_comma, compression, compression_level, maintain_order, cloud_options)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_sink_csv_partitioned(lf::Ptr{polars_lazy_frame_t}, base_path::Ptr{UInt8}, base_pathlen::Csize_t, keys::Ptr{Ptr{polars_expr_t}}, n_keys::Csize_t, include_keys::Bool, max_rows_per_file::Ptr{UInt64}, approximate_bytes_per_file::Ptr{UInt64}, include_header::Bool, include_bom::Bool, separator::UInt8, quote_char::UInt8, null_value::Ptr{UInt8}, null_value_len::Csize_t, line_terminator::Ptr{UInt8}, line_terminator_len::Csize_t, quote_style::polars_quote_style_t, date_format::Ptr{UInt8}, date_format_len::Csize_t, time_format::Ptr{UInt8}, time_format_len::Csize_t, datetime_format::Ptr{UInt8}, datetime_format_len::Csize_t, float_precision::Ptr{Csize_t}, decimal_comma::Bool, compression::polars_csv_compression_t, compression_level::Ptr{UInt32}, maintain_order::Bool, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_sink_ipc_partitioned(lf, base_path, base_pathlen, keys, n_keys, include_keys, max_rows_per_file, approximate_bytes_per_file, compression, compression_level, record_batch_size, maintain_order, cloud_options)
+
+`sink_ipc` into one file for each partition, as `sink_parquet_partitioned`.
+"""
+function polars_lazy_frame_sink_ipc_partitioned(lf, base_path, base_pathlen, keys, n_keys, include_keys, max_rows_per_file, approximate_bytes_per_file, compression, compression_level, record_batch_size, maintain_order, cloud_options)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_sink_ipc_partitioned(lf::Ptr{polars_lazy_frame_t}, base_path::Ptr{UInt8}, base_pathlen::Csize_t, keys::Ptr{Ptr{polars_expr_t}}, n_keys::Csize_t, include_keys::Bool, max_rows_per_file::Ptr{UInt64}, approximate_bytes_per_file::Ptr{UInt64}, compression::polars_ipc_compression_t, compression_level::Ptr{Int32}, record_batch_size::Ptr{Csize_t}, maintain_order::Bool, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_lazy_frame_sink_ndjson(lf, path, pathlen, mkdir, maintain_order, cloud_options)
     out = Ref{Ptr{polars_lazy_frame_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_sink_ndjson(lf::Ptr{polars_lazy_frame_t}, path::Ptr{UInt8}, pathlen::Csize_t, mkdir::Bool, maintain_order::Bool, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_sink_ndjson_partitioned(lf, base_path, base_pathlen, keys, n_keys, include_keys, max_rows_per_file, approximate_bytes_per_file, maintain_order, cloud_options)
+
+`sink_ndjson` into one file for each partition, as `sink_parquet_partitioned`.
+"""
+function polars_lazy_frame_sink_ndjson_partitioned(lf, base_path, base_pathlen, keys, n_keys, include_keys, max_rows_per_file, approximate_bytes_per_file, maintain_order, cloud_options)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_sink_ndjson_partitioned(lf::Ptr{polars_lazy_frame_t}, base_path::Ptr{UInt8}, base_pathlen::Csize_t, keys::Ptr{Ptr{polars_expr_t}}, n_keys::Csize_t, include_keys::Bool, max_rows_per_file::Ptr{UInt64}, approximate_bytes_per_file::Ptr{UInt64}, maintain_order::Bool, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 

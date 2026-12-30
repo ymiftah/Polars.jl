@@ -39,16 +39,15 @@ _st_same(df, expected::NamedTuple) =
     for values in ([(a = 1, b = missing), (a = 2, b = 20)], [(a = 1, b = 10), (a = 2, b = missing)])
         @test isequal(collect(DataFrame((; col1 = values))["col1"]), values)
     end
-    # Upstream matches the fields by name. Here `NamedTuple`s with another field order have no
-    # common type, and the construction raises.
-    @test_broken collect(DataFrame((; col1 = [(a = 1, b = 2), (b = 4, a = 3)]))["col1"]) ==
+    # The fields are matched by name.
+    @test collect(DataFrame((; col1 = [(a = 1, b = 2), (b = 4, a = 3)]))["col1"]) ==
         [(a = 1, b = 2), (a = 3, b = 4)]
 
     # py-polars: datatypes/test_struct.py::test_empty_struct
     @test collect(DataFrame((; a = [[(;)]]))["a"]) == [[(;)]]
     @test collect(DataFrame((; a = [(;)]))["a"]) == [(;)]
-    # Rows lacking a field are not filled with missing values as upstream's are.
-    @test_broken isequal(
+    # Rows lacking a field have a missing value there.
+    @test isequal(
         collect(DataFrame((; a = [[(;), (a = 10,)]]))["a"]), [[(a = missing,), (a = 10,)]]
     )
 

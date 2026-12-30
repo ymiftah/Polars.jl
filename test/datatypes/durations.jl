@@ -82,16 +82,16 @@ end
     rebuilt = DataFrame(Tables.columntable(dur))
     @test collect(rebuilt[:d]) == collect(dur[:d])
 
-    # Polars has no coarser unit than the millisecond.
+    # They are in microseconds, as in Python.
     @test collect(DataFrame((; d = [Second(2)]))[:d]) == [Millisecond(2000)]
     @test collect(DataFrame((; d = [Day(1)]))[:d]) == [Millisecond(86_400_000)]
 
     # A Period without a fixed length is an error that names it, not a struct column.
-    @test_throws "Dates.Month" DataFrame((; d = [Month(1)]))
+    @test_throws "a `Month` can't be a value of a column" DataFrame((; d = [Month(1)]))
 end
 
 @testset "Periods that don't fit raise instead of wrapping around" begin
-    fits = [Second(typemax(Int64) ÷ 1000), missing]
+    fits = [Second(typemax(Int64) ÷ 1_000_000), missing]
     @test isequal(collect(DataFrame((; a = fits))[:a]), fits)
     for p in (Second(10^16), Minute(10^15), Hour(-10^13), Day(10^12), Week(10^12))
         @test_throws InexactError DataFrame((; a = [p]))

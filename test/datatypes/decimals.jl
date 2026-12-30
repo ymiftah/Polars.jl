@@ -61,12 +61,12 @@ end
 
 # py-polars: datatypes/test_decimal.py::test_decimal_raise_oob_precision, ::test_decimal_cast_limit
 @testset "casting beyond decimal limits" begin
-    @test_throws PolarsError select(DataFrame((; a = [1.0])), cast_decimal(col("a"), 76, 38))
+    @test_throws ArgumentError select(DataFrame((; a = [1.0])), cast_decimal(col("a"), 76, 38))
 
     nines = "9"^38
     fits = read_text_csv("a\n$nines\n-$nines")
     @test decimal_strings(select(fits, cast_decimal(col("a"), 38, 0)), "a") == [nines, "-" * nines]
-    @test_throws PolarsError select(fits, cast_decimal(col("a"), 39, 0))
+    @test_throws ArgumentError select(fits, cast_decimal(col("a"), 39, 0))
     for x in ("1" * "0"^38, "-1" * "0"^38)
         @test_throws PolarsError select(read_text_csv("a\n$x"), cast_decimal(col("a"), 38, 0))
         r = select(read_text_csv("a\n$x"), cast_decimal(col("a"), 38, 0; strict = false))

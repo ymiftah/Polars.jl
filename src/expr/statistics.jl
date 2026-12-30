@@ -36,13 +36,14 @@ Variance of the values, with `ddof` degrees of freedom subtracted (defaults to `
 @wrap_expr_method Statistics.var(expr::Expr; ddof::Integer = 1) polars_expr_var
 
 """A vector of quantiles has to be one list value, not a column of numbers."""
-_quantile_expr(q) = convert(Expr, q)
+_quantile_expr(q) = _column_or_value(q)
 _quantile_expr(q::AbstractVector) = implode(convert(Expr, q))
 
 """
     quantile(expr::Polars.Expr, q; method::Symbol=:nearest)::Polars.Expr
 
-Computes the `q`-th quantile (`q` an `Expr` or a numeric literal in `[0, 1]`) of the values, using
+Computes the `q`-th quantile (`q` is a number in `[0, 1]`, or an expression or the name of a column with one) of
+the values, using
 the given interpolation `method`: one of `:nearest` (default), `:lower`, `:higher`, `:midpoint`,
 `:linear`, `:equiprobable`. A vector of quantiles gives a list of the values at each of them.
 
@@ -51,13 +52,14 @@ the given interpolation `method`: one of `:nearest` (default), `:lower`, `:highe
 """
 Statistics.quantile(expr::ExprLike, q; method::Symbol = :nearest) =
     Expr(API.polars_expr_quantile(expr, _quantile_expr(q), method))
+Statistics.quantile(expr::ExprLike, q, method::Symbol) = quantile(expr, q; method)
 
 export mean, median, std, var, quantile
 
 """
-    cov(a::Polars.Expr, b::Polars.Expr; ddof::Integer=1)::Polars.Expr
+    cov(a, b; ddof::Integer=1)::Polars.Expr
 
-Compute the covariance between two expressions.
+Compute the covariance between two columns: two expressions, or one and the name of a column.
 
 `ddof` is the "delta degrees of freedom": the divisor used in the calculation is `N - ddof`, where
 `N` is the number of elements. Defaults to `1`.
@@ -65,25 +67,27 @@ Compute the covariance between two expressions.
 !!! note
     No curried (`|>`) form.
 """
-Statistics.cov(a::ExprLike, b::ExprLike; ddof::Integer = 1) = Expr(API.polars_expr_cov(a, b, ddof))
+Statistics.cov(a::ExprLike, b::Union{ExprLike, ColId}; ddof::Integer = 1) = Expr(API.polars_expr_cov(a, _as_expr(b), ddof))
+Statistics.cov(a::ColId, b::ExprLike; ddof::Integer = 1) = cov(_as_expr(a), b; ddof)
 
 """
-    cor(a::Polars.Expr, b::Polars.Expr)::Polars.Expr
+    cor(a, b)::Polars.Expr
 
-Compute the Pearson correlation between two expressions.
+Compute the Pearson correlation between two columns: two expressions, or one and the name of a column.
 
 A constant (zero-variance) input gives `NaN`.
 
 See also [`spearman_rank_corr`](@ref) for the rank correlation.
 """
-Statistics.cor(a::ExprLike, b::ExprLike) = Expr(API.polars_expr_pearson_corr(a, b))
+Statistics.cor(a::ExprLike, b::Union{ExprLike, ColId}) = Expr(API.polars_expr_pearson_corr(a, _as_expr(b)))
+Statistics.cor(a::ColId, b::ExprLike) = cor(_as_expr(a), b)
 
 export cov, cor
 
 """
-    spearman_rank_corr(a::Polars.Expr, b::Polars.Expr; propagate_nans::Bool=false)::Polars.Expr
+    spearman_rank_corr(a, b; propagate_nans::Bool=false)::Polars.Expr
 
-Compute the Spearman rank correlation between two expressions.
+Compute the Spearman rank correlation between two columns, given as expressions or by their names.
 
 If `propagate_nans` is `true`, any `NaN` encountered leads to `NaN` in the output. Defaults to
 `false`, where `NaN`s are regarded as larger than any finite number and thus lead to the highest
@@ -91,8 +95,8 @@ rank.
 
 See also [`cor`](@ref) for the Pearson correlation.
 """
-spearman_rank_corr(a::ExprLike, b::ExprLike; propagate_nans::Bool = false) =
-    Expr(API.polars_expr_spearman_rank_corr(a, b, propagate_nans))
+spearman_rank_corr(a::Union{ExprLike, ColId}, b::Union{ExprLike, ColId}; propagate_nans::Bool = false) =
+    Expr(API.polars_expr_spearman_rank_corr(_as_expr(a), _as_expr(b), propagate_nans))
 
 export spearman_rank_corr
 
@@ -102,57 +106,72 @@ export skew
 
 @wrap_expr_method kurtosis(expr::Expr; fisher::Bool = true, bias::Bool = true) polars_expr_kurtosis "Compute the kurtosis (Fisher or Pearson) of the values.\n\nKurtosis is the fourth central moment divided by the square of the variance. If `fisher` is `true` (default), `3.0` is subtracted from the result so that a normal distribution gives `0.0`; if `false`, Pearson's definition is used (`3.0` for a normal distribution). If `bias` is `false`, the calculation is corrected for statistical bias.\n\nA constant (zero-variance) input gives `NaN`, not an error.\n\nWith StatsBase.jl loaded, the bare `kurtosis(expr)`/`skewness(expr)` also work." curried = true
 
-@wrap_expr_method top_k(expr::Expr, k::Expr) polars_expr_top_k "Returns the `k` largest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters)." curried = true
+@wrap_expr_method top_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_top_k "Returns the `k` largest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters)." curried = true
 export top_k
 
-@wrap_expr_method bottom_k(expr::Expr, k::Expr) polars_expr_bottom_k "Returns the `k` smallest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). The complement of [`top_k`](@ref)." curried = true
+@wrap_expr_method bottom_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_bottom_k "Returns the `k` smallest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). The complement of [`top_k`](@ref)." curried = true
 export bottom_k
 
 """
     value_counts(expr::Polars.Expr; sort::Bool=false, parallel::Bool=false, name::AbstractString="count",
                  normalize::Bool=false)::Polars.Expr
+    value_counts(series::Series; kwargs...)::DataFrame
 
 Counts the occurrences of each unique value in `expr`, returning a `Struct` column mapping value
 to count (field `name`, default `"count"`). If `sort` is `true`, results are sorted by count
-descending. If `normalize` is `true`, counts become fractions of the total instead.
+descending. If `normalize` is `true`, counts become fractions of the total instead. For a `Series`, the values and
+their counts are the columns of a `DataFrame`.
 """
 @wrap_expr_method value_counts(
     expr::Expr; sort::Bool = false, parallel::Bool = false, name::AbstractString = "count",
     normalize::Bool = false
 ) polars_expr_value_counts curried = true
+value_counts(series::Series; options...) =
+    unnest(select(DataFrame([series]), alias(value_counts(col("*"); options...), "counts")), "counts")
 
 export value_counts
 
 """
-    sample_n(expr::Polars.Expr, n; with_replacement::Bool=false, shuffle::Bool=false,
+    sample_n(expr::Polars.Expr, n; with_replacement::Bool=false, shuffle::Union{Nothing,Bool}=nothing,
              seed::Union{Nothing,Integer}=nothing)::Polars.Expr
 
-Randomly samples `n` values from `expr`. If `seed` is given, sampling is reproducible.
+Randomly samples `n` values from `expr`. If `seed` is given, sampling is reproducible. `true` for `shuffle` shuffles the
+sampled values, and `false` keeps them in the order they have in the column. `nothing`, the default, is the fastest, and
+can give any order.
 """
-@wrap_expr_method sample_n(
-    expr::Expr, n::Count; with_replacement::Bool = false, shuffle::Bool = false,
-    seed::Union{Nothing, Integer} = nothing
-) polars_expr_sample_n curried = true
+function sample_n(
+        expr::ExprLike, n; with_replacement::Bool = false, shuffle::Union{Nothing, Bool} = nothing,
+        seed::Union{Nothing, Integer} = nothing
+    )
+    n = _column_or_value(n)
+    shuffle === nothing && return Expr(API.polars_expr_sample_any_order(expr, n, false, with_replacement, Nullable(seed)))
+    return Expr(API.polars_expr_sample_n(expr, n, with_replacement, shuffle, Nullable(seed)))
+end
+sample_n(n; options...) = expr -> sample_n(expr, n; options...)
 
 export sample_n
 
 """
-    sample_frac(expr::Polars.Expr, frac; with_replacement::Bool=false, shuffle::Bool=false,
+    sample_frac(expr::Polars.Expr, frac; with_replacement::Bool=false, shuffle::Union{Nothing,Bool}=nothing,
                 seed::Union{Nothing,Integer}=nothing)::Polars.Expr
 
-Randomly samples a `frac` fraction of the values from `expr`. If `seed` is given, sampling is
-reproducible.
+Randomly samples a `frac` fraction of the values from `expr`. For the options, see [`sample_n`](@ref).
 """
-@wrap_expr_method sample_frac(
-    expr::Expr, frac::Expr; with_replacement::Bool = false, shuffle::Bool = false,
-    seed::Union{Nothing, Integer} = nothing
-) polars_expr_sample_frac curried = true
+function sample_frac(
+        expr::ExprLike, frac; with_replacement::Bool = false, shuffle::Union{Nothing, Bool} = nothing,
+        seed::Union{Nothing, Integer} = nothing
+    )
+    frac = _column_or_value(frac)
+    shuffle === nothing && return Expr(API.polars_expr_sample_any_order(expr, frac, true, with_replacement, Nullable(seed)))
+    return Expr(API.polars_expr_sample_frac(expr, frac, with_replacement, shuffle, Nullable(seed)))
+end
+sample_frac(frac; options...) = expr -> sample_frac(expr, frac; options...)
 
 export sample_frac
 
 """
-    Polars.sample(expr::Polars.Expr; n=nothing, fraction=nothing, with_replacement::Bool=false,
-                  shuffle::Bool=false, seed::Union{Nothing,Integer}=nothing)::Polars.Expr
+    Polars.sample(expr::Polars.Expr, n=nothing; fraction=nothing, with_replacement::Bool=false,
+                  shuffle::Union{Nothing,Bool}=nothing, seed::Union{Nothing,Integer}=nothing)::Polars.Expr
 
 Sample from this expression: `n` values, or a `fraction` of them. Each of the two is a number or an
 expression. With neither, it is one value. See [`sample_n`](@ref) and [`sample_frac`](@ref), which this
@@ -161,19 +180,11 @@ calls, for the other options.
 Note: `sample` is not exported, as StatsBase.jl has a function of this name. Call it as `Polars.sample`, or
 load StatsBase.jl, whose `sample` then accepts an expression.
 """
-function sample(
-        expr::ExprLike; n = nothing, fraction = nothing, with_replacement::Bool = false,
-        shuffle::Bool = false, seed::Union{Nothing, Integer} = nothing
-    )
+function sample(expr::ExprLike, count = nothing; n = count, fraction = nothing, options...)
     n === nothing || fraction === nothing || throw(ArgumentError("cannot specify both `n` and `fraction`"))
-    fraction === nothing || return sample_frac(expr, fraction; with_replacement, shuffle, seed)
-    return sample_n(expr, something(n, 1); with_replacement, shuffle, seed)
+    return fraction === nothing ? sample_n(expr, something(n, 1); options...) : sample_frac(expr, fraction; options...)
 end
-
-@curry sample(;
-    n = nothing, fraction = nothing, with_replacement::Bool = false, shuffle::Bool = false,
-    seed::Union{Nothing, Integer} = nothing,
-)
+sample(; options...) = expr -> sample(expr; options...)
 
 """
     Polars.mode(expr::Polars.Expr; maintain_order::Bool=false)::Polars.Expr
@@ -198,7 +209,7 @@ end
 
 Compute the histogram of a dataset: bin values into buckets and count their occurrences.
 
-- `bins`: the bin edges, as a vector of numbers in increasing order, or an expression. `n + 1` edges make
+- `bins`: the bin edges, as a vector of numbers in increasing order, an expression or the name of a column. `n + 1` edges make
   `n` bins, each of which has its upper edge and not its lower one, except for the first, which has both.
 - `bin_count`: the number of bins, of equal width between the smallest and the largest value. It is 10
   if neither `bins` nor `bin_count` is given.
@@ -212,7 +223,7 @@ function hist(
         expr::ExprLike; bins = nothing, bin_count::Union{Nothing, Integer} = nothing,
         include_category::Bool = false, include_breakpoint::Bool = false
     )
-    bins = bins === nothing ? C_NULL : convert(Expr, bins)
+    bins = bins === nothing ? C_NULL : _column_or_value(bins)
     return Expr(API.polars_expr_hist(expr, bins, Nullable(bin_count), include_category, include_breakpoint))
 end
 
@@ -519,13 +530,39 @@ Curried form of [`rolling`](@ref) for use with `|>`. `index_column` is the name 
 """
 rolling(index_column::ColId; options...) = expr -> rolling(expr, index_column; options...)
 
+# The length of the window as a keyword, as it is often written in Python.
+for f in (:rolling_mean, :rolling_sum, :rolling_min, :rolling_max, :rolling_std, :rolling_var, :rolling_median)
+    @eval $f(expr::ExprLike; window_size::Integer, options...) = $f(expr, window_size; options...)
+    @eval $f(; window_size::Integer, options...) = expr -> $f(expr, window_size; options...)
+    f_by = Symbol(f, :_by)
+    @eval $f_by(expr::ExprLike, by; window_size::DurationLike, options...) = $f_by(expr, by, window_size; options...)
+    @eval $f_by(by; window_size::DurationLike, options...) = expr -> $f_by(expr, by, window_size; options...)
+    # A string is the column, or without the keyword the length, in the form for pipelines.
+    @eval function $f_by(x::ExprLike, y::DurationLike; window_size::Union{Nothing, DurationLike} = nothing, options...)
+        return window_size === nothing ? expr -> $f_by(expr, x, y; options...) : $f_by(x, y, window_size; options...)
+    end
+end
+rolling_quantile(expr::ExprLike, quantile::Real; window_size::Integer, options...) =
+    rolling_quantile(expr, window_size, quantile; options...)
+rolling_quantile(quantile::Real; window_size::Integer, options...) =
+    expr -> rolling_quantile(expr, window_size, quantile; options...)
+
 """
-    rank(expr::Polars.Expr; method::Symbol=:average, descending::Bool=false)::Polars.Expr
+    rank(expr::Polars.Expr; method::Symbol=:average, descending::Bool=false, seed=nothing)::Polars.Expr
+    rank(; method::Symbol=:average, descending::Bool=false, seed=nothing)::Base.Callable
 
 Assigns ranks to the values, dealing with ties according to `method`: one of `:average`
 (default), `:min`, `:max`, `:dense`, `:ordinal`. `:average` gives `Float64`s, the others integers.
+`descending` can also be called `rev`. `seed`, an integer, makes `:random` give the same ranks each time.
 """
-@wrap_expr_method rank(expr::Expr; method::Symbol = :average, descending::Bool = false) polars_expr_rank curried = true
+function rank(
+        expr::ExprLike; method::Symbol = :average, rev::Bool = false, descending::Bool = rev,
+        seed::Union{Nothing, Integer} = nothing
+    )
+    method === :random && return Expr(API.polars_expr_rank_random(expr, descending, Nullable(seed)))
+    return Expr(API.polars_expr_rank(expr, method, descending))
+end
+rank(; options...) = expr -> rank(expr; options...)
 
 export rank
 
@@ -676,9 +713,11 @@ end
 """
     qcut(expr::Polars.Expr, probs::AbstractVector{<:Real}; labels::Union{Nothing,Vector{String}}=nothing,
          left_closed::Bool=false, allow_duplicates::Bool=false)::Polars.Expr
+    qcut(expr::Polars.Expr, n_bins::Integer; options...)::Polars.Expr
 
 Bin continuous values into discrete categories based on their quantiles. `probs` are quantile
-probabilities in `[0, 1]`; the result has `length(probs) + 1` categories.
+probabilities in `[0, 1]`; the result has `length(probs) + 1` categories. `n_bins` is the number of categories,
+with uniform quantile probabilities.
 
 `allow_duplicates`, if `true`, silently collapses repeated quantile breakpoints (which can occur
 even with distinct probabilities, depending on the data) instead of raising.
@@ -702,6 +741,9 @@ end
     probs::AbstractVector{<:Real}; labels::Union{Nothing, Vector{String}} = nothing,
     left_closed::Bool = false, allow_duplicates::Bool = false,
 )
+
+qcut(expr::ExprLike, n_bins::Integer; options...) = qcut_uniform(expr, n_bins; options...)
+qcut(n_bins::Integer; options...) = qcut_uniform(n_bins; options...)
 
 export qcut
 

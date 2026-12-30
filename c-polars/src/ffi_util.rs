@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 
 use polars::prelude::*;
+use polars_core::utils::arrow::ffi;
 
 use crate::types::{polars_expr_t, polars_series_t};
 
@@ -22,6 +23,28 @@ pub(crate) unsafe fn read_exprs(exprs: *const *const polars_expr_t, n: usize) ->
         .iter()
         .map(|expr| (**expr).inner.clone())
         .collect()
+}
+
+/// The C form of a schema field. Its names end at the first NUL there, so a NUL in a name, as in the header
+/// of a UTF-16 file read as UTF-8, is a U+10FFFF, which Julia changes back (`_name` in `arrow/schema.jl`).
+pub(crate) fn export_field(field: ArrowField) -> ffi::ArrowSchema {
+    fn rename(mut field: ArrowField) -> ArrowField {
+        if field.name.contains('\0') {
+            field.name = field.name.replace('\0', "\u{10FFFF}").into();
+        }
+        field.dtype = match field.dtype {
+            ArrowDataType::Struct(fields) => {
+                ArrowDataType::Struct(fields.into_iter().map(rename).collect())
+            }
+            ArrowDataType::LargeList(item) => ArrowDataType::LargeList(Box::new(rename(*item))),
+            ArrowDataType::FixedSizeList(item, width) => {
+                ArrowDataType::FixedSizeList(Box::new(rename(*item)), width)
+            }
+            dtype => dtype,
+        };
+        field
+    }
+    ffi::export_field_to_c(&rename(field))
 }
 
 /// Reads a `(ptr-array, n)` of borrowed `polars_series_t` handles into an owned `Vec<Column>`

@@ -84,7 +84,7 @@ _ms_json(df) = sprint(io -> write_ndjson(io, df))
     naive_json(a, b) = "{\"literal\":\"2025-01-01 $a\"}\n{\"literal\":\"2025-01-02 $b\"}\n"
 
     cases = [
-        (lit(1), i32(2), CastPolicy(integer_upcast = true), "{\"literal\":1}\n{\"literal\":2}\n"),
+        (lit(1; dtype = Int64), i32(2), CastPolicy(integer_upcast = true), "{\"literal\":1}\n{\"literal\":2}\n"),
         (lit(1.0), f32(2), CastPolicy(float_upcast = true), "{\"literal\":1.0}\n{\"literal\":2.0}\n"),
         (f32(1), lit(2.0), CastPolicy(float_upcast = true, float_downcast = true), "{\"literal\":1.0}\n{\"literal\":2.0}\n"),
         (

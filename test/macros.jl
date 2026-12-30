@@ -46,7 +46,7 @@ end
         m.sig.parameters[2].parameters[1] for m in methods(Base.cconvert)
             if m.module === Polars && m.sig <: Tuple{Any, Any, Symbol}
     ]
-    @test length(tables) == 28
+    @test length(tables) == 31
     for T in tables
         message = try
             Base.cconvert(T, :no_such_value)
@@ -138,7 +138,7 @@ end
     x, s, y = col("x"), col("s"), col("y")
 
     # A single argument: a `Base.Fix2`, which holds what it was given.
-    @test Strings.split("-") isa Base.Fix2
+    @test Strings.starts_with("-") isa Base.Fix2
     @test sprint(show, MIME("text/plain"), top_k(2)) |> startswith("(::Base.Fix2{typeof(top_k), Int64})")
     @test run(x |> is_in([1, 2])) == [false, true, true]
     @test isequal(run(x |> is_in(implode(y))), run(is_in(x, implode(y))))

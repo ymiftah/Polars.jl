@@ -20,14 +20,18 @@ it at some depth.
 - `DateTime`: `WireDateTime`.
 - A `Tuple`: a `NamedTuple` with fields `"1"`, `"2"`, ..., because Arrow.jl maps one to a fixed-size
   list or to an extension type, and this package can read back neither.
-- `Week`, `Day` (the difference of two `Date`s), `Hour`, `Minute`, for which Arrow has no unit, or
-  `Second`, for which polars has none: `Millisecond`.
+- A length of time, such as `Day` (the difference of two `Date`s) or a `CompoundPeriod`: `Microsecond`, for
+  the same reasons as `WireDateTime`, and as in Python. Only a `Nanosecond` stays what it is.
 - `Symbol` or `Char`, which Arrow.jl marks as an extension type that polars doesn't know: `String`.
+- A value of a Julia enum: `String`, its name. A column of these becomes an `Enum`, see `_wirecolumn`.
 - An irrational number such as `pi`: `Float64`.
 - A `Decimal`: one of the same scale and the largest precision that polars has. Where polars needs a
   common type of two Decimals, it takes the larger precision, and a value with too many digits for it
   becomes null: `dec"10.5"`, a `Decimal{3, 1}`, plus `dec"1.25"`, a `Decimal{3, 2}`, is null.
 - A `DecimalValue`, whose scale isn't part of its type: `Any`.
+- A dictionary whose keys are names, or can be, as they don't show in its type: `Any`. It becomes a struct,
+  as in Python (see [`_is_record`](@ref)). Any other dictionary becomes a list of its pairs.
+- What polars has no type for, though Arrow.jl would take it: an error that says so.
 
 `outer` holds the struct types `T` was reached through. A type that contains itself has no Arrow
 equivalent, so the walk stops there and leaves it to Arrow.jl to say so.
@@ -37,11 +41,17 @@ _wiretype(::Type{Missing}, outer::Tuple = ()) = Missing
 function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     Missing <: T && T !== Any && return Union{Missing, _wiretype(nonmissingtype(T), outer)}
     T === DateTime && return WireDateTime
-    T <: Union{Week, Day, Hour, Minute, Second} && return Millisecond
-    T <: Union{Symbol, Char} && return String
+    T <: Union{Dates.FixedPeriod, Dates.CompoundPeriod} && T !== Nanosecond && return Microsecond
+    T <: Union{Symbol, Char, Enum} && return String
     T <: AbstractIrrational && return Float64
     T <: Decimal && return _wiredecimal(T)
     T <: DataDecimals.DecimalValue && return Any
+    T <: AbstractDict && (!isconcretetype(T) || keytype(T) <: ColId || keytype(T) === Any) && return Any
+    T <: Union{Month, Dates.Quarter, Year} &&
+        throw(ArgumentError("a `$T` can't be a value of a column, as months and years differ in length. `Dt.offset_by` adds them to dates"))
+    T <: AbstractSet && throw(ArgumentError("a `$T` can't be a value of a column: `collect` it for a list"))
+    T <: Union{Expr, Selector, DataFrame, LazyFrame, Function, Type} && T !== Union{} &&
+        throw(ArgumentError("a `$T` can't be a value of a column or a literal"))
     isconcretetype(T) || return Any
     if T <: AbstractVector
         W = _wiretype(eltype(T), outer)
@@ -74,6 +84,35 @@ _is_plain_struct(::Type{T}) where {T} =
     ArrowTypes.ArrowType(T) === T && ArrowTypes.arrowname(T) === Symbol() &&
     ArrowTypes.ArrowKind(T) isa ArrowTypes.StructKind
 
+"""Whether `x` has values under names, so that it can be a struct in a column, or a row of a table."""
+_is_record(x) = false
+_is_record(::NamedTuple) = true
+_is_record(x::AbstractDict) = keytype(x) <: ColId || (keytype(x) === Any && isempty(x)) || (!isempty(x) && all(key -> key isa ColId, keys(x)))
+
+"""The names in `record`, a dictionary or a `NamedTuple`. Those of a `Dict`, which has no order, are sorted, as
+DataFrames.jl does it: its own order changes with its size and the version of Julia."""
+_names_of(record) = keys(record)
+_names_of(record::Dict) = sort!(collect(keys(record)); by = String)
+
+"""The value of `record` under `name`, or `missing`."""
+_field(record::NamedTuple, name::Symbol) = get(record, name, missing)
+_field(record::AbstractDict, name::Symbol) = get(() -> get(record, name, missing), record, String(name))
+
+"""The names in any of `records`, in the order in which they appear. Those that are `missing` have none."""
+function _field_names(records)
+    names, seen, previous = Symbol[], Set{Symbol}(), nothing
+    for record in records
+        # Nearly always the same as in the record before.
+        (record === missing || (record isa NamedTuple && typeof(record) === previous)) && continue
+        previous = typeof(record)
+        for key in _names_of(record)
+            name = Symbol(key)
+            name in seen || (push!(seen, name); push!(names, name))
+        end
+    end
+    return names
+end
+
 """
     _wirevalue(::Type{W}, x)::W
 
@@ -84,19 +123,24 @@ _wirevalue(::Type{W}, x) where {W} = _wirenonmissing(nonmissingtype(W), x)
 _wirenonmissing(::Type{WireDateTime}, x::DateTime) = WireDateTime(x)
 _wirenonmissing(::Type{WireDateTime}, x::Date) = WireDateTime(DateTime(x))
 _wirenonmissing(::Type{P}, x::Period) where {P <: Period} = P(x)
-_wirenonmissing(::Type{String}, x::Union{Symbol, Char}) = string(x)
+_wirenonmissing(::Type{P}, x::Dates.CompoundPeriod) where {P <: Period} =
+    convert(P, _total(x, "can't be a value of a column, as months and years differ in length"))
+_wirenonmissing(::Type{String}, x::Union{Symbol, Char, Enum}) = string(x)
 _wirenonmissing(::Type{W}, x::Number) where {W <: Number} = convert(W, x)
 _wirenonmissing(::Type{String}, x::AbstractString) = String(x)
+_wirenonmissing(::Type{String}, x::Real) = replace(string(x), r"\.0$" => "") # see `_wiretypeof_records`
 _wirenonmissing(::Type{Vector{W}}, x::AbstractVector) where {W} = W[_wirevalue(W, e) for e in x]
 _wirenonmissing(::Type{Vector{W}}, x::AbstractDict) where {W} =
     W[W((_wirevalue(fieldtype(W, 1), k), _wirevalue(fieldtype(W, 2), v))) for (k, v) in x]
 _wirenonmissing(::Type{W}, x) where {W <: NamedTuple} =
     W(ntuple(i -> _wirevalue(fieldtype(W, i), getfield(x, i)), Val(fieldcount(W))))
+_wirenonmissing(::Type{W}, x::Union{NamedTuple, AbstractDict}) where {W <: NamedTuple} =
+    W(ntuple(i -> _wirevalue(fieldtype(W, i), _field(x, fieldname(W, i))), Val(fieldcount(W))))
 
 """
     _wirecolumn(v::AbstractVector)::AbstractVector
 
-`v` as it is handed to Arrow.jl: `v` itself (so that a plain numeric `Vector` still crosses without
+`v` as it is handed to Arrow.jl, or a `Series`, if it holds the values of a Julia enum: `v` itself (so that a plain numeric `Vector` still crosses without
 a copy) unless its values need the conversion `_wiretype` describes, it is pooled, or it borrows
 memory that Julia does not own.
 """
@@ -111,6 +155,8 @@ function _wirecolumn(v::AbstractVector)
         v = [DataAPI.unwrap(x) for x in v]
     end
     T = eltype(v)
+    nonmissingtype(T) <: Enum && isconcretetype(nonmissingtype(T)) &&
+        return select(DataFrame((; a = _wirecolumn(Union{Missing, String}[_wirevalue(Union{Missing, String}, x) for x in v]))), cast_enum(col("a"), nonmissingtype(T)))[1]
     W = _wiretype(T)
     if W === Any
         W = _wiretypeof_all(v)
@@ -118,16 +164,27 @@ function _wirecolumn(v::AbstractVector)
             ArgumentError(
                 "a column needs a single element type, but the values of this one, of type " *
                     "$(join(unique(typeof(x) for x in v if x !== missing), ", ", " and ")), have none in common" *
-                    (any(isnothing, v) ? ". Use `missing` for a null, as in `replace(v, nothing => missing)`" : "")
+                    (any(_has_nothing, v) ? ". Use `missing` for a null, as in `replace(v, nothing => missing)`" : "")
             )
         )
-        W === Union{} && return v # no values to tell the type from, which Arrow.jl reports
+        W = _nulls_if_empty(W)
         return W[_wirevalue(W, x) for x in v]
     end
     W === T || return W[_wirevalue(W, x) for x in v]
     nonmissingtype(T) === Nothing && !isempty(v) && throw(ArgumentError("use `missing` for a null, and not `nothing`"))
     return isbitstype(T) && _borrows_memory(v) ? copy(v) : v
 end
+
+"""`W` with `Missing` for `Union{}`, where there are no values to tell the type from: as in Python, a column of nulls."""
+_nulls_if_empty(::Type{Union{}}) = Missing
+function _nulls_if_empty(::Type{W}) where {W}
+    Missing <: W && return Union{Missing, _nulls_if_empty(nonmissingtype(W))}
+    W <: Vector && return Vector{_nulls_if_empty(eltype(W))}
+    W <: NamedTuple && return NamedTuple{fieldnames(W), Tuple{map(_nulls_if_empty, fieldtypes(W))...}}
+    return W
+end
+
+_has_nothing(x) = x === nothing || (x isa AbstractVector && any(_has_nothing, x))
 
 """
     _borrows_memory(v::AbstractVector)::Bool
@@ -163,7 +220,9 @@ _wiretypeof(x::DataDecimals.DecimalValue) = _wiredecimal(DataDecimals.scale(x))
 function _wiretypeof(x::T) where {T}
     W = _wiretype(T)
     W === Any || return W
-    if x isa AbstractVector
+    if x isa AbstractDict && _is_record(x)
+        return _wiretypeof_records((x,))
+    elseif x isa AbstractVector
         E = _wiretypeof_all(x)
         return E === Any ? Any : Vector{E}
     elseif x isa AbstractDict
@@ -175,13 +234,36 @@ function _wiretypeof(x::T) where {T}
     any(==(Any), types) && return Any
     return NamedTuple{map(Symbol, fieldnames(T)), Tuple{types...}}
 end
-_wiretypeof_all(xs) = mapfoldl(_wiretypeof, _commontype, xs; init = Union{})
+function _wiretypeof_all(xs)
+    W = Union{}
+    for x in xs
+        W = _commontype(W, _wiretypeof(x))
+        W === Any && break
+    end
+    # Records with other fields, or with other values in them.
+    return W === Any && any(_is_record, xs) && all(x -> x === missing || _is_record(x), xs) ?
+        _wiretypeof_records(xs) : W
+end
+
+"""The struct for all of `records`, with the fields of each of them."""
+function _wiretypeof_records(records)
+    names = _field_names(records)
+    types = map(names) do name
+        values = Any[_field(record, name) for record in records if record !== missing]
+        W = _wiretypeof_all(values)
+        # As Python does it for records, though not for the values of a column.
+        W === Any && all(x -> x isa Union{Missing, Real, AbstractString, Symbol, Char}, values) ? Union{Missing, String} : W
+    end
+    any(==(Any), types) && return Any
+    W = NamedTuple{Tuple(names), Tuple{types...}}
+    return any(ismissing, records) ? Union{Missing, W} : W
+end
 
 """
     _commontype(A::Type, B::Type)::Type
 
 The type that values of the `_wiretype`s `A` and `B` can both be sent as, or `Any` if there is
-none: as `promote_type`, but also inside vectors and named tuples.
+none: as `promote_type`, but also inside vectors and named tuples, which get the fields of both.
 """
 function _commontype(::Type{A}, ::Type{B}) where {A, B}
     (A === B || B === Union{}) && return A
@@ -196,9 +278,10 @@ function _commontype(::Type{A}, ::Type{B}) where {A, B}
     if A <: AbstractVector && B <: AbstractVector
         T = _commontype(eltype(A), eltype(B))
         return T === Any ? Any : Vector{T}
-    elseif A <: NamedTuple && B <: NamedTuple && fieldnames(A) === fieldnames(B)
-        types = map(_commontype, fieldtypes(A), fieldtypes(B))
-        return any(==(Any), types) ? Any : NamedTuple{fieldnames(A), Tuple{types...}}
+    elseif A <: NamedTuple && B <: NamedTuple
+        names = Tuple(union(fieldnames(A), fieldnames(B)))
+        types = map(name -> _commontype(_fieldtype(A, name), _fieldtype(B, name)), names)
+        return any(==(Any), types) ? Any : NamedTuple{names, Tuple{types...}}
     end
     A <: AbstractString && B <: AbstractString && return String
     A <: Decimal && B <: Decimal && return _wiredecimal(max(DataDecimals.scale(A), DataDecimals.scale(B)))
@@ -207,6 +290,8 @@ function _commontype(::Type{A}, ::Type{B}) where {A, B}
     T = promote_type(A, B)
     return isconcretetype(T) ? T : Any
 end
+
+_fieldtype(::Type{T}, name::Symbol) where {T} = hasfield(T, name) ? fieldtype(T, name) : Missing
 
 """Extension hook: whether a pooled column should become a polars Categorical."""
 _keeps_categories(::AbstractVector) = false
@@ -224,14 +309,10 @@ Tables.getcolumn(t::WireTable, name::Symbol) =
     getfield(t, :columns)[findfirst(==(name), getfield(t, :names))::Int]
 
 function WireTable(@nospecialize(table))
-    if table isa NamedTuple
-        # Tables.jl would take its values for the rows of the table.
-        for name in keys(table)
-            column = table[name]
-            column isa AbstractVector ||
-                throw(ArgumentError("column `$name` must be a vector, not a `$(nameof(typeof(column)))`: `collect` an iterator, and `fill` a column with a single value"))
-        end
-    end
+    table isa Base.Generator && (table = collect(table))
+    table isa AbstractVector && _are_records(table) && return _records_table(table)
+    # Tables.jl would take the values of a `NamedTuple` for the rows of the table.
+    (table isa NamedTuple || (table isa AbstractDict && (isempty(table) || _is_record(table)))) && return _columns_table(table)
     # Through the `AbstractColumns` interface rather than by iterating the columns object, which
     # only happens to work for a `NamedTuple`.
     columns = Tables.columns(table)
@@ -244,6 +325,57 @@ function WireTable(@nospecialize(table))
     )
 end
 WireTable(table::WireTable) = table
+
+"""Whether the rows of a table are records whose fields can differ: dictionaries, or `NamedTuple`s of several types."""
+_are_records(rows::AbstractVector) =
+    !(rows isa Series) && !isempty(rows) && !(eltype(rows) <: NamedTuple && isconcretetype(eltype(rows))) &&
+    all(row -> row === missing || _is_record(row), rows) && any(_is_record, rows)
+
+"""The table with these rows, and a column for each field in any of them. Tables.jl would take the columns
+from the first row."""
+function _records_table(rows)
+    names = _field_names(rows)
+    W = _wiretypeof_records(rows)
+    column(name) = [_field(row, name) for row in Iterators.map(row -> coalesce(row, (;)), rows)]
+    # With a type for all of them. Without one, `_wirecolumn` says which column doesn't have any.
+    W === Any && return WireTable(names, AbstractVector[_wirecolumn(column(name)) for name in names])
+    W = nonmissingtype(_nulls_if_empty(W))
+    return WireTable(
+        names, AbstractVector[
+            _wirecolumn(_convert_all(Union{Missing, fieldtype(W, i)}, column(name))) for (i, name) in enumerate(names)
+        ]
+    )
+end
+_convert_all(::Type{W}, values) where {W} = identity.(W[_wirevalue(W, x) for x in values])
+
+const SingleValue = Union{Missing, Number, AbstractString, Symbol, Char, Enum, Dates.AbstractTime}
+
+"""The table with these columns by name. As in Python, a single value is repeated to the length of the others."""
+function _columns_table(columns)
+    names = Symbol[Symbol(name) for name in _names_of(columns)]
+    allunique(names) || throw(ArgumentError("DataFrame: several columns have the same name, in $names"))
+    values = Any[_column_or_value_of(name, column) for (name, column) in zip(names, (columns[key] for key in _names_of(columns)))]
+    i = findfirst(column -> column isa AbstractVector, values)
+    height = i === nothing ? 1 : length(values[i])
+    return WireTable(
+        names, AbstractVector[
+            column isa Series ? column : column isa AbstractVector ? _wirecolumn(column) :
+                # `Int32` as `lit` has it, and `repeat` of Python.
+                _wirecolumn(fill(i !== nothing && column isa Int64 && column in _INT32 ? Int32(column) : column, height))
+                for column in values
+        ]
+    )
+end
+const _INT32 = Int64(typemin(Int32)):Int64(typemax(Int32))
+
+_column_or_value_of(name, column::AbstractVector) = column
+_column_or_value_of(name, column::Union{Tuple, Base.Generator, Base.KeySet, Base.ValueIterator}) = [x for x in column]
+_column_or_value_of(name, value::Union{SingleValue, NamedTuple}) = value
+_column_or_value_of(name, value::AbstractDict) = _is_record(value) ? value : _not_a_column_of_a_frame(name, value)
+_column_or_value_of(name, value) = _not_a_column_of_a_frame(name, value)
+_not_a_column_of_a_frame(name, ::Nothing) = throw(ArgumentError("column `$name`: use `missing` for a null, and not `nothing`"))
+_not_a_column_of_a_frame(name, value) =
+    throw(ArgumentError("column `$name` must be a vector or a single value, not a `$(nameof(typeof(value)))`: `collect` an iterator"))
 
 """
     _export_table!(schema::Ptr{CArrowSchema}, array::Ptr{CArrowArray}, table)

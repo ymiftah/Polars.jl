@@ -83,7 +83,7 @@ end
     df = DataFrame([Series("a", ["a", "b"]), Series("b", ["b", "a"]), Series("{\"a\",\"b\"}", [1, 2])])
     @test_throws PolarsError pivot(df, ["a", "b"], "{\"a\",\"b\"}", "a"; agg = Base.first(element()))
     @test_throws PolarsError pivot(DataFrame((; a = [1, 3, 2], c = ["a", "a", "a"], d = [7, 8, 9])), "c", "a", "d")
-    @test_throws MethodError pivot(DataFrame((; a = [1, 2], b = [2, 3], c = [3, 4])), "a")
+    @test_throws ArgumentError pivot(DataFrame((; a = [1, 2], b = [2, 3], c = [3, 4])), "a") # neither index nor values
     df = DataFrame((; a = ["x", "x", "x"], b = [1, 1, 1], c = [7, 8, 9], d = [0, 2, 1]))
     @test_throws PolarsError pivot(df, "a", "b", "c"; agg = sort_by(element(), col("d")))
     df = DataFrame((; index = [0, 0], data = ["foo", "bar"]))
@@ -128,4 +128,31 @@ end
     @test collect(r[:delta]) == Day.([-2, -1, 0, 1])
     @test collect(r["2020-01-15"]) == [0, 1, 2, 3]
     @test collect(r["2020-02-15"]) == [4, 5, 6, 7]
+end
+
+@testset "pivot: arguments as in Python" begin
+    df = DataFrame((; day = ["Mon", "Mon", "Tue"], city = ["A", "B", "A"], t = [1, 2, 3], u = [1.5, 2.5, 3.5]))
+    expected = DataFrame((; day = ["Mon", "Tue"], A = [1, 3], B = [2, missing]))
+    @test isequal(pivot(df, "city", "day", "t"), expected)
+    @test isequal(pivot(df, "city"; index = "day", values = "t"), expected)
+    @test isequal(pivot(df, :city; index = [:day], values = Selectors.by_name("t")), expected)
+    # without `values`, all other columns, and without `index` too
+    @test names(pivot(df, "city"; index = "day")) == ["day", "t_A", "t_B", "u_A", "u_B"]
+    @test names(pivot(df, "city"; values = "t")) == ["day", "u", "A", "B"]
+    @test names(pivot(df, "city"; index = "day", on_columns = ["B", "A", "C"], values = "t")) == ["day", "B", "A", "C"]
+
+    twice = concat([df, df])
+    @test_throws PolarsError pivot(twice, "city", "day", "t") # several values in a cell
+    for (name, a) in ((:sum, 2), (:mean, 1), (:median, 1), (:min, 1), (:max, 1), (:first, 1), (:last, 1), (:len, 2))
+        by_name = pivot(twice, "city"; index = "day", values = "t", agg = name)
+        @test by_name["A"][1] == a
+    end
+    @test pivot(twice, "city"; index = "day", values = "t", agg = sum(element()) * 10)["A"][1] == 20
+    @test_throws ArgumentError pivot(twice, "city"; index = "day", values = "t", agg = :nope)
+
+    # A LazyFrame has to know its columns before the query runs.
+    lf = pivot(lazy(df), "city"; index = "day", values = "t", on_columns = ["A", "B"])
+    @test collect_schema(lf).names |> collect .|> string == ["day", "A", "B"]
+    @test isequal(sort(collect(lf), "day"), expected)
+    @test_throws UndefKeywordError pivot(lazy(df), "city"; index = "day", values = "t")
 end

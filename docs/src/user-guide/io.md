@@ -55,6 +55,14 @@ write(csv_path, "code,price\n007,1.5\n010,2.5\n")
 read_csv(csv_path; schema_overrides = Dict("code" => String))
 ```
 
+`schema` gives the names and types of all columns instead, so that nothing is inferred. Other options are for files that aren't written as polars expects, such as this one with a line before the header, commas in the numbers, and two ways to say that a value isn't there:
+
+```@example io-guide
+write(csv_path, "Exported on Monday\nitem;price\nbolt;1,5\nnut;NA\nscrew;-\n")
+
+read_csv(csv_path; skip_lines = 1, separator = ';', decimal_comma = true, null_values = ["NA", "-"])
+```
+
 ## Streaming writes (`sink_*`)
 
 Pair a lazy `scan_*` source with a `sink_*` function (`sink_parquet`, `sink_csv`, `sink_ipc`, `sink_ndjson`) to process and write datasets larger than RAM without materializing the full result in memory:
@@ -71,9 +79,9 @@ end
 read_parquet(out_path)
 ```
 
-### Hive-partitioned Parquet sinks
+### Hive-partitioned sinks
 
-Pass a [`PartitionByKey`](@ref) to `sink_parquet` to write a Hive-partitioned directory layout:
+Pass a [`PartitionByKey`](@ref) to `sink_parquet`, `sink_csv`, `sink_ipc` or `sink_ndjson` to write a Hive-partitioned directory layout:
 
 ```julia
 df = DataFrame((; year = [2023, 2023, 2024], month = [1, 2, 1], value = [10, 20, 30]))

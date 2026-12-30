@@ -162,14 +162,7 @@ end
 # py-polars: meta/test_errors.py::test_fill_null_invalid_supertype
 @testset "errors: fill_null of a Date column with a float" begin
     df = DataFrame((; date = [Date(2022, 1, 1), missing]))
-    # A Julia `1.0` is a Float64 literal, and Date and Float64 have Float64 as their common type, so this
-    # gives [18993.0, 1.0]. py-polars' `1.0` has no dtype of its own, and it raises.
-    @test_broken try
-        select(df, fill_null(col("date"), 1.0))
-        false
-    catch e
-        e isa PolarsError
-    end
+    @test_throws PolarsError select(df, fill_null(col("date"), 1.0))
 end
 
 # py-polars: meta/test_errors.py::test_skip_nulls_err
@@ -256,18 +249,32 @@ end
         @test contains(error_text(() -> cast(a, :Float64)), "cast(expr, Float64)")
     end
     @testset "arguments" begin
-        @test contains(error_text(() -> sort(df, "a"; descending = true)), "`rev = true`")
-        @test contains(error_text(() -> sort(df; by = "a")), "sort(df, \"a\", \"b\")")
-        @test contains(error_text(() -> innerjoin(df, df; on = "a")), "innerjoin(left, right, \"key\")")
+        @test contains(error_text(() -> innerjoin(df, df)), "`innerjoin(a, b, \"key\")`")
         @test contains(error_text(() -> join(df, df; on = "a", how = "left")), "`leftjoin`")
-        @test contains(error_text(() -> unique(df; subset = "b")), "unique(df, \"a\", \"b\")")
-        @test contains(error_text(() -> round(a; digits = 1)), "round(expr, 2)")
+        @test contains(error_text(() -> rolling_mean(a, 2; min_periods = 1)), "`min_samples`")
+        @test contains(error_text(() -> std(a; corrected = false)), "`ddof`")
+        @test contains(error_text(() -> pivot(df, "b"; values = "a", aggregate_function = "sum")), "`agg = :sum`")
+        @test contains(error_text(() -> map_elements(x -> x, a; return_dtype = Int64)), "`return_type`")
+        @test contains(error_text(() -> quantile(a, 0.5; interpolation = :linear)), "`method`")
+        # an option that the function has is not what is wrong
+        @test !contains(error_text(() -> unpivot(df; index = "b", nope = 2)), "has no `index`")
+        @test contains(error_text(() -> log(a, 10)), "`log(10, expr)`")
+        @test contains(error_text(() -> max(a, 0)), "`max_horizontal(a, b)`")
         @test contains(error_text(() -> rename(df, uppercase)), "rename(uppercase, df)")
         @test contains(error_text(() -> filter(df; a = 1)), "filter(df, col(\"a\") == 1)")
+        @test contains(error_text(() -> filter(row -> row.a == 1, df)), "comes after the frame")
+        for change in (() -> df["c"] = [1, 2, 3], () -> push!(df, (1, "z")), () -> append!(df, df))
+            @test contains(error_text(change), "with_columns(df; c = ")
+        end
+        # On Julia 1.12, showing the error of a call of an expression didn't end.
+        @test contains(error_text(() -> a(a + 1)), "can't be called")
+        @test contains(error_text(() -> Selectors.numeric()(1; b = 2)), "can't be called")
+        @test contains(error_text(() -> df(1)), "not callable") && contains(error_text(() -> df["a"](1)), "not callable")
+        @test contains(error_text(() -> replace(a, 1 => col("b"))), "not expressions")
+        @test contains(error_text(() -> cast_decimal(a, 2, 5)), "1 to 38 digits")
         @test contains(error_text(() -> with_columns(df, "z" => a * 2)), "with_columns(df; double")
-        # Without its last argument, a function with a piped form is the piped form.
-        @test contains(error_text(() -> select(df, Strings.strip_chars(col("b")))), "pass that argument")
-        @test select(df, Strings.strip_chars(col("b"), lit(missing)))["b"] == df["b"]
+        # An expression first is the column, not the argument of the piped form.
+        @test select(df, Strings.strip_chars(col("b")))["b"] == df["b"]
         @test contains(error_text(() -> df |> select("a")), "@chain")
         @test contains(error_text(() -> group_by(df, "b") |> agg(sum(a))), "agg(x, ...)")
         @test contains(error_text(() -> length(df)), "size(df, 1)")

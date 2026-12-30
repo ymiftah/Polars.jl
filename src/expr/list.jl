@@ -31,29 +31,29 @@ module Lists
 
     # Not in the block above, which would export them: `Polars` itself has a `head`, a `tail` and a `shift`.
     """
-        head(expr::Polars.Expr, n)::Polars.Expr
+        head(expr::Polars.Expr, n=5)::Polars.Expr
 
     First `n` elements of each list in `expr` (fewer if the list is shorter than `n`).
     """
-    @wrap_expr_method head(expr::Expr, n::Count) polars_expr_list_head curried = true
+    @wrap_expr_method head(expr::Expr, n::ColumnOrValue = 5) polars_expr_list_head curried = true
 
     """
-        tail(expr::Polars.Expr, n)::Polars.Expr
+        tail(expr::Polars.Expr, n=5)::Polars.Expr
 
     Last `n` elements of each list in `expr` (fewer if the list is shorter than `n`). Complements
     [`head`](@ref).
     """
-    @wrap_expr_method tail(expr::Expr, n::Count) polars_expr_list_tail curried = true
+    @wrap_expr_method tail(expr::Expr, n::ColumnOrValue = 5) polars_expr_list_tail curried = true
 
     """
-        shift(expr::Polars.Expr, periods)::Polars.Expr
+        shift(expr::Polars.Expr, n=1)::Polars.Expr
 
-    Shifts each list's elements by `periods` (negative shifts up), filling vacated positions with
+    Shifts each list's elements by `n` (negative shifts up), filling vacated positions with
     `null` -- the per-list analogue of the top-level [`shift`](@ref).
     """
-    @wrap_expr_method shift(expr::Expr, n::Count) polars_expr_list_shift curried = true
+    @wrap_expr_method shift(expr::Expr, n::ColumnOrValue = 1) polars_expr_list_shift curried = true
 
-    @wrap_expr_method get(expr::Expr, index::Count; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)." curried = true
+    @wrap_expr_method get(expr::Expr, index::ColumnOrValue; null_on_oob::Bool = false) polars_expr_list_get "Get items in every sublist by index, which counts from 0, and from the end if it is negative. If `null_on_oob` is `false` (default), an out-of-bounds index raises an error; if `true`, it returns `null` instead (more expensive, per the polars documentation)." curried = true
 
     """
         gather(expr::Polars.Expr, index; null_on_oob::Bool=false)::Polars.Expr
@@ -67,12 +67,13 @@ module Lists
     like `lit([0, -1])` still works but prints an upstream deprecation warning (`list.gather with a flat
     datatype is deprecated`).
     """
-    @wrap_expr_method gather(expr::Expr, index::Count; null_on_oob::Bool = false) polars_expr_list_gather
+    @wrap_expr_method gather(expr::Expr, index::ColumnOrValue; null_on_oob::Bool = false) polars_expr_list_gather
     gather(expr::ExprLike, index::AbstractVector{<:Union{Missing, Integer}}; kw...) =
         gather(expr, implode(convert(Expr, index)); kw...)
     gather(expr::ExprLike, index::Integer; kw...) = gather(expr, [index]; kw...)
 
-    @wrap_expr_method gather_every(expr::Expr, n::Count; offset::Count = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)."
+    @wrap_expr_method gather_every(expr::Expr, n::ColumnOrValue; offset::ColumnOrValue = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)."
+    gather_every(expr::ExprLike, n, offset) = gather_every(expr, n; offset)
 
     """
         sample_n(expr::Polars.Expr, n; with_replacement::Bool=false, shuffle::Bool=false,
@@ -81,7 +82,7 @@ module Lists
     Randomly samples `n` elements from each list of `expr`.
     """
     @wrap_expr_method sample_n(
-        expr::Expr, n::Count; with_replacement::Bool = false, shuffle::Bool = false,
+        expr::Expr, n::ColumnOrValue; with_replacement::Bool = false, shuffle::Bool = false,
         seed::Union{Nothing, Integer} = nothing
     ) polars_expr_list_sample_n
 
@@ -92,7 +93,7 @@ module Lists
     Randomly samples a `fraction` of each list's elements from `expr`.
     """
     @wrap_expr_method sample_fraction(
-        expr::Expr, fraction::Count; with_replacement::Bool = false, shuffle::Bool = false,
+        expr::Expr, fraction::ColumnOrValue; with_replacement::Bool = false, shuffle::Bool = false,
         seed::Union{Nothing, Integer} = nothing
     ) polars_expr_list_sample_fraction
     export sample_fraction
@@ -102,11 +103,19 @@ module Lists
     @wrap_expr_method count_matches(expr::Expr, element::Expr) polars_expr_list_count_matches "Counts occurrences of `element` within each list of `expr`." curried = true
     export count_matches
 
-    @wrap_expr_method sort(expr::Expr; descending::Bool = false, nulls_last::Bool = false) polars_expr_list_sort "Sorts the elements within each list of `expr` independently (list order/row count is unchanged -- compare the top-level `sort` (see [DataFrame](@ref)/[LazyFrame](@ref)), which reorders whole rows instead)." curried = true
+    """
+        sort(expr::Polars.Expr; descending::Bool=false, nulls_last::Bool=false)::Polars.Expr
+        sort(; descending::Bool=false, nulls_last::Bool=false)::Base.Callable
+
+    Sorts the elements within each list of `expr` independently (list order/row count is unchanged -- compare the top-level `sort` (see [DataFrame](@ref)/[LazyFrame](@ref)), which reorders whole rows instead). `descending` can also be called `rev`.
+    """
+    sort(expr::ExprLike; rev::Bool = false, descending::Bool = rev, nulls_last::Bool = false) =
+        Expr(API.polars_expr_list_sort(expr, descending, nulls_last))
+    sort(; options...) = expr -> sort(expr; options...)
 
     @wrap_expr_method join(expr::Expr, separator::Expr; ignore_nulls::Bool = true) polars_expr_list_join "Joins the string elements of each list in `expr` into a single string, separated by `separator`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, a `null` element makes that list's whole result `null` instead. Distinct from [`Strings.join`](@ref Polars.Strings.join) (an aggregation across *all* rows into one value) -- this joins each row's own list independently." curried = true
 
-    @wrap_expr_method slice(expr::Expr, offset::Count, length::Count) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length` (extends to the end of the list if `length` is `null`). See [`Lists.head`](@ref Polars.Lists.head) and `Lists.tail` for the fixed-endpoint special cases." curried = true
+    @wrap_expr_method slice(expr::Expr, offset::ColumnOrValue, length::ColumnOrValue = missing) polars_expr_list_slice "Extracts a sublist of each list in `expr`, starting at `offset` (0-indexed; negative indexes from the end of the list) with the given `length`, or up to the end of the list without one. See [`Lists.head`](@ref Polars.Lists.head) and `Lists.tail` for the fixed-endpoint special cases.\n\nNote: with `|>`, `offset` can't be an expression. What comes first in `slice(col(\"n\"), 2)` is the column to slice." curried = true
     export slice
 
     """
@@ -162,12 +171,15 @@ module Lists
 
     """
         to_struct(expr::Polars.Expr, names::Vector{String})::Polars.Expr
+        to_struct(expr::Polars.Expr; upper_bound::Integer)::Polars.Expr
 
     Converts a `List`-typed `expr` to a `Struct` column, one field per list position, named
-    `names[i]`. `length(names)` fixes the field count (and so the schema) -- a row whose list is
+    `names[i]`, or `field_0`, `field_1`, ... for the first `upper_bound` positions. The number of fields has to be
+    known before the query runs: a row whose list is
     shorter gets `missing` for the missing trailing fields; the extra elements of a longer one are dropped.
     """
     to_struct(expr::ExprLike, names::Vector{String}) = Expr(API.polars_expr_list_to_struct(expr, _names(names)...))
+    to_struct(expr::ExprLike; upper_bound::Integer) = to_struct(expr, ["field_$i" for i in 0:(upper_bound - 1)])
     export to_struct
 
     # `get`/`contains`/`head` are intentionally not exported -- they collide with

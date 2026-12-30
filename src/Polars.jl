@@ -131,8 +131,27 @@ function API.polars_error(err::Ptr{polars_error_t})
     len = polars_error_message(err, str)
     message = unsafe_string(str[], len)
     polars_error_destroy(err)
-    throw(PolarsError(message))
+    throw(PolarsError(_in_julia(message)))
 end
+
+# Options and functions that the messages of polars recommend under the name that they have in Python.
+const _NAMES_IN_JULIA = (
+    "cast_options=pl.ScanCastOptions(datetime_cast='millisecond-upcast')" => "`cast_policy = CastPolicy(datetime_milliseconds_upcast = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(datetime_cast='microsecond-upcast')" => "`cast_policy = CastPolicy(datetime_microseconds_upcast = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(datetime_cast='microsecond-downcast')" => "`cast_policy = CastPolicy(datetime_microseconds_downcast = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(datetime_cast='nanosecond-downcast')" => "`cast_policy = CastPolicy(datetime_nanoseconds_downcast = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(datetime_cast='convert-timezone')" => "`cast_policy = CastPolicy(datetime_convert_timezone = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(integer_cast='allow-float')" => "`cast_policy = CastPolicy(integer_to_float_cast = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(integer_cast='upcast')" => "`cast_policy = CastPolicy(integer_upcast = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(float_cast='downcast')" => "`cast_policy = CastPolicy(float_downcast = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(float_cast='upcast')" => "`cast_policy = CastPolicy(float_upcast = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(categorical_to_string='allow')" => "`cast_policy = CastPolicy(categorical_to_string = true)` to `scan_parquet`",
+    "cast_options=pl.ScanCastOptions(missing_struct_fields='insert')" => "`cast_policy = CastPolicy(missing_struct_fields_raise = false)` to `scan_parquet`",
+    "`missing_columns='insert'`" => "`allow_missing_columns = true`",
+    "strict=False" => "strict = false", "pl.Expr.cast()" => "`cast`", "`dt.combine`" => "`Dt.combine`",
+    "Use pl.list(expr)" => "Use concat_list(expr)", "`str.join` or `list.join`" => "`Strings.join` or `Lists.join`",
+)
+_in_julia(message::String) = replace(message, _NAMES_IN_JULIA...)
 
 # `dataframe.jl`/`lazyframe.jl` must precede every other file below: they define `DataFrame`
 # and `LazyFrame`, which appear as eager type annotations (`df::DataFrame`, `lf::LazyFrame`) in

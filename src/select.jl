@@ -1,6 +1,6 @@
 _select!(df::LazyFrame, exprs...) = _select!(df, collect(exprs)::Vector)
 function _select!(df::LazyFrame, exprs::Vector)
-    exprs = _expr_vector(exprs)
+    exprs = _expr_vector(exprs, _verb_operand)
     polars_lazy_frame_select(df, exprs, length(exprs))
     return df
 end
@@ -75,7 +75,7 @@ with_columns(df::LazyFrame, exprs...; named_exprs...) =
 with_columns(df::DataFrame, exprs...; named_exprs...) = _collect_eager(with_columns(lazy(df), exprs...; named_exprs...), df)
 
 function _with_columns!(df::LazyFrame, exprs::Vector)
-    exprs = _expr_vector(exprs)
+    exprs = _expr_vector(exprs, _verb_operand)
     polars_lazy_frame_with_columns(df, exprs, length(exprs))
     return df
 end
@@ -84,10 +84,13 @@ end
     head(lf::LazyFrame, n)::LazyFrame
     head(df::DataFrame, n)::DataFrame
 
-Limit the frame to the first `n` rows. `n` must be non-negative.
+Limit the frame to the first `n` rows. For a `DataFrame`, a negative `n` is all rows but the last `-n`.
 """
 head(df::LazyFrame, n = 5) = _head!(clone(df), n)
-head(df::DataFrame, n = 5) = _head!(lazy(df), n) |> _collect_eager(df)
+head(df::DataFrame, n = 5) = _head!(lazy(df), _without(df, n)) |> _collect_eager(df)
+
+"""The number of rows that a negative `n` stands for: all of them but `-n`."""
+_without(df::DataFrame, n) = n < 0 ? max(size(df, 1) + n, 0) : n
 
 
 function _head!(df::LazyFrame, n)
@@ -102,14 +105,14 @@ import Base: tail
     tail(lf::LazyFrame, n)::LazyFrame
     tail(df::DataFrame, n)::DataFrame
 
-Get the last `n` rows. `n` must be non-negative. Equivalent to `slice(df, -n, n)`.
+Get the last `n` rows, like `slice(df, -n, n)`. For a `DataFrame`, a negative `n` is all rows but the first `-n`.
 
 !!! note
     Extends `Base.tail` (which otherwise operates on `Tuple`/`NamedTuple`); `Base` does not
     export this name, so `import Base: tail` is required for it to work unqualified.
 """
 Base.tail(df::LazyFrame, n = 5) = _tail!(clone(df), n)
-Base.tail(df::DataFrame, n = 5) = _tail!(lazy(df), n) |> _collect_eager(df)
+Base.tail(df::DataFrame, n = 5) = _tail!(lazy(df), _without(df, n)) |> _collect_eager(df)
 
 function _tail!(df::LazyFrame, n)
     n >= 0 || throw(ArgumentError("tail: n must be non-negative, got $n"))

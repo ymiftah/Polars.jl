@@ -98,9 +98,12 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 
 ## Gotchas: behaviour
 
-- **A string is a column or a value, as in Python**: a column in `select`, `over` and in place of a number
-  (`Lists.get(x, "index")`: annotate it `::Count` for the macros), a value next to operators, in `fill_null`
-  and as the start of `fold`. As a literal in place of a number, polars silently takes it for a null.
+- **A string is a column or a value, as in Python**: a value next to `+` and in comparisons, in `fill_null` and
+  as the start of `fold`, a column next to other operators, in `select`, `over`, `when` and in place of a
+  number (`Lists.get(x, "index")`: annotate it `::ColumnOrValue` for the macros). As a literal there, polars
+  silently takes it for a null.
+- **An `Int64` or `Float64` is a literal without a type**, as in Python. Where our own code relies on the type,
+  use `_int64_literal`.
 - **Brackets count from 1, functions from 0**, with -1 for the last. Pass positions to polars as they are and
   write "counting from 0" in the docstring.
 - **Casts are strict**, as in Python. Those we make ourselves for literals are not: pass `strict = false`.

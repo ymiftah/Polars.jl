@@ -4,7 +4,7 @@ mutable struct DataFrame
     # to cache for a handle's whole lifetime: no C entry point renames, adds, or drops a column of
     # an existing `polars_dataframe_t` in place (every such verb goes through `LazyFrame` and
     # yields a *new* frame), so a handle's column names never change once it exists.
-    column_names::Union{Nothing, Vector{Symbol}}
+    column_names::Union{Nothing, Vector{String}}
 
     DataFrame(ptr::Ptr{polars_dataframe_t}) =
         _own_handle!(polars_dataframe_destroy, new(ptr, nothing))
@@ -12,14 +12,24 @@ end
 
 """
     DataFrame(table)
+    DataFrame(; a = [1, 2], b = ["x", "y"])
     DataFrame("a" => [1, 2], "b" => ["x", "y"])
+    DataFrame(series::Series)
+    DataFrame(columns::Union{AbstractMatrix, Vector{<:AbstractVector}}, names = ["column_0", "column_1", ...])
 
 A wrapper around an immutable polars dataframe object, built from any
-[Tables.jl](https://tables.juliadata.org) table. Columns of different lengths raise an error.
+[Tables.jl](https://tables.juliadata.org) table, from columns by name, from a `Series`, or from the
+columns of a matrix or in a vector. Columns of different lengths raise an error, and a single value is repeated to the length of
+the other columns.
 
-A `DateTime` column is stored at microsecond resolution. A `Tuple` or plain struct column becomes a
-struct column, with fields `"1"`, `"2"`, ... for a `Tuple`. A `CategoricalArray` of strings becomes
-a Categorical column, whereas any other pooled column is stored as its values.
+A table can also be a vector of dictionaries or `NamedTuple`s, one for each row. The frame has a column for
+every field of any of them, with `missing` where a row lacks it. The names of a `Dict`, which has no order, are
+sorted. Those of an `OrderedDict` or a `NamedTuple` keep their order.
+
+A `DateTime` or a length of time such as `Day` is stored at microsecond resolution. A `Tuple`, a plain struct
+or a dictionary with names as keys becomes a struct, with fields `"1"`, `"2"`, ... for a `Tuple`. A
+`CategoricalArray` of strings becomes a Categorical column, whereas any other pooled column is stored as its
+values.
 
 Note: a `Vector` of plain numbers is shared with the `DataFrame` rather than copied, so do not
 modify it afterwards. Pass a `copy` of it if you need to.
@@ -42,8 +52,16 @@ end
 DataFrame(df::DataFrame) = collect(lazy(df))
 # For Tables.jl, a vector of pairs is a table with the columns `first` and `second`.
 DataFrame(columns::AbstractVector{<:Pair{<:ColId, <:AbstractVector}}) = DataFrame(columns...)
-DataFrame(column::Pair{<:ColId, <:AbstractVector}, columns::Pair{<:ColId, <:AbstractVector}...) =
-    _from_columns((column, columns...))
+DataFrame(column::Pair{<:ColId}, columns::Pair{<:ColId}...) = _from_columns((column, columns...))
+DataFrame(; columns...) = DataFrame(values(columns))
+DataFrame(series::Series) = DataFrame(Series[series])
+DataFrame(values::AbstractMatrix, names = nothing) = DataFrame([identity.(column) for column in eachcol(values)], names)
+DataFrame(column::AbstractVector{<:SingleValue}, names = nothing) = DataFrame([column], names)
+DataFrame(columns::AbstractVector{<:AbstractVector}, ::Nothing = nothing) = DataFrame(columns, ["column_$(i - 1)" for i in eachindex(columns)])
+function DataFrame(columns::AbstractVector{<:AbstractVector}, names::AbstractVector{<:ColId})
+    length(names) == length(columns) || throw(ArgumentError("DataFrame: $(length(names)) names for $(length(columns)) columns"))
+    return _from_columns([name => column for (name, column) in zip(names, columns)])
+end
 function _from_columns(columns)
     names = [Symbol(first(column)) for column in columns]
     allunique(names) || throw(ArgumentError("DataFrame: several columns have the same name, in $names"))
@@ -100,6 +118,13 @@ end
 Base.size(df::DataFrame, dim::Integer) = size(df)[dim]
 
 """
+    isempty(df::DataFrame)
+
+Whether `df` has no rows.
+"""
+Base.isempty(df::DataFrame) = size(df, 1) == 0
+
+"""
     Polars.item(df::DataFrame)
     Polars.item(df::DataFrame, row::Integer, col)
 
@@ -152,6 +177,8 @@ end
 
 Base.unsafe_convert(::Type{Ptr{polars_dataframe_t}}, df::DataFrame) = _handle_ptr(df)
 Base.deepcopy_internal(df::DataFrame, ::IdDict) = df # see handles.jl
+Base.copy(df::DataFrame) = df # nothing changes a frame
+Base.Matrix(df::DataFrame) = Tables.matrix(df)
 Base.summary(df::DataFrame) = join(size(df), '×') * " DataFrame"
 
 """
@@ -268,7 +295,7 @@ Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolu
 function _TextTable(df::DataFrame)
     names, types = _names_and_types(df)
     columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(names, types)]
-    return _TextTable(Tables.Schema(names, types; stored = true), columns)
+    return _TextTable(Tables.Schema(map(_symbol, names), types; stored = true), columns)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
@@ -352,7 +379,7 @@ end
 
 Returns the column names of `df`.
 """
-Base.names(df::DataFrame) = String[String(name) for name in _column_names(df)]
+Base.names(df::DataFrame) = copy(_column_names(df))
 
 """
     Tables.schema(df::DataFrame)::Tables.Schema
@@ -363,7 +390,8 @@ hasn't executed the query and so must conservatively report every column as null
 
 Note: the type of a column whose values cannot be read into Julia, such as a `Datetime` with a time zone without TimeZones.jl, is `Any`.
 """
-schema(df::DataFrame) = Tables.Schema(_names_and_types(df)...)
+schema(df::DataFrame) = _tables_schema(_names_and_types(df)...)
+_tables_schema(names, types) = Tables.Schema(map(_symbol, names), types)
 
 """What `schema(df)` has, as two vectors. See `load_dataframe_schema`."""
 function _names_and_types(df::DataFrame)
@@ -409,7 +437,7 @@ struct DataFrameColumns
     names::Vector{Symbol}
 end
 
-Tables.columns(df::DataFrame) = DataFrameColumns(df, _column_names(df))
+Tables.columns(df::DataFrame) = DataFrameColumns(df, map(_symbol, _column_names(df)))
 # Idempotent, as the Tables.jl interface requires of anything `columns` hands back -- without it,
 # generic Tables.jl machinery that re-normalizes a columns object (`columntable`, `rows`, ...)
 # has no `columns` method to call on it.
@@ -423,6 +451,6 @@ Tables.getcolumn(cols::DataFrameColumns, idx::Int) = Tables.getcolumn(cols, cols
 schema(cols::DataFrameColumns) = schema(cols.df)
 
 # Cheap (schema-only, no query) -- see `_column_names`'s docstring.
-Tables.columnnames(df::DataFrame) = Tuple(_column_names(df))
+Tables.columnnames(df::DataFrame) = Tuple(map(_symbol, _column_names(df)))
 Tables.getcolumn(df::DataFrame, col::Symbol) = getindex(df, col)
-Tables.getcolumn(df::DataFrame, idx::Int) = Tables.getcolumn(df, _column_names(df)[idx])
+Tables.getcolumn(df::DataFrame, idx::Int) = df[_column_names(df)[idx]]

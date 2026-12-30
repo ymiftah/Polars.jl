@@ -123,7 +123,7 @@ read_ndjson(source; kwargs...) = collect(scan_ndjson(source; kwargs...))
     write_json(io::IO, df::DataFrame)
     write_json(path::String, df::DataFrame)
 
-Writes `df` as a single top-level JSON array of objects.
+Writes `df` as a single top-level JSON array of objects. The frame can also come first, as in `write_json(df, path)`.
 
 For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.json"`) is
 rejected with an error -- there is no cloud-sink counterpart for plain JSON (matching upstream:
@@ -136,12 +136,13 @@ function write_json(p::String, df::DataFrame)
     occursin("://", p) && error("write_json writes local files only; there is no cloud sink for plain JSON")
     return _overwriting(p -> open(io -> write_json(io, df), p, "w"), p)
 end
+write_json(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_json(target, df; options...) # as in Python
 
 """
     write_ndjson(io::IO, df::DataFrame)
     write_ndjson(path::String, df::DataFrame)
 
-Writes `df` as newline-delimited JSON (NDJSON/JSON Lines).
+Writes `df` as newline-delimited JSON (NDJSON/JSON Lines). The frame can also come first, as in `write_ndjson(df, path)`.
 
 For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.jsonl"`) is
 rejected with an error pointing at [`sink_ndjson`](@ref) instead of silently writing a local file.
@@ -153,6 +154,7 @@ function write_ndjson(p::String, df::DataFrame)
     occursin("://", p) && error("write_ndjson writes local files; use sink_ndjson for cloud URIs")
     return _overwriting(p -> open(io -> write_ndjson(io, df), p, "w"), p)
 end
+write_ndjson(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ndjson(target, df; options...) # as in Python
 
 """
     sink_ndjson(lf::LazyFrame, path::String; kwargs...)
@@ -183,5 +185,26 @@ function sink_ndjson(
             polars_lazy_frame_sink_ndjson(lf, _str(path)..., mkdir, maintain_order, cloud_options)
         end
         collect(LazyFrame(out); engine = :streaming)
+    end
+end
+
+"""
+    sink_ndjson(lf::LazyFrame, target::PartitionByKey; kwargs...)
+    sink_ndjson(df::DataFrame, target::PartitionByKey; kwargs...)
+
+Executes the query and writes the result as a Hive-partitioned directory of NDJSON files (see
+[`PartitionByKey`](@ref)), via the streaming engine.
+
+Accepts the same keywords as the single-file [`sink_ndjson`](@ref) method, except `mkdir`: the directories
+are always created.
+"""
+sink_ndjson(df::DataFrame, target::PartitionByKey; kwargs...) = sink_ndjson(lazy(df), target; kwargs...)
+function sink_ndjson(
+        lf::LazyFrame, target::PartitionByKey;
+        maintain_order::Bool = true,
+        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+    )
+    return _sink_partitions(target, storage_options) do partitions, cloud_options
+        polars_lazy_frame_sink_ndjson_partitioned(lf, partitions..., maintain_order, cloud_options)
     end
 end

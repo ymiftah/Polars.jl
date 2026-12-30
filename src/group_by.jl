@@ -135,7 +135,7 @@ agg(gb::GroupBy, exprs...; named_exprs...) =
     _collect_eager(agg(gb.group(lazy(gb.df), gb.by), exprs...; named_exprs...), gb.df)
 agg(gb::LazyGroupBy, exprs...; named_exprs...) = _agg(gb, Any[exprs..., _named_exprs(named_exprs)])
 function _agg(gb::LazyGroupBy, exprs::Vector)
-    exprs = _expr_vector(exprs)
+    exprs = _expr_vector(exprs, _verb_operand)
     return LazyFrame(polars_lazy_group_by_agg(gb, exprs, length(exprs)))
 end
 
@@ -271,18 +271,18 @@ function map_groups(f, gb::GroupBy)
 end
 
 """
-    group_by_dynamic(df::LazyFrame, index_column, group_by::Vector=[];
+    group_by_dynamic(df::LazyFrame, index_column, group_by=[];
                      every, period=nothing, offset="0ns",
                      closed::Symbol=:left, label::Symbol=:left,
                      include_boundaries::Bool=false, start_by::Symbol=:window_bound)::LazyGroupBy
-    group_by_dynamic(df::DataFrame, index_column, group_by::Vector=[]; every, ...)::GroupBy
+    group_by_dynamic(df::DataFrame, index_column, group_by=[]; every, ...)::GroupBy
 
 Group based on a time value (or index value). Time windows are calculated and rows are assigned to
 windows; unlike an ordinary group-by, a row can be a member of multiple groups. Returns a
 [`LazyGroupBy`](@ref) or [`GroupBy`](@ref) object for aggregation with [`agg`](@ref).
 
 - `index_column`: time-indexed column (as `String` or `Expr`), e.g. `"timestamp"`
-- `group_by`: optional extra grouping keys (as `String`s or `Expr`s), e.g. `["store"]`
+- `group_by`: optional extra grouping keys: a column (as `String` or `Expr`) or a vector of these, e.g. `"store"`
 - `every`: time window size, as a string or a `Dates.Period`, e.g. `"2h"` or `Hour(2)`
 - `period`: repeat interval (defaults to `every`), given the same way
 - `offset`: time offset for window boundaries, given the same way
@@ -291,12 +291,13 @@ windows; unlike an ordinary group-by, a row can be a member of multiple groups. 
 - `include_boundaries`: whether to label boundaries (default `false`)
 - `start_by`: where to start the first window `:window_bound` (default), `:data_point`, or day-of-week `:monday`...`:sunday`
 """
-group_by_dynamic(df::DataFrame, index_column, group_by::Vector = []; options...) =
-    GroupBy(df, [_as_expr(index_column); _expr_vector(group_by)], (lf, by) -> group_by_dynamic(lf, by[1], by[2:end]; options...))
+group_by_dynamic(df::DataFrame, index_column, group_by_ = []; group_by = group_by_, options...) =
+    GroupBy(df, [_as_expr(index_column); _expr_vector((group_by,))], (lf, by) -> group_by_dynamic(lf, by[1], by[2:end]; options...))
 function group_by_dynamic(
         df::LazyFrame,
         index_column,
-        group_by::Vector = [];
+        group_by_ = [];
+        group_by = group_by_,
         every,
         period = nothing,
         offset = "0ns",
@@ -306,7 +307,7 @@ function group_by_dynamic(
         start_by::Symbol = :window_bound,
     )
     index_expr = _as_expr(index_column)
-    group_by = _expr_vector(group_by)
+    group_by = _expr_vector((group_by,))
     every, offset = _duration_string(every), _duration_string(offset)
     period = period === nothing ? every : _duration_string(period)
     out = polars_lazy_frame_group_by_dynamic(
@@ -317,9 +318,9 @@ function group_by_dynamic(
 end
 
 """
-    rolling(df::LazyFrame, index_column, group_by::Vector=[];
+    rolling(df::LazyFrame, index_column, group_by=[];
             period, offset=nothing, closed::Symbol=:right)::LazyGroupBy
-    rolling(df::DataFrame, index_column, group_by::Vector=[]; period, ...)::GroupBy
+    rolling(df::DataFrame, index_column, group_by=[]; period, ...)::GroupBy
 
 Create rolling groups based on a time column (also works for integer index columns). Unlike
 [`group_by_dynamic`](@ref), the windows are determined by the individual values and are not of
@@ -327,7 +328,7 @@ constant intervals; for constant intervals use `group_by_dynamic`. Returns a [`L
 [`GroupBy`](@ref) object for aggregation with [`agg`](@ref).
 
 - `index_column`: time-indexed column (as `String` or `Expr`), e.g. `"timestamp"`
-- `group_by`: optional extra grouping keys (as `String`s or `Expr`s), e.g. `["store"]`
+- `group_by`: optional extra grouping keys: a column (as `String` or `Expr`) or a vector of these, e.g. `"store"`
 - `period`: rolling window size, as a string or a `Dates.Period`, e.g. `"7d"` or `Day(7)`, or `"2i"` for
   an integer index column
 - `offset`: where each window starts, relative to the row's own value, e.g. `"0ns"` or
@@ -335,18 +336,19 @@ constant intervals; for constant intervals use `group_by_dynamic`. Returns a [`L
   a row at `t`. With `"0ns"` it is `(t, t + period]` instead, which leaves the row itself out.
 - `closed`: window closure `:left`, `:right` (default), `:both`, or `:none`
 """
-rolling(df::DataFrame, index_column, group_by::Vector = []; options...) =
-    GroupBy(df, [_as_expr(index_column); _expr_vector(group_by)], (lf, by) -> rolling(lf, by[1], by[2:end]; options...))
+rolling(df::DataFrame, index_column, group_by_ = []; group_by = group_by_, options...) =
+    GroupBy(df, [_as_expr(index_column); _expr_vector((group_by,))], (lf, by) -> rolling(lf, by[1], by[2:end]; options...))
 function rolling(
         df::LazyFrame,
         index_column,
-        group_by::Vector = [];
+        group_by_ = [];
+        group_by = group_by_,
         period,
         offset = nothing,
         closed::Symbol = :right,
     )
     index_expr = _as_expr(index_column)
-    group_by = _expr_vector(group_by)
+    group_by = _expr_vector((group_by,))
     period = _duration_string(period)
     offset = offset !== nothing ? _duration_string(offset) :
         startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period"
@@ -360,7 +362,7 @@ end
     partition_by(df::DataFrame, columns...; include_key::Bool=true, maintain_order::Bool=true)::Vector{DataFrame}
 
 Split into multiple DataFrames partitioned by groups: one for each distinct combination of values in
-`columns`, which are column names.
+`columns`, which are names, selectors, or vectors of these.
 
 - `include_key`: whether the results have the `columns` themselves too.
 - `maintain_order`: return the groups in the order they first appear in. Otherwise the order can be
@@ -368,11 +370,8 @@ Split into multiple DataFrames partitioned by groups: one for each distinct comb
 
 To get the values of `columns` along with each part, loop over a [`group_by`](@ref) instead.
 """
-partition_by(df::DataFrame, column::ColId, columns::ColId...; options...) =
-    partition_by(df, ColId[column, columns...]; options...)
-function partition_by(
-        df::DataFrame, columns::AbstractVector{<:ColId}; include_key::Bool = true, maintain_order::Bool = true
-    )
+function partition_by(df::DataFrame, columns...; include_key::Bool = true, maintain_order::Bool = true)
+    columns = _selected_names(df, columns)
     isempty(columns) && throw(ArgumentError("partition_by needs at least one column"))
     out, n = Ref{Ptr{Ptr{polars_dataframe_t}}}(), Ref{Csize_t}()
     polars_error(polars_dataframe_partition_by(df, _names(columns)..., maintain_order, include_key, out, n))

@@ -2,7 +2,7 @@
     # a custom `variable_name`/`value_name` that collides with an existing (non-`on`) column is a
     # clean PolarsError (py-polars test_unpivot_name_collides_with_existing_column)
     wide = DataFrame((; id = [1, 2], a = [10, 20], b = [100, 200]))
-    @test_throws PolarsError unpivot(wide, ["id"]; variable_name = "id")
+    @test_throws PolarsError unpivot(wide; index = ["id"], variable_name = "id")
 end
 
 @testset "pivot" begin
@@ -154,8 +154,8 @@ end
 
 @testset "an empty string is a value, not an option left out" begin
     df = DataFrame((; i = [1], a = [2], b = [3]))
-    @test names(unpivot(df, ["i"]; variable_name = "")) == ["i", "", "value"]
-    @test names(unpivot(df, ["i"]; value_name = "")) == ["i", "variable", ""]
+    @test names(unpivot(df; index = ["i"], variable_name = "")) == ["i", "", "value"]
+    @test names(unpivot(df; index = ["i"], value_name = "")) == ["i", "variable", ""]
     @test names(transpose(df; keep_names_as = ""))[1] == ""
 
     nested = DataFrame((; s = [(a = 1, b = 2)]))
@@ -173,7 +173,7 @@ end
 @testset "Options that are strings can be any AbstractString" begin
     s(x) = SubString("_" * x * "_", 2, ncodeunits(x) + 1)
     df = DataFrame((; id = [1, 1], k = ["x", "y"], v = [1, 2], w = [3, 4]))
-    long = unpivot(df, ["id"]; on = ["v"], variable_name = s("var"), value_name = s("val"))
+    long = unpivot(df, ["v"]; index = ["id"], variable_name = s("var"), value_name = s("val"))
     @test names(long) == ["id", "var", "val"]
     @test names(pivot(df, "k", "id", ["v", "w"]; separator = s("-"))) == ["id", "v-x", "v-y", "w-x", "w-y"]
     days = DataFrame((; t = [DateTime(2020), DateTime(2020, 1, 3)]))
@@ -199,7 +199,7 @@ end
     end
     wide = DataFrame((; id = [1, 2], a = [10, missing], b = [missing, 200]))
     for frame in (wide, lazy(wide))
-        @test same(collect(lazy(unpivot(frame, "id"; on = :a))), unpivot(wide, ["id"]; on = ["a"]))
+        @test same(collect(lazy(unpivot(frame, :a; index = "id"))), unpivot(wide, ["a"]; index = ["id"]))
         @test collect(collect(lazy(drop_nulls(frame, "a")))[:id]) == [1]
         @test isempty(collect(collect(lazy(drop_nulls(frame, :a, "b")))[:id]))
     end
@@ -208,17 +208,17 @@ end
 # py-polars: operations/test_unpivot.py::test_unpivot
 @testset "unpivot: values, and no index at all" begin
     df = DataFrame((; A = ["a", "b", "c"], B = [1, 3, 5], C = [2, 4, 6]))
-    out = unpivot(df, "A"; on = ["B", "C"])
+    out = unpivot(df, ["B", "C"]; index = "A")
     @test names(out) == ["A", "variable", "value"]
     @test collect(out[:A]) == ["a", "b", "c", "a", "b", "c"]
     @test collect(out[:variable]) == ["B", "B", "B", "C", "C", "C"]
     @test collect(out[:value]) == [1, 3, 5, 2, 4, 6]
-    @test collect(unpivot(df, "A"; on = "B")[:value]) == [1, 3, 5]
-    out = unpivot(df, String[])
+    @test collect(unpivot(df, "B"; index = "A")[:value]) == [1, 3, 5]
+    out = unpivot(df)
     @test names(out) == ["variable", "value"]
     @test collect(out[:variable]) == repeat(["A", "B", "C"], inner = 3)
     @test collect(out[:value]) == ["a", "b", "c", "1", "3", "5", "2", "4", "6"]
-    named = unpivot(df, String[]; variable_name = "bar", value_name = "foo")
+    named = unpivot(df; variable_name = "bar", value_name = "foo")
     @test names(named) == ["bar", "foo"]
     @test collect(named[:foo]) == ["a", "b", "c", "1", "3", "5", "2", "4", "6"]
 end
@@ -226,44 +226,47 @@ end
 # py-polars: operations/test_unpivot.py::test_unpivot_no_on, ::test_unpivot_raise_list,
 # ::test_unpivot_empty_18170, ::test_unpivot_categorical, ::test_unpivot_index_not_found_23165
 @testset "unpivot: dtypes and errors" begin
-    r = collect(unpivot(lazy(DataFrame((; a = [1, 2, 3]))), "a"))
+    r = collect(unpivot(lazy(DataFrame((; a = [1, 2, 3]))); index = "a"))
     @test names(r) == ["a", "variable", "value"]
     @test eltype.([r[:a], r[:variable], r[:value]]) == [Int64, String, Missing]
     @test size(r) == (0, 3)
 
     nested = lazy(DataFrame((; a = ["x", "y"], b = [["test", "test2"], ["test3", "test4"]])))
-    @test_throws PolarsError collect(unpivot(nested, String[]))
+    @test_throws PolarsError collect(unpivot(nested))
 
-    r = unpivot(DataFrame(NamedTuple()), String[])
+    r = unpivot(DataFrame(NamedTuple()))
     @test names(r) == ["variable", "value"]
     @test eltype.([r[:variable], r[:value]]) == [String, Missing]
 
     df = DataFrame((; index = [0, 1], var"1" = ["a", "b"], var"2" = ["b", "c"]))
     df = with_columns(df, cast_categorical(col("1")), cast_categorical(col("2")))
-    r = unpivot(df, "index"; on = ["1", "2"])
+    r = unpivot(df, ["1", "2"]; index = "index")
     @test names(select(r, Selectors.categorical())) == ["value"]
     @test eltype.([r[:index], r[:variable], r[:value]]) == [Int64, String, String]
     @test collect(r[:index]) == [0, 1, 0, 1]
     @test collect(r[:variable]) == ["1", "1", "2", "2"]
     @test collect(r[:value]) == ["a", "b", "b", "c"]
 
-    @test_throws PolarsError unpivot(DataFrame((; a = [1])), "b")
+    @test_throws PolarsError unpivot(DataFrame((; a = [1])); index = "b")
 end
 
 # py-polars: operations/test_unpivot.py::test_unpivot_empty_on_25474
-@testset "unpivot: an empty `on`" begin
+@testset "unpivot: no `on`, and an empty one" begin
     df = DataFrame((; a = ["x", "y"], b = [1, 3], c = [2, 4], d = ["str_a", "str_b"]))
-    run(index, on) = unpivot(df, index; on, variable_name = "var", value_name = "val")
-    r = run("a", String[])
-    # `String[]` means every other column. Upstream's `on=[]` (which is what its selector of no
-    # columns expands to) unpivots nothing.
+    run(index, on) = unpivot(df, on; index, variable_name = "var", value_name = "val")
+    r = run("a", nothing) # every other column
     @test collect(r[:var]) == ["b", "b", "c", "c", "d", "d"]
     @test collect(r[:val]) == ["1", "3", "2", "4", "str_a", "str_b"]
-    r = run(["b", "a"], String[])
+    r = run(["b", "a"], nothing)
     @test names(r) == ["b", "a", "var", "val"]
     @test collect(r[:b]) == [1, 3, 1, 3]
     @test collect(r[:var]) == ["c", "c", "d", "d"]
     @test collect(r[:val]) == ["2", "4", "str_a", "str_b"]
+    # Nothing to unpivot
+    for on in (String[], Selectors.boolean())
+        r = run("a", on)
+        @test names(r) == ["a", "var", "val"] && size(r, 1) == 0
+    end
 end
 
 # py-polars: operations/test_transpose.py::test_transpose_supertype, ::test_transpose_tz_naive_and_tz_aware

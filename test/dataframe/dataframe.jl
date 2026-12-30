@@ -545,11 +545,10 @@ end
 
 # py-polars: dataframe/test_df.py::test_init_empty, ::test_init_series_edge_cases, ::test_from_records_u64_12329, ::test_from_records_with_schema_overrides_12032
 @testset "construction: empty input, Series list, large unsigned integers" begin
-    for empty in (DataFrame((;)), DataFrame(Tables.table(zeros(0, 0))), DataFrame(Series[]), DataFrame([]))
+    for empty in (DataFrame((;)), DataFrame(Tables.table(zeros(0, 0))), DataFrame(Series[]), DataFrame([]), DataFrame(), DataFrame(Dict{Any, Any}()))
         @test size(empty) == (0, 0)
         @test names(empty) == String[]
     end
-    @test_throws Exception DataFrame(Dict{Any, Any}())
 
     df = DataFrame([Series("a", [1, 2, 3]), Series("b", [4, 5, 6])])
     @test Tables.schema(df) == Tables.Schema((:a, :b), (Int64, Int64))

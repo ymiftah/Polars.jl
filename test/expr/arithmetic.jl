@@ -244,33 +244,31 @@ end
     df = DataFrame((; a = Float32[1, 2, 3]))
     r = select(df, alias(col("a") * -5 + 2, "fma"), alias(2 - col("a") * 5, "fsm"), alias(col("a") * 5 - 2, "fms"))
     @test collect(r["fma"]) == [-3, -8, -13] && collect(r["fsm"]) == [-3, -8, -13] && collect(r["fms"]) == [3, 8, 13]
-    # an Int64 literal is typed here, so a Float32 column becomes Float64; upstream keeps Float32
-    @test_broken all(n -> eltype(r[n]) == Float32, names(r))
+    @test all(n -> eltype(r[n]) == Float32, names(r))
 
     fm = DataFrame((; x = Float32[0, 1], w = Float32[1, 1]))
     r = select(fm, col("x") * col("w") + 1.0e-30 * (col("x") == 0))
-    # a Float64 literal is typed here too, upstream gives Float32 [1e-30, 1.0]
-    @test_broken eltype(r["x"]) == Float32
+    @test collect(r["x"]) == Float32[1.0f-30, 1] && eltype(r["x"]) == Float32
     r = select(fm, col("x") * col("w") + 1.0f-30 * (col("x") == 0))
     @test collect(r["x"]) == Float32[1.0f-30, 1] && eltype(r["x"]) == Float32
 
-    # a Julia integer is an Int64 literal (see `convert(Expr, ::Int64)`), so smaller integers widen;
-    # upstream keeps the dtype, which a literal of the same type does here
+    # An `Int64` is a literal of no type of its own, as in py-polars, so the column keeps its type. A smaller
+    # integer has one, like a `lit(2, dtype = ...)`.
     for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64)
         s = DataFrame((; s = T[10]))
         two = T(2)
         r = select(s, alias(fld(col("s"), two), "d"), alias(col("s") + two, "a"), alias(col("s") - two, "m"), alias(col("s") * two, "x"), alias(col("s") / two, "q"))
         @test [eltype(r[n]) for n in names(r)] == [T, T, T, T, Float64]
         @test [only(collect(r[n])) for n in names(r)] == [5, 12, 8, 20, 5.0]
-        W = T == UInt64 ? Float64 : Int64
         r = select(s, alias(fld(col("s"), 2), "d"), alias(col("s") + 2, "a"), alias(col("s") - 2, "m"), alias(col("s") * 2, "x"))
-        @test all(n -> eltype(r[n]) == W, names(r))
+        @test all(n -> eltype(r[n]) == T, names(r))
+        @test [only(collect(r[n])) for n in names(r)] == [5, 12, 8, 20]
     end
 
     lf = lazy(DataFrame((; a = UInt8[23, 30])))
     schema(one) = collect_schema(agg(group_by(with_columns(lf, col("a") - lit(one)), "a"), len()))
     @test schema(UInt8(1)).types == (Union{Missing, UInt8}, Union{Missing, UInt32})
-    @test schema(1).types == (Union{Missing, Int64}, Union{Missing, UInt32})
+    @test schema(1).types == (Union{Missing, UInt8}, Union{Missing, UInt32})
 end
 
 # py-polars: operations/arithmetic/test_arithmetic.py::test_bitwise_6311
@@ -477,13 +475,13 @@ end
 end
 
 # py-polars: expr/test_dunders.py::test_add_parse_str_input_as_literal, ::test_truediv_parse_str_input_as_col_name
-@testset "a string operand is a literal" begin
+@testset "a string next to + is a literal, and a column next to /" begin
     @test collect(select(DataFrame((; a = ["x", "y"])), col("a") + "b")["a"]) == ["xb", "yb"]
     df = DataFrame((; a = [10, 12], b = [5, 4]))
-    # py-polars reads the "b" of `col("a") / "b"` as a column name; here a string is a value, as for `+`
-    @test_throws PolarsError select(df, col("a") / "b")
-    r = select(df, col("a") / col("b"))["a"]
-    @test collect(r) == [2.0, 3.0] && eltype(r) == Float64
+    for b in ("b", :b, col("b"))
+        r = select(df, col("a") / b)["a"]
+        @test collect(r) == [2.0, 3.0] && eltype(r) == Float64
+    end
 end
 
 # py-polars: expr/test_exprs.py::test_log_broadcast, ::test_log_broadcast_upcasting, ::test_log
@@ -549,8 +547,8 @@ end
         alias(lit([[1, 2, 3]]), "list_i64"),
     )
     repr = join(Polars.native_repr(select(r, col(n))) for n in names(r))
-    # a `Period` literal is in nanoseconds (py-polars: microseconds), see CLAUDE.md. A Float16 one is Float32
-    for t in ("datetime[μs]", "duration[ns]", "f32", "f64", "u16", "i16", "i64", "list[i64]")
+    # A Float16 is a Float32 one
+    for t in ("datetime[μs]", "duration[μs]", "f32", "f64", "u16", "i16", "i64", "list[i64]")
         @test occursin(t, repr)
     end
     @test [r[n][1] for n in ("dtm", "dur", "f32", "f64", "u16", "i16", "i64")] == [d, Day(1), 0, 0, 0, 0, 8]

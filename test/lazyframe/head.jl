@@ -18,10 +18,7 @@
     @test r[:x] == 5:-1:1
     @test collect(slice(sort(lazy(df), :x; rev = true), 0, typemax(Int)); engine = :streaming)[:x] == 5:-1:1
 
-    # a negative n is NOT supported here (upstream's `height + n` convenience needs a materialized
-    # row count this wrapper doesn't compute) -- it must raise a clear `ArgumentError`, not the
-    # bare `InexactError: convert(UInt64, ...)` that leaked through before this was fixed (the
-    # underlying `polars_lazy_frame_head`/`_tail` FFI functions take an unsigned `usize`)
-    @test_throws ArgumentError head(df, -2)
+    # A LazyFrame doesn't know its number of rows, so it can't leave out the last two.
+    @test head(df, -2) == head(df, size(df, 1) - 2)
     @test_throws ArgumentError head(lazy(df), -2)
 end

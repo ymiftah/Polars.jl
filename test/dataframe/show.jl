@@ -15,7 +15,7 @@ _shown(x; size = (24, 80)) = sprint(show, MIME("text/plain"), x; context = (:lim
         end
         @test !occursin("omitted", text)
     end
-    @test_throws ArgumentError head(df, -5)
+    @test startswith(_shown(head(df, -5)), "2×2 DataFrame")
 end
 
 # py-polars: dataframe/test_show.py::test_df_show_tbl_cols, operations/test_display.py::test_format_ascii_table_truncation

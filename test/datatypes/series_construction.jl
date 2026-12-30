@@ -16,7 +16,8 @@ using TimeZones
         # typed, and as the `Vector{Any}` a list of mixed Python objects would be
         for input in (values, Any[values...])
             s = Series("", input)
-            @test eltype(s) == Union{Missing, T}
+            # A length of time is in microseconds, as in py-polars.
+            @test eltype(s) == Union{Missing, T === Millisecond ? Microsecond : T}
             @test isequal(collect(s), values)
         end
     end
@@ -137,8 +138,7 @@ end
     df = DataFrame((; a = Missing[], b = Missing[]))
     @test size(df) == (0, 2)
     @test eltype(df[:a]) == eltype(df[:b]) == Missing
-    # `[]` has no element type to infer from, where Python gives a Null column
-    @test_throws ArgumentError DataFrame((; a = [], b = []))
+    @test isequal(DataFrame((; a = [], b = [])), df)
     df = DataFrame((; a = Date[], b = String[]))
     @test size(df) == (0, 2)
     @test (eltype(df[:a]), eltype(df[:b])) == (Date, String)
@@ -201,17 +201,14 @@ end
 @testset "constructors: values that are not vectors" begin
     # py-polars: constructors/test_dataframe.py::test_df_init_from_generator_dict_view
     d = Dict(0 => "x", 1 => "y", 2 => "z")
-    # columns are vectors here, so an iterator has to be collected
-    @test_throws "`collect`" DataFrame((; keys = keys(d), vals = values(d)))
-    @test names(DataFrame((; keys = collect(keys(d)), vals = collect(values(d))))) == ["keys", "vals"]
+    @test DataFrame((; keys = keys(d), vals = values(d))) == DataFrame((; keys = collect(keys(d)), vals = collect(values(d))))
     # py-polars: constructors/test_dataframe.py::test_df_init_from_generator_reversed_dict_view
-    @test_throws ArgumentError DataFrame((; rev_vals = Iterators.reverse(["x", "y", "z"])))
+    @test_throws "`collect`" DataFrame((; rev_vals = Iterators.reverse(["x", "y", "z"])))
     df = DataFrame((; rev_vals = collect(Iterators.reverse(["x", "y", "z"]))))
     @test collect(df[:rev_vals]) == ["z", "y", "x"]
 
     # py-polars: constructors/test_dataframe.py::test_bytes_scalar_broadcast_27620
-    # no scalar broadcasting in the constructor; literals do it afterwards
-    @test_throws "`fill`" DataFrame((; a = "foo", c = [10, 20, 30]))
+    @test DataFrame((; a = "foo", c = [10, 20, 30])) == DataFrame((; a = fill("foo", 3), c = [10, 20, 30]))
     @test_throws ArgumentError DataFrame((; a = col("a"), c = [10, 20, 30]))
     # a literal alone is one row, so broadcast it next to an existing column
     df = select(
@@ -259,13 +256,11 @@ end
     ]
     df = DataFrame(data)
     @test eltype(df[:dt]) == DateTime
-    # a `Dict` is a list of key/value pairs here, where a Python dict is a struct
-    @test eltype(df[:info]) <: AbstractVector
-    @test [Dict(p.key => p.value for p in x) for x in df[:info]] == [r.info for r in data]
+    @test eltype(df[:info]) <: NamedTuple
+    @test [Dict(string(k) => v for (k, v) in pairs(x)) for x in df[:info]] == [r.info for r in data]
 
-    # the type of the keys is that of the ones that are there
-    loose = Dict{Any, Any}("a" => 1)
-    @test [Dict(p.key => p.value for p in x) for x in DataFrame((; d = [loose]))[:d]] == [loose]
+    # whether the keys are names is decided by the ones that are there
+    @test collect(DataFrame((; d = [Dict{Any, Any}("a" => 1)]))[:d]) == [(; a = 1)]
     @test_throws ArgumentError DataFrame((; d = [Dict{Any, Int}("a" => 1, 2 => 1)]))
     # py-polars: constructors/test_constructors.py::test_init_structured_objects_nested
     struct_rows = [
@@ -314,13 +309,15 @@ end
     @test names(select(df, col("c"), col("b"), col("a"))) == ["c", "b", "a"]
 
     # py-polars: constructors/test_constructors.py::test_init_records_schema_order
-    # `dictrowtable` collects the keys of every row, `DataFrame` alone takes the first row's
     data = Dict{Symbol, Int}[
         Dict(:c => 3, :b => 2, :a => 1), Dict(:b => 2, :d => 4), Dict{Symbol, Int}(),
         Dict(:a => 1, :b => 2, :c => 3), Dict(:d => 4, :b => 2, :a => 1), Dict(:c => 3, :b => 2),
     ]
-    df = DataFrame(Tables.dictrowtable(data))
-    @test sort(names(df)) == ["a", "b", "c", "d"]
+    for df in (DataFrame(data), DataFrame(Tables.dictrowtable(data)))
+        @test sort(names(df)) == ["a", "b", "c", "d"]
+        @test isequal(collect(df[:a]), [1, missing, missing, 1, 1, missing])
+        @test isequal(collect(df[:d]), [missing, 4, missing, missing, 4, missing])
+    end
 end
 
 @testset "constructors: nested data" begin
@@ -670,7 +667,9 @@ end
     # py-polars: constructors/test_series.py::test_large_timedelta
     lo = Millisecond(Day(-999999999))
     hi = Millisecond(Day(999999999)) + Millisecond(86_399_999)
-    s = Series("", [lo, hi])
+    # These are too long for a number of microseconds, the unit of a column of any length of time.
+    @test_throws InexactError Series("", [lo, hi])
+    s = select(DataFrame(), alias(cast(lit(Dates.value.([lo, hi])), Millisecond), "s"))[1]
     @test eltype(s) == Millisecond
     @test collect(s) == [lo, hi]
 end

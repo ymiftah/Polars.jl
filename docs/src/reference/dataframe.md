@@ -40,6 +40,8 @@ Use `size(df)` for `(nrows, ncols)`, `df[:col]` or `df["col"]` to extract a [`Se
 df[:x], size(df), df[2, :x]
 ```
 
+`Matrix(df)` has all values in one matrix. `copy(df)` is `df` itself, as nothing changes a frame.
+
 A range, vector, or `Bool` mask of rows, and a vector or [selector](@ref Selectors) of columns, gives another `DataFrame`:
 
 ```@example dataframe
@@ -51,6 +53,7 @@ To keep the rows that meet a condition, prefer `filter`.
 ```@docs
 Base.getindex(::DataFrame, ::Colon)
 Base.names
+Base.isempty
 get_column
 Polars.item
 ```
@@ -161,6 +164,7 @@ unique(dup; keep = :first, maintain_order = true)
 drop
 Base.rename
 drop_nulls
+drop_nans
 with_row_index
 ```
 
@@ -402,7 +406,7 @@ pivot
 
 ```@example dataframe
 wide = DataFrame((; id = [1, 2], a = [10, 20], b = [100, 200]))
-unpivot(wide, "id")
+unpivot(wide; index = "id")
 ```
 
 ```@example dataframe

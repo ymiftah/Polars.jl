@@ -93,9 +93,9 @@ likes = col("^likes_.*\$")
 check(
     "g09-25", select(
         prefs, col("id"),
-        when(all_horizontal(likes) => "Likes everything", any_horizontal(likes) => "Likes something"; otherwise = "Likes nothing") |> alias("likes_what")
+        when(all_horizontal(likes) => lit("Likes everything"), any_horizontal(likes) => lit("Likes something"); otherwise = lit("Likes nothing")) |> alias("likes_what")
     )
 )
 orders = DataFrame((; order_amount = [500, 750, 1200, 800, 1100], status = ["Approved", "Processing", "Processing", "Declined", "Processing"]))
-check("g09-26", with_columns(orders, when(col("order_amount") > 1000, "Flagged", missing) |> alias("status")))
-check("g09-27", with_columns(orders, when(col("order_amount") > 1000, "Flagged", col("status")) |> alias("status")))
+check("g09-26", with_columns(orders, when(col("order_amount") > 1000, lit("Flagged"), missing) |> alias("status")))
+check("g09-27", with_columns(orders, when(col("order_amount") > 1000, lit("Flagged"), col("status")) |> alias("status")))

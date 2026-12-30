@@ -36,7 +36,7 @@ end
             replace(_FRAME_PROPERTIES[name], "Polars.schema(df)" => "collect_schema(lf)", "(df" => "(collect(lf)")
         throw(ArgumentError("a $frame has no property `$name`: write `$instead`"))
     end
-    df isa DataFrame && name in _column_names(df) &&
+    df isa DataFrame && String(name) in _column_names(df) &&
         throw(ArgumentError("a DataFrame has no property `$name`: write `df[\"$name\"]` for the column, or `col(\"$name\")` in a query"))
     throw(
         ArgumentError(
@@ -54,6 +54,12 @@ for T in (:Expr, :Selector, :DataFrame, :LazyFrame, :GroupBy, :LazyGroupBy)
         hasfield(typeof(x), name) ? getfield(x, name) : _no_property(x, name)
 end
 
+# Without this, it would be a `MethodError`, for which Julia 1.12 looks for hints with `f == setindex!`. That `==` is
+# ours if `f` is an expression, and throws, and showing its error showed the first one again, without an end.
+(::ExprLike)(args...; options...) = throw(
+    ArgumentError("an expression isn't a function, and can't be called: write `a * (b + 1)` for a product, not `a(b + 1)`")
+)
+
 # ## Functions of Base that polars has under another name, and arguments in the order or under the name of Python
 
 const _OTHER_NAMES = Dict{Any, String}(
@@ -70,16 +76,22 @@ const _OTHER_NAMES = Dict{Any, String}(
         "`Lists.get(expr, 0)` is the first value of each list. These functions count from 0",
 )
 
-const _OTHER_KEYWORDS = Dict{Symbol, String}(
-    :descending => "`rev = true`", :by => "the columns as arguments: `sort(df, \"a\", \"b\")`",
-    :on => "the columns as arguments: `innerjoin(left, right, \"key\")`, or `innerjoin(left, right, \"a\", \"b\")` for " *
-        "`left_on` and `right_on`",
-    :how => "one function for each kind of join: `innerjoin`, `leftjoin`, `rightjoin`, `outerjoin`, `semijoin`, " *
-        "`antijoin` and `crossjoin`",
-    :subset => "the columns as arguments: `unique(df, \"a\", \"b\")`",
-    :digits => "the number of decimals as an argument: `round(expr, 2)`",
-    :decimals => "the number of decimals as an argument: `round(expr, 2)`",
-)
+"""What to write for a keyword that `f` doesn't have, or `nothing`."""
+function _instead_of_keyword(f, keyword::Symbol)
+    name = f isa Function ? nameof(f) : :f
+    keyword in (:subset, :columns) && return "the columns as arguments: `$name(df, \"a\", \"b\")`"
+    keyword === :how && f !== concat && return "one function for each kind of join: `innerjoin`, `leftjoin`, `rightjoin`, " *
+        "`outerjoin`, `semijoin`, `antijoin` and `crossjoin`"
+    keyword === :min_periods && return "`min_samples`"
+    keyword === :corrected && return "`ddof`, which is 1 by default, and 0 for `corrected = false`"
+    keyword === :aggregate_function && return "`agg`, as in `agg = :sum`"
+    keyword === :return_dtype && return "`return_type`, a Julia type such as `Int64`"
+    keyword === :interpolation && return "`method`, as in `method = :linear`"
+    return nothing
+end
+
+"""Whether `f` has this keyword for such arguments, so that it is something else about the call that is wrong."""
+_has_keyword(f, argtypes, keyword::Symbol) = any(m -> keyword in Base.kwarg_decl(m), methods(f, Tuple{argtypes...}))
 
 _is_polars_type(T) = T isa Type && T <: Union{ExprLike, DataFrame, LazyFrame, GroupBy, LazyGroupBy}
 _is_frame_type(T) = T isa Type && T <: Union{DataFrame, LazyFrame}
@@ -87,13 +99,21 @@ _is_frame_type(T) = T isa Type && T <: Union{DataFrame, LazyFrame}
 function _method_hint(io::IO, exc, argtypes, kwargs)
     f = exc.f
     argtypes = collect(Any, argtypes)
-    in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Structs, Selectors, Meta)
+    # Not an object that was called by mistake, such as a frame.
+    f isa Union{Function, Type} || return nothing
+    in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Selectors, Meta)
     any(_is_polars_type, argtypes) || in_polars || return nothing
     hints = String[]
     for (keyword, _) in kwargs
-        haskey(_OTHER_KEYWORDS, keyword) && push!(hints, "Polars.jl has no `$keyword`, but $(_OTHER_KEYWORDS[keyword]).")
+        instead = _instead_of_keyword(f, keyword)
+        instead === nothing || _has_keyword(f, argtypes, keyword) || push!(hints, "Polars.jl has no `$keyword`, but $instead.")
     end
-    if any(T -> T isa Type && T <: ExprLike, argtypes) && haskey(_OTHER_NAMES, f)
+    is_expr(i) = checkbounds(Bool, argtypes, i) && argtypes[i] isa Type && argtypes[i] <: ExprLike
+    if f === log && is_expr(1)
+        push!(hints, "The base comes first, as for numbers in Julia: `log(10, expr)`, or `log(expr; base = 10)`.")
+    elseif f === isless && (is_expr(1) || is_expr(2))
+        push!(hints, "For expressions, it is `max_horizontal(a, b)` and `min_horizontal(a, b)`.")
+    elseif any(is_expr, eachindex(argtypes)) && haskey(_OTHER_NAMES, f)
         push!(hints, "For an expression, it is $(_OTHER_NAMES[f]).")
     elseif any(_is_frame_type, argtypes)
         if f === length || f === iterate || f === eachrow || f === isempty || f === first || f === last
@@ -108,8 +128,13 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
                 hints, "The new names are pairs, `rename(df, \"a\" => \"x\", \"b\" => \"y\")`, a dictionary, or a function, " *
                     "which comes first: `rename(uppercase, df)`."
             )
-        elseif f === filter && !isempty(kwargs)
-            push!(hints, "A condition is an expression: `filter(df, col(\"a\") == 1)`.")
+        elseif f === filter
+            push!(hints, "A condition is an expression, and comes after the frame: `filter(df, col(\"a\") == 1)`.")
+        elseif f === setindex! || endswith(string(nameof(f)), '!')
+            push!(
+                hints, "A frame doesn't change. Each function returns a new one: `df = with_columns(df; c = col(\"a\") * 2)` or " *
+                    "`df = with_columns(df, Series(\"c\", values))` for another column, and `df = concat([df, other])` for more rows."
+            )
         end
     elseif in_polars && f in (select, with_columns, agg, group_by, drop, drop_nulls, explode, unpivot, pivot)
         push!(

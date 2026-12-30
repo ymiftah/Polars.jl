@@ -245,6 +245,30 @@ function _empty_nullable_series(::Type{T}, name, option) where {T}
 end
 
 """
+An empty series of exactly the type `dtype`, for when the user names the type of a column: unlike `_empty_series`,
+which has that of a column of these values, it keeps the unit of a length of time and the digits of a `Decimal`.
+"""
+_dtype_series(dtype::Type, name; option) = head(select(DataFrame(), alias(_null_of(dtype, option), name)), 0)[1]
+
+"""A null of the type `T`."""
+_null_of(::Type{Missing}, option) = lit(missing)
+function _null_of(::Type{T}, option) where {T}
+    Missing <: T && T !== Any && return _null_of(nonmissingtype(T), option)
+    T <: Dates.Period && !(T <: Union{Dates.Millisecond, Dates.Microsecond, Dates.Nanosecond}) && throw(
+        ArgumentError("`$option`: a length of time in polars is a number of `Millisecond`s, `Microsecond`s or `Nanosecond`s, not of `$T`s")
+    )
+    (T === DateTime || T <: Union{Dates.Period, Decimal{<:Any, <:Any}} || _plain_value_type_code(T) !== nothing) &&
+        return cast(lit(missing), T; strict = false)
+    T <: Enum && isconcretetype(T) && return cast_enum(lit(missing), T; strict = false)
+    # The message of this one says what is wrong with `T`.
+    if !isconcretetype(T) || !(T <: Union{AbstractVector, Tuple, NamedTuple}) || fieldcount(T) == 0
+        return first(extend_constant(lit(_empty_series(T; option)), missing, 1))
+    end
+    T <: AbstractVector && return implode(_null_of(eltype(T), option))
+    return as_struct([alias(_null_of(F, option), string(name)) for (name, F) in zip(fieldnames(T), fieldtypes(T))]...)
+end
+
+"""
     map_batches(f, expr; return_type=nothing, elementwise=false, returns_scalar=false)::Polars.Expr
     map_batches(f, exprs::AbstractVector; kwargs...)::Polars.Expr
 
@@ -311,6 +335,9 @@ function _map_columns(
     # How Rust learns the dtype.
     empty_result = return_type === nothing ? nothing : _empty_series(return_type)
 
+    # A column of `Millisecond`s is in microseconds, see `_wiretype`, also if `f` returns a `Series` in milliseconds.
+    return_type !== nothing && nonmissingtype(return_type) === Dates.Millisecond && (f = _values_of_milliseconds ∘ f)
+
     udf = UDF(f)
     # Not in a `const`, which would keep the addresses of another process when precompiled.
     call = @cfunction(
@@ -335,6 +362,9 @@ function _map_columns(
     end
     return Expr(out)
 end
+
+_values_of_milliseconds(result) = result
+_values_of_milliseconds(result::Series{<:Union{Missing, Dates.Millisecond}}) = collect(result)
 
 """
     fold(f, acc, exprs...; return_type=nothing, returns_scalar=false)::Polars.Expr

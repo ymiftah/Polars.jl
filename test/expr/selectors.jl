@@ -58,9 +58,8 @@ end
     # a dtype with zero matching columns is a legitimate selector matching every column, not an error
     @test sort(names(select(dfdt, exclude(Float64)))) == ["a", "b", "c"]
 
-    # mixing a name and a dtype in one call is a MethodError here (a TypeError upstream) --
-    # documented on the docstring as the deliberate divergence
-    @test_throws MethodError exclude("a", Int64)
+    # a name and a dtype in one call, which is a TypeError upstream
+    @test names(select(dfdt, exclude("a", String))) == ["b"]
 end
 
 @testset "Selectors.by_index: from 0, negative, cross-checked against nth" begin
@@ -215,12 +214,17 @@ end
     @test names(select(df, S.by_dtype(Int64))) == ["i"]
     @test size(select(df, S.by_dtype())) == (0, 0)
 
-    # Datetime/Duration/Decimal/List/Struct need parameters a plain dtype code can't carry --
-    # `to_dtype` rejects them, surfacing a real `PolarsError`, not a bug (see `by_dtype`'s
-    # docstring and `polars_value_type_t::to_dtype` on the Rust side).
-    @test_throws PolarsError S.by_dtype(DateTime)
-    @test_throws PolarsError S.by_dtype(DateTime, Int64)
-    @test_throws PolarsError S.by_dtype(Dates.Nanosecond)
+    # Datetimes of any unit and time zone, lengths of time, lists and decimals
+    times = select(
+        DataFrame((; n = [1])), alias(cast_datetime(col("n"); time_unit = :ms), "ms"),
+        alias(cast_datetime(col("n"); time_zone = "UTC"), "utc"), alias(cast_duration(col("n")), "us"),
+        alias(cast_duration(col("n"); time_unit = :ns), "ns"), alias(implode(col("n")), "list"),
+        alias(cast_decimal(col("n"), 10, 2), "decimal"), "n",
+    )
+    @test names(select(times, S.by_dtype(DateTime))) == ["ms", "utc"]
+    @test names(select(times, S.by_dtype(DateTime, Int64))) == ["ms", "utc", "n"]
+    @test names(select(times, S.by_dtype(Dates.Nanosecond))) == ["ns"]
+    @test names(select(times, S.by_dtype(Vector{Int64}))) == ["list"]
 end
 
 @testset "Selectors combinators: |, &, -, xor" begin
@@ -419,7 +423,7 @@ selector_names(df, selector) = names(select(df, selector))
     @test selector_names(dfx, S.decimal()) == ["idx"]
     @test selector_names(dfx, S.datetime()) == ["dt1", "dt2"]
     @test selector_names(df, S.by_dtype()) == String[]
-    @test_throws ErrorException S.by_dtype(999)
+    @test_throws ArgumentError S.by_dtype(999)
 
     py = DataFrame((; int = [1, 2, 3], float = [1.0, 2.0, 3.0], bool = [true, false, true], str = ["x", "y", "z"]))
     for (T, name) in [(Int64, "int"), (Float64, "float"), (Bool, "bool"), (String, "str")]
@@ -555,9 +559,36 @@ end
         @test collect(r[:coly]) == [1.0, 0.0, 10.0, 0.0]
         @test eltype(r[:colx]) == Float64 && eltype(r[:coly]) == Float32
     end
-    # A plain `0.0` is a Float64 literal here, so the Float32 column is widened. py-polars' `0.0` takes
-    # the type of the column it is combined with, and `coly` stays Float32.
+    # A plain `0.0` takes the type of the column it is combined with.
     r = with_columns(df, keep_name(when(is_finite(f), f, 0.0)))
     @test collect(r[:coly]) == [1.0, 0.0, 10.0, 0.0]
-    @test_broken eltype(r[:coly]) == Float32
+    @test eltype(r[:coly]) == Float32
+end
+
+@testset "selectors of a data type with its parameters" begin
+    x = col("x")
+    zoned(unit, zone) = cast(x, DateTime) |> Dt.cast_time_unit(unit) |> Dt.replace_time_zone(zone)
+    df = select(
+        DataFrame((; x = [1])), alias(zoned(:ms, nothing), "naive"), alias(zoned(:us, "UTC"), "utc"), alias(zoned(:ns, "Europe/Paris"), "paris"),
+        alias(cast(x, Millisecond), "ms"), alias(cast(x, Microsecond), "us"),
+        alias(implode(x), "ints"), alias(implode(lit("a")), "strings"), alias(implode(implode(x)), "lists"),
+        alias(Lists.to_array(implode(x), 1), "one"), alias(concat_arr(lit(1.5), lit(2.5)), "two"),
+    )
+    S = Selectors
+    for (selector, expected) in (
+            S.datetime() => ["naive", "utc", "paris"], S.datetime("ms") => ["naive"], S.datetime([:ms, :us]) => ["naive", "utc"],
+            S.datetime(; time_zone = "*") => ["utc", "paris"], S.datetime(nothing, nothing) => ["naive"],
+            S.datetime(; time_zone = "UTC") => ["utc"], S.datetime(; time_zone = ["UTC", nothing]) => ["naive", "utc"],
+            S.datetime(:us, "UTC") => ["utc"], S.datetime(:us, ("*", nothing)) => ["utc"], S.datetime(:ns, "UTC") => String[],
+            S.datetime(; time_zone = ["UTC", "Europe/Paris"]) => ["utc", "paris"],
+            S.duration() => ["ms", "us"], S.duration(:ms) => ["ms"], S.duration(; time_unit = ["ms", "us"]) => ["ms", "us"], S.duration(:ns) => String[],
+            S.list() => ["ints", "strings", "lists"], S.list(S.integer()) => ["ints"], S.list(S.list()) => ["lists"],
+            S.list(~S.string()) => ["ints", "lists"], S.list(S.integer() | S.string()) => ["ints", "strings"],
+            S.array() => ["one", "two"], S.array(S.integer()) => ["one"], S.array(; width = 2) => ["two"], S.array(S.integer(); width = 2) => String[],
+        )
+        @test names(select(df, selector)) == expected
+    end
+    @test_throws PolarsError S.datetime(; time_zone = "nope")
+    @test_throws ArgumentError S.duration("s")
+    @test_throws PolarsError S.list(S.by_name("a"))
 end

@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "c-polars"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "either",
  "polars",
