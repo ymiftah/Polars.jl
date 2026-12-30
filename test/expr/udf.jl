@@ -329,6 +329,22 @@ end
             end
             Polars.RUNNING_QUERIES[] == 0 && print("done")
             """,
+        "Ctrl-C while reading batches" => """
+            Base.exit_on_sigint(false)
+            numbers = lazy(DataFrame((; a = 1:1_000_000)))
+            pairs = crossjoin(numbers, rename(numbers, "a" => "b"))
+            # One that takes minutes for its only batch, and one with a new batch every moment.
+            for query in (select(pairs, sum(col("a") - col("b"))), pairs)
+                Base.run(`sh -c "sleep 0.5; kill -INT \$(getpid())"`; wait = false)
+                try
+                    foreach(identity, collect_batches(query))
+                catch err
+                    err isa InterruptException && print("stopped, ")
+                end
+                collect(select(numbers, sum(col("a"))))[1, 1] == 500000500000 || error("the next query is wrong")
+            end
+            print("done")
+            """,
         "Ctrl-C right at the start" => """
             Base.exit_on_sigint(false)
             numbers = lazy(DataFrame((; a = 1:100_000)))
@@ -536,7 +552,7 @@ end
     ]
     Sys.iswindows() && startswith(name, "Ctrl-C") && continue # which sends the signal as Unix does
     threads = name == "a query in a finalizer" ? 1 : 2
-    expected = name == "Ctrl-C without functions" ? "stopped, stopped, done" : "done"
+    expected = name in ("Ctrl-C without functions", "Ctrl-C while reading batches") ? "stopped, stopped, done" : "done"
     r = run_udf_script(script; threads)
     @test (r.ok, r.out) == (true, expected)
     # What it says there is the only trace of what went wrong.
@@ -555,6 +571,19 @@ end
     """
     r = run_udf_script(script; before)
     @test r.ok && r.out == "left with 1, then 0" && !occursin("signal", r.err)
+
+    # A query whose batches nobody reads to the end, with a function or without: neither goes on for 10 s.
+    script = """
+    first(collect_batches(with_columns(lf, map_batches(identity, col("x"); elementwise = true)); chunk_size = 1))
+    numbers = lazy(DataFrame((; a = 1:1_000_000)))
+    batches = collect_batches(select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") - col("b"))))
+    sleep(0.5)
+    start = time()
+    # The hook of Polars does this too, but runs after this one.
+    atexit(() -> (Polars._wait_for_queries_at_exit(0); print(time() - start < 8 ? "soon" : "late")))
+    """
+    r = run_udf_script(script)
+    @test r.ok && r.out == "soon" && !occursin("signal", r.err)
 
     # An exit hook of the user's can still run a query.
     script = """

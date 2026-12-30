@@ -52,6 +52,21 @@ totals, rows = collect_all([select(lf, col("x") |> sum), filter(lf, col("x") > 1
 totals
 ```
 
+## Reading the result in batches
+
+A result that doesn't fit into memory can be read in parts, while the query is still running:
+
+```@docs
+collect_batches
+sink_batches
+```
+
+```@example lazyframe
+for batch in collect_batches(lf; chunk_size = 2)
+    println(batch["x"])
+end
+```
+
 ## Cloning a plan
 
 ```@docs

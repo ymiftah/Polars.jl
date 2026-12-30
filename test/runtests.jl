@@ -35,6 +35,7 @@ include("fixtures.jl")
     include("lazyframe/optimizer.jl")
     include("lazyframe/pushdown.jl")
     include("lazyframe/streaming.jl")
+    include("lazyframe/batches.jl")
 
     include("io/csv.jl")
     include("io/ipc.jl")

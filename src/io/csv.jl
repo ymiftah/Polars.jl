@@ -93,7 +93,7 @@ _null_values_error(values) = throw(
              schema_overrides::Union{AbstractDict,AbstractVector{<:Pair}}=Dict{String,Type}(),
              allow_missing_columns::Bool=schema !== nothing && has_header,
              new_columns::Union{Nothing,AbstractVector}=nothing,
-             encoding::Symbol=:utf8,
+             encoding=:utf8,
              raise_if_empty::Bool=true,
              storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
@@ -136,7 +136,8 @@ read to its end right away. The files of a list are read one after the other int
 - `new_columns`: an explicit list of column names to use, for example for a file without a header. They
   replace the names of the header, if there is one. If the list is shorter than the width of the frame,
   the remaining columns keep their original names. `schema_overrides` refers to the new names.
-- `encoding`: `:utf8` (default), or `:utf8_lossy`, where unknown bytes are replaced with `�`.
+- `encoding`: `:utf8` (default), or `:utf8_lossy`, where unknown bytes are replaced with `�`. [`read_csv`](@ref) reads
+  other encodings too.
 - `raise_if_empty`: whether a file without any data raises an error. If `false`, it gives a frame without
   columns.
 - `ignore_errors`: continue with the next batch when a parse error is encountered.
@@ -187,7 +188,7 @@ function scan_csv(
         schema_overrides::Union{AbstractDict, AbstractVector{<:Pair}} = Dict{String, Type}(),
         allow_missing_columns::Bool = schema !== nothing && has_header,
         new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing,
-        encoding::Symbol = :utf8,
+        encoding::Union{Symbol, AbstractString} = :utf8,
         raise_if_empty::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
@@ -207,6 +208,8 @@ function scan_csv(
     end
     null_value, null_values... = _null_values(null_values)
     _check_source(source, storage_options)
+    encoding = _encoding(encoding)
+    encoding isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
     out = _with_cloud_options(storage_options) do cloud_options
         options = (
             _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
@@ -234,8 +237,17 @@ end
 Reads a dataframe stored in a CSV file. `source` is a path, a list of paths, a `Vector{UInt8}` with the contents of a
 file, or an `IO` to read them from. `columns` are those to read, by name or, counting from 0, by position. Accepts the
 same keyword options as [`scan_csv`](@ref).
+
+`encoding` can also be `"latin1"` (`"iso-8859-1"`), `"windows-1252"` (`"cp1252"`), `"iso-8859-15"`, `"utf-16"`,
+`"utf-16-le"` or `"utf-16-be"`. A single file is then converted to UTF-8 in memory before it is read. For any other
+encoding, use StringEncodings.jl: `read_csv(StringDecoder(open(path), "SHIFT_JIS"))`.
 """
-read_csv(source; columns = nothing, kwargs...) = collect(_only_columns(scan_csv(source; kwargs...), columns))
+function read_csv(source; columns = nothing, encoding::Union{Symbol, AbstractString} = :utf8, kwargs...)
+    if !(_encoding(encoding) isa Symbol)
+        source, encoding = _decoded(source, encoding), :utf8
+    end
+    return collect(_only_columns(scan_csv(source; encoding, kwargs...), columns))
+end
 
 """
     write_csv(io::IO, df::DataFrame;

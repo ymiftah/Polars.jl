@@ -454,5 +454,5 @@ end
     for df in (read_csv(path; encoding = :utf8_lossy), collect(scan_csv(path; encoding = :utf8_lossy)))
         @test collect(df[:b]) == ["caf\ufffd", "x"]
     end
-    @test_throws ErrorException read_csv(path; encoding = :latin1)
+    @test_throws ArgumentError scan_csv(path; encoding = :latin1)
 end

@@ -109,6 +109,11 @@ The threads that run these queries are never ended, as Julia never frees the slo
 So there are as many as queries ran at once at the busiest moment. A limit could hang, if the functions of
 the running queries wait for a query that has to wait for its turn.
 
+`collect_batches` always runs its query on one of these threads, with functions or without (`src/batches.jl`,
+`c-polars/src/batches.rs`). The query waits until its last batch is taken before it hands over the next one. If the
+iterator is garbage collected before the end, `polars_batches_destroy` tells the query to stop, or its threads would wait
+forever. At exit, all of them are told to.
+
 polars also calls the function to find the schema, if there is no `return_type`. Upstream's
 `collect_schema` holds a lock meanwhile that all clones of a frame share, so it could block the thread
 that the function needs. Call it on `with_own_lock(...)` (`c-polars/src/dataframe.rs`).

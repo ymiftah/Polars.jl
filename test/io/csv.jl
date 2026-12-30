@@ -362,3 +362,46 @@ end
     @test size(read_csv_text(""; raise_if_empty = false)) == (0, 0)
     @test_throws PolarsError read_csv_text("")
 end
+
+@testset "read_csv: encoding" begin
+    # py-polars: io/test_csv.py::test_csv_encoding, ::test_read_csv_encoding
+    latin1(text) = UInt8[UInt8(char) for char in text]
+    utf16(text; order = htol) = collect(reinterpret(UInt8, order.(transcode(UInt16, text))))
+    text = "nom;prix\nété;1\n"
+    for encoding in ("latin1", "ISO-8859-1", :latin1, "cp1252", "windows-1252", "iso-8859-15")
+        check_columns(read_csv(latin1(text); separator = ';', encoding), (; nom = ["été"], prix = [1]))
+    end
+    for (encoding, bytes) in (
+            "utf-16" => utf16("\ufeff" * text), "utf-16" => utf16("\ufeff" * text; order = hton),
+            "utf-16-le" => utf16(text), "UTF_16LE" => utf16("\ufeff" * text), "utf-16-be" => utf16(text; order = hton),
+        )
+        check_columns(read_csv(bytes; separator = ';', encoding), (; nom = ["été"], prix = [1]))
+    end
+    # a character that takes two units
+    @test read_csv(utf16("a\nx😀\n"); encoding = "utf-16-le")["a"] == ["x😀"]
+
+    # What the bytes mean in each. The first one is Julia's own table.
+    all_of(bytes, encoding) = only(read_csv([b"a\n"; bytes]; encoding)["a"])
+    @test all_of(0xa1:0xff, "latin1") == String(Char.(0xa1:0xff))
+    @test all_of(0xa1:0xff, "iso-8859-15") ==
+        "¡¢£€¥Š§š©ª«¬\u00ad®¯°±²³Žµ¶·ž¹º»ŒœŸ¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ"
+    windows = setdiff(0x80:0x9f, [0x81, 0x8d, 0x8f, 0x90, 0x9d])
+    @test all_of(windows, "windows-1252") == "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ"
+
+    # from a file, and with other options
+    path = csv_file(latin1("é,b\nü,\n"))
+    @test names(read_csv(path; encoding = "latin1", columns = ["é"])) == ["é"]
+    @test read_csv(path; encoding = "latin1") == read_csv(IOBuffer(latin1("é,b\nü,\n")); encoding = "latin1")
+    @test read_csv(path; encoding = "utf8-lossy") == read_csv(path; encoding = :utf8_lossy)
+    @test_throws PolarsError read_csv(path; encoding = "utf-8")
+
+    @test_throws "unknown encoding \"klingon\"" read_csv(path; encoding = "klingon")
+    @test_throws "byte 3 of the file" read_csv(b"a\n\x81\n"; encoding = "cp1252")
+    @test_throws "byte order mark" read_csv(utf16("a\n1\n"); encoding = "utf-16")
+    @test_throws "isn't valid" read_csv(collect(reinterpret(UInt8, [htol(0x0061), htol(0xd800)])); encoding = "utf-16-le")
+    @test_throws "byte 3 of the file" read_csv(b"a\n1"; encoding = "utf-16-le")
+    @test_throws "compressed" read_csv(UInt8[0x1f, 0x8b, 1]; encoding = "latin1")
+    @test_throws "no local file" read_csv(joinpath(dirname(path), "*.csv"); encoding = "latin1")
+    @test_throws ArgumentError read_csv([path, path]; encoding = "latin1")
+    @test_throws "use `read_csv`" scan_csv(path; encoding = "latin1")
+end

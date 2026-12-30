@@ -93,5 +93,13 @@ end
 read_parquet(out_path)
 ```
 
+To handle the result in Julia instead of writing it to a file, read it in batches. The query runs meanwhile, and only one batch ahead:
+
+```julia
+for df in collect_batches(q; chunk_size = 100_000)
+    # Do something with the next 100,000 rows
+end
+```
+
 !!! note "Streaming engine differences"
     The streaming engine can return rows in a different order than the in-memory engine, and a few edge cases behave differently. See [Streaming engine limitations](@ref) for details.
