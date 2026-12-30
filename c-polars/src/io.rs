@@ -266,7 +266,6 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_parquet_sources(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Sets the types of the partition columns of a hive partitioned dataset, for a scan of Parquet or IPC files.
 /// `schema` is a frame with these columns, or null, and `try_parse_dates` whether to look for dates and
 /// times in the columns that it doesn't have.
@@ -301,6 +300,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_set_hive_types(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn scan_parquet(
     sources: ScanSources,
     cloud_options: Option<CloudOptions>,
