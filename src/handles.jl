@@ -72,15 +72,23 @@ function _collect_garbage_if_memory_grew()
         # Growing in proportion as well keeps this rare for a program that needs the memory.
         limit = before + max(before ÷ 2, MEMORY_STEP())
         used > limit || return
-        GC.gc(false)
+        _collect_garbage(; full = false)
         # What has survived a few of those takes a full collection.
-        _memory_in_use() > limit && GC.gc(true)
+        _memory_in_use() > limit && _collect_garbage(; full = true)
         MEMORY_AFTER_GC[] = _memory_in_use()
     finally
         CHECKING_MEMORY[] = false
     end
     return
 end
+
+"""
+    _collect_garbage(; full)
+
+`GC.gc(full)`, during which a Ctrl-C waits. Freeing large frames takes a while, and Julia only prints what is thrown in
+a finalizer, so a Ctrl-C from meanwhile would do nothing.
+"""
+_collect_garbage(; full::Bool) = disable_sigint(() -> GC.gc(full))
 
 """The memory polars holds at the moment, in bytes."""
 _memory_in_use() = Int(API.polars_memory_in_use())

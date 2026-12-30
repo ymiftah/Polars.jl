@@ -345,6 +345,26 @@ end
             end
             print("done")
             """,
+        "Ctrl-C while memory is freed" => """
+            Base.exit_on_sigint(false)
+            mutable struct Freed end
+            function interrupted(_)
+                ccall(:kill, Cint, (Cint, Cint), getpid(), 2)
+                Libc.systemsleep(0.3)
+                GC.safepoint() # where Julia throws it, and nobody catches it
+            end
+            make() = (finalizer(interrupted, Freed()); nothing)
+            foreach(identity, collect_batches(lf))
+            # So that both collect garbage.
+            due() = (Polars.MEMORY_AFTER_GC[] = -2^40; Polars.MANY_BATCHES[] = 0)
+            for collecting in (Polars._collect_garbage_if_memory_grew, Polars._stop_unread_batches, () -> collect(lf))
+                due(); collecting() # compiles it
+                GC.gc()
+                make(); due()
+                try; collecting(); print("lost, "); catch err; err isa InterruptException || rethrow(); end
+            end
+            size(collect(lf)) == (10_000, 2) && print("done")
+            """,
         "Ctrl-C right at the start" => """
             Base.exit_on_sigint(false)
             numbers = lazy(DataFrame((; a = 1:100_000)))

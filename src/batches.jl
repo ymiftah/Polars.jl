@@ -52,9 +52,9 @@ function _stop_unread_batches()
     BATCHES_USED[] && _can_wait_as_task() || return nothing
     many = MANY_BATCHES[]
     polars_batches_running(false) < many && return nothing
-    GC.gc(false)
+    _collect_garbage(; full = false)
     # What has survived a few of those takes a full collection.
-    polars_batches_running(false) > many ÷ 2 && GC.gc(true)
+    polars_batches_running(false) > many ÷ 2 && _collect_garbage(; full = true)
     # Rare for a program that reads that many at once.
     MANY_BATCHES[] = max(16, 2 * polars_batches_running(false))
     return nothing
