@@ -193,6 +193,7 @@ macro_rules! c_enum {
     };
 }
 
+mod batches;
 mod dataframe;
 mod expr;
 mod ffi_util;

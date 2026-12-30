@@ -30,6 +30,10 @@ end
         "module's `__init__` rather than as a module-level `const`."
 )
 
+# Whether a signal ends Julia, such as Ctrl-C in a script. Julia then runs the finalizers wherever its main thread was,
+# also inside of `free`. To free anything there can wait for a lock that this thread has itself, so nothing is freed.
+const KILLED = Threads.Atomic{Bool}(false)
+
 """
     _own_handle!(destroy, x)
 
@@ -41,7 +45,7 @@ function _own_handle!(destroy, x)
     return finalizer(x) do x
         ptr = x.ptr
         x.ptr = C_NULL
-        destroy(ptr)
+        KILLED[] || destroy(ptr)
     end
 end
 

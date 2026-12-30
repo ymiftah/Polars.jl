@@ -338,3 +338,19 @@ end
     @test values(col("a") |> fill_null(; strategy = :forward)) == values(fill_null(col("a"); strategy = :forward)) == [1, 1, 5]
     @test_throws ArgumentError fill_null(col("a"); limit = 1)
 end
+
+@testset "interpolate_by" begin
+    at(a, b) = collect(select(DataFrame((; a, b)), col("a") |> interpolate_by("b"))[1])
+    @test at([1, missing, missing, 3], [1, 2, 7, 8]) ≈ [1, 9 / 7, 19 / 7, 3]
+    @test approx_or_missing(at([missing, 1, missing, 3, missing], [1, 2, 7, 8, 9]), [missing, 1, 8 / 3, 3, missing])
+    @test at([missing, 3, 1, missing], [3, 8, 2, 7]) ≈ [4 / 3, 3, 1, 8 / 3] # not sorted
+    @test at([1.0, missing, 3.0], Date.(2024, 1, [1, 2, 5])) ≈ [1, 1.5, 3]
+    @test eltype(at(Union{Missing, Float32}[1, missing, 3], Float32[1, 2, 8])) == Float32
+    @test isempty(at(Int[], Int[]))
+
+    df = DataFrame((; g = [1, 1, 1, 2, 2, 2], a = [1, missing, 3, 4, missing, 9], b = [1, 2, 7, 8, 9, 10]))
+    @test select(df, interpolate_by(col("a"), "b") |> over("g"))[1] ≈ [1, 4 / 3, 3, 4, 6.5, 9]
+
+    @test_throws PolarsError at([1, missing, 3], [1, missing, 8])
+    @test_throws PolarsError at([1, missing, 3], ["a", "b", "c"])
+end

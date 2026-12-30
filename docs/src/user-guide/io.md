@@ -63,6 +63,14 @@ write(csv_path, "Exported on Monday\nitem;price\nbolt;1,5\nnut;NA\nscrew;-\n")
 read_csv(csv_path; skip_lines = 1, separator = ';', decimal_comma = true, null_values = ["NA", "-"])
 ```
 
+Files are expected to be in UTF-8. `read_csv` also reads other encodings, such as those that spreadsheet programs often write:
+
+```@example io-guide
+write(csv_path, transcode(UInt16, "\ufeffname,price\nCafé,2.5\n"))
+
+read_csv(csv_path; encoding = "utf-16")
+```
+
 ## Streaming writes (`sink_*`)
 
 Pair a lazy `scan_*` source with a `sink_*` function (`sink_parquet`, `sink_csv`, `sink_ipc`, `sink_ndjson`) to process and write datasets larger than RAM without materializing the full result in memory:

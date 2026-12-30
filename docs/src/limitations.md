@@ -37,7 +37,8 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **`Lists.contains` and `is_in` on nested lists/structs with null lists:** raises an error if an entire list entry is `missing`. Filter out missing rows first.
 - **No `slice` keyword on joins:** upstream Polars panics on `JoinArgs.slice` in this version; apply `head`, `tail`, or `slice` after the join instead.
 - **`select` after `crossjoin` + `filter` on suffixed columns:** filtering on a suffixed column from a `crossjoin` and dropping that column in an immediately following `select` can raise a "not found" error. Keep the filtered column in `select` or `collect` before selecting.
-- **No `rolling_rank_by`:** upstream Polars gives wrong ranks if rows share a time and one of them is null, or if the time column isn't sorted. Use [`rank`](@ref) with [`rolling`](@ref) of an expression: `rank(col("x"); method = :average) |> last |> rolling("t"; period = "2d")`, on a sorted column without equal times.
+- **No `rolling_rank_by`:** upstream Polars gives wrong ranks if rows share a time and one of them is null, or if the time column isn't sorted. For a window of a number of rows, use [`rolling_rank`](@ref). For one of a length of time, use [`rank`](@ref) with [`rolling`](@ref) of an expression: `rank(col("x"); method = :average) |> last |> rolling("t"; period = "2d")`, on a sorted column without equal times.
+- **`cumulative_eval` with `min_samples = 0`:** the result has one row less than the column, in Python too. Use 1, the default.
 - **`Polars.Meta.is_literal` on temporal literals:** returns `false` for `lit(Date(...))`, `lit(Time(...))`, `lit(DateTime(...))`, and `lit(::Period)` because they are represented as casts over integer literals. Query results and optimization are unaffected.
 - **`Polars.Meta.tree_format` and `show_graph` on UDFs:** fail on `map_batches` and `map_elements` expressions because Polars cannot resolve their input types without a schema.
 
@@ -83,10 +84,10 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `lt` | `Base.lt(...)` | Collides with unexported `Base.lt` |
 | `Dt.time` | `Dt.time(...)` | Collides with `Base.time` |
 | `Strings.contains`, `replace`, `join`, `reverse` | `Strings.foo(...)` | Collide with `Base` names |
-| `Lists.head`, `tail`, `shift`, `gather`, `gather_every`, `sample_n`, `union`, `std`, `var`, `agg`, `get`, `contains`, `apply` | `Lists.foo(...)` | Collide with `Base` or top-level `Polars` names (and `apply` is qualified-only) |
+| `Lists.head`, `tail`, `shift`, `gather`, `gather_every`, `sample_n`, `union`, `std`, `var`, `agg`, `get`, `contains`, `filter`, `item`, `apply` | `Lists.foo(...)` | Collide with `Base` or top-level `Polars` names (and `apply` is qualified-only) |
 | `Arrays.head`, `tail`, `slice`, `shift`, `get`, `contains`, `mean`, `std`, `var`, `agg`, `apply`, `unique`, ... | `Arrays.foo(...)` | As for `Lists` |
 | `Categoricals.slice` | `Categoricals.slice(...)` | Collides with the top-level `slice` |
-| `Selectors.all`, `float`, `string`, `time`, `contains`, `empty` | `Selectors.foo(...)` | Collide with `Base` names |
+| `Selectors.all`, `float`, `string`, `time`, `contains`, `empty`, `first`, `last`, `enum` | `Selectors.foo(...)` | Collide with `Base` names |
 | `Meta` | `Polars.Meta.foo(...)` | Collides with exported `Base.Meta` |
 
 Some names are shared with other packages, so that they work for the types of both: the joins and `describe` with DataFrames.jl, `shuffle` with Random, and `dot` and `rank` with LinearAlgebra. These are still exported by two packages, and Julia reports them as not defined when both are loaded with `using`:
@@ -102,6 +103,7 @@ Load one of the two with `import`, as in `using Polars; import DataFrames`, and 
 
 - Some optional Cargo features of upstream Polars are not enabled in the default build. If you hit an `"activate 'X' feature"` error, please open an issue.
 - No Julia value makes an `Enum` or an `Array` (fixed-size list) column directly: use [`cast_enum`](@ref), and `Lists.to_array` or `concat_arr`. The values of an `Enum` column are `String`s in Julia.
+- The `schema` of a [`DataFrame`](@ref) takes Julia types, which can't say the time zone or the unit of a `Datetime`. Cast these columns afterwards, with [`cast_datetime`](@ref) or `Dt.replace_time_zone`.
 
 ## Performance notes
 

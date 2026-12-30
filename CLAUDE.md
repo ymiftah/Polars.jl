@@ -19,11 +19,12 @@ path and get the eager one free. The Rust side does the minimum: unwrap, call po
 | `handles.jl`, `arguments.jl` | ownership of Rust objects; how Julia values become C arguments (table at the top) |
 | `macros.jl` | `@wrap_simple_ops`, `@wrap_expr_method`, `@curry`: the header says which one to use |
 | `dataframe.jl`, `lazyframe.jl`, `series.jl`, `value.jl` | the types, `collect`, `explain`, display, reading values |
+| `batches.jl` | `collect_batches`, `sink_batches`: a result in parts, while the query runs |
 | `select.jl`, `sort.jl`, `group_by.jl`, `join.jl`, `reshape.jl`, `verbs.jl`, `describe.jl` | functions on frames. `verbs.jl` is for what fits nowhere else |
 | `indexing.jl`, `hints.jl` | `df[rows, columns]`; "write this instead" for code as in Python or DataFrames.jl |
 | `expr/expr.jl`, `statistics.jl`, `ranges.jl`, `udf.jl` | expressions; `rank`, `ewm_*`, rolling; `datetime`, `date_range`; `map_batches`, `fold` |
 | `expr/{string,datetime,list,array,struct,categorical,selectors,meta}.jl` | `Strings`, `Dt`, `Lists`, `Arrays`, `Structs`, `Categoricals`, `Selectors`, `Polars.Meta` |
-| `io/*.jl` | one file per format; `overwrite.jl` puts files in place, `partition.jl` is `PartitionByKey` |
+| `io/*.jl` | one file per format; `overwrite.jl` puts files in place, `partition.jl` is `PartitionByKey`, `encoding.jl` is for CSV files not in UTF-8 |
 | `arrow/{write,read,schema}.jl` | Julia → polars (Arrow.jl), polars → Julia (our own reader), types |
 | `workload.jl` | what is precompiled |
 
@@ -31,7 +32,7 @@ path and get the eager one free. The Rust side does the minimum: unwrap, call po
 
 | Path | What is in it |
 |---|---|
-| `c-polars/src/` | `expr.rs`, `dataframe.rs`, `series.rs`, `value.rs`, `io.rs` (scans, sinks), `sink_file.rs` (files of a sink), `udf.rs` (Julia functions, async `collect`), `types.rs` (enums, handles), `lib.rs` (errors, `guard_error`, `expr_fn!`), `tests.rs` (memory safety) |
+| `c-polars/src/` | `expr.rs`, `dataframe.rs`, `series.rs`, `value.rs`, `io.rs` (scans, sinks), `sink_file.rs` (files of a sink), `udf.rs` (Julia functions, async `collect`), `batches.rs` (a result in parts), `types.rs` (enums, handles), `lib.rs` (errors, `guard_error`, `expr_fn!`), `tests.rs` (memory safety) |
 | `c-polars/include/polars.h` | **generated** by `c-polars/regen_header.sh` |
 | `c-polars/check_*.py` | header against Rust, the released library and the bindings; missing `guard_error`s |
 | `gen/` | `generate.jl` makes `src/api/generated.jl`; `prologue.jl` finds the library |
@@ -86,7 +87,7 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 - **Pass Julia values to a binding as they are.** Strings go through `_str(s)...` (pointer and length in bytes:
   `ncodeunits`, not `length`), several names through `_names(x)...`, optional numbers through `Nullable(x)`,
   lengths of time through `_str(_duration_string(x))...`. The table is in `arguments.jl`.
-- **Bindings throw a `PolarsError` by themselves.** Only those with a callback and three others return the
+- **Bindings throw a `PolarsError` by themselves.** Only those with a callback and four others return the
   error, for `polars_error(err)`: see `check_errors` in `gen/generate.jl`.
 - **Julia collects garbage during a call** (`gc_safe`): a pointer made by hand needs `GC.@preserve` until the
   call returns, and a hand-made `ccall` needs `gc_safe = true`, or it can hang.

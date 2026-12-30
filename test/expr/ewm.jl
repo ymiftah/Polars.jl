@@ -111,3 +111,44 @@ end
         @test all(ismissing, ewm_of(["a", "b"], f; alpha = 0.5))
     end
 end
+
+@testset "ewm_sum" begin
+    df = DataFrame((; a = [1.0, 4.0, 2.0, 2.0, missing, 7.0], b = [2, 1, missing, 4, 5, 3]))
+    of(expr) = collect(select(df, expr)[1])
+    @test isequal(of(ewm_sum(col("a"); alpha = 0.5)), [1, 4.5, 4.25, 4.125, missing, 8.03125])
+    @test isequal(of(col("b") |> ewm_sum(; com = 1)), [2, 2, missing, 4.5, 7.25, 6.625])
+    @test approx_or_missing(
+        of(ewm_sum(col("a"); half_life = 2, ignore_nulls = true, min_samples = 2)),
+        [missing, 4.707107, 5.328427, 5.767767, missing, 11.078427]; atol = 1.0e-6,
+    )
+    @test_throws "exactly one of" ewm_sum(col("a"))
+end
+
+@testset "ewm_mean_by / ewm_sum_by" begin
+    df = DataFrame(
+        (;
+            t = DateTime.(2024, 1, [1, 2, 3, 5, 8, 9]), i = [1, 2, 3, 5, 8, 9],
+            a = [1.0, 4.0, 2.0, 2.0, missing, 7.0], b = [2, 1, missing, 4, 5, 3], s = ["a", "b", "c", "d", "e", "f"],
+        )
+    )
+    of(expr; df = df) = collect(select(df, expr)[1])
+    means = [1, 1.87868, 1.914214, 1.957107, missing, 5.739277]
+    @test approx_or_missing(of(ewm_mean_by(col("a"), "t"; half_life = "2d")), means; atol = 1.0e-5)
+    @test isequal(of(ewm_mean_by(col("a"), "t"; half_life = Day(2))), of(col("a") |> ewm_mean_by("t"; half_life = "2d")))
+    @test approx_or_missing(of(ewm_mean_by(col("a"), "i"; half_life = "2i")), means; atol = 1.0e-5)
+    @test approx_or_missing(of(ewm_mean_by(col("a"), cast(col("t"), Date); half_life = "2d")), means; atol = 1.0e-5)
+    # The order of the rows doesn't matter.
+    @test isequal(of(ewm_mean_by(col("a"), "t"; half_life = "2d"); df = reverse(df)), reverse(of(ewm_mean_by(col("a"), "t"; half_life = "2d"))))
+    # An integer column, and a null among the times.
+    @test approx_or_missing(of(ewm_mean_by(col("a"), "b"; half_life = "1i")), [2.5, 4, missing, 3.375, missing, 4.75])
+
+    @test approx_or_missing(of(ewm_sum_by(col("a"), "t"; half_life = "2d")), [1, 4.707107, 5.328427, 4.664214, missing, 8.166053]; atol = 1.0e-5)
+    @test isequal(of(col("b") |> ewm_sum_by("i"; half_life = "1i")), [2, 2, missing, 4.25, 5.53125, 5.765625])
+    @test isempty(of(ewm_mean_by(col("a"), "t"; half_life = "1d"); df = head(df, 0)))
+
+    # A month has no fixed length.
+    for half_life in ("1mo", "-1d")
+        @test_throws PolarsError of(ewm_mean_by(col("a"), "t"; half_life))
+    end
+    @test_throws PolarsError of(ewm_mean_by(col("a"), "s"; half_life = "1d"))
+end

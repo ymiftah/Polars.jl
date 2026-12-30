@@ -43,7 +43,12 @@ struct GroupBy{F}
     # Makes the `LazyGroupBy` of a `LazyFrame` and of what to group it by. For windows, the first of
     # `by` is the index column.
     group::F
+    # The conditions on the groups.
+    having::Vector{Expr}
 end
+GroupBy(df, by, group) = GroupBy(df, by, group, Expr[])
+
+_lazy(gb::GroupBy) = having(gb.group(lazy(gb.df), gb.by), gb.having)
 
 Base.show(io::IO, ::GroupBy) = print(io, "GroupBy(...) (call agg(...), or loop over its groups)")
 
@@ -59,6 +64,9 @@ function Base.iterate(gb::GroupBy)
     by = Expr[_plain_col(name) for name in key_names]
     groups = collect(agg(gb.group(numbered, by), _exact_col(row)))
     key_names = filter(!=(row), names(groups)) # also the boundaries of windows, if included
+    # The conditions need the other columns, which `numbered` doesn't have.
+    isempty(gb.having) ||
+        (groups = semijoin(groups, agg(gb), key_names; nulls_equal = true, maintain_order = :left))
     keys = NamedTuple{Tuple(Symbol.(key_names))}(Tuple(collect(groups[name]) for name in key_names))
     rows = select(groups, _exact_col(row))
     sizes = collect(select(rows, Lists.lengths(_exact_col(row)))[1])
@@ -121,6 +129,29 @@ function groupby(df::LazyFrame, exprs::Vector; maintain_order::Bool = false)
 end
 
 """
+    having(gb::LazyGroupBy, exprs...)::LazyGroupBy
+    having(gb::GroupBy, exprs...)::GroupBy
+
+Filter groups with a list of predicates after aggregation: only the groups where all of `exprs` are `true` are
+kept. Each of them has one value for each group. Using this is equivalent to adding the predicates to the
+aggregation and filtering afterwards.
+
+```julia
+@chain df begin
+    group_by("store")
+    having(sum(col("sales")) > 1000)
+    agg(col("sales") |> mean)
+end
+```
+"""
+having(gb::LazyGroupBy, exprs...) = foldl(_having, _expr_vector(exprs); init = gb)
+having(gb::GroupBy, exprs...) = GroupBy(gb.df, gb.by, gb.group, [gb.having; _expr_vector(exprs)])
+
+_having(gb::LazyGroupBy, predicate::Expr) = LazyGroupBy(polars_lazy_group_by_having(gb, predicate))
+
+export having
+
+"""
     agg(gb::LazyGroupBy, exprs...; named_exprs...)::LazyFrame
     agg(gb::GroupBy, exprs...; named_exprs...)::DataFrame
 
@@ -132,7 +163,7 @@ same as `agg(group_by(df, "g"), col("x") |> sum |> alias("total"))`. As a keywor
 `Symbol` is the name of a column, and any other value is a literal.
 """
 agg(gb::GroupBy, exprs...; named_exprs...) =
-    _collect_eager(agg(gb.group(lazy(gb.df), gb.by), exprs...; named_exprs...), gb.df)
+    _collect_eager(agg(_lazy(gb), exprs...; named_exprs...), gb.df)
 agg(gb::LazyGroupBy, exprs...; named_exprs...) = _agg(gb, Any[exprs..., _named_exprs(named_exprs)])
 function _agg(gb::LazyGroupBy, exprs::Vector)
     exprs = _expr_vector(exprs, _verb_operand)
@@ -218,7 +249,7 @@ Base.count(gb::_AnyGroupBy) = len(gb; name = "count")
 
 Return first `n` rows of each group.
 """
-head(gb::GroupBy, n::Integer = 5) = collect(head(gb.group(lazy(gb.df), gb.by), n))
+head(gb::GroupBy, n::Integer = 5) = collect(head(_lazy(gb), n))
 function head(gb::LazyGroupBy, n::Integer = 5)
     n >= 0 || throw(ArgumentError("head: n must be non-negative, got $n"))
     return LazyFrame(polars_lazy_group_by_head(gb, n))
@@ -230,7 +261,7 @@ end
 
 Return last `n` rows of each group.
 """
-Base.tail(gb::GroupBy, n::Integer = 5) = collect(tail(gb.group(lazy(gb.df), gb.by), n))
+Base.tail(gb::GroupBy, n::Integer = 5) = collect(tail(_lazy(gb), n))
 function Base.tail(gb::LazyGroupBy, n::Integer = 5)
     n >= 0 || throw(ArgumentError("tail: n must be non-negative, got $n"))
     return LazyFrame(polars_lazy_group_by_tail(gb, n))

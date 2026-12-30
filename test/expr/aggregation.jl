@@ -558,3 +558,60 @@ end
         @test collect(collect(select(lazy(s), Polars.first(col("*"))); engine)[:a]) == [(f0 = "c0",)]
     end
 end
+
+@testset "max_by / min_by" begin
+    df = DataFrame(
+        (;
+            g = ["a", "a", "b", "b", "b"], x = [1, 3, missing, 2, 5], y = [2.0, NaN, 1.0, missing, 0.5],
+            z = [5, 5, 1, 2, 2], s = ["p", "q", missing, "r", "s"],
+        )
+    )
+    one(expr) = only(select(df, expr)[1])
+    # Of equal values, the first one counts. NaN and nulls in `by` are left out.
+    @test one(max_by(col("s"), "z")) == "p"
+    @test one(max_by(col("s"), "y")) == "p"
+    @test one(col("s") |> min_by("y")) == "s"
+    @test one(col("s") |> min_by(col("x"))) == "p"
+    @test one(col("s") |> max_by(-col("x"))) == "p"
+    @test one(max_by(col("x"), "s")) == 5
+    @test ismissing(only(select(head(df, 0), max_by(col("s"), "z"))[1]))
+
+    groups = agg(group_by(df, "g"; maintain_order = true), max_by(col("s"), "z"), min_by(col("x"), "y"))
+    @test groups["s"] == ["p", "r"]
+    @test groups["x"] == [1, 5]
+    @test select(df, max_by(col("s"), "z") |> over("g"))[1] == ["p", "p", "r", "r", "r"]
+    @test_throws PolarsError select(df, max_by(col("x"), lit([1, 2])))
+    @test Polars.Meta.root_names(max_by(col("s"), "z")) == ["s", "z"]
+end
+
+@testset "max_by / min_by when `by` isn't stored as one value per row ($engine)" for engine in (:in_memory, :streaming)
+    # polars 0.55 stores one value for a column that has the same one everywhere, and may do so for an empty column. Its
+    # own `max_by` then fails in `group_by`, and with `over` gives rows of other groups or values from anywhere.
+    df = DataFrame((; g = [1, 1, 2, 2, 3], x = 1:5, y = [2, 1, 3, 4, 5]))
+    by_group(lf, expr) = collect(agg(group_by(lf, "g"; maintain_order = true), expr); engine)
+    for f in (max_by, min_by)
+        expr = f(col("x"), "y")
+        for empty in (lazy(head(df, 0)), head(lazy(df), 0), filter(lazy(df), col("x") > 5))
+            groups = by_group(empty, expr)
+            @test size(groups) == (0, 2) && eltype(groups["x"]) == Int64
+            @test isempty(collect(select(empty, expr |> over("g")); engine)["x"])
+        end
+        for (constant, found) in ((lit(7), true), (lit("a"), true), (cast(lit(missing), Int64), false))
+            lf = with_columns(lazy(df), alias(constant, "c"))
+            for by in ("c", col("c"), when(col("c") |> is_null, col("c"), col("c")))
+                # Any row is right, but it has to be one of the same group.
+                rows = by_group(lf, f(col("x"), by))["x"]
+                windows = collect(select(lf, col("g"), f(col("x"), by) |> over("g")); engine)
+                if found
+                    @test rows[1] in 1:2 && rows[2] in 3:4 && rows[3] == 5
+                    @test all(x in (1:2, 3:4, 5:5)[g] for (g, x) in zip(windows["g"], windows["x"]))
+                else
+                    @test all(ismissing, rows) && all(ismissing, windows["x"])
+                end
+            end
+        end
+        # One value per group isn't one per row.
+        @test_throws "lengths" by_group(lazy(df), f(col("x"), sum(col("y"))))
+        @test_throws "lengths" collect(select(lazy(df), f(col("x"), sum(col("y"))) |> over("g")); engine)
+    end
+end

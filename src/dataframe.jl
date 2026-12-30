@@ -31,11 +31,35 @@ or a dictionary with names as keys becomes a struct, with fields `"1"`, `"2"`, .
 `CategoricalArray` of strings becomes a Categorical column, whereas any other pooled column is stored as its
 values.
 
+All of these take three more keywords:
+
+- `schema`: the names of the columns, their types, or both: `["a", "b"]`, `["a" => Int64, "b" => String]`,
+  `(a = Int64, b = String)` or a dictionary. A type of `nothing` leaves it as it is. Columns with these names are put
+  in this order. Otherwise a vector gives the columns new names, while a `NamedTuple` and a dictionary have to match
+  them. For a vector of rows, `schema` chooses the fields, with `missing` in one that no row has. A `Dict` has no order,
+  so it leaves the columns in theirs. The columns of another `DataFrame`, or in a vector, always get the names in this
+  order, whatever they were called.
+- `schema_overrides`: the types of some columns, as in `["a" => Float32]`.
+- `strict`: whether a value that doesn't fit the type is an error (default), or becomes `missing`. With `false`, a
+  column can also have values without a common type, such as `[1, "x"]`, which are stored as text if it has no type in
+  `schema`.
+
+`DataFrame(; schema = ["a" => Int64, "b" => String])` is a frame without rows, and so is `DataFrame(; schema = ["a", "b"])`,
+whose columns are of nulls. Next to other columns as keywords, `schema` is an option if it has types, and a column if
+it doesn't.
+
+Note: the values are converted to the types as [`cast`](@ref) does it, and text to dates and times as
+[`Strings.to_date`](@ref) does. In Python, some of these conversions need `strict=False`, such as that of the text `"1"`
+to a number. A number that isn't whole is an error for a column of integers, as there.
+
 Note: a `Vector` of plain numbers is shared with the `DataFrame` rather than copied, so do not
 modify it afterwards. Pass a `copy` of it if you need to.
 """
-function DataFrame(@nospecialize(table))
-    table = WireTable(table)
+DataFrame(@nospecialize(table); options...) = _with_schema(_from_table(table; _strict(options)...), table; options...)
+DataFrame(::Nothing; options...) = DataFrame((;); options...)
+_strict(options) = haskey(options, :strict) ? (; strict = options[:strict]) : (;)
+function _from_table(@nospecialize(table); strict::Bool = true)
+    table = WireTable(table; strict)
     names, columns = getfield(table, :names), getfield(table, :columns)
     own = findall(column -> column isa Series, columns)
     isempty(own) && return _import_table(table)
@@ -49,23 +73,149 @@ function DataFrame(@nospecialize(table))
     end
     return _from_series(String.(names), Series[column for column in columns])
 end
-DataFrame(df::DataFrame) = collect(lazy(df))
+DataFrame(df::DataFrame; options...) = _with_schema(collect(lazy(df)), df; options...)
 # For Tables.jl, a vector of pairs is a table with the columns `first` and `second`.
-DataFrame(columns::AbstractVector{<:Pair{<:ColId, <:AbstractVector}}) = DataFrame(columns...)
-DataFrame(column::Pair{<:ColId}, columns::Pair{<:ColId}...) = _from_columns((column, columns...))
-DataFrame(; columns...) = DataFrame(values(columns))
-DataFrame(series::Series) = DataFrame(Series[series])
-DataFrame(values::AbstractMatrix, names = nothing) = DataFrame([identity.(column) for column in eachcol(values)], names)
-DataFrame(column::AbstractVector{<:SingleValue}, names = nothing) = DataFrame([column], names)
-DataFrame(columns::AbstractVector{<:AbstractVector}, ::Nothing = nothing) = DataFrame(columns, ["column_$(i - 1)" for i in eachindex(columns)])
-function DataFrame(columns::AbstractVector{<:AbstractVector}, names::AbstractVector{<:ColId})
-    length(names) == length(columns) || throw(ArgumentError("DataFrame: $(length(names)) names for $(length(columns)) columns"))
-    return _from_columns([name => column for (name, column) in zip(names, columns)])
+DataFrame(columns::AbstractVector{<:Pair{<:ColId, <:AbstractVector}}; options...) = DataFrame(columns...; options...)
+DataFrame(column::Pair{<:ColId}, columns::Pair{<:ColId}...; options...) =
+    _with_schema(_from_columns((column, columns...); _strict(options)...), columns; options...)
+function DataFrame(; columns...)
+    columns = values(columns)
+    # These can be the names of columns too: they are options if they have types, or if there are no other columns.
+    alone = keys(columns) ⊆ (:schema, :schema_overrides, :strict)
+    options = filter(name -> _has_types(columns[name]), keys(columns) ∩ (:schema, :schema_overrides))
+    if haskey(columns, :schema) && _has_names(columns.schema) && (alone || !isempty(options))
+        options = options ∪ (:schema,)
+    end
+    isempty(options) && return DataFrame(columns)
+    haskey(columns, :strict) && columns.strict isa Bool && (options = options ∪ (:strict,))
+    options = Tuple(options)
+    return DataFrame(Base.structdiff(columns, NamedTuple{options}); columns[options]...)
 end
-function _from_columns(columns)
+DataFrame(series::Series; options...) = DataFrame(Series[series]; options...)
+DataFrame(values::AbstractMatrix, names = nothing; options...) =
+    DataFrame([identity.(column) for column in eachcol(values)], names; options...)
+DataFrame(column::AbstractVector{<:SingleValue}, names = nothing; options...) = DataFrame([column], names; options...)
+DataFrame(columns::AbstractVector{<:AbstractVector}, ::Nothing = nothing; options...) =
+    DataFrame(columns, ["column_$(i - 1)" for i in eachindex(columns)]; options...)
+function DataFrame(columns::AbstractVector{<:AbstractVector}, names::AbstractVector{<:ColId}; options...)
+    length(names) == length(columns) || throw(ArgumentError("DataFrame: $(length(names)) names for $(length(columns)) columns"))
+    df = _from_columns([name => column for (name, column) in zip(names, columns)]; _strict(options)...)
+    return _with_schema(df, columns; options...)
+end
+function _from_columns(columns; strict::Bool = true)
     names = [Symbol(first(column)) for column in columns]
     allunique(names) || throw(ArgumentError("DataFrame: several columns have the same name, in $names"))
-    return DataFrame(NamedTuple{Tuple(names)}(map(last, Tuple(columns))))
+    return _from_table(NamedTuple{Tuple(names)}(map(last, Tuple(columns))); strict)
+end
+
+_has_names(schema) = schema isa AbstractVector{<:ColId} && !isempty(schema)
+_has_types(schema) = false
+_has_types(schema::Union{NamedTuple, AbstractDict}) = !isempty(schema) && all(_is_type, values(schema))
+_has_types(schema::AbstractVector{<:Pair}) = !isempty(schema) && all(pair -> _is_type(last(pair)), schema)
+_is_type(x) = x === nothing || x isa Type
+
+"""The names and types of a `schema`, in order. The type of a column that is only named is `nothing`."""
+_schema_pairs(schema::Union{NamedTuple, AbstractDict}) = Pair{String, Any}[String(name) => T for (name, T) in pairs(schema)]
+_schema_pairs(schema::Union{AbstractVector, Tuple}) = Pair{String, Any}[_schema_pair(x) for x in schema]
+_schema_pairs(schema) = _schema_error(schema)
+_schema_pair(name::ColId) = String(name) => nothing
+_schema_pair(pair::Pair{<:ColId}) = String(first(pair)) => last(pair)
+_schema_pair(x) = _schema_error(x)
+_schema_error(x) = throw(
+    ArgumentError(
+        "DataFrame: `schema` has the names of the columns, their types, or both, as in `[\"a\", \"b\"]` or " *
+            "`[\"a\" => Int64, \"b\" => String]`, not a value of type `$(typeof(x))`"
+    )
+)
+
+"""`df`, which was made of `data`, with the names and types that the options of `DataFrame` ask for."""
+function _with_schema(df::DataFrame, @nospecialize(data); schema = nothing, schema_overrides = nothing, strict::Bool = true)
+    schema === nothing && schema_overrides === nothing && return df
+    if schema !== nothing
+        types = _schema_pairs(schema)
+        df = _select_schema(df, data, schema, first.(types))
+    else
+        types = Pair{String, Any}[]
+    end
+    schema_overrides === nothing || append!(types, _schema_pairs(schema_overrides))
+    # The later ones are the overrides.
+    types = Dict(name => T for (name, T) in types if T !== nothing)
+    exprs = Expr[_to_type(df, name, own, types[name], strict) for (name, own) in zip(_names_and_types(df)...) if haskey(types, name)]
+    return isempty(exprs) ? df : with_columns(df, exprs)
+end
+
+"""`df` with the columns `wanted`, see `schema` of `DataFrame`."""
+function _select_schema(df, @nospecialize(data), schema, wanted)
+    own = names(df)
+    allunique(wanted) || throw(ArgumentError("DataFrame: `schema` has the same name several times, in $wanted"))
+    if isempty(own)
+        return DataFrame(Series[_dtype_series(Missing, name; option = "schema") for name in wanted])
+    elseif _is_rows(data)
+        # Not in `select`, where there is one row if none of the fields exist.
+        added = Expr[lit(missing) |> alias(name) for name in setdiff(wanted, own)]
+        isempty(added) || (df = with_columns(df, added))
+        return select(df, _exact_col.(wanted))
+    end
+    own == wanted && return df
+    # As in Python, for which the names of these are those of the schema.
+    by_position = data isa Union{DataFrame, AbstractVector} && !(schema isa Dict)
+    if !by_position && issetequal(own, wanted)
+        return schema isa Dict ? df : select(df, Expr[_exact_col(name) for name in wanted])
+    end
+    by_position || !(schema isa Union{AbstractDict, NamedTuple}) ||
+        throw(ArgumentError("DataFrame: `schema` has the names $wanted, and the data $own"))
+    length(own) == length(wanted) ||
+        throw(ArgumentError("DataFrame: `schema` has $(length(wanted)) names for $(length(own)) columns"))
+    return rename(df, own, wanted)
+end
+
+"""Whether `data` are rows with names, of which some can lack a field."""
+_is_rows(data) = data isa AbstractVector && !isempty(data) && all(row -> row isa Union{NamedTuple, AbstractDict}, data)
+
+"""The column `name` of `df`, whose type is `own`, as the type `T`. Text is read as a date or a time, as in Python."""
+function _to_type(df::DataFrame, name, @nospecialize(own), @nospecialize(T), strict)
+    T isa Type || _schema_error(T)
+    column, target = _exact_col(name), nonmissingtype(T)
+    if own === Missing
+        # Nulls take any type.
+    elseif own <: Union{Missing, AbstractString}
+        target === Date && return Strings.to_date(column; strict)
+        target === DateTime && return Strings.to_datetime(column; strict)
+        target === Dates.Time && return Strings.to_time(column; strict)
+        # Without an error for a text like "x", which polars doesn't have for this type.
+        !strict && target === Bool &&
+            return when(is_in(column, ["true", "false"]), column == "true", missing) |> alias(name)
+    elseif strict
+        # polars would cut the fractions off.
+        fractions = _fractions(column, own, target)
+        isempty(fractions) || any(any(collect(select(df, alias(any_whole, "x"))[1])) for any_whole in fractions) &&
+            throw(ArgumentError("DataFrame: the column $(repr(name)) has numbers that aren't whole, for the type `$T`. With `strict = false`, they are cut off"))
+    end
+    dtype = _schema_series(T, name; option = "schema[$(repr(name))]")
+    typed(expr) = Expr(polars_expr_cast_to_dtype_of(expr, dtype, strict))
+    # As in Python, "1.0" is a number without a fraction.
+    return !strict && target <: Integer && own <: Union{Missing, AbstractString} ?
+        coalesce(typed(column), typed(cast(column, Float64; strict = false))) : typed(column)
+end
+
+"""Expressions for whether `column` has any number with a fraction where `target` has an integer, also in lists and
+structs."""
+function _fractions(column, @nospecialize(own), @nospecialize(target))
+    own, target = nonmissingtype(own), nonmissingtype(target)
+    if own <: Union{AbstractFloat, Decimal} && target <: Integer
+        # `trunc` doesn't take a decimal.
+        return Expr[any(column != (own <: Decimal ? round(column) : trunc(column)))]
+    elseif own <: AbstractVector && target <: AbstractVector
+        return _fractions(explode(column), eltype(own), eltype(target))
+    elseif own <: NamedTuple && target <: NamedTuple
+        return reduce(
+            vcat, (
+                _fractions(Structs.field_by_name(column, String(field)), fieldtype(own, field), fieldtype(target, field))
+                    for field in fieldnames(own) if hasfield(target, field)
+            ); init = Expr[]
+        )
+    end
+    return Expr[]
 end
 
 """A frame of these columns under these names, whatever the names of the `Series` themselves."""
@@ -292,9 +442,9 @@ Tables.getcolumn(table::_TextTable, name::Symbol) =
     Tables.getcolumn(table, findfirst(==(name), Tables.columnnames(table))::Int)
 Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolumn(table, Int(column))[row]
 
-function _TextTable(df::DataFrame)
-    names, types = _names_and_types(df)
-    columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(names, types)]
+_TextTable(df::DataFrame) = _TextTable(df, _names_and_types(df)...)
+function _TextTable(df::DataFrame, names, types)
+    columns = AbstractVector[T === Any ? _TextColumn(df, Symbol(name)) : df[name] for (name, T) in zip(names, types)]
     return _TextTable(Tables.Schema(map(_symbol, names), types; stored = true), columns)
 end
 
@@ -326,6 +476,56 @@ function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
         highlighters = [PrettyTables.TextHighlighter(_pretty_tables_highlighter_func, PrettyTables.Crayon(foreground = :dark_gray))],
         table_format = format,
     )
+end
+
+"""
+    show(io::IO, ::MIME"text/html", df::DataFrame)
+
+`df` as an HTML table, which is how notebooks show it. Of a frame with more than 10 rows or 75 columns, it has the
+first and last ones, unless `io` has the property `:limit => false`.
+"""
+function Base.show(io::IO, ::MIME"text/html", df::DataFrame)
+    n_rows, n_columns = size(df)
+    limit = get(io, :limit, true)::Bool
+    rows = _shown_positions(n_rows, limit ? 10 : n_rows)
+    columns = _shown_positions(n_columns, limit ? 75 : n_columns)
+    names, types = _names_and_types(df)
+    # Only the rows that are shown are read.
+    part = rows == 1:n_rows ? df : df[filter(!=(0), rows), :]
+    table = _TextTable(part)
+
+    print(io, "<div><small>", _escape_html(Base.summary(df)), "</small>")
+    print(io, "<table class=\"dataframe\" style=\"text-align: right; white-space: pre-wrap;\"><thead><tr>")
+    foreach(j -> _html_cell(io, "th", j == 0 ? "…" : names[j]), columns)
+    print(io, "</tr><tr>")
+    foreach(j -> _html_cell(io, "td", j == 0 ? "…" : _shown_type(types[j])), columns)
+    print(io, "</tr></thead><tbody>")
+    i = 0
+    for row in rows
+        print(io, "<tr>")
+        row == 0 || (i += 1)
+        foreach(j -> _html_cell(io, "td", row == 0 || j == 0 ? "…" : _html_text(table[i, j])), columns)
+        print(io, "</tr>")
+    end
+    return print(io, "</tbody></table></div>")
+end
+
+"""The name of a type in the header, where a `?` stands for possible `missing`s, as in the table of a terminal."""
+_shown_type(T) = Missing <: T && T !== Missing && T !== Any ? "$(nonmissingtype(T))?" : string(T)
+
+"""The positions from 1 to `n`, without those in the middle if there are more than `limit`, for which it has a 0."""
+_shown_positions(n, limit) = n <= limit ? collect(1:n) : [1:cld(limit, 2); 0; (n - fld(limit, 2) + 1):n]
+
+_html_cell(io::IO, tag, text) = print(io, '<', tag, '>', _escape_html(text), "</", tag, '>')
+_escape_html(text) = replace(text, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
+
+"""A value as it is in the table of a terminal, with as much of a text as there is room for."""
+function _html_text(value)
+    if !(value isa AbstractString)
+        write = value isa Union{AbstractVector, NamedTuple} ? _print_cell : print
+        value = sprint(write, value; context = :compact => true)
+    end
+    return length(value) > _CELL_WIDTH ? first(value, _CELL_WIDTH - 1) * "…" : value
 end
 
 """

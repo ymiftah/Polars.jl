@@ -1360,6 +1360,35 @@ arg_sort(; options...) = expr -> arg_sort(expr; options...)
 
 export arg_sort
 
+"""
+    arg_sort_by(exprs...; rev=false, nulls_last=false, maintain_order::Bool=false,
+                multithreaded::Bool=true)::Polars.Expr
+
+Return the row indices that would sort the columns, counting from 0: by the first of `exprs`, which are
+expressions or names of columns, rows with the same value by the second, and so on.
+
+- `rev`, `nulls_last`: whether to sort from the largest to the smallest value, and to put nulls at the end. Each
+  is a `Bool`, or a vector of them with one for each of `exprs`. `rev` can also be called `descending`.
+- `maintain_order`: whether rows that are equal in all `exprs` stay in their order.
+- `multithreaded`: whether to sort with several threads.
+
+```julia
+select(df, gather(col("name"), arg_sort_by("age", "name"; rev = [true, false])))
+```
+"""
+function arg_sort_by(exprs...; rev = false, descending = rev, nulls_last = false, maintain_order::Bool = false, multithreaded::Bool = true)
+    by = _expr_vector(exprs)
+    n = length(by)
+    return Expr(API.polars_expr_arg_sort_by(by, n, _flags(descending, n), _flags(nulls_last, n, "nulls_last"), maintain_order, multithreaded))
+end
+
+export arg_sort_by
+
+@wrap_expr_method max_by(expr::Expr, by::ColumnOrValue) polars_expr_max_by "Get maximum value, ordered by another expression: the value of `expr` in the row where `by`, an expression or the name of a column, is largest. `null`s and `NaN`s in `by` are ignored.\n\n```julia\nagg(group_by(df, \"city\"), col(\"day\") |> max_by(\"temperature\") |> alias(\"hottest\"))\n```" curried = true
+@wrap_expr_method min_by(expr::Expr, by::ColumnOrValue) polars_expr_min_by "Get minimum value, ordered by another expression: the value of `expr` in the row where `by`, an expression or the name of a column, is smallest. `null`s and `NaN`s in `by` are ignored." curried = true
+
+export max_by, min_by
+
 @wrap_simple_ops begin
     gen_impl_expr!(polars_expr_peak_min, Expr::peak_min, "Get a boolean mask of the local minimum peaks: `true` where a value is smaller than both of its neighbours.")
     gen_impl_expr!(polars_expr_peak_max, Expr::peak_max, "Get a boolean mask of the local maximum peaks: `true` where a value is larger than both of its neighbours.")
@@ -1723,7 +1752,22 @@ Row-wise (horizontal) mean across `exprs`. If `ignore_nulls` is `true` (default)
 mean_horizontal(exprs...; ignore_nulls::Bool = true) =
     _mean_horizontal([e / 1 for e in _expr_vector(exprs, _operand)]; ignore_nulls)
 
-export all_horizontal, any_horizontal, min_horizontal, max_horizontal, sum_horizontal, mean_horizontal
+"""
+    cum_sum_horizontal(exprs...)::Polars.Expr
+
+Cumulatively sum all values horizontally across columns: a `Struct` column called `cum_sum`, with a field for
+each of `exprs`, which has the sum up to there. A `null` makes that sum and all later ones `null`. See
+[`unnest`](@ref) for a column for each field.
+
+```julia
+unnest(select(df, cum_sum_horizontal("jan", "feb", "mar")), "cum_sum")
+```
+"""
+cum_sum_horizontal(exprs...) = alias(_cum_sum_horizontal(exprs...), "cum_sum")
+@wrap_expr_method _cum_sum_horizontal(exprs...) polars_expr_cum_sum_horizontal "without its name"
+
+export all_horizontal, any_horizontal, min_horizontal, max_horizontal, sum_horizontal, mean_horizontal,
+    cum_sum_horizontal
 
 """
     interpolate(expr::Polars.Expr; method::Symbol=:linear)::Polars.Expr
@@ -1734,7 +1778,20 @@ Fills `null`s by interpolating between the surrounding non-null values, using `m
 """
 @wrap_expr_method interpolate(expr::Expr; method::Symbol = :linear) polars_expr_interpolate curried = true
 
-export interpolate
+"""
+    interpolate_by(expr::Polars.Expr, by)::Polars.Expr
+
+Interpolate intermediate values. Nulls at the beginning and end of the series remain null. `by`, an expression or
+the name of a column, provides the x-coordinates for interpolation and must not contain nulls. It doesn't have to
+be sorted.
+
+```julia
+with_columns(df, col("level") |> interpolate_by("time"))
+```
+"""
+@wrap_expr_method interpolate_by(expr::Expr, by::ColumnOrValue) polars_expr_interpolate_by curried = true
+
+export interpolate, interpolate_by
 
 """
     diff(expr::Polars.Expr, n=1; null_behavior::Symbol=:ignore)::Polars.Expr
@@ -1749,3 +1806,52 @@ Computes the first discrete difference between shifted items (`expr[i] - expr[i 
 # this file's block alongside `keep_name`), so they are deliberately absent here.
 export col, alias, prefix, suffix, prefix_fields, suffix_fields, lit, cast, when, element, len,
     cast_datetime, cast_duration, cast_decimal, cast_categorical, cast_enum
+
+# The functions of bits that polars calls `bitwise_...`, and `Base` without it for a single number.
+@wrap_simple_ops begin
+    gen_impl_expr!(polars_expr_bitwise_count_ones, Expr::bitwise_count_ones, "Evaluate the number of set bits. `count_ones` does the same.")
+    gen_impl_expr!(polars_expr_bitwise_count_zeros, Expr::bitwise_count_zeros, "Evaluate the number of unset bits. `count_zeros` does the same.")
+    gen_impl_expr!(polars_expr_bitwise_leading_ones, Expr::bitwise_leading_ones, "Evaluate the number most-significant set bits before seeing an unset bit. `leading_ones` does the same.")
+    gen_impl_expr!(polars_expr_bitwise_leading_zeros, Expr::bitwise_leading_zeros, "Evaluate the number most-significant unset bits before seeing an set bit. `leading_zeros` does the same.")
+    gen_impl_expr!(polars_expr_bitwise_trailing_ones, Expr::bitwise_trailing_ones, "Evaluate the number least-significant set bits before seeing an unset bit. `trailing_ones` does the same.")
+    gen_impl_expr!(polars_expr_bitwise_trailing_zeros, Expr::bitwise_trailing_zeros, "Evaluate the number least-significant unset bits before seeing an set bit. `trailing_zeros` does the same.")
+    gen_impl_expr!(polars_expr_bitwise_and, Expr::bitwise_and, "Perform an aggregation of bitwise ANDs: the bits that are set in all of the values. See `&` for two columns.")
+    gen_impl_expr!(polars_expr_bitwise_or, Expr::bitwise_or, "Perform an aggregation of bitwise ORs: the bits that are set in any of the values. See `|` for two columns.")
+    gen_impl_expr!(polars_expr_bitwise_xor, Expr::bitwise_xor, "Perform an aggregation of bitwise XORs: the bits that are set in an odd number of the values. See `xor` for two columns.")
+end
+for f in (:count_ones, :count_zeros, :leading_ones, :leading_zeros, :trailing_ones, :trailing_zeros)
+    @eval Base.$f(expr::ExprLike) = $(Symbol(:bitwise_, f))(expr)
+end
+
+"""
+    reinterpret(expr::Polars.Expr, type::Type)::Polars.Expr
+    reinterpret(type::Type, expr::Polars.Expr)::Polars.Expr
+    reinterpret(expr::Polars.Expr; signed::Bool)::Polars.Expr
+
+Reinterpret the underlying bits as another type of the same size: `type`, a number type such as `Float64`, or with
+`signed` the signed (`true`) or unsigned (`false`) integer. `type` can also be the keyword `dtype`.
+"""
+Base.reinterpret(expr::ExprLike, type::Type) = Expr(API.polars_expr_reinterpret(expr, false, _dtype_series(type, "type"; option = "type")))
+Base.reinterpret(type::Type, expr::ExprLike) = reinterpret(expr, type)
+function Base.reinterpret(expr::ExprLike; signed::Union{Nothing, Bool} = nothing, dtype::Union{Nothing, Type} = nothing)
+    (signed === nothing) == (dtype === nothing) && throw(ArgumentError("`reinterpret` needs either `signed` or a type"))
+    return dtype === nothing ? Expr(API.polars_expr_reinterpret(expr, signed, C_NULL)) : reinterpret(expr, dtype)
+end
+
+"""
+    cumulative_eval(expr::Polars.Expr, evaluation::Polars.Expr; min_samples::Integer=1)::Polars.Expr
+
+Run an expression over a sliding window that increases 1 slot every iteration: `evaluation` on the first value of
+`expr`, on its first two values, and so on. [`element`](@ref) stands for these values in `evaluation`, which has to
+give a single one. A window with less than `min_samples` values that aren't `null` gives `null`.
+
+Note: this can be really slow, as it can have `O(n^2)` complexity. Don't use it for something that has a function
+of its own, such as [`cum_sum`](@ref).
+
+```julia
+select(df, col("x") |> cumulative_eval(first(element()) - last(element())^2))
+```
+"""
+@wrap_expr_method cumulative_eval(expr::Expr, evaluation::Expr; min_samples::Integer = 1) polars_expr_cumulative_eval curried = true
+
+export cumulative_eval

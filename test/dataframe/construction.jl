@@ -209,6 +209,9 @@ end
     df = select(DataFrame((; x = [1.5, missing], l = [[1, 2], [3, 4]])), col("x"), Lists.to_array(col("l"), 2))
     @test isequal(collect(Polars._TextColumn(df, :x)), ["1.5", missing])
     @test collect(Polars._TextColumn(df, :l)) == ["(not readable)", "(not readable)"] # there is no such cast
+    # as part of a table, where the type of such a column is `Any`
+    table = Polars._TextTable(df, names(df), [Any, Any])
+    @test isequal([table[i, j] for i in 1:2, j in 1:2], ["1.5" "(not readable)"; missing "(not readable)"])
 end
 
 @testset "Null columns are `Missing`, and can be stored again" begin
@@ -336,4 +339,134 @@ end
         @test_throws message DataFrame((; a = values))
         @test_throws message Series("a", values)
     end
+end
+
+# py-polars: constructors/test_constructors.py, constructors/test_dataframe.py
+@testset "schema: names and types" begin
+    columns = (; a = [1, 2, missing], b = ["x", "y", "z"])
+    types(df) = [nonmissingtype(T) for T in Tables.schema(df).types]
+
+    df = DataFrame(; schema = ["a" => Int64, "b" => String, "c" => Vector{Float32}, "d" => DateTime, "e" => Date])
+    @test size(df) == (0, 5) && names(df) == ["a", "b", "c", "d", "e"]
+    @test types(df) == [Int64, String, Vector{Union{Missing, Float32}}, DateTime, Date]
+    @test names(DataFrame(; schema = (a = Int64, b = String))) == ["a", "b"]
+    @test names(DataFrame((;); schema = ["a", "b"])) == names(DataFrame([]; schema = (a = Int8, b = Date))) == ["a", "b"]
+    only_names = DataFrame(; schema = ["a", "b"])
+    @test size(only_names) == (0, 2) && names(only_names) == ["a", "b"] && types(only_names) == [Union{}, Union{}]
+    @test types(DataFrame(; schema = ["a", "b"], schema_overrides = (; a = Int8), strict = false)) == [Int8, Union{}]
+    @test size(DataFrame(nothing; schema = (; a = Int8))) == (0, 1) && size(DataFrame(nothing)) == (0, 0)
+    # Next to others, it is a column like any other if it has no types. So it is if it can't be a schema.
+    @test DataFrame(; schema = ["x", "y"], n = [1, 2]) == DataFrame((; schema = ["x", "y"], n = [1, 2]))
+    @test names(DataFrame(; schema = [1, 2])) == ["schema"]
+    @test names(DataFrame(; a = [1], schema = ["b"], schema_overrides = (; b = Int8))) == ["b"]
+    @test names(DataFrame(; strict = [true])) == ["strict"]
+    @test DataFrame(; a = [1, 2], schema = (; a = Int8)) == DataFrame((; a = Int8[1, 2]))
+
+    # The names of the data give it the order of the schema. Others are new names.
+    df = DataFrame(columns; schema = (b = String, a = Int8))
+    @test names(df) == ["b", "a"] && types(df) == [String, Int8] && isequal(collect(df["a"]), columns.a)
+    @test names(DataFrame(columns; schema = ["b", "a"])) == ["b", "a"]
+    @test isequal(DataFrame(columns; schema = ["p", "q"]), DataFrame((; p = columns.a, q = columns.b)))
+    @test names(DataFrame(columns; schema = ["a", "q"])) == ["a", "q"]
+    @test types(DataFrame(columns; schema = ["p" => Int32, "q" => String])) == [Int32, String]
+    @test types(DataFrame(columns; schema = (a = nothing, b = String))) == [Int64, String]
+    @test names(DataFrame(columns; schema = Dict("b" => String, "a" => Int8))) == ["a", "b"]
+    for schema in (["a"], ["a", "b", "c"], (; a = Int64), (a = Int64, c = String), (a = Int64, b = String, c = Int8), ["a", "a"], Dict("x" => Int8, "y" => Int8))
+        @test_throws ArgumentError DataFrame(columns; schema)
+    end
+    for schema in ("a", [1, 2], ["a" => "Int64", "b" => 1])
+        @test_throws "`schema` has the names of the columns" DataFrame(columns; schema)
+    end
+
+    @test types(DataFrame(columns; schema_overrides = Dict("a" => UInt8))) == [UInt8, String]
+    @test isequal(DataFrame(columns; schema_overrides = Dict("nope" => UInt8)), DataFrame(columns))
+    @test types(DataFrame(columns; schema = ["p", "q"], schema_overrides = ["p" => Float64])) == [Float64, String]
+
+    # each kind of data
+    @test names(DataFrame([[1, 2], ["x", "y"]]; schema = ["a", "b"])) == ["a", "b"]
+    @test types(DataFrame([1, 2, 3]; schema = ["a" => Int8])) == [Int8]
+    @test names(DataFrame([1 2; 3 4]; schema = ["a", "b"])) == ["a", "b"]
+    @test types(DataFrame(["a" => [1], "b" => [2]]; schema = (a = Int8, b = Int16))) == [Int8, Int16]
+    @test types(DataFrame("a" => [1], "b" => [2]; schema_overrides = (; b = Int16))) == [Int64, Int16]
+    @test names(DataFrame([Series("x", [1]), Series("y", [2])]; schema = ["a", "b"])) == ["a", "b"]
+    @test types(DataFrame(DataFrame(columns); schema = (a = Int8, b = String))) == [Int8, String]
+    # Those of a frame or a vector of `Series` get the names by position, as in Python, and those of a table by name.
+    swapped, renamed = DataFrame((; b = [3, 4], a = [1, 2])), DataFrame((; b = [1, 2], a = [3, 4]))
+    @test DataFrame((; a = [1, 2], b = [3, 4]); schema = ["b", "a"]) == swapped
+    @test DataFrame("a" => [1, 2], "b" => [3, 4]; schema = ["b", "a"]) == swapped
+    @test DataFrame(DataFrame((; a = [1, 2], b = [3, 4])); schema = ["b", "a"]) == renamed
+    @test DataFrame([Series("a", [1, 2]), Series("b", [3, 4])]; schema = ["b", "a"]) == renamed
+    @test types(DataFrame(renamed; schema = (a = Int8, b = Int16))) == [Int8, Int16]
+    @test DataFrame(renamed; schema = Dict("a" => Int64, "b" => Int64)) == renamed # which has no order
+    @test types(DataFrame(Series("a", [1]); schema = (; a = Int8))) == [Int8]
+end
+
+@testset "schema: rows" begin
+    records = [Dict("a" => 1, "b" => "x"), Dict("a" => 2, "c" => 1.5)]
+    # The fields by name, in this order, and `missing` for one that isn't there.
+    df = DataFrame(records; schema = (c = Float32, a = Int8, z = String))
+    @test isequal(df, DataFrame((; c = [missing, 1.5f0], a = Int8[1, 2], z = [missing, missing])))
+    @test nonmissingtype(eltype(df["z"])) == String
+    @test names(DataFrame(records; schema = ["a", "c"])) == ["a", "c"]
+    @test size(DataFrame(records; schema = ["p", "q"])) == (2, 2)
+    @test eltype(DataFrame([(; a = 1), (; a = 2)]; schema_overrides = Dict("a" => Float64))["a"]) == Float64
+
+    # Those of a tuple have no names.
+    for schema in (["a" => Int8, "b" => String], (a = Int8, b = String))
+        @test DataFrame([(1, "x"), (2, "y")]; schema) == DataFrame((; a = Int8[1, 2], b = ["x", "y"]))
+    end
+end
+
+@testset "schema: conversions" begin
+    converted(values, T; options...) = collect(DataFrame((; a = values); schema = (; a = T), options...)["a"])
+    @test converted([1.0, 2.0], Int64) == [1, 2] && converted([true, false], Int8) == [1, 0]
+    @test isequal(converted([missing, missing], Int64), [missing, missing])
+    @test isempty(converted([], Vector{Int8}))
+    @test isequal(converted([[1], missing, [2, 3]], Vector{Float64}), [[1.0], missing, [2.0, 3.0]])
+    @test converted([(x = 1, y = "p")], @NamedTuple{x::Int8, y::String}) == [(x = Int8(1), y = "p")]
+    @test eltype(converted([dec"1.25"], Decimal{10, 2})) == Decimal{10, 2, Int128}
+    # Text is read as a date or a time.
+    @test isequal(converted(["2024-01-02", missing], Date), [Date(2024, 1, 2), missing])
+    @test converted(["2024-01-02 03:04:05"], DateTime) == [DateTime(2024, 1, 2, 3, 4, 5)]
+    @test converted(["03:04:05"], Time) == [Time(3, 4, 5)]
+    @test converted([Date(2024)], DateTime) == [DateTime(2024)]
+
+    # A value that doesn't fit is an error, or missing.
+    @test_throws PolarsError converted([300], Int8)
+    @test isequal(converted([300, 1], Int8; strict = false), [missing, 1])
+    @test_throws PolarsError converted(["1", "x"], Int64)
+    @test isequal(converted(["1", "x"], Int64; strict = false), [1, missing])
+    @test_throws PolarsError converted(["x"], Date)
+    # A fraction isn't cut off without a word.
+    @test_throws "aren't whole" converted([1.5, 2.0], Int64)
+    @test converted([1.5, 2.0], Int64; strict = false) == [1, 2]
+    @test_throws "aren't whole" converted([dec"1.50"], Int64)
+    @test_throws "aren't whole" converted([[1.5, 2.0], missing], Vector{Int8})
+    @test_throws "aren't whole" converted([[(x = 1.5,)]], Vector{@NamedTuple{x::Int8}})
+    @test converted([dec"2.00"], Int64) == [2] && isequal(converted([[1.0], missing, Float64[]], Vector{Int8}), [[1], missing, Int8[]])
+    @test converted([(x = 1.0, y = 0.1)], @NamedTuple{x::Int8, y::Float32}) == [(x = Int8(1), y = 0.1f0)]
+    # As in Python
+    @test isequal(converted([" 1", "1.0", "1e2", "0x10", "+5"], Int64; strict = false), [missing, 1, 100, missing, 5])
+    @test converted(["9007199254740993"], Int64; strict = false) == [9007199254740993]
+    @test isequal(converted(["true", "false", "x"], Bool; strict = false), [true, false, missing])
+    @test_throws PolarsError converted([NaN], Int8)
+    @test_throws ArgumentError converted([1], Vector)
+end
+
+@testset "strict = false: values without a common type" begin
+    text(values; options...) = collect(DataFrame((; a = values); strict = false, options...)["a"])
+    @test_throws "single element type" DataFrame((; a = [1, "x"]))
+    @test text([1, "x"]) == ["1", "x"] && text(["x", 1.5, true]) == ["x", "1.5", "true"]
+    @test isequal(text([Date(2024, 1, 2), missing, 1]), ["2024-01-02", missing, "1"])
+    @test text([(; a = 1), "x"]) == ["{1}", "x"]
+    @test isequal(text([1.5, "x"]; schema = (; a = Int64)), [1, missing])
+    @test isequal(text([1, "2", "x"]; schema_overrides = (; a = Float32)), [1, 2, missing])
+    # each kind of data
+    @test DataFrame("a" => [1, "x"]; strict = false) == DataFrame([[1, "x"]], ["a"]; strict = false) == DataFrame((; a = ["1", "x"]))
+    @test collect(DataFrame([Dict("a" => 1), Dict("a" => Date(2024))]; strict = false)["a"]) == ["1", "2024-01-01"]
+    # What isn't a value at all is still an error.
+    @test_throws "use `missing` for a null" text([1, nothing])
+    @test_throws ArgumentError text([1, sin])
+    # Without another option, it is a column.
+    @test names(DataFrame(; a = [1, 2], strict = false)) == ["a", "strict"]
 end

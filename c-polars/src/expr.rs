@@ -5,18 +5,22 @@ use std::sync::Arc;
 
 use polars::{lazy::dsl::string::StringNameSpace, lazy::dsl::ListNameSpace, prelude::*};
 use polars_compute::ewm::EWMOptions;
+use polars_compute::rolling::RollingRankMethod;
 use polars_core::series::ops::NullBehavior;
 use polars_ops::series::round::RoundMode;
 use polars_ops::series::InterpolationMethod;
 use polars_plan::dsl::dt::DateLikeNameSpace;
 use polars_plan::dsl::functions::{
-    all_horizontal, any_horizontal, as_struct, business_day_count, coalesce, concat_arr,
-    concat_list, concat_str, cov, date_range, datetime, datetime_range, duration, format_str,
-    int_range, int_ranges, max_horizontal, mean_horizontal, min_horizontal, pearson_corr,
-    spearman_rank_corr, sum_horizontal, time_range, DatetimeArgs, DurationArgs,
+    all_horizontal, any_horizontal, arg_sort_by, as_struct, business_day_count, coalesce,
+    concat_arr, concat_list, concat_str, cov, cum_fold_exprs, date_range, date_ranges, datetime,
+    datetime_range, datetime_ranges, duration, format_str, int_range, int_ranges, linear_space,
+    linear_spaces, max_horizontal, mean_horizontal, min_horizontal, pearson_corr, rolling_corr,
+    rolling_cov, spearman_rank_corr, sum_horizontal, time_range, time_ranges, DatetimeArgs,
+    DurationArgs,
 };
 use polars_plan::dsl::DataTypeExpr;
 use polars_plan::prelude::Literal;
+use polars_plan::utils::expr_output_name;
 
 use crate::{
     ffi_util::{
@@ -2778,3 +2782,328 @@ try_expr_fn!(
 try_expr_fn!(polars_expr_round_sig_figs(expr: Expr, digits: i32) => expr.round_sig_figs(digits));
 
 try_expr_fn!(polars_expr_truncate(expr: Expr, decimals: u32) => expr.truncate(decimals));
+
+/// `by`, laid out so that the `max_by` and `min_by` of polars 0.55 look at the values of the right rows. They take a
+/// column for granted that stores one value per row, but polars may store only one if all are the same or
+/// there are none, and an aggregation has one per group. They then fail in `group_by`, or read the values of
+/// other groups or beyond the end of the column.
+fn one_value_per_row(by: Expr, expr: &Expr) -> Expr {
+    let mut inputs = vec![by];
+    if !matches!(inputs[0], Expr::Column(_)) {
+        inputs.push(expr.clone()); // so that polars compares the lengths
+    }
+    let mut by = map_multiple(
+        |columns| {
+            let by = std::mem::take(&mut columns[0]);
+            let is_constant = matches!(by, Column::Scalar(_));
+            let mut by = by.take_materialized_series();
+            if is_constant {
+                // It counts as sorted, and `max_by` would take the last row for that, not the first.
+                by.set_sorted_flag(polars::series::IsSorted::Not);
+            }
+            Ok(by.into_column())
+        },
+        inputs,
+        |_, fields| Ok(fields[0].clone()),
+    );
+    if let Expr::AnonymousFunction { fmt_str, .. } = &mut by {
+        **fmt_str = "one_value_per_row".into(); // for `explain`
+    }
+    by
+}
+
+expr_fn!(polars_expr_max_by(expr: Expr, by: Expr) => {
+    let by = one_value_per_row(by, &expr);
+    expr.max_by(by)
+});
+
+expr_fn!(polars_expr_min_by(expr: Expr, by: Expr) => {
+    let by = one_value_per_row(by, &expr);
+    expr.min_by(by)
+});
+
+gen_impl_expr_binary!(polars_expr_interpolate_by, Expr::interpolate_by);
+
+gen_impl_expr!(polars_expr_bitwise_count_ones, Expr::bitwise_count_ones);
+gen_impl_expr!(polars_expr_bitwise_count_zeros, Expr::bitwise_count_zeros);
+gen_impl_expr!(polars_expr_bitwise_leading_ones, Expr::bitwise_leading_ones);
+gen_impl_expr!(
+    polars_expr_bitwise_leading_zeros,
+    Expr::bitwise_leading_zeros
+);
+gen_impl_expr!(
+    polars_expr_bitwise_trailing_ones,
+    Expr::bitwise_trailing_ones
+);
+gen_impl_expr!(
+    polars_expr_bitwise_trailing_zeros,
+    Expr::bitwise_trailing_zeros
+);
+gen_impl_expr!(polars_expr_bitwise_and, Expr::bitwise_and);
+gen_impl_expr!(polars_expr_bitwise_or, Expr::bitwise_or);
+gen_impl_expr!(polars_expr_bitwise_xor, Expr::bitwise_xor);
+
+expr_fn!(polars_expr_str_to_decimal(expr: Expr, scale: usize) => expr.str().to_decimal(scale));
+
+expr_fn!(polars_expr_cumulative_eval(expr: Expr, evaluation: Expr, min_samples: usize) => {
+    // A constant is a single value to polars 0.55, not one per row. With `min_samples`, that fails a debug
+    // assertion, though a release build repeats the value. So this makes it depend on the row.
+    let depends_on_row =
+        (&evaluation).into_iter().any(|part| matches!(part, Expr::Element | Expr::Len));
+    let evaluation = if depends_on_row || min_samples == 0 {
+        evaluation
+    } else {
+        when(len().gt_eq(lit(0))).then(evaluation).otherwise(lit(NULL))
+    };
+    expr.cumulative_eval(evaluation, min_samples)
+});
+
+expr_fn!(
+    /// The same bits as another type: that of `dtype`, or the signed or unsigned integer of the same size if it
+    /// is null.
+    polars_expr_reinterpret(expr: Expr, signed: bool, dtype: *const polars_series_t) => {
+        match dtype.as_ref() {
+            Some(series) => expr.reinterpret(None, Some(series.inner.dtype().clone())),
+            None => expr.reinterpret(Some(signed), None),
+        }
+    }
+);
+
+try_expr_fn!(
+    /// The positions that sort by several expressions, counting from 0.
+    polars_expr_arg_sort_by(
+        by: *const *const polars_expr_t,
+        n: usize,
+        descending: *const bool,
+        nulls_last: *const bool,
+        maintain_order: bool,
+        multithreaded: bool,
+    ) => {
+        if n == 0 {
+            return Err("`arg_sort_by` needs at least one expression to sort by".into());
+        }
+        let options = SortMultipleOptions {
+            descending: read_bool_mask(descending, n),
+            nulls_last: read_bool_mask(nulls_last, n),
+            maintain_order,
+            multithreaded,
+            limit: None,
+        };
+        let by = read_exprs(by, n);
+        // The result has this name. Upstream panics if there is none, as for a wildcard.
+        expr_output_name(&by[0])?;
+        arg_sort_by(by, options)
+    }
+);
+
+try_expr_fn!(
+    /// The sums of the first, the first two, ... of `exprs` in each row, as the fields of a struct.
+    polars_expr_cum_sum_horizontal(exprs: *const *const polars_expr_t, n: usize) => {
+        let exprs = read_exprs(exprs, n);
+        let total = DataTypeExpr::OfExpr(Box::new(sum_horizontal(&exprs, true)?));
+        let add = PlanCallback::new(|(sum, next): (Series, Series)| {
+            // polars would add the number of days or of units of a time to another number.
+            let (a, b) = (sum.dtype(), next.dtype());
+            if a.is_temporal() && b.is_primitive_numeric() || a.is_primitive_numeric() && b.is_temporal() {
+                polars_bail!(InvalidOperation: "`cum_sum_horizontal` can't add {} and {}", a, b);
+            }
+            sum + next
+        });
+        cum_fold_exprs(lit(0).cast(total), add, &exprs, false, None, false)
+    }
+);
+
+/// The options of `rolling_corr` and `rolling_cov`.
+fn read_rolling_cov_options(window_size: usize, min_periods: usize, ddof: u8) -> RollingCovOptions {
+    RollingCovOptions {
+        window_size: window_size.min(IdxSize::MAX as usize) as IdxSize,
+        min_periods: min_periods.min(IdxSize::MAX as usize) as IdxSize,
+        ddof,
+    }
+}
+
+macro_rules! gen_rolling_cov {
+    ($n:ident, $f:path) => {
+        expr_fn!($n(a: Expr, b: Expr, window_size: usize, min_periods: usize, ddof: u8) => {
+            $f(a, b, read_rolling_cov_options(window_size, min_periods, ddof))
+        });
+    };
+}
+
+gen_rolling_cov!(polars_expr_rolling_corr, rolling_corr);
+gen_rolling_cov!(polars_expr_rolling_cov, rolling_cov);
+
+c_enum! {
+    pub enum polars_rolling_rank_method_t => RollingRankMethod, fn to_rolling_rank_method {
+        PolarsRollingRankMethodAverage => Average,
+        PolarsRollingRankMethodMin => Min,
+        PolarsRollingRankMethodMax => Max,
+        PolarsRollingRankMethodDense => Dense,
+        PolarsRollingRankMethodRandom => Random,
+    }
+}
+
+expr_fn!(
+    /// `seed` is only used by the method `random`, and may be null.
+    polars_expr_rolling_rank(
+        expr: Expr,
+        window_size: usize,
+        min_periods: usize,
+        center: bool,
+        method: polars_rolling_rank_method_t,
+        seed: *const u64,
+    ) => {
+        let mut options = read_rolling_options(window_size, min_periods, center);
+        options.fn_params = Some(RollingFnParams::Rank {
+            method: method.to_rolling_rank_method(),
+            seed: seed.as_ref().copied(),
+        });
+        expr.rolling_rank(options)
+    }
+);
+
+expr_fn!(polars_expr_rolling_skew(
+    expr: Expr,
+    window_size: usize,
+    min_periods: usize,
+    center: bool,
+    bias: bool,
+) => {
+    let mut options = read_rolling_options(window_size, min_periods, center);
+    options.fn_params = Some(RollingFnParams::Skew { bias });
+    expr.rolling_skew(options)
+});
+
+expr_fn!(polars_expr_rolling_kurtosis(
+    expr: Expr,
+    window_size: usize,
+    min_periods: usize,
+    center: bool,
+    fisher: bool,
+    bias: bool,
+) => {
+    let mut options = read_rolling_options(window_size, min_periods, center);
+    options.fn_params = Some(RollingFnParams::Kurtosis { fisher, bias });
+    expr.rolling_kurtosis(options)
+});
+
+expr_fn!(
+    /// Exponentially-weighted moving sum. See `polars_expr_ewm_mean` for `alpha`.
+    polars_expr_ewm_sum(expr: Expr, alpha: f64, min_samples: usize, ignore_nulls: bool) => {
+        let options = EWMOptions {
+            alpha,
+            adjust: false,
+            bias: false,
+            min_periods: min_samples,
+            ignore_nulls,
+        };
+        expr.ewm_sum(options)
+    }
+);
+
+macro_rules! gen_ewm_by {
+    ($n:ident, $f:ident) => {
+        try_expr_fn!($n(
+            expr: Expr,
+            by: Expr,
+            half_life: *const u8,
+            half_life_len: usize,
+        ) => {
+            let half_life = Duration::try_parse(read_str(half_life, half_life_len)?)?;
+            expr.$f(by, half_life)
+        });
+    };
+}
+
+gen_ewm_by!(polars_expr_ewm_mean_by, ewm_mean_by);
+gen_ewm_by!(polars_expr_ewm_sum_by, ewm_sum_by);
+
+expr_fn!(polars_expr_linear_space(
+    start: Expr,
+    end: Expr,
+    num_samples: Expr,
+    closed: polars_closed_interval_t,
+) => {
+    linear_space(start, end, num_samples, closed.to_closed_interval())
+});
+
+try_expr_fn!(polars_expr_linear_spaces(
+    start: Expr,
+    end: Expr,
+    num_samples: Expr,
+    closed: polars_closed_interval_t,
+    as_array: bool,
+) => {
+    linear_spaces(start, end, num_samples, closed.to_closed_interval(), as_array)?
+});
+
+try_expr_fn!(
+    /// As `polars_expr_date_range`, with a list of dates for each row.
+    polars_expr_date_ranges(
+        start: Expr,
+        end: Expr,
+        interval: *const u8,
+        interval_len: usize,
+        closed: polars_closed_window_t,
+    ) => {
+        let interval = Duration::try_parse(read_str(interval, interval_len)?)?;
+        date_ranges(Some(start), Some(end), Some(interval), None, closed.to_closed_window())?
+    }
+);
+
+macro_rules! gen_datetime_range {
+    ($(#[$doc:meta])* $n:ident, $f:path) => {
+        try_expr_fn!(
+            $(#[$doc])*
+            $n(
+                start: Expr,
+                end: Expr,
+                interval: *const u8,
+                interval_len: usize,
+                closed: polars_closed_window_t,
+                time_unit: polars_time_unit_t,
+                tz: *const u8,
+                tz_len: usize,
+            ) => {
+                let unit = match time_unit {
+                    polars_time_unit_t::PolarsTimeUnitInvalid => None,
+                    unit => Some(unit.to_time_unit()?),
+                };
+                $f(
+                    Some(start),
+                    Some(end),
+                    Some(Duration::try_parse(read_str(interval, interval_len)?)?),
+                    None,
+                    closed.to_closed_window(),
+                    unit,
+                    TimeZone::opt_try_new(read_opt_str(tz, tz_len)?)?,
+                )?
+            }
+        );
+    };
+}
+
+gen_datetime_range!(
+    /// As `polars_expr_datetime_range`, but with `PolarsTimeUnitInvalid`, the unit is that of `start` and `end`.
+    polars_expr_datetime_range_in_unit,
+    datetime_range
+);
+gen_datetime_range!(
+    /// As `polars_expr_datetime_range_in_unit`, with a list of datetimes for each row.
+    polars_expr_datetime_ranges,
+    datetime_ranges
+);
+
+try_expr_fn!(
+    /// A list of times for each row, from `start` to `end`.
+    polars_expr_time_ranges(
+        start: Expr,
+        end: Expr,
+        interval: *const u8,
+        interval_len: usize,
+        closed: polars_closed_window_t,
+    ) => {
+        let interval = Duration::try_parse(read_str(interval, interval_len)?)?;
+        time_ranges(start, end, interval, closed.to_closed_window())
+    }
+);

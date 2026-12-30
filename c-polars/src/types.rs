@@ -253,6 +253,16 @@ pub enum polars_engine_t {
     PolarsEngineInMemory,
 }
 
+impl From<polars_engine_t> for Engine {
+    fn from(engine: polars_engine_t) -> Self {
+        match engine {
+            polars_engine_t::PolarsEngineAuto => Engine::Auto,
+            polars_engine_t::PolarsEngineStreaming => Engine::Streaming,
+            polars_engine_t::PolarsEngineInMemory => Engine::InMemory,
+        }
+    }
+}
+
 c_enum! {
     pub enum polars_join_type_t => JoinType, pub(crate) fn to_join_type {
         PolarsJoinTypeInner => Inner,

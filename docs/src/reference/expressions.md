@@ -23,6 +23,8 @@ min
 max
 arg_min
 arg_max
+max_by
+min_by
 nan_min
 nan_max
 mean
@@ -164,6 +166,20 @@ xor
 and
 ```
 
+The bits of integers, for each value or over all of them. The functions of a single number that `Base` has work for expressions too, such as `count_ones(col("x"))`:
+
+```@docs
+bitwise_count_ones
+bitwise_count_zeros
+bitwise_leading_ones
+bitwise_leading_zeros
+bitwise_trailing_ones
+bitwise_trailing_zeros
+bitwise_and
+bitwise_or
+bitwise_xor
+```
+
 ```@example expressions
 df_flags = DataFrame((; x = Union{Float64, Missing}[1.0, NaN, Inf, missing]))
 select(
@@ -253,11 +269,13 @@ pct_change
 shift
 shift_and_fill
 interpolate
+interpolate_by
 cum_sum
 cum_prod
 cum_min
 cum_max
 cum_count
+cumulative_eval
 rolling_mean
 rolling_sum
 rolling_min
@@ -266,6 +284,11 @@ rolling_std
 rolling_var
 rolling_median
 rolling_quantile
+rolling_rank
+rolling_skew
+rolling_kurtosis
+rolling_corr
+rolling_cov
 rolling_mean_by
 rolling_sum_by
 rolling_min_by
@@ -275,6 +298,9 @@ rolling_std_by
 rolling_var_by
 rolling_quantile_by
 ewm_mean
+ewm_mean_by
+ewm_sum
+ewm_sum_by
 ewm_std
 ewm_var
 rank
@@ -454,6 +480,7 @@ top_k_by
 bottom_k
 bottom_k_by
 arg_sort
+arg_sort_by
 gather
 gather_every
 Base.get(::Polars.Expr, ::Any)
@@ -605,6 +632,7 @@ cast_duration
 cast_decimal
 cast_categorical
 cast_enum
+Base.reinterpret
 ```
 
 `cast` handles all plain Julia types as well as `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, and `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)). Use `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, and `cast_enum` when passing explicit Polars dtype parameters:
@@ -673,18 +701,20 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `is_sorted`, `round_sig_figs` | `is_sorted(; rev, nulls_last)`, `round_sig_figs(digits)` |
 | `top_k`, `bottom_k` | `top_k(k)`, `bottom_k(k)` |
 | `sample_n`, `sample_frac`, `Polars.sample` | `sample_n(n; ...)`, `sample_frac(frac; ...)`, `Polars.sample(; n, fraction, ...)` |
-| `rolling_mean_by`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile`/`rank` | `rolling_mean_by(by, window_size; ...)`, `rolling_quantile_by(by, window_size, q; ...)`, ... |
+| `rolling_mean_by`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile` | `rolling_mean_by(by, window_size; ...)`, `rolling_quantile_by(by, window_size, q; ...)`, ... |
 | `rolling(expr, index_column; period, ...)` | `rolling(index_column; period, ...)` (a column name only) |
 | `index_of`, `search_sorted`, `repeat_by` | `index_of(element)`, `search_sorted(element; ...)`, `repeat_by(by)` (a number or a column name) |
 | `Polars.mode`, `hist`, `hash_values` | `Polars.mode(; maintain_order)`, `hist(; bins, bin_count, ...)`, `hash_values(; seed, ...)` |
-| `rolling_mean`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile` | `rolling_mean(window_size; ...)`, `rolling_quantile(window_size, q; ...)`, ... |
-| `ewm_mean`, `ewm_std`, `ewm_var` | `ewm_mean(; alpha, ...)`, `ewm_std(; alpha, ...)`, `ewm_var(; alpha, ...)` |
+| `rolling_mean`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile`/`rank`/`skew`/`kurtosis` | `rolling_mean(window_size; ...)`, `rolling_quantile(window_size, q; ...)`, ... |
+| `ewm_mean_by`, `ewm_sum_by`, `interpolate_by` | `ewm_mean_by(by; half_life)`, `ewm_sum_by(by; half_life)`, `interpolate_by(by)` (`by` is a column name) |
+| `ewm_mean`, `ewm_sum`, `ewm_std`, `ewm_var` | `ewm_mean(; alpha, ...)`, `ewm_std(; alpha, ...)`, `ewm_var(; alpha, ...)` |
 | `Polars.cut`, `qcut`, `qcut_uniform` | `Polars.cut(breaks; ...)`, `qcut(probs; ...)`, `qcut_uniform(n_bins; ...)` |
 | `skew`, `Polars.kurtosis`, `entropy` | `skew(; bias)`, `Polars.kurtosis(; fisher, bias)`, `entropy(; base, normalize)` |
 | `over(expr, partition_by...; ...)` | `over(partition_by...; ...)` (column names / vectors of names only) |
 | `sort_by(expr, by...; ...)` | `sort_by(by...; ...)` (column names / vectors of names only) |
 | `arg_sort`, `rank`, `value_counts` | `arg_sort(; ...)`, `rank(; ...)`, `value_counts(; ...)` |
 | `cum_sum`, `cum_prod`, `cum_min`, `cum_max`, `cum_count` | `cum_sum(; reverse)`, ... |
+| `max_by`, `min_by`, `cumulative_eval` | `max_by(by)`, `min_by(by)` (a column name), `cumulative_eval(evaluation; min_samples)` |
 | `map_batches`, `map_elements` | `map_batches(f; ...)`, `map_elements(f; ...)` |
 
 ```@example expressions

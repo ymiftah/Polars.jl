@@ -175,6 +175,19 @@ function _wirecolumn(v::AbstractVector)
     return isbitstype(T) && _borrows_memory(v) ? copy(v) : v
 end
 
+"""As `_wirecolumn`, but values without a common type become text, as polars writes them, instead of an error."""
+function _wirecolumn_of_any(v::AbstractVector)
+    _wiretype(eltype(v)) === Any && _wiretypeof_all(v) === Any || return _wirecolumn(v)
+    kinds = unique(typeof(x) for x in v if x !== missing)
+    length(kinds) > 1 || return _wirecolumn(v)
+    parts = map(kinds) do T
+        select(DataFrame((; a = [x isa T ? x : missing for x in v])), cast(col("a"), String))[1]
+    end
+    df = DataFrame(["$i" => part for (i, part) in enumerate(parts)])
+    return select(df, coalesce(col.(names(df))...))[1]
+end
+_wirecolumn(v::AbstractVector, strict::Bool) = strict ? _wirecolumn(v) : _wirecolumn_of_any(v)
+
 """`W` with `Missing` for `Union{}`, where there are no values to tell the type from: as in Python, a column of nulls."""
 _nulls_if_empty(::Type{Union{}}) = Missing
 function _nulls_if_empty(::Type{W}) where {W}
@@ -308,23 +321,23 @@ Tables.getcolumn(t::WireTable, i::Int) = getfield(t, :columns)[i]
 Tables.getcolumn(t::WireTable, name::Symbol) =
     getfield(t, :columns)[findfirst(==(name), getfield(t, :names))::Int]
 
-function WireTable(@nospecialize(table))
+function WireTable(@nospecialize(table); strict::Bool = true)
     table isa Base.Generator && (table = collect(table))
-    table isa AbstractVector && _are_records(table) && return _records_table(table)
+    table isa AbstractVector && _are_records(table) && return _records_table(table; strict)
     # Tables.jl would take the values of a `NamedTuple` for the rows of the table.
-    (table isa NamedTuple || (table isa AbstractDict && (isempty(table) || _is_record(table)))) && return _columns_table(table)
+    (table isa NamedTuple || (table isa AbstractDict && (isempty(table) || _is_record(table)))) && return _columns_table(table; strict)
     # Through the `AbstractColumns` interface rather than by iterating the columns object, which
     # only happens to work for a `NamedTuple`.
     columns = Tables.columns(table)
     names = collect(Symbol, Tables.columnnames(columns))
     return WireTable(
         names, AbstractVector[
-            column isa Series ? column : _wirecolumn(column)
+            column isa Series ? column : _wirecolumn(column, strict)
                 for column in (Tables.getcolumn(columns, n) for n in names)
         ]
     )
 end
-WireTable(table::WireTable) = table
+WireTable(table::WireTable; strict::Bool = true) = table
 
 """Whether the rows of a table are records whose fields can differ: dictionaries, or `NamedTuple`s of several types."""
 _are_records(rows::AbstractVector) =
@@ -333,12 +346,12 @@ _are_records(rows::AbstractVector) =
 
 """The table with these rows, and a column for each field in any of them. Tables.jl would take the columns
 from the first row."""
-function _records_table(rows)
+function _records_table(rows; strict::Bool = true)
     names = _field_names(rows)
     W = _wiretypeof_records(rows)
     column(name) = [_field(row, name) for row in Iterators.map(row -> coalesce(row, (;)), rows)]
     # With a type for all of them. Without one, `_wirecolumn` says which column doesn't have any.
-    W === Any && return WireTable(names, AbstractVector[_wirecolumn(column(name)) for name in names])
+    W === Any && return WireTable(names, AbstractVector[_wirecolumn(column(name), strict) for name in names])
     W = nonmissingtype(_nulls_if_empty(W))
     return WireTable(
         names, AbstractVector[
@@ -351,7 +364,7 @@ _convert_all(::Type{W}, values) where {W} = identity.(W[_wirevalue(W, x) for x i
 const SingleValue = Union{Missing, Number, AbstractString, Symbol, Char, Enum, Dates.AbstractTime}
 
 """The table with these columns by name. As in Python, a single value is repeated to the length of the others."""
-function _columns_table(columns)
+function _columns_table(columns; strict::Bool = true)
     names = Symbol[Symbol(name) for name in _names_of(columns)]
     allunique(names) || throw(ArgumentError("DataFrame: several columns have the same name, in $names"))
     values = Any[_column_or_value_of(name, column) for (name, column) in zip(names, (columns[key] for key in _names_of(columns)))]
@@ -359,7 +372,7 @@ function _columns_table(columns)
     height = i === nothing ? 1 : length(values[i])
     return WireTable(
         names, AbstractVector[
-            column isa Series ? column : column isa AbstractVector ? _wirecolumn(column) :
+            column isa Series ? column : column isa AbstractVector ? _wirecolumn(column, strict) :
                 # `Int32` as `lit` has it, and `repeat` of Python.
                 _wirecolumn(fill(i !== nothing && column isa Int64 && column in _INT32 ? Int32(column) : column, height))
                 for column in values

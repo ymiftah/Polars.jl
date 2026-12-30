@@ -352,8 +352,97 @@ end
     method::Symbol = :nearest,
 )
 
+"""
+    rolling_rank(expr::Polars.Expr, window_size::Integer, method::Symbol=:average; seed=nothing,
+                 min_samples::Integer=window_size, center::Bool=false)::Polars.Expr
+
+Compute a rolling rank: the rank of each value among those of its window. See [`rolling_mean`](@ref) for the
+meaning of `window_size`, `min_samples`, and `center`.
+
+- `method`: how to rank equal values: `:average` (default), `:min`, `:max`, `:dense` or `:random`. See
+  [`rank`](@ref).
+- `seed`: an integer with which `:random` gives the same ranks each time.
+"""
+function rolling_rank(
+        expr::ExprLike, window_size::Integer, how::Symbol = :average; method::Symbol = how,
+        seed::Union{Nothing, Integer} = nothing, min_samples::Integer = window_size, center::Bool = false
+    )
+    return Expr(API.polars_expr_rolling_rank(expr, window_size, min_samples, center, method, Nullable(seed)))
+end
+
+@curry rolling_rank(
+    window_size::Integer, how::Symbol = :average; method::Symbol = how,
+    seed::Union{Nothing, Integer} = nothing, min_samples::Integer = window_size, center::Bool = false,
+)
+
+"""
+    rolling_skew(expr::Polars.Expr, window_size::Integer; bias::Bool=true,
+                 min_samples::Integer=window_size, center::Bool=false)::Polars.Expr
+
+Compute a rolling skew. See [`rolling_mean`](@ref) for the meaning of `window_size`, `min_samples`, and
+`center`, and [`skew`](@ref) for `bias`.
+"""
+function rolling_skew(
+        expr::ExprLike, window_size::Integer; bias::Bool = true, min_samples::Integer = window_size, center::Bool = false
+    )
+    return Expr(API.polars_expr_rolling_skew(expr, window_size, min_samples, center, bias))
+end
+
+@curry rolling_skew(
+    window_size::Integer; bias::Bool = true, min_samples::Integer = window_size, center::Bool = false,
+)
+
+"""
+    rolling_kurtosis(expr::Polars.Expr, window_size::Integer; fisher::Bool=true, bias::Bool=true,
+                     min_samples::Integer=window_size, center::Bool=false)::Polars.Expr
+
+Compute a rolling kurtosis. See [`rolling_mean`](@ref) for the meaning of `window_size`, `min_samples`, and
+`center`, and [`kurtosis`](@ref) for `fisher` and `bias`.
+"""
+function rolling_kurtosis(
+        expr::ExprLike, window_size::Integer; fisher::Bool = true, bias::Bool = true,
+        min_samples::Integer = window_size, center::Bool = false
+    )
+    return Expr(API.polars_expr_rolling_kurtosis(expr, window_size, min_samples, center, fisher, bias))
+end
+
+@curry rolling_kurtosis(
+    window_size::Integer; fisher::Bool = true, bias::Bool = true,
+    min_samples::Integer = window_size, center::Bool = false,
+)
+
+"""
+    rolling_corr(a, b, window_size::Integer; min_samples::Integer=window_size)::Polars.Expr
+
+Compute the rolling correlation between two columns: the Pearson correlation of the values in the window that
+ends at each row. `a` and `b` are expressions or names of columns. A row has a value if its window has at least
+`min_samples` rows in which neither is `null`.
+
+`window_size` can be a keyword, as in Python.
+
+```julia
+with_columns(df, rolling_corr("price", "volume", 20) |> alias("corr"))
+```
+"""
+rolling_corr(a, b, window::Union{Nothing, Integer} = nothing; window_size::Union{Nothing, Integer} = window, options...) =
+    _rolling_cov(API.polars_expr_rolling_corr, a, b, window_size; options...)
+
+"""
+    rolling_cov(a, b, window_size::Integer; min_samples::Integer=window_size, ddof::Integer=1)::Polars.Expr
+
+Compute the rolling covariance between two columns. See [`rolling_corr`](@ref) for the arguments. `ddof` is the
+"delta degrees of freedom": the divisor for a window of length `N` is `N - ddof`.
+"""
+rolling_cov(a, b, window::Union{Nothing, Integer} = nothing; window_size::Union{Nothing, Integer} = window, options...) =
+    _rolling_cov(API.polars_expr_rolling_cov, a, b, window_size; options...)
+
+function _rolling_cov(f, a, b, window_size; min_samples::Union{Nothing, Integer} = nothing, ddof::Integer = 1)
+    window_size === nothing && throw(ArgumentError("`window_size`, the length of the window, is missing, as the 3 in `rolling_corr(a, b, 3)`"))
+    return Expr(f(_as_expr(a), _as_expr(b), window_size, something(min_samples, window_size), ddof))
+end
+
 export rolling_mean, rolling_sum, rolling_min, rolling_max, rolling_std, rolling_var,
-    rolling_median, rolling_quantile
+    rolling_median, rolling_quantile, rolling_rank, rolling_skew, rolling_kurtosis, rolling_corr, rolling_cov
 
 """The arguments of the C function of a window over the values of `by`, after its `expr`."""
 _rolling_by(by, window_size::DurationLike, min_samples::Integer, closed::Symbol) =
@@ -531,7 +620,13 @@ Curried form of [`rolling`](@ref) for use with `|>`. `index_column` is the name 
 rolling(index_column::ColId; options...) = expr -> rolling(expr, index_column; options...)
 
 # The length of the window as a keyword, as it is often written in Python.
-for f in (:rolling_mean, :rolling_sum, :rolling_min, :rolling_max, :rolling_std, :rolling_var, :rolling_median)
+for f in (:rolling_skew, :rolling_kurtosis, :rolling_rank)
+    @eval $f(expr::ExprLike; window_size::Integer, options...) = $f(expr, window_size; options...)
+    @eval $f(; window_size::Integer, options...) = expr -> $f(expr, window_size; options...)
+end
+for f in (
+        :rolling_mean, :rolling_sum, :rolling_min, :rolling_max, :rolling_std, :rolling_var, :rolling_median,
+    )
     @eval $f(expr::ExprLike; window_size::Integer, options...) = $f(expr, window_size; options...)
     @eval $f(; window_size::Integer, options...) = expr -> $f(expr, window_size; options...)
     f_by = Symbol(f, :_by)
@@ -607,8 +702,7 @@ factor directly (`0 < alpha <= 1`).
 (otherwise `missing`). `ignore_nulls` controls whether weights are based on absolute (`false`, the
 default) or relative (`true`) positions when nulls are present.
 
-!!! note
-    Time-based EWM (`ewm_mean_by`) is not implemented.
+See [`ewm_mean_by`](@ref) for a decay by the time between the values, rather than by their number.
 """
 function ewm_mean(
         expr::ExprLike; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
@@ -768,3 +862,62 @@ end
 )
 
 export qcut_uniform
+
+"""
+    ewm_sum(expr::Polars.Expr; com=nothing, span=nothing, half_life=nothing, alpha=nothing,
+            min_samples::Integer=1, ignore_nulls::Bool=false)::Polars.Expr
+
+Calculate the exponentially-weighted moving sum: `y[0] = x[0]; y[t] = (1 - alpha) * y[t - 1] + x[t]`. See
+[`ewm_mean`](@ref) for `com`/`span`/`half_life`/`alpha`, `min_samples`, and `ignore_nulls`.
+"""
+function ewm_sum(
+        expr::ExprLike; com = nothing, span = nothing, half_life = nothing, alpha = nothing,
+        min_samples::Integer = 1, ignore_nulls::Bool = false
+    )
+    alpha = _resolve_ewm_alpha(; com, span, half_life, alpha)
+    return Expr(API.polars_expr_ewm_sum(expr, alpha, min_samples, ignore_nulls))
+end
+
+@curry ewm_sum(;
+    com = nothing, span = nothing, half_life = nothing, alpha = nothing,
+    min_samples::Integer = 1, ignore_nulls::Bool = false,
+)
+
+export ewm_sum
+
+"""
+    ewm_mean_by(expr::Polars.Expr, by; half_life)::Polars.Expr
+
+Calculate the exponentially-weighted moving average by a time column: the weight of a value halves with each
+`half_life` that has passed since, whatever the number of values in between.
+
+- `by`: the times of the values, as an expression or the name of a column of type `Date`, `DateTime` or integer.
+  It doesn't have to be sorted.
+- `half_life`: the length of time after which a value has half of its weight, as a string such as `"4d"`, or a
+  `Dates` period of a fixed length, such as `Day(4)`. For an integer column, it is a string such as `"3i"`.
+
+With `x` the values and `t` their times, in order: `y[0] = x[0]`, and
+`y[i] = alpha[i] * x[i] + (1 - alpha[i]) * y[i - 1]`, where `alpha[i] = 1 - exp(-ln(2) * (t[i] - t[i-1]) / half_life)`.
+
+```julia
+with_columns(df, col("price") |> ewm_mean_by("date"; half_life = Day(4)) |> alias("smooth"))
+```
+"""
+ewm_mean_by(expr::ExprLike, by; half_life::DurationLike) =
+    Expr(API.polars_expr_ewm_mean_by(expr, _as_expr(by), _str(_duration_string(half_life))...))
+
+@curry ewm_mean_by(by; half_life::DurationLike)
+
+"""
+    ewm_sum_by(expr::Polars.Expr, by; half_life)::Polars.Expr
+
+Calculate the exponentially-weighted moving sum by a time column: the sum of the values so far, in which the
+weight of a value halves with each `half_life` that has passed since. See [`ewm_mean_by`](@ref) for `by` and
+`half_life`.
+"""
+ewm_sum_by(expr::ExprLike, by; half_life::DurationLike) =
+    Expr(API.polars_expr_ewm_sum_by(expr, _as_expr(by), _str(_duration_string(half_life))...))
+
+@curry ewm_sum_by(by; half_life::DurationLike)
+
+export ewm_mean_by, ewm_sum_by

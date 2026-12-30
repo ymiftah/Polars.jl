@@ -359,3 +359,75 @@ end
     @test_throws PolarsError run(rolling(total, "d"; period = "-2d"))
     @test_throws PolarsError select(sort(df, "x"), rolling(total, "d"; period = "2d"))
 end
+
+# Values with a null and a NaN, for the functions below.
+_rolled() = DataFrame(
+    (;
+        i = [1, 2, 3, 5, 8, 9], a = [1.0, 4.0, 2.0, 2.0, missing, 7.0], b = [2, 1, missing, 4, 5, 3],
+        n = [1.0, NaN, 2.0, 3.0, 1.0, 4.0], s = ["a", "b", "c", "d", "e", "f"],
+    )
+)
+
+@testset "rolling_corr / rolling_cov" begin
+    df = _rolled()
+    of(expr; df = df) = collect(select(df, expr)[1])
+    # A row needs `min_samples` pairs without a null.
+    @test all(ismissing, of(rolling_corr("a", "b", 3)))
+    @test approx_or_missing(of(rolling_corr("a", "b"; window_size = 3, min_samples = 2)), [missing, -1, -1, -1, missing, -1])
+    @test approx_or_missing(of(rolling_corr("a", "b", 4; min_samples = 2)), [missing, -1, -1, -0.5, -1, -1])
+    @test approx_or_missing(of(rolling_corr(col("a"), col("n"), 3; min_samples = 2)), [missing, NaN, NaN, NaN, NaN, 1])
+    @test approx_or_missing(of(rolling_cov("i", "i", 3)), [missing, missing, 1, 7 / 3, 19 / 3, 13 / 3])
+    @test approx_or_missing(
+        of(rolling_cov("a", "b", 4; min_samples = 2, ddof = 0)), [missing, -0.75, -0.75, -7 / 9, -1.5, -1.25]
+    )
+    @test isempty(of(rolling_cov("a", "b", 3); df = head(df, 0)))
+
+    @test_throws "window_size" rolling_corr("a", "b")
+    @test_throws PolarsError of(rolling_cov("a", "b", 2; min_samples = 3))
+end
+
+@testset "rolling_rank" begin
+    df = _rolled()
+    of(expr) = collect(select(df, expr)[1])
+    @test isequal(of(rolling_rank(col("a"), 3)), [missing, missing, 2, 1.5, missing, missing])
+    for (method, ranks) in (
+            :average => [1, 2, 2, 2.5, missing, 3], :min => [1, 2, 2, 2, missing, 3],
+            :max => [1, 2, 2, 3, missing, 3], :dense => [1, 2, 2, 2, missing, 2],
+        )
+        @test isequal(of(rolling_rank(col("a"), 4, method; min_samples = 1)), ranks)
+    end
+    @test isequal(
+        of(col("a") |> rolling_rank(; window_size = 3, method = :min, min_samples = 1, center = true)),
+        [1, 3, 1, missing, missing, 1],
+    )
+    @test of(rolling_rank(col("n"), 3; min_samples = 1)) == [1, 2, 2, 2, 1, 3]
+    random() = of(col("a") |> rolling_rank(4, :random; seed = 3, min_samples = 1))
+    @test isequal(random(), random()) && random()[4] in (2, 3)
+
+    @test_throws "ordinal" rolling_rank(col("a"), 3, :ordinal)
+    @test_throws PolarsError of(rolling_rank(col("s"), 3))
+    @test_throws PolarsError of(rolling_rank(col("a"), 2; min_samples = 4))
+end
+
+@testset "rolling_skew / rolling_kurtosis" begin
+    df = _rolled()
+    of(expr) = collect(select(df, expr)[1])
+    @test approx_or_missing(
+        of(col("i") |> rolling_skew(4; bias = false, center = true, min_samples = 3)),
+        [missing, 0, 0.752837, 0.863919, -0.323231, -1.293343]; atol = 1.0e-6,
+    )
+    @test approx_or_missing(of(rolling_skew(col("n"); window_size = 4, min_samples = 2, bias = false)), [missing, missing, NaN, NaN, NaN, 0])
+    @test approx_or_missing(of(rolling_kurtosis(col("i"), 4)), [missing, missing, missing, -1.154286, -1.238095, -1.604396]; atol = 1.0e-6)
+    @test approx_or_missing(
+        of(col("a") |> rolling_kurtosis(; window_size = 4, min_samples = 2, fisher = false)),
+        [missing, 1, 1.5, 2.096953, 1.5, 1.5]; atol = 1.0e-6,
+    )
+    @test approx_or_missing(
+        of(rolling_kurtosis(col("i"), 5; bias = false, min_samples = 4)),
+        [missing, missing, missing, 0.342857, 0.12987, -2.500867]; atol = 1.0e-6,
+    )
+    # A window of all the values so far has the statistic of a column.
+    @test of(rolling_skew(col("i"), 6))[end] ≈ only(of(skew(col("i"))))
+    @test of(rolling_kurtosis(col("i"), 6))[end] ≈ only(of(Polars.kurtosis(col("i"))))
+    @test_throws PolarsError of(rolling_skew(col("s"), 3))
+end
