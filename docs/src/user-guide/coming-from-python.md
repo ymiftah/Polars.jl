@@ -22,9 +22,11 @@ Everything that is a method in Python is a function here, and a chain of methods
 | Python | Julia |
 |---|---|
 | `pl.col("qty").sum().alias("total")` | `col("qty") \|> sum \|> alias("total")`, or `alias(sum(col("qty")), "total")` |
-| `df.filter(pl.col("qty") > 1)` | `filter(df, col("qty") > 1)` |
+| `df.filter(pl.col("qty") > 1)`, `df.remove(pl.col("qty") > 1)` | `filter(df, col("qty") > 1)`, `remove(df, col("qty") > 1)` |
+| `df.filter(store="north")` | `filter(df, col("store") == "north")` |
 | `df.group_by("store").agg(pl.len())` | `agg(group_by(df, "store"), len())` |
 | `df.group_by("store").sum()` | `sum(group_by(df, "store"))` |
+| `df.group_by("store").having(pl.len() > 1).agg(...)` | `agg(having(group_by(df, "store"), len() > 1), ...)` |
 | `df.with_columns(total=pl.col("qty") * pl.col("price"))` | `with_columns(df; total = col("qty") * col("price"))` |
 | `pl.when(a).then(x).otherwise(y)` | `when(a, x, y)` |
 | `pl.when(a).then(x).when(b).then(y)` | `when(a => x, b => y)` |
@@ -101,6 +103,9 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `df.rename({"a": "x"})` | `rename(df, "a" => "x")` |
 | `pl.all()`, `pl.exclude("a")` | `col("*")` or `Selectors.all()`, `exclude("a")` |
 | `df.item()` | `Polars.item(df)` |
+| `pl.DataFrame(data, schema={"a": pl.Int8, "b": pl.List(pl.String)})` | `DataFrame(data; schema = (a = Int8, b = Vector{String}))`, or `["a" => Int8, ...]` |
+| `pl.DataFrame({"a": [1, "x"]}, strict=False)` | `DataFrame((; a = [1, "x"]); strict = false)` |
+| `pl.read_csv(path, encoding="cp1252")` | `read_csv(path; encoding = "cp1252")`. For encodings that it doesn't know: `read_csv(StringDecoder(open(path), "SHIFT_JIS"))`, with StringEncodings.jl |
 | `df.rows(named=True)`, `df.to_dicts()` | `Tables.rowtable(df)` |
 
 Julia's `÷` and `%` round towards zero, as they do for numbers: `-7 ÷ 2` is `-3` and `-7 % 2` is `-1`, where Python's `//` and `%` give `-4` and `1`.

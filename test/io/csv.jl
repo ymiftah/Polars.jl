@@ -380,6 +380,13 @@ end
     # a character that takes two units
     @test read_csv(utf16("a\nx😀\n"); encoding = "utf-16-le")["a"] == ["x😀"]
 
+    @test read_csv(b"a\nx\n"; encoding = "ascii") == read_csv(b"\xef\xbb\xbfa\nx\n"; encoding = "utf-8-sig") == DataFrame((; a = ["x"]))
+    @test_throws "byte 3 of the file" read_csv(b"a\n\xe9\n"; encoding = "ascii")
+    for encoding in ("utf-16", "utf-16-le", "latin1")
+        @test isempty(names(read_csv(UInt8[]; encoding, raise_if_empty = false)))
+        @test_throws PolarsError read_csv(UInt8[]; encoding)
+    end
+
     # What the bytes mean in each. The first one is Julia's own table.
     all_of(bytes, encoding) = only(read_csv([b"a\n"; bytes]; encoding)["a"])
     @test all_of(0xa1:0xff, "latin1") == String(Char.(0xa1:0xff))

@@ -158,17 +158,17 @@ for T in (:AbstractVector, :Vector, :BitVector)
 end
 Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) = filter(df, Any[first, second, rest...])
 
-function _all_of(exprs)
-    isempty(exprs) && throw(ArgumentError("filter needs at least one expression"))
-    foreach(_check_not_mask, exprs)
+function _all_of(exprs; name = "filter")
+    isempty(exprs) && throw(ArgumentError("$name needs at least one expression"))
+    foreach(expr -> _check_not_mask(expr; name), exprs)
     return reduce(&, _expr_vector(exprs))
 end
 
 """A condition that is a value or a mask, not an expression, would end as a `MethodError` for a `Bool`."""
-_check_not_mask(expr) = nothing
-_check_not_mask(::Union{Bool, Missing, AbstractVector{<:Union{Bool, Missing}}}) = throw(
+_check_not_mask(expr; name = "filter") = nothing
+_check_not_mask(::Union{Bool, Missing, AbstractVector{<:Union{Bool, Missing}}}; name = "filter") = throw(
     ArgumentError(
-        "filter takes expressions: use lit(mask) for a vector with a Bool for each row, and lit(true) for a single one. " *
+        "$name takes expressions: use lit(mask) for a vector with a Bool for each row, and lit(true) for a single one. " *
             "If this was a condition on a column, it needs `col`: `col(\"a\") == \"x\"` and not `\"a\" == \"x\"`, " *
             "`is_null(col(\"a\"))` and not `ismissing(col(\"a\"))`"
     )
@@ -177,7 +177,7 @@ _check_not_mask(::Union{Bool, Missing, AbstractVector{<:Union{Bool, Missing}}}) 
 """
     remove(lf::LazyFrame, exprs...)::LazyFrame
     remove(df::DataFrame, exprs...)::DataFrame
-    df |> remove(expr)
+    df |> remove(exprs...)
 
 Remove rows, dropping those that match the given predicate expression(s): the opposite of [`filter`](@ref), whose
 arguments it takes. Rows where the predicate is `missing` are kept.
@@ -191,10 +191,10 @@ remove(df, col("status") == "deleted")
 ```
 """
 remove(df::DataFrame, exprs...) = remove(lazy(df), exprs...) |> _collect_eager(df)
-remove(df::LazyFrame, exprs...) = _filter!(clone(df), ne_missing(_all_of(_expr_args(exprs)), true))
-remove(predicate::ExprLike) = df -> remove(df, predicate)
+remove(df::LazyFrame, exprs...) = _filter!(clone(df), ne_missing(_all_of(_expr_args(exprs); name = "remove"), true))
+remove(predicate::Union{ExprLike, ColId, AbstractVector}, more...) = df -> remove(df, predicate, more...)
 
 _expr_args(exprs::Tuple) = length(exprs) == 1 && only(exprs) isa AbstractVector ? _not_mask(only(exprs)) : collect(Any, exprs)
-_not_mask(exprs) = (_check_not_mask(exprs); exprs)
+_not_mask(exprs) = (isempty(exprs) || _check_not_mask(exprs; name = "remove"); exprs)
 
 export remove

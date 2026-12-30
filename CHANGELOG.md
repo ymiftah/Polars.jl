@@ -6,13 +6,14 @@
 
 - **`sum`, `mean`, `median`, `std`, `var`, `quantile`, `maximum`, `minimum`, `extrema`, `argmax`, `argmin`, `findmax`, `findmin`, `prod`, `any` and `all` of a `Series` leave out missing values, as in Python.** One missing value made the result `missing` before. They now give what the expressions of the same name do, so `maximum` leaves out `NaN` too, and the maximum of a column without values is `missing` instead of an error. For what Julia gives, make a `Vector` of the column: `sum(collect(df["a"]))`. With a function as the first argument, as in `count(ismissing, df["a"])`, nothing changes.
 - **`quantile(series, q)` gives the nearest value,** as in Python, instead of interpolating. Write `quantile(series, q; method = :linear)` for what it did before.
+- **`DataFrame(; schema = ["a", "b"])` is a frame without rows, with the columns `a` and `b`,** as in Python, instead of one with a column called `schema`. For that, write `DataFrame((; schema = ["a", "b"]))`. It is still a column next to others, as in `DataFrame(; schema = ["a", "b"], n = [1, 2])`, unless it has types.
 
 ### Added
 
 - **`collect_batches(lf)` reads the result of a query in parts,** while the query is running, so that it doesn't have to fit into memory: `for df in collect_batches(lf; chunk_size = 100_000)`. `sink_batches(f, lf)` calls a function with each part, and `iter_slices(df, n)` goes through a frame in parts.
 - **Notebooks show a `DataFrame` as an HTML table.**
-- **`DataFrame(data; schema, schema_overrides, strict)`** give the columns names and types. `DataFrame(; schema = ["a" => Int64])` is a frame without rows.
-- `read_csv` reads files in other encodings than UTF-8: `encoding` can be `"latin1"`, `"windows-1252"`, `"iso-8859-15"`, `"utf-16"`, `"utf-16-le"` or `"utf-16-be"`.
+- **`DataFrame(data; schema, schema_overrides, strict)`** give the columns names and types. `DataFrame(; schema = ["a" => Int64])` is a frame without rows. With `strict = false`, a column can have values without a common type, such as `[1, "x"]`.
+- `read_csv` reads files in other encodings than UTF-8: `encoding` can be `"ascii"`, `"latin1"`, `"windows-1252"`, `"iso-8859-15"`, `"utf-16"`, `"utf-16-le"` or `"utf-16-be"`.
 - `max_by` and `min_by`, the value in the row where another column has its largest or smallest value, and `arg_sort_by`, the order of the rows by several columns.
 - `remove(df, predicate)`, the opposite of `filter`, and `having`, which filters the groups of a `group_by`.
 - `rolling_corr`, `rolling_cov`, `rolling_rank`, `rolling_skew` and `rolling_kurtosis`.
@@ -24,6 +25,8 @@
 
 ### Fixed
 
+- `datetime_range` with columns has the time unit of the columns, as in Python, instead of always `:us`, which cut nanoseconds off.
+- `time_range` with an interval of days or more is an error, as in Python, instead of a single time.
 - `sum`, `mean` and the like of a `Series` read one value at a time, and are 20 to 30 times faster for a million values.
 
 ## 0.13.0

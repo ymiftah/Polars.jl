@@ -238,7 +238,7 @@ Reads a dataframe stored in a CSV file. `source` is a path, a list of paths, a `
 file, or an `IO` to read them from. `columns` are those to read, by name or, counting from 0, by position. Accepts the
 same keyword options as [`scan_csv`](@ref).
 
-`encoding` can also be `"latin1"` (`"iso-8859-1"`), `"windows-1252"` (`"cp1252"`), `"iso-8859-15"`, `"utf-16"`,
+`encoding` can also be `"ascii"`, `"latin1"` (`"iso-8859-1"`), `"windows-1252"` (`"cp1252"`), `"iso-8859-15"`, `"utf-16"`,
 `"utf-16-le"` or `"utf-16-be"`. A single file is then converted to UTF-8 in memory before it is read. For any other
 encoding, use StringEncodings.jl: `read_csv(StringDecoder(open(path), "SHIFT_JIS"))`.
 """

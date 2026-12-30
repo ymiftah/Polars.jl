@@ -95,4 +95,9 @@ end
     @test isempty(remove(df, lit(true))) && remove(df, lit(missing)) == df
     @test isempty(remove(head(df, 0), col("x") > 2))
     @test_throws PolarsError remove(df, col("nope"))
+    for piped in (remove("t"), remove(col("t")), remove(col("t"), "t"), remove(["t", col("t")]))
+        @test isequal(left(piped(df)), [3, missing])
+    end
+    @test_throws "remove needs" remove(df)
+    @test_throws "remove takes" remove(df, true)
 end

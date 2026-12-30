@@ -7,7 +7,8 @@ const _CP1252 = [collect("€\0‚ƒ„…†‡ˆ‰Š‹Œ\0Ž\0\0‘’“”
 const _LATIN9 = replace(_LATIN1, '¤' => '€', '¦' => 'Š', '¨' => 'š', '´' => 'Ž', '¸' => 'ž', '¼' => 'Œ', '½' => 'œ', '¾' => 'Ÿ')
 
 const _ENCODINGS = Dict{String, Any}(
-    "utf8" => :utf8, "utf8lossy" => :utf8_lossy,
+    "utf8" => :utf8, "utf8sig" => :utf8, "utf8lossy" => :utf8_lossy,
+    "ascii" => fill('\0', 128), "usascii" => fill('\0', 128),
     "latin1" => _LATIN1, "l1" => _LATIN1, "iso88591" => _LATIN1,
     "cp1252" => _CP1252, "windows1252" => _CP1252,
     "latin9" => _LATIN9, "l9" => _LATIN9, "iso885915" => _LATIN9,
@@ -20,7 +21,7 @@ function _encoding(encoding::Union{Symbol, AbstractString})
     return get(_ENCODINGS, name) do
         throw(
             ArgumentError(
-                "unknown encoding $(repr(encoding)), expected one of \"utf8\", \"utf8-lossy\", \"latin1\", \"windows-1252\", " *
+                "unknown encoding $(repr(encoding)), expected one of \"utf8\", \"utf8-lossy\", \"ascii\", \"latin1\", \"windows-1252\", " *
                     "\"iso-8859-15\", \"utf-16\", \"utf-16-le\" and \"utf-16-be\". For others, StringEncodings.jl can decode the " *
                     "file: `read_csv(StringDecoder(open(path), \"SHIFT_JIS\"))`"
             )
@@ -68,6 +69,7 @@ function _decode(bytes, order::Function, encoding)
     return Vector{UInt8}(chopprefix(text, "\ufeff"))
 end
 function _decode(bytes, ::Nothing, encoding)
+    isempty(bytes) && return bytes
     start = first(bytes, 2)
     order = start == [0xff, 0xfe] ? ltoh : start == [0xfe, 0xff] ? ntoh : throw(
             ArgumentError("a file in UTF-16 starts with a byte order mark, and this one doesn't: use \"utf-16-le\" or \"utf-16-be\" for one without")

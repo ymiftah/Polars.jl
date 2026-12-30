@@ -92,7 +92,7 @@ Polars.native_repr
 print(Polars.native_repr(orders))
 ```
 
-Notebooks such as Jupyter, Pluto and VS Code show a frame as an HTML table:
+Notebooks such as Jupyter show a frame as an HTML table. Pluto has a viewer of its own for tables, and uses that.
 
 ```@docs
 Base.show(::IO, ::MIME"text/html", ::DataFrame)
