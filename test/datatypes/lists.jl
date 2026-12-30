@@ -593,3 +593,15 @@ end
     @test values(Lists.union(col("l"), Set([3]))) == [[1, 2, 3], [3], [2, 3]]
     @test values(col("l") |> Lists.set_symmetric_difference([2])) == [[1], [2, 3], []]
 end
+
+@testset "Lists.filter / Lists.item" begin
+    df = DataFrame((; l = [[1, 2, 3], Int[], missing, [4], [missing]], k = 1:5))
+    values(expr; df = df) = [l isa AbstractVector ? collect(l) : l for l in select(df, expr)[1]]
+    @test isequal(values(Lists.filter(col("l"), element() > 1)), [[2, 3], Int[], missing, [4], Int[]])
+    @test isequal(values(col("l") |> Lists.filter(is_null(element()))), [Int[], Int[], missing, Int[], [missing]])
+
+    @test isequal(values(Lists.item(col("l")); df = df[4:5, :]), [4, missing])
+    @test isequal(values(col("l") |> Lists.item(; allow_empty = true); df = df[2:5, :]), [missing, missing, 4, missing])
+    @test_throws PolarsError select(df[2:2, :], Lists.item(col("l")))
+    @test_throws PolarsError select(df, Lists.item(col("l"); allow_empty = true))
+end

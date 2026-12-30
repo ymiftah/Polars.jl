@@ -64,6 +64,7 @@ min_horizontal
 max_horizontal
 sum_horizontal
 mean_horizontal
+cum_sum_horizontal
 ```
 
 ```@example functions
@@ -138,20 +139,28 @@ select(df_time, datetime(col("y"), col("m"), col("d"); hour = 12) |> alias("dt")
 int_range
 int_ranges
 date_range
+date_ranges
 datetime_range
+datetime_ranges
 time_range
+time_ranges
+linear_space
+linear_spaces
 ```
 
 ```@example functions
 select(DataFrame((; x = [1])), int_range(0, len() * 5) |> alias("idx"))
 ```
 
-`int_ranges` makes a range in each row:
+`int_ranges`, `date_ranges` and the other functions in the plural make a range in each row:
 
 ```@example functions
 df_ranges = DataFrame((; start = [0, 2], stop = [3, 4]))
 with_columns(df_ranges, int_ranges("start", "stop") |> alias("range"))
 ```
 
-!!! note
-    The other per-row list-valued variants (`date_ranges`, `datetime_ranges`, `time_ranges`) and `linear_space` are not yet implemented.
+`linear_space` makes evenly spaced numbers, dates or times:
+
+```@example functions
+select(DataFrame(), linear_space(0, 1, 5))
+```

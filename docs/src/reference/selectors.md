@@ -44,6 +44,7 @@ Selectors.datetime
 Selectors.duration
 Selectors.temporal
 Selectors.categorical
+Selectors.enum
 Selectors.decimal
 Selectors.struct_
 Selectors.list
@@ -67,6 +68,11 @@ Selectors.matches
 Selectors.starts_with
 Selectors.ends_with
 Selectors.contains
+Selectors.first
+Selectors.last
+Selectors.alpha
+Selectors.alphanumeric
+Selectors.digit
 exclude
 ```
 

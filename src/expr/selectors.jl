@@ -92,11 +92,13 @@ instead, use [`as_expr`](@ref Selectors.as_expr): `as_expr(integer()) - as_expr(
 | `string()`, `boolean()`, `binary()` | `String`/`Bool`/`Vector{UInt8}` columns |
 | `date()`, `time()`, `datetime()`, `duration()` | temporal dtypes (`datetime`/`duration` match any time unit/zone) |
 | `temporal()` | any of the above temporal dtypes |
-| `categorical()`, `decimal()` | Categorical/Decimal columns |
+| `categorical()`, `enum()`, `decimal()` | Categorical/Enum/Decimal columns |
 | `struct_()`, `list()`, `array()`, `nested()` | nested dtypes (`struct_`/`list`/`array` match any inner type) |
 | `by_dtype(dtypes...)` | explicit Julia dtype(s), e.g. `by_dtype(Int64, String)` |
 | `by_name(names...; strict=true)` | explicit column names |
 | `by_index(indices...; strict=true)` | explicit column positions, counting from 0 |
+| `first()`, `last()` | the first or the last column |
+| `alpha()`, `alphanumeric()`, `digit()` | column names of letters, digits, or both |
 | `matches(pattern)` | column names matching a regex |
 | `as_expr(selector)` | not a selector: the expression for the columns `selector` selects |
 | `starts_with(prefixes...)`, `ends_with(suffixes...)`, `contains(substrings...)` | column names by literal substring (regex-escaped internally, not user-facing regex) |
@@ -184,6 +186,13 @@ module Selectors
     Selects Categorical-dtype columns.
     """
     categorical() = _dtype_simple(API.PolarsDtypeSelectorKindCategorical)
+
+    """
+        enum()::Selector
+
+    Selects Enum-dtype columns.
+    """
+    enum() = _dtype_simple(API.PolarsDtypeSelectorKindEnum)
 
     """
         decimal()::Selector
@@ -372,6 +381,20 @@ module Selectors
     by_index(indices::AbstractVector{<:Integer}; strict::Bool = true) = by_index(collect(Int, indices); strict)
     by_index(indices::Integer...; strict::Bool = true) = by_index(collect(Int, indices); strict)
 
+    """
+        first(; strict::Bool=true)::Selector
+
+    Selects the first column in the current scope. If `strict` (default), a frame without columns is an error.
+    """
+    first(; strict::Bool = true) = by_index(0; strict)
+
+    """
+        last(; strict::Bool=true)::Selector
+
+    Selects the last column in the current scope. If `strict` (default), a frame without columns is an error.
+    """
+    last(; strict::Bool = true) = by_index(-1; strict)
+
     function _matches_kind(kind, pattern::AbstractString)
         return _wrap(API.polars_expr_selector_matches(kind, _str(pattern)...))
     end
@@ -383,6 +406,32 @@ module Selectors
     polars regex engine, not Julia's `Regex`/PCRE).
     """
     matches(pattern::AbstractString) = _matches_kind(API.PolarsSelectorMatchKindRegex, pattern)
+
+    """
+        alpha(ascii_only::Bool=false; ignore_spaces::Bool=false)::Selector
+
+    Selects all columns with alphabetic names (e.g. only letters). With `ascii_only`, these are only the letters
+    `a` to `z` and `A` to `Z`. With `ignore_spaces`, the names can have spaces too.
+    """
+    alpha(ascii_only::Bool = false; ignore_spaces::Bool = false) =
+        matches("^[$(ascii_only ? "a-zA-Z" : "\\p{Alphabetic}")$(ignore_spaces ? " " : "")]+\$")
+
+    """
+        alphanumeric(ascii_only::Bool=false; ignore_spaces::Bool=false)::Selector
+
+    Selects all columns with alphanumeric names (e.g. only letters and the digits 0-9). See [`alpha`](@ref) for
+    `ascii_only` and `ignore_spaces`.
+    """
+    alphanumeric(ascii_only::Bool = false; ignore_spaces::Bool = false) =
+        matches("^[$(ascii_only ? "a-zA-Z0-9" : "\\p{Alphabetic}\\d")$(ignore_spaces ? " " : "")]+\$")
+
+    """
+        digit(ascii_only::Bool=false)::Selector
+
+    Selects all columns having names consisting only of digits: 0 to 9 with `ascii_only`, and those of any script
+    otherwise.
+    """
+    digit(ascii_only::Bool = false) = matches(ascii_only ? "^[0-9]+\$" : "^\\d+\$")
 
     """
         starts_with(prefixes::AbstractString...)::Selector
@@ -458,11 +507,10 @@ module Selectors
 
     export numeric, integer, unsigned_integer, signed_integer, boolean, binary,
         temporal, categorical, date, datetime, duration, decimal, struct_, list, array, nested,
-        by_dtype, by_name, by_index, matches, starts_with, ends_with
+        by_dtype, by_name, by_index, matches, starts_with, ends_with, alpha, alphanumeric, digit
     # `exclude` isn't either, as `Polars` exports a function of that name.
-    # `all`/`float`/`string`/`time`/`contains`/`empty` are deliberately *not* exported -- each
-    # collides with an exported `Base` binding (`Base.all`/`Base.float`/`Base.string`/`Base.time`/
-    # `Base.contains`/`Base.empty`), so `using Polars.Selectors` would otherwise clash with those
+    # `all`/`float`/`string`/`time`/`contains`/`empty`/`first`/`last` are deliberately *not* exported -- each
+    # collides with an exported `Base` binding, so `using Polars.Selectors` would otherwise clash with those
     # (same reasoning as `Lists`' `get`/`contains`/`head`, `Strings`' none, `Dt`'s none -- this
     # namespace collides the most since it mirrors so much of `Base`'s own vocabulary). Qualified
     # use (`Selectors.all()`, etc.) always works regardless.

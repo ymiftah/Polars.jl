@@ -592,3 +592,25 @@ end
     @test_throws ArgumentError S.duration("s")
     @test_throws PolarsError S.list(S.by_name("a"))
 end
+
+@testset "first, last, enum, alpha, alphanumeric, digit" begin
+    names_of = ["abc", "12", "a1", "é", "a b", "_", "٣", "e"]
+    df = DataFrame([name => [i] for (i, name) in enumerate(names_of)])
+    selected(selector; df = df) = names(select(df, selector))
+    @test selected(Selectors.first()) == ["abc"]
+    @test selected(Selectors.last()) == ["e"]
+    @test selected(~Selectors.first()) == names_of[2:end]
+    @test_throws PolarsError select(DataFrame(), Selectors.first())
+    @test isempty(selected(Selectors.last(; strict = false); df = DataFrame()))
+
+    @test selected(Selectors.alpha()) == ["abc", "é", "e"]
+    @test selected(Selectors.alpha(true)) == ["abc", "e"]
+    @test selected(Selectors.alpha(; ignore_spaces = true)) == ["abc", "é", "a b", "e"]
+    @test selected(Selectors.alphanumeric()) == ["abc", "12", "a1", "é", "٣", "e"]
+    @test selected(Selectors.alphanumeric(true; ignore_spaces = true)) == ["abc", "12", "a1", "a b", "e"]
+    @test selected(Selectors.digit()) == ["12", "٣"]
+    @test selected(Selectors.digit(true)) == ["12"]
+
+    kinds = select(DataFrame((; s = ["x"])), cast_enum(col("s"), ["x", "y"]) |> alias("e"), cast_categorical(col("s")) |> alias("c"), col("s"))
+    @test selected(Selectors.enum(); df = kinds) == ["e"]
+end

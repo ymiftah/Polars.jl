@@ -27,6 +27,8 @@ Polars.Lists.get
 Polars.Lists.contains
 Polars.Lists.count_matches
 Polars.Lists.drop_nulls
+Polars.Lists.filter
+Polars.Lists.item
 Polars.Lists.sample_fraction
 Polars.Lists.set_difference
 Polars.Lists.set_intersection

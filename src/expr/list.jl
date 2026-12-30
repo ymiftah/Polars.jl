@@ -1,5 +1,5 @@
 module Lists
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, implode, API, Expr, ExprLike, _names
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, element, implode, API, Expr, ExprLike, _names
 
     @wrap_simple_ops begin
         gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::lengths, "Length of each list in `expr` (`null` list entries count, and a `null` list itself gives a `null` length -- an empty list gives `0`).")
@@ -154,9 +154,27 @@ module Lists
     # Named `apply` rather than upstream's `eval` -- `eval`/`include` are reserved per-module names
     # in Julia and cannot be redefined. `reverse`/`unique`/`unique_stable` above are built from this
     # internally.
-    @wrap_expr_method apply(expr::Expr, evaluation::Expr) polars_expr_list_eval "Runs `evaluation` once per row, with [`element`](@ref) bound to that row's list values, staying list-shaped -- e.g. `Lists.apply(col(\"x\"), element() |> unique)`. `filter` has no dedicated `Lists` function and is only reachable this way. For a per-row *reduction* to a single scalar, prefer a dedicated function ([`any`](@ref)/[`all`](@ref)/[`n_unique`](@ref)) or [`agg`](@ref Polars.Lists.agg) instead -- `apply` always keeps the list shape even when `evaluation` itself produces one value per row (e.g. `Lists.apply(x, element() |> all)` gives a length-1 list per row, not a bare `Bool`)."
+    @wrap_expr_method apply(expr::Expr, evaluation::Expr) polars_expr_list_eval "Runs `evaluation` once per row, with [`element`](@ref) bound to that row's list values, staying list-shaped -- e.g. `Lists.apply(col(\"x\"), element() |> unique)`. For a per-row *reduction* to a single scalar, prefer a dedicated function ([`any`](@ref)/[`all`](@ref)/[`n_unique`](@ref)) or [`agg`](@ref Polars.Lists.agg) instead -- `apply` always keeps the list shape even when `evaluation` itself produces one value per row (e.g. `Lists.apply(x, element() |> all)` gives a length-1 list per row, not a bare `Bool`)."
 
     @wrap_expr_method agg(expr::Expr, evaluation::Expr) polars_expr_list_agg "Like [`apply`](@ref Polars.Lists.apply), but `evaluation` is expected to reduce to a single scalar per row and the result is unwrapped to that scalar. `any`/`all`/`n_unique` above are the dedicated form of this for their own reducers; `agg` is for anything else that doesn't have one."
+
+    """
+        filter(expr::Polars.Expr, predicate::Polars.Expr)::Polars.Expr
+
+    Filter elements in each list by a boolean expression, in which [`element`](@ref) stands for them:
+    `Lists.filter(col("x"), element() > 2)`.
+    """
+    filter(expr::ExprLike, predicate::ExprLike) = apply(expr, Base.filter(element(), predicate))
+    filter(predicate::ExprLike) = expr -> filter(expr, predicate)
+
+    """
+        item(expr::Polars.Expr; allow_empty::Bool=false)::Polars.Expr
+
+    Get the single value of each list. A list with several values is an error, and so is an empty one, unless
+    `allow_empty` is `true`, which gives `null` for it.
+    """
+    item(expr::ExprLike; allow_empty::Bool = false) = agg(expr, parentmodule(@__MODULE__).item(element(); allow_empty))
+    item(; allow_empty::Bool = false) = expr -> item(expr; allow_empty)
 
     """
         to_array(expr::Polars.Expr, width::Integer)::Polars.Expr

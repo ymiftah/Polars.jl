@@ -1,7 +1,6 @@
 # Component-wise temporal constructors: `datetime`/`duration`/`date`/`Base.time`/`from_epoch`.
 # Sequence-generating range functions: `int_range`/`int_ranges`/`date_range`/`datetime_range`/
-# `time_range` (the `range` Cargo feature). Out of scope: the per-row `date_ranges`/
-# `datetime_ranges`/`time_ranges` (list-valued) variants and `linear_space`/`linear_spaces`.
+# `time_range`, those with a range in each row (`date_ranges`, ...), and `linear_space`/`linear_spaces`.
 
 """
     datetime(year, month, day; hour=0, minute=0, second=0, microsecond=0,
@@ -169,70 +168,137 @@ int_ranges(stop; options...) = int_ranges(0, stop; options...)
 export int_ranges
 
 """
-    date_range(start, stop; interval="1d", closed::Symbol=:both)::Polars.Expr
+    date_range(start, stop, interval="1d"; closed::Symbol=:both)::Polars.Expr
 
 Create a column of type `Date` with a sequential range of dates from `start` to `stop` (inclusive
-or exclusive per `closed`), separated by `interval`, such as `"1d"` or `Day(1)`. `start` and `stop` are
-`Date`s, or expressions or names of columns with a single one; `stop` is named `end` upstream -- `end` is a reserved word in Julia.
+or exclusive per `closed`), separated by `interval`, such as `"1d"` or `Day(1)`, which can also be a keyword.
+`start` and `stop` are `Date`s, or expressions or names of columns with a single one; `stop` is named `end` upstream
+-- `end` is a reserved word in Julia.
 
-Note: only the `start`/`stop`/`interval` argument combination is wrapped -- the `num_samples`-driven
-combination (`start` and `num_samples` without `stop`, etc.) and the per-row `date_ranges`
-(list-valued) variant are not exposed by this package.
+See [`date_ranges`](@ref) for a range in each row.
+
+```julia
+select(DataFrame(), date_range(Date(2024, 1, 1), Date(2024, 1, 31), Week(1)))
+```
 """
-function date_range(start, stop; interval::DurationLike = "1d", closed::Symbol = :both)
-    start = _column_or_value(start)
-    stop = _column_or_value(stop)
-    return Expr(API.polars_expr_date_range(start, stop, _str(_duration_string(interval))..., closed))
-end
-
-export date_range
+date_range(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::Symbol = :both) =
+    _range(API.polars_expr_date_range, start, stop, interval, closed)
 
 """
-    datetime_range(start, stop; interval="1d", closed::Symbol=:both,
+    date_ranges(start, stop, interval="1d"; closed::Symbol=:both)::Polars.Expr
+
+Create a column of date ranges: a `List` column, whose value in each row is the range from `start` to `stop`. See
+[`date_range`](@ref) for the arguments, which are expressions, names of columns or values.
+
+```julia
+with_columns(df, date_ranges("first_day", "last_day") |> alias("days"))
+```
+"""
+date_ranges(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::Symbol = :both) =
+    _range(API.polars_expr_date_ranges, start, stop, interval, closed)
+
+_range(f, start, stop, interval, options...) =
+    Expr(f(_column_or_value(start), _column_or_value(stop), _str(_duration_string(interval))..., options...))
+
+export date_range, date_ranges
+
+"""
+    datetime_range(start, stop, interval="1d"; closed::Symbol=:both,
                    time_unit::Union{Nothing,Symbol}=nothing,
                    time_zone::Union{Nothing,AbstractString}=nothing)::Polars.Expr
 
 Create a column of type `Datetime` with a sequential range of datetimes from `start` to `stop`
-(inclusive or exclusive per `closed`), separated by `interval`, such as `"1h"` or `Hour(1)`, at resolution `time_unit`.
-`start` and `stop` are `DateTime`s, or expressions or names of columns with a single one; `stop` is named `end`
-upstream -- `end` is a reserved word in Julia. By default, `time_unit` is `:ns` if `interval` has
-nanoseconds, and `:us` otherwise.
+(inclusive or exclusive per `closed`), separated by `interval`, such as `"1h"` or `Hour(1)`, which can also be a
+keyword, at resolution `time_unit`. `start` and `stop` are `DateTime`s, or expressions or names of columns with a
+single one; `stop` is named `end` upstream -- `end` is a reserved word in Julia. By default, `time_unit` is `:ns` if
+`interval` has nanoseconds, and `:us` otherwise.
 
-Note: only the `start`/`stop`/`interval` argument combination is wrapped -- the `num_samples`-driven
-combination and the per-row `datetime_ranges` (list-valued) variant are not exposed by this
-package.
+See [`datetime_ranges`](@ref) for a range in each row.
 """
-function datetime_range(
-        start, stop; interval::DurationLike = "1d", closed::Symbol = :both,
-        time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing,
+datetime_range(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, options...) =
+    _datetime_range(API.polars_expr_datetime_range, start, stop, interval; options...)
+
+"""
+    datetime_ranges(start, stop, interval="1d"; closed::Symbol=:both,
+                    time_unit::Union{Nothing,Symbol}=nothing,
+                    time_zone::Union{Nothing,AbstractString}=nothing)::Polars.Expr
+
+Create a column of datetime ranges: a `List` column, whose value in each row is the range from `start` to `stop`.
+See [`datetime_range`](@ref) for the arguments, which are expressions, names of columns or values.
+"""
+datetime_ranges(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, options...) =
+    _datetime_range(API.polars_expr_datetime_ranges, start, stop, interval; options...)
+
+function _datetime_range(
+        f, start, stop, interval; closed::Symbol = :both,
+        time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing
     )
     time_unit = something(time_unit, occursin("ns", _duration_string(interval)) ? :ns : :us)
-    start = _column_or_value(start)
-    stop = _column_or_value(stop)
-    out = API.polars_expr_datetime_range(start, stop, _str(_duration_string(interval))..., closed, time_unit, _str(time_zone)...)
-    return Expr(out)
+    return _range(f, start, stop, interval, closed, time_unit, _str(time_zone)...)
 end
 
-export datetime_range
+export datetime_range, datetime_ranges
+
+const _DAY_START = Dates.Time(0)
+const _DAY_END = Dates.Time(23, 59, 59, 999, 999)
 
 """
-    time_range(start, stop; interval="1h", closed::Symbol=:both)::Polars.Expr
+    time_range(start=Time(0), stop=Time(23, 59, 59, 999, 999), interval="1h"; closed::Symbol=:both)::Polars.Expr
 
 Create a column of type `Time` with a sequential range of time values from `start` to `stop`
-(inclusive or exclusive per `closed`), separated by `interval`, such as `"1h"` or `Hour(1)`. `start` and `stop` are
-`Dates.Time`s, or expressions or names of columns with a single one; `stop` is named `end` upstream -- `end` is a reserved word in
-Julia.
+(inclusive or exclusive per `closed`), separated by `interval`, such as `"1h"` or `Hour(1)`, which can also be a
+keyword. `start` and `stop` are `Dates.Time`s, or expressions or names of columns with a single one; `stop` is named
+`end` upstream -- `end` is a reserved word in Julia. By default, the range is the whole day.
 
-Note: only the singular, row-independent range is wrapped -- the per-row `time_ranges`
-(list-valued) variant is not exposed by this package.
+See [`time_ranges`](@ref) for a range in each row.
 """
-function time_range(start, stop; interval::DurationLike = "1h", closed::Symbol = :both)
-    start = _column_or_value(start)
-    stop = _column_or_value(stop)
-    return Expr(API.polars_expr_time_range(start, stop, _str(_duration_string(interval))..., closed))
-end
+time_range(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; interval::DurationLike = every, closed::Symbol = :both) =
+    _range(API.polars_expr_time_range, start, stop, interval, closed)
 
-export time_range
+"""
+    time_ranges(start=Time(0), stop=Time(23, 59, 59, 999, 999), interval="1h"; closed::Symbol=:both)::Polars.Expr
+
+Create a column of time ranges: a `List` column, whose value in each row is the range from `start` to `stop`. See
+[`time_range`](@ref) for the arguments, which are expressions, names of columns or values.
+"""
+time_ranges(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; interval::DurationLike = every, closed::Symbol = :both) =
+    _range(API.polars_expr_time_ranges, start, stop, interval, closed)
+
+export time_range, time_ranges
+
+"""
+    linear_space(start, stop, num_samples; closed::Symbol=:both)::Polars.Expr
+
+Generate a series of equally-spaced points: `num_samples` of them from `start` to `stop`. Each of the three is a
+value, or an expression or the name of a column with a single one. `start` and `stop` can be numbers, `Date`s,
+`DateTime`s or lengths of time.
+
+`closed` is which of `start` and `stop` are among the points: `:both` (default), `:left`, `:right` or `:none`.
+
+```julia
+select(DataFrame(), linear_space(0, 1, 5))   # 0.0, 0.25, 0.5, 0.75, 1.0
+```
+
+Note: `stop` is named `end` in Python, which is a reserved word in Julia. Its name for the column is that of
+`start`, as in Python, or `literal` for a value.
+"""
+linear_space(start, stop, num_samples; closed::Symbol = :both) =
+    Expr(API.polars_expr_linear_space(_column_or_value(start), _column_or_value(stop), _column_or_value(num_samples), closed))
+
+"""
+    linear_spaces(start, stop, num_samples; closed::Symbol=:both, as_array::Bool=false)::Polars.Expr
+
+Create a column of linearly-spaced sequences: a `List` column, whose value in each row is the
+[`linear_space`](@ref) of `start`, `stop` and `num_samples` there. With `as_array`, it is an `Array` column, and
+`num_samples` has to be a number.
+"""
+linear_spaces(start, stop, num_samples; closed::Symbol = :both, as_array::Bool = false) = Expr(
+    API.polars_expr_linear_spaces(
+        _column_or_value(start), _column_or_value(stop), _column_or_value(num_samples), closed, as_array
+    )
+)
+
+export linear_space, linear_spaces
 
 """
     business_day_count(start, stop; week_mask=(true, true, true, true, true, false, false),

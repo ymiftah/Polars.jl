@@ -173,3 +173,29 @@ end
         @test only(collect(select(df, is_sorted(col("x"); rev, nulls_last))["x"]))
     end
 end
+
+@testset "arg_sort_by" begin
+    df = DataFrame((; x = [1, 3, missing, 2, 5], y = [2.0, NaN, 1.0, missing, 0.5], z = [5, 5, 1, 2, 2]))
+    order(exprs...; options...) = collect(select(df, arg_sort_by(exprs...; options...))[1])
+    @test order("z", "x") == order(["z", "x"]) == [2, 3, 4, 0, 1]
+    @test order("z", "x"; rev = [true, false]) == [0, 1, 3, 4, 2]
+    # nulls come first, in both directions
+    @test order("x"; rev = true) == order("x"; descending = true) == [2, 4, 1, 3, 0]
+    @test order("x"; nulls_last = true) == [0, 3, 1, 4, 2]
+    @test order("x", "z"; rev = true, nulls_last = [true, false]) == [4, 1, 3, 0, 2]
+    @test order("y") == [3, 4, 2, 0, 1]
+    @test order(-col("x"); maintain_order = true) == [2, 4, 1, 3, 0]
+    # equal rows
+    ones = DataFrame((; a = fill(1, 1000), b = 1:1000))
+    @test select(ones, arg_sort_by("a"; maintain_order = true))[1] == 0:999
+
+    out = select(df, arg_sort_by("z", "x"))
+    @test names(out) == ["z"] && eltype(out[1]) == UInt32
+    @test select(df, gather(col("z"), arg_sort_by("z")))[1] == [1, 2, 2, 5, 5]
+    @test size(select(head(df, 0), arg_sort_by("z", "x"))) == (0, 1)
+
+    @test_throws ArgumentError arg_sort_by("z", "x"; rev = [true])
+    @test_throws PolarsError arg_sort_by()
+    @test_throws PolarsError select(df, arg_sort_by("nope"))
+    @test_throws PolarsError arg_sort_by(col("*"))
+end

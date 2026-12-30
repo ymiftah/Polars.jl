@@ -1045,3 +1045,11 @@ end
     @test collect(unnest(decoded, "j")["ms"]) == [Millisecond(2)]
     @test_throws ArgumentError Strings.json_decode(col("j"), Hour) # which polars doesn't have
 end
+
+@testset "Strings.to_decimal" begin
+    df = DataFrame((; s = ["40.12", "3420.13", "-0.555", "x", missing, "1e3"]))
+    out = select(df, col("s") |> Strings.to_decimal(; scale = 2))[1]
+    @test eltype(out) == Union{Missing, Decimal{38, 2, Int128}}
+    @test isequal(string.(collect(out)), ["40.12", "3420.13", "-0.56", "missing", "missing", "1000.00"])
+    @test_throws PolarsError select(df, Strings.to_decimal(col("s"); scale = 39))
+end

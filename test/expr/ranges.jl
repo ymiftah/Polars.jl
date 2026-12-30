@@ -385,3 +385,64 @@ end
     @test_throws PolarsError run(int_ranges("s", "e"; dtype = Float64))
     @test_throws PolarsError select(DataFrame((; s = ["a"])), int_ranges("s", 3))
 end
+
+@testset "a range in each row: date_ranges, datetime_ranges, time_ranges" begin
+    lists(expr; df) = [ismissing(l) ? l : collect(l) for l in select(df, expr)[1]]
+    days(ds...) = Date.(2024, 1, collect(ds))
+    df = DataFrame(
+        (;
+            a = [Date(2024, 1, 1), Date(2024, 1, 3), missing, Date(2024, 2, 1)],
+            b = [Date(2024, 1, 3), Date(2024, 1, 3), Date(2024, 1, 1), Date(2024, 1, 1)],
+        )
+    )
+    @test isequal(lists(date_ranges("a", "b"); df), [days(1, 2, 3), days(3), missing, Date[]])
+    @test lists(date_ranges("b", Date(2024, 1, 10), Day(3); closed = :right); df) == [days(6, 9), days(6, 9), days(4, 7, 10), days(4, 7, 10)]
+    @test names(select(df, date_ranges("a", "b"))) == ["a"]
+
+    hours(d, hs...) = [DateTime(2024, 1, d) + Hour(h) for h in hs]
+    @test isequal(lists(datetime_ranges("a", "b", "12h"); df), [hours(1, 0, 12, 24, 36, 48), hours(3, 0), missing, DateTime[]])
+    paris = lists(datetime_ranges("a", "b", Day(1); closed = :none, time_unit = :ms, time_zone = "Europe/Paris"); df)
+    @test isequal(paris, [[ZonedDateTime(2024, 1, 2, tz"Europe/Paris")], ZonedDateTime[], missing, ZonedDateTime[]])
+
+    times = DataFrame((; a = [Time(1), Time(22), missing], b = [Time(3), Time(22), Time(1)]))
+    @test isequal(lists(time_ranges("a", "b"); df = times), [Time.([1, 2, 3]), [Time(22)], missing])
+    # to the end of the day
+    @test isequal(lists(time_ranges("a"; interval = "7h", closed = :left); df = times), [Time.([1, 8, 15, 22]), [Time(22)], missing])
+
+    for interval in ("0d", "12h")
+        @test_throws PolarsError select(df, date_ranges("a", "b", interval))
+    end
+end
+
+@testset "the interval as an argument, and the whole day" begin
+    first_day, last_day = Date(2024, 1, 31), Date(2024, 4, 30)
+    @test _col1(date_range(first_day, last_day, "1mo")) == _col1(date_range(first_day, last_day; interval = Month(1))) ==
+        [Date(2024, 1, 31), Date(2024, 2, 29), Date(2024, 3, 31), Date(2024, 4, 30)]
+    @test _col1(datetime_range(DateTime(2024), DateTime(2024, 1, 2), "12h"; closed = :left)) == [DateTime(2024), DateTime(2024, 1, 1, 12)]
+    @test _col1(time_range(; interval = "6h")) == Time.([0, 6, 12, 18])
+    @test _col1(time_range(Time(22))) == Time.([22, 23])
+end
+
+@testset "linear_space / linear_spaces" begin
+    @test _col1(linear_space(0, 1, 5)) == [0, 0.25, 0.5, 0.75, 1]
+    @test _col1(linear_space(0, 1, 4; closed = :left)) == [0, 0.25, 0.5, 0.75]
+    @test _col1(linear_space(0, 1, 4; closed = :right)) == [0.25, 0.5, 0.75, 1]
+    @test _col1(linear_space(0, 1, 4; closed = :none)) ≈ [0.2, 0.4, 0.6, 0.8]
+    @test _col1(linear_space(3, -1.5, 4)) == [3, 1.5, 0, -1.5]
+    @test _col1(linear_space(0, 1, 1)) == [0] && isempty(_col1(linear_space(0, 1, 0)))
+    @test eltype(_col1(linear_space(0.0f0, 1.0f0, 3))) == Float32
+    @test _col1(linear_space(Date(2024), Date(2024, 1, 2), 3)) == DateTime(2024) .+ Hour.([0, 12, 24])
+    @test _col1(linear_space(DateTime(2024), DateTime(2024, 1, 2), 3; closed = :left)) == DateTime(2024) .+ Hour.([0, 8, 16])
+
+    df = DataFrame((; i = [1, 2, 3], b = [2, missing, 5]))
+    @test _col1(linear_space(minimum(col("i")), maximum(col("i")), len()); df) == [1, 2, 3]
+    @test _names(linear_space(minimum(col("i")), 9, 3); df) == ["i"]
+    @test isequal(_col1(linear_spaces("i", "b", 3); df), [[1, 1.5, 2], missing, [3, 4, 5]])
+    @test _col1(linear_spaces(0, 6, "i"; closed = :right); df) == [[6], [3, 6], [2, 4, 6]]
+    @test _col1(linear_spaces("i", 10, 3; as_array = true); df) == [[1, 5.5, 10], [2, 6, 10], [3, 6.5, 10]]
+
+    @test_throws PolarsError select(_one(), linear_space(0, 1, -1))
+    @test_throws PolarsError select(_one(), linear_space(missing, 1, 3))
+    @test_throws PolarsError select(df, linear_space("i", "b", 3)) # more than one value
+    @test_throws PolarsError select(df, linear_spaces(0, 1, "i"; as_array = true))
+end

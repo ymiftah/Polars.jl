@@ -152,6 +152,7 @@ Polars.Strings.to_date
 Polars.Strings.to_datetime
 Polars.Strings.to_time
 Polars.Strings.to_integer
+Polars.Strings.to_decimal
 Polars.Strings.json_decode
 Polars.Strings.json_path_match
 ```

@@ -407,6 +407,8 @@ module Strings
     end
     @curry to_integer(; base = 10, dtype::Type{<:Integer} = Int64, strict::Bool = true)
 
+    @wrap_expr_method to_decimal(expr::Expr; scale::Integer) polars_expr_str_to_decimal "Convert a String column into a Decimal column with 38 digits, `scale` of them after the decimal point. Further decimals are rounded, and a string that isn't a number becomes `missing`." curried = true
+
     @wrap_expr_method extract_groups(expr::Expr, pat::AbstractString) polars_expr_str_extract_groups "Extracts every named capture group of the regex `pat` from the first match within each string of `expr`, into a `Struct` (see [Struct](@ref expr-struct)) with one field per named group. `pat` must be a plain string (not an `Expr`): the regex is compiled once, at plan time, to determine the output `Struct`'s field names."
 
     # `encode`, `decode` and `normalize` aren't exported either, as other packages have functions of these names.
@@ -415,7 +417,7 @@ module Strings
     # (`Strings.contains`, etc.); `using Polars.Strings` would otherwise clash with those.
     export slice, replace_all, extract, count_matches, to_date, to_datetime,
         pad_start, pad_end, find, replace_n, splitn, split_exact, extract_groups,
-        to_time, to_integer, json_decode, contains_any, replace_many, extract_many, find_many
+        to_time, to_integer, to_decimal, json_decode, contains_any, replace_many, extract_many, find_many
 end # module Strings
 
 export Strings

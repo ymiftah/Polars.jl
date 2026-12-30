@@ -558,3 +558,27 @@ end
         @test collect(collect(select(lazy(s), Polars.first(col("*"))); engine)[:a]) == [(f0 = "c0",)]
     end
 end
+
+@testset "max_by / min_by" begin
+    df = DataFrame(
+        (;
+            g = ["a", "a", "b", "b", "b"], x = [1, 3, missing, 2, 5], y = [2.0, NaN, 1.0, missing, 0.5],
+            z = [5, 5, 1, 2, 2], s = ["p", "q", missing, "r", "s"],
+        )
+    )
+    one(expr) = only(select(df, expr)[1])
+    # Of equal values, the first one counts. NaN and nulls in `by` are left out.
+    @test one(max_by(col("s"), "z")) == "p"
+    @test one(max_by(col("s"), "y")) == "p"
+    @test one(col("s") |> min_by("y")) == "s"
+    @test one(col("s") |> min_by(col("x"))) == "p"
+    @test one(col("s") |> max_by(-col("x"))) == "p"
+    @test one(max_by(col("x"), "s")) == 5
+    @test ismissing(only(select(head(df, 0), max_by(col("s"), "z"))[1]))
+
+    groups = agg(group_by(df, "g"; maintain_order = true), max_by(col("s"), "z"), min_by(col("x"), "y"))
+    @test groups["s"] == ["p", "r"]
+    @test groups["x"] == [1, 5]
+    @test select(df, max_by(col("s"), "z") |> over("g"))[1] == ["p", "p", "r", "r", "r"]
+    @test_throws PolarsError select(df, max_by(col("x"), lit([1, 2])))
+end

@@ -174,3 +174,21 @@ end
     @test isequal(collect(f[:literal]), [12.5, 24.5, missing])
     @test filter(df, foldl(&, [col("b") > 10, col("c") < 3]; init = lit(true)))[:b] == [20]
 end
+
+@testset "cum_sum_horizontal" begin
+    df = DataFrame((; x = [1, 3, missing], y = [2.0, NaN, 1.0], z = [5, 5, 1], s = ["p", missing, "q"]))
+    sums(exprs...; df = df) = unnest(select(df, cum_sum_horizontal(exprs...)), "cum_sum")
+    @test isequal(sums("z", "x"), DataFrame((; z = [5, 5, 1], x = [6, 8, missing])))
+    @test sums(["z", "x"]) == sums("z", "x")
+    @test isequal(collect(sums("z", "y")["y"]), [7.0, NaN, 2.0])
+    @test eltype(sums("z", "y")["z"]) == Float64
+    @test names(sums(col("z") * 2, col("x") |> alias("k"), lit(1) |> alias("one"))) == ["z", "k", "one"]
+    @test names(select(df, cum_sum_horizontal("x"))) == ["cum_sum"]
+    @test size(select(head(df, 0), cum_sum_horizontal("x", "z"))) == (0, 1)
+
+    flags = sums("a", "b"; df = DataFrame((; a = [true, false], b = [true, missing])))
+    @test isequal(collect(flags["b"]), [2, missing])
+    # A small type isn't widened.
+    small = sums("a", "b"; df = DataFrame((; a = UInt8[200], b = UInt8[100])))
+    @test small["b"] == UInt8[44]
+end
