@@ -296,9 +296,8 @@ end
         @test collect(out[1]) == [value]
     end
     for value in (Millisecond(Day(-99999)), Millisecond(Day(99999)))
-        # a Period literal is in nanoseconds where it fits (py-polars: microseconds)
         out = select(_dt_one(), lit(value))
-        @test eltype(out[1]) == Nanosecond
+        @test eltype(out[1]) == Microsecond
         @test collect(out[1]) == [value]
     end
     value = Millisecond(Day(99999))

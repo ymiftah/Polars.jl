@@ -63,6 +63,16 @@ function item(series::Series)
     length(series) == 1 || error("item() requires a Series of length 1, got length $(length(series))")
     return series[1]
 end
+# DataDecimals.jl would round these to the digits of the values. They are `Float64`s, as in an expression.
+const _DecimalSeries = Series{<:Union{Missing, Decimal}}
+_floats(series::_DecimalSeries) = [_float(x) for x in collect(series)]
+_float(x) = ismissing(x) ? missing : Float64(x)
+Statistics.mean(series::_DecimalSeries) = _float(sum(series)) / length(series)
+Statistics.median(series::_DecimalSeries) = median(_floats(series))
+Statistics.std(series::_DecimalSeries; options...) = std(_floats(series); options...)
+Statistics.var(series::_DecimalSeries; options...) = var(_floats(series); options...)
+Statistics.quantile(series::_DecimalSeries, p::Union{Real, AbstractArray{<:Real}}; options...) = quantile(_floats(series), p; options...)
+
 # No `Base.eltype(::Series{T}) where {T} = T` method is needed: `Series{T} <: AbstractVector{T}`
 # gets it for free from `AbstractArray`'s own default (`eltype(::Type{<:AbstractArray{T}}) where
 # T = T`), which folds to the same `Core.Const` field-type extraction.
@@ -172,8 +182,7 @@ Returns the raw polars dtype code of `series`, as one of the `API.PolarsValueTyp
 (e.g. `API.PolarsValueTypeInt64`). This is the low-level dtype code, not a Julia `Type` -- for
 plain dtypes it agrees with `eltype(series)` (modulo `missing`-wrapping), but it also distinguishes
 cases the `Series{T}` type parameter can't represent on its own, e.g. Datetime (no time
-unit/timezone) or Categorical (no `T` at all, since categorical columns don't materialize to
-Julia -- see `docs/src/limitations.md`).
+unit/timezone). A Categorical or an Enum has the code of a String. `select(df, Selectors.categorical())` finds them.
 """
 function dtype(series)
     return API.polars_series_type(series)

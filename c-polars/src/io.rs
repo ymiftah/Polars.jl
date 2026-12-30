@@ -267,6 +267,40 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_parquet_sources(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Sets the types of the partition columns of a hive partitioned dataset, for a scan of Parquet or IPC files.
+/// `schema` is a frame with these columns, or null, and `try_parse_dates` whether to look for dates and
+/// times in the columns that it doesn't have.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_scan_set_hive_types(
+    lf: *mut polars_lazy_frame_t,
+    schema: *const polars_dataframe_t,
+    try_parse_dates: bool,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let mut lf = (*lf).inner.clone();
+        let mut plan = &mut lf.logical_plan;
+        // A row index comes after the scan.
+        while let DslPlan::MapFunction { input, .. } = plan {
+            plan = Arc::make_mut(input);
+        }
+        let DslPlan::Scan {
+            unified_scan_args,
+            cached_ir,
+            ..
+        } = plan
+        else {
+            return crate::make_error("not a scan of files");
+        };
+        let options = &mut unified_scan_args.hive_options;
+        options.schema = schema.as_ref().map(|df| df.inner.schema().clone());
+        options.try_parse_dates = try_parse_dates;
+        *cached_ir = Default::default();
+        *out = make_lazy_frame(lf);
+        std::ptr::null()
+    })
+}
+
 unsafe fn scan_parquet(
     sources: ScanSources,
     cloud_options: Option<CloudOptions>,

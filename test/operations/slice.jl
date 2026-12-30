@@ -20,6 +20,20 @@
         @test select(s, slice(col("a"), offset, len))[:a] == expected
     end
 
-    # negative `n` is rejected here (see the `head` docstring)
-    @test_throws ArgumentError limit(DataFrame((; a = 0:9)), -7)
+    @test limit(DataFrame((; a = 0:9)), -7)[:a] == 0:2
+end
+
+# As `head`, `tail` and `slice` of Python's DataFrame. Those of a LazyFrame refuse a negative number.
+@testset "a negative number of rows leaves out that many" begin
+    df = DataFrame((; a = 1:5))
+    rows(x) = collect(x["a"])
+    @test rows(head(df, -1)) == 1:4 && rows(tail(df, -1)) == 2:5
+    @test rows(limit(df, -2)) == 1:3 && rows(limit(DataFrame((; a = 1:9)))) == 1:5
+    @test isempty(rows(head(df, -5))) && isempty(rows(tail(df, -9)))
+    @test rows(slice(df, 1, -1)) == 2:4 && rows(slice(df, 0, -2)) == 1:3
+    @test isempty(rows(slice(df, 3, -4)))
+    @test rows(slice(df, 2)) == 3:5 && rows(slice(df, -2)) == 4:5 && rows(collect(slice(lazy(df), 2))) == 3:5
+    @test_throws ArgumentError head(lazy(df), -1)
+    @test_throws ArgumentError tail(lazy(df), -1)
+    @test_throws ArgumentError slice(lazy(df), 0, -1)
 end

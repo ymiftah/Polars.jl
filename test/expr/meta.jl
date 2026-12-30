@@ -147,7 +147,7 @@ end
 end
 
 @testset "an expression is shown as polars writes it" begin
-    @test repr(col("a") + 1) == "[(col(\"a\")) + (1)]"
+    @test repr(col("a") + 1) == "[(col(\"a\")) + (dyn int: 1)]"
     @test repr(MIME"text/plain"(), col("é") |> sum |> alias("s")) == "col(\"é\").sum().alias(\"s\")"
     @test repr([col("a")]) == "Polars.Expr[col(\"a\")]"
     @test startswith(repr(Selectors.numeric()), "Selector: cs.numeric()")

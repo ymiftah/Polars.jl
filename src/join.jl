@@ -1,7 +1,7 @@
 function _join(
         a::LazyFrame, b::LazyFrame, exprs_a::Vector, exprs_b::Vector, how;
         suffix::Union{Nothing, AbstractString} = nothing,
-        coalesce::Symbol = :join_specific,
+        coalesce::Union{Symbol, Bool} = :join_specific,
         validate::Symbol = :many_to_many,
         nulls_equal::Bool = false,
         maintain_order::Symbol = :none
@@ -11,6 +11,7 @@ function _join(
     # `:streaming` engines) -- caught by `guard_error`'s `catch_unwind` rather than aborting the
     # process, but there is no working codepath behind it to expose. The FFI parameter stays
     # (always null here) so a future polars upgrade that fixes this needs only a Julia-side change.
+    coalesce isa Bool && (coalesce = coalesce ? :coalesce_columns : :keep_columns)
     exprs_a = _expr_vector(exprs_a)
     exprs_b = _expr_vector(exprs_b)
     out = polars_lazy_frame_join(
@@ -50,13 +51,15 @@ for (jl_name, how, description) in (
     Joins `a` (left) and `b` (right), $description. `on` (or `on_a`/`on_b`, when the join key is
     named differently in each frame) is a column name/expression, or a `Vector` of them for a
     multi-column join. `a`/`b` can each be a `DataFrame` or a `LazyFrame` (mixing the two is not
-    supported -- both must be the same kind).
+    supported -- both must be the same kind). The keys can also be keywords, as in Python: `on`, or `left_on`
+    and `right_on`.
 
     - `suffix`: appended to a right-side column name that collides with a left-side one (upstream
       default: `"_right"`, applied when `suffix` is left `nothing`).
     - `coalesce`: how to handle same-named join-key columns in the output -- `:join_specific`
       (default; coalesces for inner/left/right, keeps both for outer/cross/semi/anti),
-      `:coalesce_columns` (always coalesce into one column), or `:keep_columns` (always keep both).
+      `:coalesce_columns` or `true` (always coalesce into one column), or `:keep_columns` or `false` (always
+      keep both).
     - `validate`: raises a `PolarsError` if the key-uniqueness assumption doesn't hold --
       `:many_to_many` (default, no check), `:many_to_one`/`:one_to_many`/`:one_to_one`.
     - `nulls_equal`: whether a `null` key on one side matches a `null` key on the other (default
@@ -66,6 +69,8 @@ for (jl_name, how, description) in (
       `:right_left`.
     """
     @eval begin
+        $jl_name(a::Union{DataFrame, LazyFrame}, b::Union{DataFrame, LazyFrame}; on = nothing, left_on = on, right_on = on, kwargs...) =
+            $jl_name(a, b, _join_keys($(QuoteNode(jl_name)), left_on, right_on)...; kwargs...)
         $jl_name(a::Union{DataFrame, LazyFrame}, b::Union{DataFrame, LazyFrame}, expr; kwargs...) =
             $jl_name(a, b, expr, expr; kwargs...)
         $jl_name(a::DataFrame, b::DataFrame, exprs_a, exprs_b; kwargs...) =
@@ -76,6 +81,11 @@ for (jl_name, how, description) in (
             _join(a, b, exprs_a, exprs_b, API.$how; kwargs...)
         @doc $doc $jl_name
     end
+end
+
+function _join_keys(name, left_on, right_on)
+    left_on === nothing || right_on === nothing || return (left_on, right_on)
+    throw(ArgumentError("$name needs the columns to join on: `$name(a, b, \"key\")`, or `$name(a, b, \"key_a\", \"key_b\")` if their names differ"))
 end
 
 """
@@ -138,7 +148,7 @@ _check_join_predicate(predicate::Union{Bool, Missing}) = throw(
 
 """
     join_asof(a, b, on; by=String[], by_left=String[], by_right=String[], strategy::Symbol=:backward,
-              tolerance=nothing, allow_eq::Bool=true, check_sortedness::Bool=true,
+              tolerance=nothing, allow_exact_matches::Bool=true, check_sortedness::Bool=true,
               suffix=nothing, nulls_equal::Bool=false)
 
 Joins `a` (left) and `b` (right) on the nearest key in `on` (columns/expressions, typically
@@ -154,13 +164,16 @@ right row `>=` the left key), or `:nearest`.
   duration specified as a string, for example `"5m"`, `"2h15m"` or `"1d6h"`, or as a `Dates.Period`, if it is temporal. Note:
   a number for a temporal column counts in the unit that it is stored in: microseconds for one made of
   `DateTime`s, nanoseconds for `Time`s and days for `Date`s.
-- `allow_eq`: whether an exactly-equal key counts as a match (default `true`).
+- `allow_exact_matches`: whether an exactly-equal key counts as a match (default `true`). It can also be called
+  `allow_eq`.
 - `check_sortedness`: validate that `on` is sorted within each `by` group before joining (default
   `true`); upstream requires `on` to be sorted regardless, this only controls whether a violation
   is caught with a clear error or produces silently wrong results.
 - `suffix`/`nulls_equal`/`maintain_order`: same as the other join verbs, see [`innerjoin`](@ref).
 """
 join_asof(a, b, on; kwargs...) = join_asof(a, b, on, on; kwargs...)
+join_asof(a, b; on = nothing, left_on = on, right_on = on, kwargs...) =
+    join_asof(a, b, _join_keys(:join_asof, left_on, right_on)...; kwargs...)
 join_asof(a::DataFrame, b::DataFrame, on_a, on_b; kwargs...) =
     join_asof(lazy(a), lazy(b), on_a, on_b; kwargs...) |> collect
 function join_asof(
@@ -171,6 +184,7 @@ function join_asof(
         strategy::Symbol = :backward,
         tolerance::Union{Nothing, Real, DurationLike} = nothing,
         allow_eq::Bool = true,
+        allow_exact_matches::Bool = allow_eq,
         check_sortedness::Bool = true,
         suffix::Union{Nothing, AbstractString} = nothing,
         nulls_equal::Bool = false,
@@ -193,7 +207,7 @@ function join_asof(
     tolerance isa Integer && tolerance > typemax(Int64) &&
         throw(ArgumentError("tolerance must be at most $(typemax(Int64)), got $tolerance"))
     keys = (a, b, on_a, on_b, _names(by_left)..., _names(by_right)...)
-    options = (allow_eq, check_sortedness, _str(suffix)..., nulls_equal, maintain_order)
+    options = (allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal, maintain_order)
     out = if tolerance isa Real
         polars_lazy_frame_join_asof_with_tolerance(
             keys..., strategy, _str(nothing)..., Nullable(tolerance isa Integer ? tolerance : nothing),
@@ -262,7 +276,7 @@ function update(
     join = get((left = leftjoin, inner = innerjoin, full = outerjoin), how, nothing)
     join === nothing && throw(ArgumentError("update: `how` must be :left, :inner or :full, got :$how"))
     on_a, on_b = String.(_name_vector(on_a)), String.(_name_vector(on_b))
-    names_a, names_b = (String.(first(_names_and_types(frame))) for frame in (a, b))
+    names_a, names_b = (first(_names_and_types(frame)) for frame in (a, b))
     for (on, names, side) in ((on_a, names_a, "first"), (on_b, names_b, "second")), name in on
         name in names || throw(ArgumentError("update: the $side frame has no column `$name` to join on"))
     end

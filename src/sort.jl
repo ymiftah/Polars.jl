@@ -1,6 +1,6 @@
 """
-    sort(df::LazyFrame, exprs...; rev=false, stable=true, nulls_last=false)::LazyFrame
-    sort(df::DataFrame, exprs...; rev=false, stable=true, nulls_last=false)::DataFrame
+    sort(df::LazyFrame, exprs...; rev=false, nulls_last=false, stable=true)::LazyFrame
+    sort(df::DataFrame, exprs...; rev=false, nulls_last=false, stable=true)::DataFrame
 
 Add a sort operation to the logical plan. Sorts `df` by the provided list of expressions, which
 are turned into concrete columns before sorting.
@@ -11,6 +11,9 @@ can also be provided as an array of booleans of the same size as the provided ex
 are still in the same order after sorting the dataframe.
  - The `nulls_last` keyword argument indicates whether the null values in the dataframe should be
 placed last or first in the resulting sorted dataframe. They come first by default, also with `rev`.
+It can also be an array of booleans, one for each of the expressions.
+
+Python's names `descending` for `rev` and `maintain_order` for `stable` work too.
 
 `exprs` may also be given as a single vector -- `sort(df, [:a, :b])` is the same as
 `sort(df, :a, :b)`.
@@ -53,28 +56,26 @@ julia> sort(df, col("letters"); rev=true)
        b
 ```
 """
-Base.sort(df::LazyFrame, exprs...; rev = false, stable = true, nulls_last = false) =
-    _sort!(clone(df), collect(exprs)::Vector, rev, stable, nulls_last)
-Base.sort(df::DataFrame, exprs...; rev = false, stable = true, nulls_last = false) =
-    _sort!(lazy(df), collect(exprs)::Vector, rev, stable, nulls_last) |> _collect_eager(df)
+Base.sort(df::DataFrame, exprs...; options...) = sort(lazy(df), exprs...; options...) |> _collect_eager(df)
+Base.sort(
+    df::LazyFrame, exprs...; by = exprs, rev = false, descending = rev, stable::Bool = true, maintain_order::Bool = stable,
+    nulls_last = false
+) = _sort!(clone(df), by isa Tuple ? Any[by...] : Any[by], descending, maintain_order, nulls_last)
 
 """
-    _descending(rev, n_keys::Int)::Vector{Bool}
+    _flags(rev, n_keys::Int, name = "rev")::Vector{Bool}
 
-A `rev` argument as one flag per sort key.
+The argument called `name`, such as `rev`, as one flag per sort key.
 
 Always a fresh `Vector{Bool}`: it crosses the ccall as a `Ptr{Bool}`, and Julia converts an array of
 any other element type to that without complaint, so Rust would read its raw bytes as the flags.
 """
-function _descending(rev, n_keys::Int)
-    descending = rev isa Bool ? fill(rev, n_keys) : collect(Bool, rev)
-    length(descending) == n_keys || throw(
-        ArgumentError(
-            "rev must have one entry per key expression (got $n_keys expressions and " *
-                "$(length(descending)) rev)"
-        )
+function _flags(rev, n_keys::Int, name = "rev")
+    flags = rev isa Bool ? fill(rev, n_keys) : collect(Bool, rev)
+    length(flags) == n_keys || throw(
+        ArgumentError("$name must have one entry per key expression (got $n_keys expressions and $(length(flags)) $name)")
     )
-    return descending
+    return flags
 end
 
 function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
@@ -83,7 +84,12 @@ function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
     # by a prefix of the keys.
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
-    API.polars_lazy_frame_sort(df, exprs, nexprs, _descending(rev, nexprs), nulls_last, stable)
+    if nulls_last isa Bool
+        API.polars_lazy_frame_sort(df, exprs, nexprs, _flags(rev, nexprs), nulls_last, stable)
+    else
+        nulls_last = _flags(nulls_last, nexprs, "nulls_last")
+        API.polars_lazy_frame_sort_nulls_last(df, exprs, nexprs, _flags(rev, nexprs), nulls_last, stable)
+    end
     return df
 end
 
@@ -100,12 +106,11 @@ regardless of what's requested, so this package doesn't expose a parameter that 
 ignores.
 
 `exprs` may also be given as a single vector -- `top_k(df, k, [:a, :b])` is the same as
-`top_k(df, k, :a, :b)`.
+`top_k(df, k, :a, :b)`. Python's keywords `by` and `reverse`, for `rev`, work too.
 """
-top_k(df::LazyFrame, k::Integer, exprs...; rev = false, stable = true) =
-    _top_or_bottom_k!(clone(df), k, collect(exprs)::Vector, rev, stable, false)
-top_k(df::DataFrame, k::Integer, exprs...; rev = false, stable = true) =
-    _top_or_bottom_k!(lazy(df), k, collect(exprs)::Vector, rev, stable, false) |> _collect_eager(df)
+top_k(df::DataFrame, k::Integer, exprs...; options...) = top_k(lazy(df), k, exprs...; options...) |> _collect_eager(df)
+top_k(df::LazyFrame, k::Integer, exprs...; by = exprs, rev = false, reverse = rev, stable = true) =
+    _top_or_bottom_k!(clone(df), k, by === exprs ? Any[exprs...] : Any[by], reverse, stable, false)
 
 """
     bottom_k(df::LazyFrame, k::Integer, exprs...; rev=false, stable=true)::LazyFrame
@@ -114,10 +119,9 @@ top_k(df::DataFrame, k::Integer, exprs...; rev = false, stable = true) =
 The complement of [`top_k`](@ref): returns the `k` rows of `df` with the smallest values of
 `exprs`. See [`top_k`](@ref) for the parameters.
 """
-bottom_k(df::LazyFrame, k::Integer, exprs...; rev = false, stable = true) =
-    _top_or_bottom_k!(clone(df), k, collect(exprs)::Vector, rev, stable, true)
-bottom_k(df::DataFrame, k::Integer, exprs...; rev = false, stable = true) =
-    _top_or_bottom_k!(lazy(df), k, collect(exprs)::Vector, rev, stable, true) |> _collect_eager(df)
+bottom_k(df::DataFrame, k::Integer, exprs...; options...) = bottom_k(lazy(df), k, exprs...; options...) |> _collect_eager(df)
+bottom_k(df::LazyFrame, k::Integer, exprs...; by = exprs, rev = false, reverse = rev, stable = true) =
+    _top_or_bottom_k!(clone(df), k, by === exprs ? Any[exprs...] : Any[by], reverse, stable, true)
 
 function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable, bottom::Bool)
     # See the identical comment in `_sort!`: the key count must come from the flattened list, not
@@ -125,29 +129,35 @@ function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
     f = bottom ? API.polars_lazy_frame_bottom_k : API.polars_lazy_frame_top_k
-    f(df, k, exprs, nexprs, _descending(rev, nexprs), stable)
+    f(df, k, exprs, nexprs, _flags(rev, nexprs), stable)
     return df
 end
 
 export top_k, bottom_k
 
 """
-    slice(df::LazyFrame, offset::Integer, length::Integer)::LazyFrame
-    slice(df::DataFrame, offset::Integer, length::Integer)::DataFrame
+    slice(df::LazyFrame, offset::Integer, length=nothing)::LazyFrame
+    slice(df::DataFrame, offset::Integer, length=nothing)::DataFrame
 
 Slice `df` using an `offset` (starting row) and a `length`. If `offset` is negative, it is counted
 from the end of the frame -- e.g. `slice(df, -5, 3)` gets three rows, starting at the row fifth
 from the end. If `offset` and `length` are such that the slice extends beyond the end of the
 frame, the portion between `offset` and the end is returned, so the result has fewer than `length`
-rows.
+rows. Without `length`, it is all rows from `offset` on. For a `DataFrame`, a negative `length` leaves out
+the last `-length` rows.
 
 Note: distinct from the `Expr`-level [`slice`](@ref), which slices one expression's own result,
 not the whole frame's rows.
 """
-slice(df::LazyFrame, offset::Integer, length::Integer) = _slice!(clone(df), offset, length)
-slice(df::DataFrame, offset::Integer, length::Integer) = _slice!(lazy(df), offset, length) |> _collect_eager(df)
+slice(df::LazyFrame, offset::Integer, length::Union{Nothing, Integer} = nothing) = _slice!(clone(df), offset, length)
+function slice(df::DataFrame, offset::Integer, length::Union{Nothing, Integer} = nothing)
+    length !== nothing && length < 0 && (length = max(size(df, 1) - offset + length, 0)) # as in Python
+    return _slice!(lazy(df), offset, length) |> _collect_eager(df)
+end
 
-function _slice!(df::LazyFrame, offset::Integer, length::Integer)
+function _slice!(df::LazyFrame, offset::Integer, length::Union{Nothing, Integer})
+    length === nothing && (length = typemax(UInt32))
+    length >= 0 || throw(ArgumentError("slice: length must not be negative for a LazyFrame, got $length"))
     API.polars_lazy_frame_slice(df, offset, length)
     return df
 end

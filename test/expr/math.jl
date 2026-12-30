@@ -71,7 +71,7 @@ end
         )
     )
 
-    r_str = select(df_types, alias(is_between(col("str"), "aaa", "s"), "b"))
+    r_str = select(df_types, alias(is_between(col("str"), lit("aaa"), lit("s")), "b"))
     @test r_str[:b] == [false, false, true]
 
     r_dt = select(df_types, alias(is_between(col("dt"), Date(2020, 1, 15), Date(2020, 3, 1)), "b"))

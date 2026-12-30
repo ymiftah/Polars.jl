@@ -48,7 +48,7 @@ end
 @testset "format: bad placeholders and arguments" begin
     df = DataFrame((; x = [1, 2]))
     @test_throws PolarsError select(df, format("{} {}", lit(1)))
-    @test_throws "Use `lit`" format("{}", 1)
+    @test select(df, format("{}", 1))[1] == ["1"] && select(df, format("{}-{}", 1.5, "x"))[1] == ["1.5-1", "1.5-2"]
 end
 
 # py-polars: functions/as_datatype/test_concat_arr.py::test_concat_arr
@@ -113,11 +113,11 @@ end
     df = DataFrame((; a = [1, 4], b = [3, 2]))
     for (inputs, low, high) in (
             ((["a", "b"],), [1, 2], [3, 4]), (("a", "b"), [1, 2], [3, 4]), (("a", lit(3)), [1, 3], [3, 4]),
+            (("a", 3), [1, 3], [3, 4]), ((["a", 3],), [1, 3], [3, 4]),
         )
         @test vals(df, min_horizontal(inputs...)) == low
         @test vals(df, max_horizontal(inputs...)) == high
     end
-    @test_throws "Use `lit`" min_horizontal("a", 3)
 end
 
 # py-polars: operations/aggregation/test_horizontal.py::test_sum_null_dtype

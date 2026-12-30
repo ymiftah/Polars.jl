@@ -875,6 +875,27 @@ expr_fn!(polars_expr_sort_by(
     )
 });
 
+expr_fn!(
+    /// As `polars_expr_sort_by`, but with a `nulls_last` for each of the `by`.
+    polars_expr_sort_by_nulls_last(
+        expr: Expr,
+        by: *const *const polars_expr_t,
+        n_by: usize,
+        descending: *const bool,
+        nulls_last: *const bool,
+        maintain_order: bool,
+    ) => {
+        let options = SortMultipleOptions {
+            descending: read_bool_mask(descending, n_by),
+            nulls_last: read_bool_mask(nulls_last, n_by),
+            maintain_order,
+            multithreaded: true,
+            limit: None,
+        };
+        expr.sort_by(read_exprs(by, n_by), options)
+    }
+);
+
 expr_fn!(polars_expr_quantile(expr: Expr, quantile: Expr, method: polars_quantile_method_t) => {
     expr.quantile(quantile, method.to_quantile_method())
 });
@@ -1196,6 +1217,15 @@ expr_fn!(polars_expr_rank(expr: Expr, method: polars_rank_method_t, descending: 
     expr.rank(options, None)
 });
 
+// `rank` with the method `random`, for which `polars_expr_rank` can't take the seed.
+expr_fn!(polars_expr_rank_random(expr: Expr, descending: bool, seed: *const u64) => {
+    let options = RankOptions {
+        method: RankMethod::Random,
+        descending,
+    };
+    expr.rank(options, seed.as_ref().copied())
+});
+
 expr_fn!(polars_expr_sample_n(
     expr: Expr,
     n: Expr,
@@ -1204,6 +1234,22 @@ expr_fn!(polars_expr_sample_n(
     seed: *const u64,
 ) => {
     expr.sample_n(n, with_replacement, Some(shuffle), seed.as_ref().copied())
+});
+
+// Python's default for `shuffle`, which the two others can't take: whichever order is the fastest.
+expr_fn!(polars_expr_sample_any_order(
+    expr: Expr,
+    amount: Expr,
+    is_fraction: bool,
+    with_replacement: bool,
+    seed: *const u64,
+) => {
+    let seed = seed.as_ref().copied();
+    if is_fraction {
+        expr.sample_frac(amount, with_replacement, None, seed)
+    } else {
+        expr.sample_n(amount, with_replacement, None, seed)
+    }
 });
 
 expr_fn!(polars_expr_sample_frac(
@@ -1584,6 +1630,10 @@ gen_impl_expr_binary_str!(polars_expr_str_strip_chars, StringNameSpace::strip_ch
 gen_impl_expr_binary_str!(polars_expr_str_strip_prefix, StringNameSpace::strip_prefix);
 gen_impl_expr_binary_str!(polars_expr_str_strip_suffix, StringNameSpace::strip_suffix);
 gen_impl_expr_binary_str!(polars_expr_str_split, StringNameSpace::split);
+gen_impl_expr_binary_str!(
+    polars_expr_str_split_inclusive,
+    StringNameSpace::split_inclusive
+);
 gen_impl_expr_binary_str!(polars_expr_str_extract_all, StringNameSpace::extract_all);
 gen_impl_expr_binary_str!(polars_expr_str_zfill, StringNameSpace::zfill);
 gen_impl_expr_binary_str!(polars_expr_str_head, StringNameSpace::head);
@@ -1724,6 +1774,33 @@ try_expr_fn!(polars_expr_str_to_datetime(
     expr.str()
         .to_datetime(Some(time_unit), None, options, string_literal("raise"))
 });
+
+try_expr_fn!(
+    /// As `polars_expr_str_to_datetime`, but into a time zone. `ambiguous` is what to do with a time that
+    /// the zone has twice.
+    polars_expr_str_to_datetime_in_zone(
+        expr: Expr,
+        format: *const u8,
+        format_len: usize,
+        time_unit: polars_time_unit_t,
+        tz: *const u8,
+        tz_len: usize,
+        strict: bool,
+        exact: bool,
+        ambiguous: Expr,
+    ) => {
+        let options = StrptimeOptions {
+            format: read_opt_str(format, format_len)?,
+            strict,
+            exact,
+            cache: true,
+        };
+        let time_unit = time_unit.to_time_unit()?;
+        let tz = read_opt_str(tz, tz_len)?;
+        let time_zone = TimeZone::opt_try_new(tz)?;
+        expr.str().to_datetime(Some(time_unit), time_zone, options, ambiguous)
+    }
+);
 
 try_expr_fn!(
     polars_expr_str_to_integer(a: Expr, base: Expr, dtype: polars_value_type_t, strict: bool) => {
@@ -2262,6 +2339,87 @@ try_expr_fn!(
     }
 );
 
+try_expr_fn!(
+    /// The columns with the dtype of any of these series, whose values aren't read.
+    polars_expr_selector_dtypes_of(series: *const *mut polars_series_t, n: usize) => {
+        let columns = crate::ffi_util::read_series(series, n);
+        let dtypes: Vec<DataType> = columns.iter().map(|column| column.dtype().clone()).collect();
+        Expr::Selector(Selector::ByDType(DataTypeSelector::AnyOf(dtypes.into())))
+    }
+);
+
+fn time_unit_set(ns: bool, us: bool, ms: bool) -> TimeUnitSet {
+    let mut units = TimeUnitSet::empty();
+    units.set(TimeUnitSet::NANO_SECONDS, ns);
+    units.set(TimeUnitSet::MICRO_SECONDS, us);
+    units.set(TimeUnitSet::MILLI_SECONDS, ms);
+    units
+}
+
+expr_fn!(
+    /// Duration columns with one of the units.
+    polars_expr_selector_duration(ns: bool, us: bool, ms: bool) => {
+        let dtypes = DataTypeSelector::Duration(time_unit_set(ns, us, ms));
+        Expr::Selector(Selector::ByDType(dtypes))
+    }
+);
+
+try_expr_fn!(
+    /// Datetime columns with one of the units, and with one of the time zones, where `"*"` is any of them.
+    /// Those without a time zone are selected if `naive`.
+    polars_expr_selector_datetime(
+        ns: bool,
+        us: bool,
+        ms: bool,
+        zones: *const *const u8,
+        zone_lens: *const usize,
+        n_zones: usize,
+        naive: bool,
+    ) => {
+        let zones = crate::ffi_util::read_names(zones, zone_lens, n_zones)?;
+        let any = zones.iter().any(|zone| zone == "*");
+        let named = zones
+            .into_iter()
+            .filter(|zone| zone != "*")
+            .map(|zone| TimeZone::opt_try_new(Some(zone)))
+            .collect::<PolarsResult<Vec<_>>>()?;
+        let named: Vec<TimeZone> = named.into_iter().flatten().collect();
+        let zones = match (any, naive) {
+            (true, true) => TimeZoneSet::Any,
+            (true, false) => TimeZoneSet::AnySet,
+            (false, true) if named.is_empty() => TimeZoneSet::Unset,
+            (false, true) => TimeZoneSet::UnsetOrAnyOf(named.into()),
+            (false, false) => TimeZoneSet::AnyOf(named.into()),
+        };
+        let dtypes = DataTypeSelector::Datetime(time_unit_set(ns, us, ms), zones);
+        Expr::Selector(Selector::ByDType(dtypes))
+    }
+);
+
+try_expr_fn!(
+    /// List columns, or Array columns if `is_array`, whose elements have a dtype that `inner` selects, and with
+    /// that `width`. Null pointers stand for any.
+    polars_expr_selector_nested_of(
+        inner: *const polars_expr_t,
+        is_array: bool,
+        width: *const usize,
+    ) => {
+        let inner = match inner.as_ref() {
+            None => None,
+            Some(inner) => {
+                let dtypes = expect_selector(inner)?.to_dtype_selector();
+                let dtypes = dtypes.ok_or("the elements can only be selected by their data type")?;
+                Some(Arc::new(dtypes))
+            }
+        };
+        let dtypes = match is_array {
+            true => DataTypeSelector::Array(inner, width.as_ref().copied()),
+            false => DataTypeSelector::List(inner),
+        };
+        Expr::Selector(Selector::ByDType(dtypes))
+    }
+);
+
 /// Extracts the `Selector` inside an `Expr::Selector(...)`, or a clear error otherwise. Backs the
 /// combinators below, which the gap-closure plan deliberately restricts to Selector-Selector
 /// operands only: mixing in a bare `Expr` (e.g. `Selectors.numeric() | col("x")`) is rejected
@@ -2434,6 +2592,14 @@ try_expr_fn!(
     ) => {
         let bins = bins.as_ref().map(|bins| bins.inner.clone());
         expr.hist(bins, bin_count.as_ref().copied(), include_category, include_breakpoint)
+    }
+);
+
+try_expr_fn!(
+    /// Casts to the dtype of `dtype`, whose values aren't read.
+    polars_expr_cast_to_dtype_of(expr: Expr, dtype: *const polars_series_t, strict: bool) => {
+        let dtype = (*dtype).inner.dtype().clone();
+        if strict { expr.strict_cast(dtype) } else { expr.cast(dtype) }
     }
 );
 

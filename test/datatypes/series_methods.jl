@@ -48,7 +48,7 @@ end
         d = describe(DataFrame([Series("s", values)]))
         Dict(collect(d[1]) .=> collect(d[2]))
     end
-    number(d, key) = parse(Float64, d[key])
+    number(d, key) = d[key]
 
     # py-polars: series/test_describe.py::test_series_describe_null
     d = stats([missing, missing])
@@ -366,4 +366,33 @@ end
     out = unnest(select(DataFrame((; y = [Int[], Int[], Int[]])), Lists.to_struct(col("y"), String[])), "y")
     @test size(out, 2) == 0
     @test_broken size(out) == (0, 0)
+end
+
+@testset "statistics of decimals" begin
+    s = Series("a", [dec"1.10", dec"1.25", dec"1.26"])
+    # As in Python, floats, except for those that are one of the values, or their sum.
+    @test mean(s) ≈ 1.2033333333333334 && median(s) == 1.25 && std(s) ≈ 0.08962886439832497 && var(s) ≈ 0.008033333333333325
+    @test quantile(s, 0.3) ≈ 1.19 # between two of the values, as for any vector, where Python takes the nearest one
+    @test sum(s) == dec"3.61" && minimum(s) == dec"1.10"
+    # A null makes it `missing`, as for any other vector of Julia.
+    @test ismissing(mean(Series("a", [dec"1.10", missing])))
+end
+
+@testset "value_counts and n_unique of a Series" begin
+    s = Series("v", ["b", "a", "b", missing, "b"])
+    counts = value_counts(s; sort = true)
+    @test names(counts) == ["v", "count"] && collect(counts["count"]) == [3, 1, 1] && counts["v"][1] == "b"
+    @test names(value_counts(s; name = "n")) == ["v", "n"]
+    @test sum(value_counts(s; normalize = true)["count"]) ≈ 1
+    @test n_unique(s) == 3 && n_unique(Series("v", Int[])) == 0
+end
+
+@testset "all values of a Categorical or an Enum at once" begin
+    values = ["b", missing, "a", "b"]
+    df = select(DataFrame((; s = values)), alias(cast_categorical(col("s")), "c"), alias(cast_enum(col("s"), ["a", "b"]), "e"))
+    for name in ("c", "e")
+        @test isequal(collect(df[name]), values) && isequal([x for x in df[name]], values)
+        @test collect(drop_nulls(df)[name]) isa Vector{String}
+        @test collect(head(df, 0)[name]) == String[]
+    end
 end

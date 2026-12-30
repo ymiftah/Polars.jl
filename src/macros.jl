@@ -30,17 +30,18 @@
 # | type                                  | in the signature | passed to the C function  |
 # |:--------------------------------------|:-----------------|:--------------------------|
 # | `Expr`                                | without the type | `convert(Expr, x)`        |
-# | `Count`                               | without the type | `_count(x)`               |
+# | `ColumnOrValue`                       | without the type | `_column_or_value(x)`     |
 # | `AbstractString`, or it or `Nothing`  | as it is         | `_str(x)...`: two arguments |
 # | any other `Union{Nothing, T}`         | as it is         | `Nullable(x)`             |
-# | `Char`                                | as it is         | `codepoint(x)`            |
+# | `Char`                                | or a string of one | `codepoint(x)`          |
 # | anything else: numbers, `Symbol`s     | as it is         | `x`                       |
 #
 # `ccall` does the rest, see `src/arguments.jl`. An `Expr` loses its type so that a plain value can be given in
 # its place: `clip(col("x"), 0, 10)`. The first one, `expr::Expr`, can be a `Selector` too (`ExprLike`).
 #
-# A `Count` is an `Expr` that can only be a number, such as an index or a length. A string is the name of a
-# column then, as in Python: `Lists.get(col("x"), "index")`. As a literal, polars often takes it for a null.
+# With `ColumnOrValue`, a string is the name of a column: `Lists.get(col("x"), "index")`. With `Expr`, it is a
+# string: `Strings.starts_with(col("x"), "a")`. Which one it is has to be the same as in Python, where the first
+# is `parse_into_expression(x)` and the second has `str_as_lit=True`.
 #
 # The C function must have its parameters in the order of the signature, positional arguments first. The macros
 # check their *number* only. So write a function by hand if its order is another one.
@@ -66,8 +67,8 @@ function _argument(node)
         error("cannot generate a wrapper with the argument `$node`")
     x, type = node.args
     type === :Expr && return x, :($(_here(:convert))($(_here(:Expr)), $x))
-    type === :Count && return x, :($(_here(:_count))($x))
-    type === :Char && return node, :($(_here(:codepoint))($x))
+    type === :ColumnOrValue && return x, :($(_here(:_column_or_value))($x))
+    type === :Char && return :($x::Union{AbstractChar, AbstractString}), :($(_here(:codepoint))($(_here(:_only_char))($x)))
     optional = _is(type, :curly) && type.args[1] === :Union && :Nothing in type.args
     (type === :AbstractString || (optional && :AbstractString in type.args)) &&
         return node, :($(_here(:_str))($x)...)
@@ -168,7 +169,7 @@ Generates a function that passes its arguments to the C function `cname` and ret
     f(expr::Expr, args...; kwargs...) = Expr(API.cname(expr, args..., kwargs...))
 
 See "How arguments are passed" at the top of this file. The second form takes any number of columns, given as
-expressions or names.
+expressions or names, or of values.
 
 The docstring is either written above the call, or made from the signature and a `"description"`.
 `curried = true` generates `f(args...; kwargs...)` as well, for use with `|>`.
@@ -188,7 +189,7 @@ macro wrap_expr_method(signature, cname, options...)
     if self == :(expr::Expr)
         first_lines, passed = [], Any[:expr]
     elseif self == :(exprs...) && !curried
-        first_lines = [:(exprs = $(_here(:_expr_vector))(exprs))]
+        first_lines = [:(exprs = $(_here(:_expr_vector))(exprs, $(_here(:_operand))))]
         passed = Any[:exprs, :($(_here(:length))(exprs))]
     else
         error("@wrap_expr_method: `$signature` must start with `expr::Expr`, or `exprs...` if it isn't curried")

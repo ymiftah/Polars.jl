@@ -1,6 +1,7 @@
 use polars::prelude::*;
 use polars_core::utils::arrow::ffi::{self, ArrowArray, ArrowSchema};
 
+use crate::ffi_util::export_field;
 use crate::{guard_error, make_error, polars_error_t, types::*, value::polars_value_type_t};
 
 pub(crate) fn make_series(series: Series) -> *mut polars_series_t {
@@ -24,7 +25,10 @@ pub unsafe extern "C" fn polars_series_length(series: *mut polars_series_t) -> u
 
 #[no_mangle]
 pub unsafe extern "C" fn polars_series_null_count(series: *mut polars_series_t) -> usize {
-    (*series).inner.null_count()
+    // Not `Series::null_count`: what polars 0.55 stores for the result of `is_in` on a list or struct
+    // column with a null is 0, while its bitmap does have the null.
+    let chunks = (*series).inner.chunks();
+    chunks.iter().map(|chunk| chunk.null_count()).sum()
 }
 
 #[no_mangle]
@@ -33,8 +37,8 @@ pub unsafe extern "C" fn polars_series_schema(
     out: *mut ArrowSchema,
 ) -> *const polars_error_t {
     guard_error(|| {
-        out.write(ffi::export_field_to_c(
-            &(*series).inner.field().to_arrow(CompatLevel::newest()),
+        out.write(export_field(
+            (*series).inner.field().to_arrow(CompatLevel::newest()),
         ));
         std::ptr::null()
     })

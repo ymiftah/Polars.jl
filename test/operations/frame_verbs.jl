@@ -87,10 +87,8 @@ end
     r_default = Base.tail(df)
     @test size(r_default) == (5, 1) # default n=5, matching head's default
 
-    # a negative n must raise a clear ArgumentError, not the bare `InexactError` that leaked
-    # through before this was fixed alongside test/lazyframe/head.jl's identical `head` case (the
-    # underlying FFI takes an unsigned `usize`, so there's no `height + n` convenience here)
-    @test_throws ArgumentError Base.tail(df, -2)
+    @test Base.tail(df, -2)[:x] == 3:10 # all but the first two
+    @test_throws ArgumentError Base.tail(lazy(df), -2)
 end
 
 @testset "upsample" begin
@@ -493,7 +491,7 @@ end
     df = DataFrame([Series("^a.*\$", [1, 2]), Series("*", [3, 4]), Series("ab", [5, 6])])
     d = describe(df)
     @test names(d) == ["statistic", "^a.*\$", "*", "ab"]
-    @test collect(d["^a.*\$"])[3] == "1.5"
+    @test collect(d["^a.*\$"])[3] == 1.5
     p = prod(df)
     @test names(p) == names(df)
     @test [p[i][1] for i in 1:3] == [2, 12, 30]
@@ -504,10 +502,10 @@ end
 @testset "describe of a Decimal column" begin
     df = select(DataFrame((; a = [1, 2, 6])), alias(cast_decimal(col("a"), 10, 2), "d"))
     stats = Dict(zip(collect(describe(df)[:statistic]), collect(describe(df)[:d])))
-    @test parse(Float64, stats["mean"]) == 3
-    @test parse(Float64, stats["min"]) == 1
-    @test parse(Float64, stats["max"]) == 6
-    @test parse(Float64, stats["std"]) ≈ sqrt(7)
+    @test stats["mean"] == 3
+    @test stats["min"] == 1
+    @test stats["max"] == 6
+    @test stats["std"] ≈ sqrt(7)
 end
 
 @testset "Column names can be any AbstractString" begin

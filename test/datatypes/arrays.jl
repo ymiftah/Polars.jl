@@ -34,7 +34,7 @@ ar_array(values, width) = select(DataFrame((; a = values)), Lists.to_array(col("
             (nulls([Date(2021, 1, 1), Date(2022, 1, 15)], Date(2022), Date(2023, 12, 25)), "date"),
             (
                 nulls([Millisecond(Day(10)), Millisecond(86_422_000)], Millisecond(1), Millisecond(Day(20))),
-                "duration[ms]",
+                "duration[μs]",
             ),
             ([[[1, 2], missing], missing, [[3], missing], [missing, missing]], "list[i64]"),
         )
@@ -138,7 +138,7 @@ end
     check(select(df, concat_arr(col("a"), col("c"))), "array[i64, 2]", [[1, 2], [3, 4], [5, missing]])
 
     s = DataFrame((; a = [1, 2, 3]))
-    check(select(s, concat_arr(col("a"), lit(1))), "array[i64, 2]", [[1, 1], [2, 1], [3, 1]])
+    check(select(s, concat_arr(col("a"), lit(1; dtype = Int64))), "array[i64, 2]", [[1, 1], [2, 1], [3, 1]])
     @test_throws PolarsError select(df, concat_arr(col("a"), lit([1, 1])))
 
     xy = DataFrame((; x = [1], y = [2]))

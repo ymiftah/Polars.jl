@@ -18,7 +18,7 @@ end
     @test df.column_names === nothing # nothing computed until asked
 
     @test Tables.columnnames(df) == (:a, :b, :c)
-    @test df.column_names == [:a, :b, :c] # ... and memoized from then on
+    @test df.column_names == ["a", "b", "c"] # ... and memoized from then on
     @test Tables.columnnames(df) == (:a, :b, :c) # second read is served from the cache
     @test names(df) == ["a", "b", "c"]
 

@@ -50,6 +50,14 @@ function _decimal_type(fmt::String)
     return Decimal{precision, scale, Int128}
 end
 
+"""The name of a field. A string of C ends at a NUL, so libpolars sends a U+10FFFF for one."""
+function _name(schema)
+    name = unsafe_string(schema.name)
+    return '\U10ffff' in name ? replace(name, '\U10ffff' => '\0') : name
+end
+"""The `Symbol` for the name of a column. Those of Julia can't contain a NUL, so that a U+10FFFF stands for it."""
+_symbol(name::String) = Symbol('\0' in name ? replace(name, '\0' => '\U10ffff') : name)
+
 function parse_format(schema)
     # Dictionary-encoded fields (e.g. low-cardinality strings) carry their
     # logical type in the referenced dictionary schema, not in `format`
@@ -115,7 +123,7 @@ function parse_format(schema)
     if fmt == "+s" # Struct type
         names_types = map(_children(schema)) do schema
             (
-                Symbol(unsafe_string(schema.name)),
+                _symbol(_name(schema)),
                 parse_format(schema),
             )
         end
@@ -157,7 +165,7 @@ function load_series_schema(schema::CArrowSchema)
     # package cannot represent (such as a tz-aware Datetime without TimeZones.jl), and the Rust-allocated schema must be released on that path too.
     try
         fmt = schema.dictionary != C_NULL ? "" : unsafe_string(schema.format)
-        return (unsafe_string(schema.name), parse_format(schema), fmt)
+        return (_name(schema), parse_format(schema), fmt)
     finally
         _release_imported_schema(schema)
     end
@@ -190,7 +198,7 @@ function _column_type(schema::CArrowSchema)
 end
 
 """
-    load_dataframe_schema(schema::CArrowSchema)::Tuple{Vector{Symbol}, Vector{Type}}
+    load_dataframe_schema(schema::CArrowSchema)::Tuple{Vector{String}, Vector{Type}}
 
 The names and types of the columns. Not a `Tables.Schema`, which has them as type parameters: Julia would
 compile whatever takes one anew for every table with other columns.
@@ -213,7 +221,7 @@ function load_dataframe_schema(schema::CArrowSchema)
             error("invalid polars schema: expected the name \"polars.dataframe\", got \"$name\"")
 
         columns = _children(schema)
-        return Symbol[Symbol(unsafe_string(c.name)) for c in columns], Type[_column_type(c) for c in columns]
+        return String[_name(c) for c in columns], Type[_column_type(c) for c in columns]
     finally
         _release_imported_schema(schema)
     end

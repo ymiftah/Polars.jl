@@ -62,6 +62,6 @@ end
     # py-polars: lazyframe/test_collect_schema.py::test_collect_schema_unpivot_duplicate
     for name in (:variable, :value)
         lf = lazy(DataFrame(NamedTuple{(name, :a)}((Int[], Int[]))))
-        @test_throws PolarsError collect_schema(unpivot(lf, String[]; on = "a"))
+        @test_throws PolarsError collect_schema(unpivot(lf, "a"))
     end
 end

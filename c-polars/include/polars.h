@@ -580,6 +580,16 @@ void polars_lazy_frame_sort(struct polars_lazy_frame_t *df,
                             bool maintain_order);
 
 /**
+ * As `polars_lazy_frame_sort`, but with a `nulls_last` for each of the `exprs`.
+ */
+void polars_lazy_frame_sort_nulls_last(struct polars_lazy_frame_t *df,
+                                       const struct polars_expr_t *const *exprs,
+                                       uintptr_t nexprs,
+                                       const bool *descending,
+                                       const bool *nulls_last,
+                                       bool maintain_order);
+
+/**
  * `how` selects the concat mode.
  */
 const struct polars_error_t *polars_lazy_frame_concat(struct polars_lazy_frame_t *const *lfs,
@@ -811,6 +821,17 @@ const struct polars_error_t *polars_lazy_frame_unique(struct polars_lazy_frame_t
                                                       enum polars_unique_keep_t keep,
                                                       bool maintain_order,
                                                       struct polars_lazy_frame_t **out);
+
+/**
+ * As `polars_lazy_frame_unique`, but for expressions, which can be selectors.
+ */
+const struct polars_error_t *polars_lazy_frame_unique_by_exprs(
+    struct polars_lazy_frame_t *lf,
+    const struct polars_expr_t *const *exprs,
+    uintptr_t n,
+    enum polars_unique_keep_t keep,
+    bool maintain_order,
+    struct polars_lazy_frame_t **out);
 
 const struct polars_error_t *polars_lazy_frame_drop(struct polars_lazy_frame_t *lf,
                                                     const uint8_t *const *names,
@@ -1535,6 +1556,16 @@ const struct polars_expr_t *polars_expr_sort_by(const struct polars_expr_t *expr
                                                 bool nulls_last,
                                                 bool maintain_order);
 
+/**
+ * As `polars_expr_sort_by`, but with a `nulls_last` for each of the `by`.
+ */
+const struct polars_expr_t *polars_expr_sort_by_nulls_last(const struct polars_expr_t *expr,
+                                                           const struct polars_expr_t *const *by,
+                                                           uintptr_t n_by,
+                                                           const bool *descending,
+                                                           const bool *nulls_last,
+                                                           bool maintain_order);
+
 const struct polars_expr_t *polars_expr_quantile(const struct polars_expr_t *expr,
                                                  const struct polars_expr_t *quantile,
                                                  enum polars_quantile_method_t method);
@@ -1830,11 +1861,21 @@ const struct polars_expr_t *polars_expr_rank(const struct polars_expr_t *expr,
                                              enum polars_rank_method_t method,
                                              bool descending);
 
+const struct polars_expr_t *polars_expr_rank_random(const struct polars_expr_t *expr,
+                                                    bool descending,
+                                                    const uint64_t *seed);
+
 const struct polars_expr_t *polars_expr_sample_n(const struct polars_expr_t *expr,
                                                  const struct polars_expr_t *n,
                                                  bool with_replacement,
                                                  bool shuffle,
                                                  const uint64_t *seed);
+
+const struct polars_expr_t *polars_expr_sample_any_order(const struct polars_expr_t *expr,
+                                                         const struct polars_expr_t *amount,
+                                                         bool is_fraction,
+                                                         bool with_replacement,
+                                                         const uint64_t *seed);
 
 const struct polars_expr_t *polars_expr_sample_frac(const struct polars_expr_t *expr,
                                                     const struct polars_expr_t *frac,
@@ -2197,6 +2238,9 @@ const struct polars_expr_t *polars_expr_str_strip_suffix(const struct polars_exp
 const struct polars_expr_t *polars_expr_str_split(const struct polars_expr_t *a,
                                                   const struct polars_expr_t *b);
 
+const struct polars_expr_t *polars_expr_str_split_inclusive(const struct polars_expr_t *a,
+                                                            const struct polars_expr_t *b);
+
 const struct polars_expr_t *polars_expr_str_extract_all(const struct polars_expr_t *a,
                                                         const struct polars_expr_t *b);
 
@@ -2316,6 +2360,22 @@ const struct polars_error_t *polars_expr_str_to_datetime(const struct polars_exp
                                                          bool strict,
                                                          bool exact,
                                                          const struct polars_expr_t **out);
+
+/**
+ * As `polars_expr_str_to_datetime`, but into a time zone. `ambiguous` is what to do with a time
+ * that the zone has twice.
+ */
+const struct polars_error_t *polars_expr_str_to_datetime_in_zone(
+    const struct polars_expr_t *expr,
+    const uint8_t *format,
+    uintptr_t format_len,
+    enum polars_time_unit_t time_unit,
+    const uint8_t *tz,
+    uintptr_t tz_len,
+    bool strict,
+    bool exact,
+    const struct polars_expr_t *ambiguous,
+    const struct polars_expr_t **out);
 
 const struct polars_error_t *polars_expr_str_to_integer(const struct polars_expr_t *a,
                                                         const struct polars_expr_t *base,
@@ -2593,6 +2653,40 @@ const struct polars_expr_t *polars_expr_selector_dtype_simple(
 const struct polars_error_t *polars_expr_selector_dtype_any_of(
     const enum polars_value_type_t *value_types, uintptr_t n, const struct polars_expr_t **out);
 
+/**
+ * The columns with the dtype of any of these series, whose values aren't read.
+ */
+const struct polars_error_t *polars_expr_selector_dtypes_of(struct polars_series_t *const *series,
+                                                            uintptr_t n,
+                                                            const struct polars_expr_t **out);
+
+/**
+ * Duration columns with one of the units.
+ */
+const struct polars_expr_t *polars_expr_selector_duration(bool ns, bool us, bool ms);
+
+/**
+ * Datetime columns with one of the units, and with one of the time zones, where `"*"` is any of
+ * them. Those without a time zone are selected if `naive`.
+ */
+const struct polars_error_t *polars_expr_selector_datetime(bool ns,
+                                                           bool us,
+                                                           bool ms,
+                                                           const uint8_t *const *zones,
+                                                           const uintptr_t *zone_lens,
+                                                           uintptr_t n_zones,
+                                                           bool naive,
+                                                           const struct polars_expr_t **out);
+
+/**
+ * List columns, or Array columns if `is_array`, whose elements have a dtype that `inner` selects,
+ * and with that `width`. Null pointers stand for any.
+ */
+const struct polars_error_t *polars_expr_selector_nested_of(const struct polars_expr_t *inner,
+                                                            bool is_array,
+                                                            const uintptr_t *width,
+                                                            const struct polars_expr_t **out);
+
 const struct polars_error_t *polars_expr_selector_union(const struct polars_expr_t *a,
                                                         const struct polars_expr_t *b,
                                                         const struct polars_expr_t **out);
@@ -2731,6 +2825,14 @@ const struct polars_error_t *polars_expr_hist(const struct polars_expr_t *expr,
                                               bool include_category,
                                               bool include_breakpoint,
                                               const struct polars_expr_t **out);
+
+/**
+ * Casts to the dtype of `dtype`, whose values aren't read.
+ */
+const struct polars_error_t *polars_expr_cast_to_dtype_of(const struct polars_expr_t *expr,
+                                                          const struct polars_series_t *dtype,
+                                                          bool strict,
+                                                          const struct polars_expr_t **out);
 
 /**
  * The dtype is that of `dtype`, whose values aren't read.
@@ -2892,6 +2994,17 @@ const struct polars_error_t *polars_lazy_frame_scan_parquet_sources(
     const bool *hive_partitioning,
     const struct polars_cast_columns_policy_t *cast_policy,
     const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * Sets the types of the partition columns of a hive partitioned dataset, for a scan of Parquet or
+ * IPC files. `schema` is a frame with these columns, or null, and `try_parse_dates` whether to look
+ * for dates and times in the columns that it doesn't have.
+ */
+const struct polars_error_t *polars_lazy_frame_scan_set_hive_types(
+    struct polars_lazy_frame_t *lf,
+    const struct polars_dataframe_t *schema,
+    bool try_parse_dates,
     struct polars_lazy_frame_t **out);
 
 /**

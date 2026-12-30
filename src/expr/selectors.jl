@@ -78,10 +78,9 @@ and avoiding clobbering `Base.all`/`string`/`float`/`time`/`contains`, which sev
 would otherwise collide with.
 
 Every function here (except [`as_expr`](@ref Selectors.as_expr)) returns a [`Selector`](@ref), which
-can be used in place of an expression: passed to a function on frames (`select`, `with_columns`, `sort`,
-...), or computed with, which is done for every selected column, as in `numeric() * 2` or
-`numeric() - mean(numeric())`. For a function that takes column names (`drop`, `unique`, ...), pass
-`names(select(df, selector))`.
+can be used in place of an expression or of the names of columns: passed to a function on frames
+(`select`, `with_columns`, `sort`, `drop`, `unique`, ...), or computed with, which is done for every
+selected column, as in `numeric() * 2` or `numeric() - mean(numeric())`.
 
 `|`, `&`, `-`, `⊻` and `~` combine two selectors into another one. To apply one of these to the values
 instead, use [`as_expr`](@ref Selectors.as_expr): `as_expr(integer()) - as_expr(integer())`.
@@ -104,8 +103,9 @@ instead, use [`as_expr`](@ref Selectors.as_expr): `as_expr(integer()) - as_expr(
 """
 module Selectors
 
-    using ..Polars: API, Expr, Selector, _str, _names, _plain_value_type_code
-    using Dates: DateTime, Nanosecond, Microsecond, Millisecond
+    using ..Polars: API, ColId, Expr, Selector, _dtype_series, _str, _names, _plain_value_type_code, Nullable
+    using DataDecimals: Decimal
+    using Dates: DateTime, Period, Nanosecond, Microsecond, Millisecond
 
     _wrap(ptr) = Selector(Expr(ptr))
 
@@ -208,40 +208,68 @@ module Selectors
     struct_() = _dtype_simple(API.PolarsDtypeSelectorKindStruct)
 
     """
-        datetime()::Selector
+        datetime(time_unit=nothing, time_zone=("*", nothing))::Selector
 
-    Selects Datetime-dtype columns, matching any time unit and any time zone (including naive).
-    Matching a *specific* time unit/zone is not exposed in this first cut -- see [`Selectors`](@ref)'s
-    scope note.
+    Selects Datetime columns, by default with any time unit and with or without a time zone.
+
+    `time_unit` is one of `:ms`, `:us` and `:ns`, or several of them. `time_zone` is the name of a time zone,
+    `"*"` for any time zone, `nothing` for columns without one, or several of these.
     """
-    datetime() = _dtype_simple(API.PolarsDtypeSelectorKindDatetime)
+    function datetime(unit = nothing, zone = _ANY_ZONE; time_unit = unit, time_zone = zone)
+        time_unit === nothing && time_zone == _ANY_ZONE && return _dtype_simple(API.PolarsDtypeSelectorKindDatetime)
+        zones = time_zone isa Union{Nothing, AbstractString} ? (time_zone,) : time_zone
+        names = String[zone for zone in zones if zone !== nothing]
+        return _wrap(API.polars_expr_selector_datetime(_units(time_unit)..., _names(names)..., nothing in zones))
+    end
+
+    const _ANY_ZONE = ("*", nothing)
+
+    """Whether nanoseconds, microseconds and milliseconds are among the `units`, all of them if it is `nothing`."""
+    function _units(units)
+        units === nothing && return (true, true, true)
+        units = map(Symbol, units isa Union{Symbol, AbstractString} ? [units] : collect(units))
+        for unit in units
+            unit in (:ns, :us, :ms) || throw(ArgumentError("unknown time unit $unit, expected one of :ns, :us and :ms"))
+        end
+        return (:ns in units, :us in units, :ms in units)
+    end
+
 
     """
-        duration()::Selector
+        duration(time_unit=nothing)::Selector
 
-    Selects Duration-dtype columns, matching any time unit. Matching a *specific* time unit is not
-    exposed in this first cut -- see [`Selectors`](@ref)'s scope note.
+    Selects Duration columns, by default with any time unit. `time_unit` is one of `:ms`, `:us` and `:ns`, or
+    several of them.
     """
-    duration() = _dtype_simple(API.PolarsDtypeSelectorKindDuration)
+    function duration(unit = nothing; time_unit = unit)
+        time_unit === nothing && return _dtype_simple(API.PolarsDtypeSelectorKindDuration)
+        return _wrap(API.polars_expr_selector_duration(_units(time_unit)...))
+    end
 
-    """
-        list()::Selector
-
-    Selects List-dtype columns, matching any inner dtype. Composing a selector over the inner dtype is
-    not supported -- see
-    [`Selectors`](@ref)'s scope note.
-    """
-    list() = _dtype_simple(API.PolarsDtypeSelectorKindList)
 
     """
-        array()::Selector
+        list(inner=nothing)::Selector
 
-    Selects Array (fixed-size list)-dtype columns, matching any inner dtype/width. Composing a
-    selector over the inner dtype is not supported -- see [`Selectors`](@ref)'s scope note. There
-    is no write-side path for building an Array column directly from Julia data yet; construct one
-    via `Lists.to_array` over an existing List column.
+    Selects List columns. With a selector of data types as `inner`, only those whose elements it selects, as
+    in `list(Selectors.integer())`.
     """
-    array() = _dtype_simple(API.PolarsDtypeSelectorKindArray)
+    list(::Nothing = nothing) = _dtype_simple(API.PolarsDtypeSelectorKindList)
+    list(inner::Selector) = _nested_of(inner, false, nothing)
+    _nested_of(inner, is_array, width) =
+        _wrap(API.polars_expr_selector_nested_of(something(inner, C_NULL), is_array, Nullable(width)))
+
+
+    """
+        array(inner=nothing; width=nothing)::Selector
+
+    Selects Array columns, whose lists all have the same length. With a selector of data types as `inner`,
+    only those whose elements it selects, and with a `width`, only those with lists of that length.
+    """
+    function array(inner::Union{Nothing, Selector} = nothing; width::Union{Nothing, Integer} = nothing)
+        inner === width === nothing && return _dtype_simple(API.PolarsDtypeSelectorKindArray)
+        return _nested_of(inner, true, width)
+    end
+
 
     """Builds a single-dtype selector directly from an already-resolved `polars_value_type_t` enum
     value (as opposed to [`by_dtype`](@ref), which maps *Julia types* to that enum -- these fixed
@@ -288,63 +316,44 @@ module Selectors
     time() = _dtype_one(API.PolarsValueTypeTime)
 
     """
-    Maps a Julia type to the `polars_value_type_t` C enum code [`by_dtype`](@ref) sends across the
-    FFI boundary. Delegates the plain, parameter-free dtypes to `Polars._plain_value_type_code` --
-    the same table `cast` uses, kept in one place rather than duplicated here -- and handles the
-    two parametrized-in-Rust exceptions itself: `DateTime`/duration `Period` subtypes reach the
-    Rust side's own `to_dtype`, which deliberately rejects them, since Datetime/Duration need a
-    time unit (and Datetime a time zone) that a bare type code can't carry (use
-    [`datetime`](@ref)/[`duration`](@ref) instead) -- surfacing a real `PolarsError` rather than
-    failing earlier in Julia with an unrelated kind of error.
-    """
-    function _by_dtype_value_type(dtype)
-        plain = _plain_value_type_code(dtype)
-        plain !== nothing && return plain
-        return if dtype == DateTime
-            API.PolarsValueTypeDatetime
-        elseif dtype in (Nanosecond, Microsecond, Millisecond)
-            API.PolarsValueTypeDuration
-        else
-            error("Selectors.by_dtype: unsupported dtype $dtype")
-        end
-    end
-
-    """
         by_dtype(dtypes...)::Selector
+        by_dtype(dtypes::AbstractVector)::Selector
 
-    Selects columns whose dtype is one of `dtypes`, given as Julia types (e.g.
-    `by_dtype(Int64, Float64)`, matching the same type spellings [`Polars.cast`](@ref) accepts). `Datetime`,
-    duration `Period` subtypes, `Decimal`, `List`, and `Struct` need parameters a plain dtype code
-    can't carry, so passing one of those (e.g. `by_dtype(DateTime)`) raises a `PolarsError` -- use
-    [`datetime`](@ref)/[`duration`](@ref)/[`decimal`](@ref)/[`list`](@ref)/[`struct_`](@ref) instead.
-    `by_dtype()` (no dtypes) is a valid selector that matches zero columns, same as any other
-    selector with nothing to match.
+    Selects all columns with the given dtypes, which are Julia types, such as `by_dtype(Int64, Float64)`.
 
-    !!! note "A single argument is deliberately *not* also accepted as a collection"
-        Unlike some other verbs in this package, there is no second `by_dtype(dtypes::AbstractVector)`
-        method: with one, dispatching `by_dtype(dtypes)` on a *single* bare type (the most natural
-        call, e.g. `by_dtype(DateTime)`) is ambiguous with dispatching it as a one-element varargs
-        call, and Julia resolves that ambiguity by treating the single argument as the iterable itself
-        -- silently trying to iterate `DateTime` (a `Type`, not a collection) rather than treating it
-        as one dtype. Always call with each dtype as its own argument.
+    A type without its parameters stands for all of them: `DateTime` for columns of any time unit and time
+    zone, `Dates.Period` for lengths of time of any unit, `Decimal`, `Vector` for lists and `NamedTuple` for
+    structs. With them, as in `Vector{Int64}` or `Decimal{38, 2}`, only these match. `Microsecond` is a
+    length of time with that unit.
+
+    `by_dtype()` selects no columns.
     """
-    function by_dtype(dtypes...)
-        value_types = API.polars_value_type_t[_by_dtype_value_type(dt) for dt in dtypes]
-        return _wrap(API.polars_expr_selector_dtype_any_of(value_types, length(value_types)))
+    by_dtype(dtypes...) = reduce(|, map(_dtype_selector, dtypes); init = empty())
+    by_dtype(dtypes::AbstractVector) = by_dtype(dtypes...)
+
+    function _dtype_selector(dtype)
+        code = _plain_value_type_code(dtype)
+        code === nothing || return _dtype_one(code)
+        dtype === DateTime && return datetime()
+        dtype === Period && return duration()
+        dtype === Decimal && return decimal()
+        dtype in (Vector, AbstractVector) && return list()
+        dtype === NamedTuple && return struct_()
+        dtype isa Type || throw(ArgumentError("Selectors.by_dtype: expected a type, not `$(repr(dtype))`"))
+        series = _dtype_series(dtype, "dtype"; option = "dtype")
+        return _wrap(API.polars_expr_selector_dtypes_of([series], 1))
     end
 
     """
-        by_name(names::AbstractString...; strict::Bool=true)::Selector
+        by_name(names...; strict::Bool=true)::Selector
 
     Selects the given column names explicitly. If `strict` (default), selecting a name absent from
     the frame raises a `PolarsError` at `select`/`with_columns`/... time; if not, a missing name is
     silently skipped. `by_name()` (no names) is a valid selector that matches zero columns.
     """
-    function by_name(names::Vector{String}; strict::Bool = true)
-        return _wrap(API.polars_expr_selector_by_name(_names(names)..., strict))
-    end
-    by_name(names::AbstractString...; strict::Bool = true) =
-        by_name(collect(String, names); strict)
+    by_name(names::AbstractVector{<:ColId}; strict::Bool = true) =
+        _wrap(API.polars_expr_selector_by_name(_names(names)..., strict))
+    by_name(names::ColId...; strict::Bool = true) = by_name(collect(ColId, names); strict)
 
     """
         by_index(indices::Integer...; strict::Bool=true)::Selector
@@ -360,6 +369,7 @@ module Selectors
         indices = convert(Vector{Int64}, indices)
         return _wrap(API.polars_expr_selector_by_index(indices, length(indices), strict))
     end
+    by_index(indices::AbstractVector{<:Integer}; strict::Bool = true) = by_index(collect(Int, indices); strict)
     by_index(indices::Integer...; strict::Bool = true) = by_index(collect(Int, indices); strict)
 
     function _matches_kind(kind, pattern::AbstractString)
@@ -386,6 +396,7 @@ module Selectors
             throw(ArgumentError("Selectors.starts_with requires at least one prefix"))
         return reduce(|, _matches_kind(API.PolarsSelectorMatchKindStartsWith, p) for p in prefixes)
     end
+    starts_with(prefixes::AbstractVector{<:AbstractString}) = starts_with(prefixes...)
 
     """
         ends_with(suffixes::AbstractString...)::Selector
@@ -398,6 +409,7 @@ module Selectors
         isempty(suffixes) && throw(ArgumentError("Selectors.ends_with requires at least one suffix"))
         return reduce(|, _matches_kind(API.PolarsSelectorMatchKindEndsWith, p) for p in suffixes)
     end
+    ends_with(suffixes::AbstractVector{<:AbstractString}) = ends_with(suffixes...)
 
     """
         contains(substrings::AbstractString...)::Selector
@@ -411,10 +423,43 @@ module Selectors
             throw(ArgumentError("Selectors.contains requires at least one substring"))
         return reduce(|, _matches_kind(API.PolarsSelectorMatchKindContains, p) for p in substrings)
     end
+    contains(substrings::AbstractVector{<:AbstractString}) = contains(substrings...)
+
+    """
+        exclude(columns...)::Selector
+
+    Select all columns except those matching the given columns, dtypes, or selectors: names, regular
+    expressions that start with `^` and end with `\$`, Julia types as in [`by_dtype`](@ref), other
+    selectors, or vectors of these.
+
+    ```julia
+    select(df, Selectors.exclude(Selectors.numeric(), "name", Date))
+    ```
+    """
+    exclude(columns...) = all() - _selector(columns; strict = false)
+
+    """
+    The selector for what the caller gives as columns: names, patterns, types, selectors, `col`s, or a
+    collection of these. Any other expression is an error of polars.
+    """
+    _selector(x::Selector; strict = true) = x
+    _selector(x::ColId; strict = true) =
+        x in ("*", :*) ? all() : _is_pattern(x) ? matches(String(x)) : by_name(x; strict)
+    _selector(x::Type; strict = true) = by_dtype(x)
+    _selector(x::Expr; strict = true) =
+        API.polars_expr_meta_is_column(x) ? by_name(parentmodule(@__MODULE__).Meta.output_name(x); strict) : Selector(x) | empty()
+    _selector(xs::Union{Tuple, AbstractVector}; strict = true) =
+        reduce(|, (_selector(x; strict) for x in xs); init = empty())
+    _selector(x; strict = true) =
+        throw(ArgumentError("expected columns, given by their names, types or a selector, not a value of type `$(typeof(x))`"))
+
+    """Whether polars takes a name for a regular expression."""
+    _is_pattern(name) = (name = String(name); startswith(name, '^') && endswith(name, '$'))
 
     export numeric, integer, unsigned_integer, signed_integer, boolean, binary,
         temporal, categorical, date, datetime, duration, decimal, struct_, list, array, nested,
         by_dtype, by_name, by_index, matches, starts_with, ends_with
+    # `exclude` isn't either, as `Polars` exports a function of that name.
     # `all`/`float`/`string`/`time`/`contains`/`empty` are deliberately *not* exported -- each
     # collides with an exported `Base` binding (`Base.all`/`Base.float`/`Base.string`/`Base.time`/
     # `Base.contains`/`Base.empty`), so `using Polars.Selectors` would otherwise clash with those
@@ -425,26 +470,22 @@ module Selectors
 end # module Selectors
 
 """
-    exclude(names::AbstractString...)::Selector
-    exclude(dtypes::Type...)::Selector
-    exclude()::Selector
+    exclude(columns...)::Selector
+    exclude(expr, columns...)::Selector
 
-Selects every column except `names` (by name) or `dtypes` (by dtype, matching
-[`Selectors.by_dtype`](@ref)'s own type set) -- the top-level counterpart to
-[`Selectors.by_name`](@ref)'s inverse and [`Selectors.by_dtype`](@ref)'s inverse, respectively.
-`exclude("a")` is `Selectors.all() - Selectors.by_name("a"; strict=false)`; `exclude(Int64)` is
-`Selectors.all() - Selectors.by_dtype(Int64)`. Unlike `Selectors.by_name`, a name in `names`
-absent from the frame is silently ignored rather than raising, matching upstream `pl.exclude`'s
-"exclude these if present" semantics -- the motivating use case is a name list shared across
-frames that don't all have every column. `exclude()` (no arguments) selects every column, the
-identity for this family.
+Represent all columns except for the given columns: names, regular expressions that start with `^` and end
+with `\$`, or Julia types as in [`Selectors.by_dtype`](@ref). A name that the frame doesn't have is ignored.
 
-!!! note "Mixing a name and a dtype in one call is a `MethodError`, not a `TypeError`"
-    Matches upstream, which rejects `pl.exclude("a", pl.Int64)` the same way (there, a
-    `TypeError`). Combine two `exclude` calls with [`&`](@ref Base.:&(::Polars.Selector,
-    ::Polars.Selector)) instead: `exclude("a") & exclude(Int64)`.
+If the first argument is an expression or a selector of several columns, these are the columns to exclude
+some from: `exclude(Selectors.numeric(), "id")`.
+
+Note: to exclude the columns of a selector from all of them, use [`Selectors.exclude`](@ref) or `~selector`.
 """
-exclude(names::AbstractString...) = Selectors.all() - Selectors.by_name(names...; strict = false)
-exclude(dtypes::Type...) = Selectors.all() - Selectors.by_dtype(dtypes...)
-exclude() = Selectors.all()
+exclude(columns::Union{ColId, Type, AbstractVector}...) = Selectors.exclude(columns...)
+function exclude(expr::ExprLike, columns...)
+    isempty(columns) && throw(
+        ArgumentError("`exclude(expr, columns...)` leaves `columns` out of `expr`. For all columns but those of a selector, use `Selectors.exclude`")
+    )
+    return Selectors._selector(expr) - Selectors._selector(columns; strict = false)
+end
 export exclude, Selectors

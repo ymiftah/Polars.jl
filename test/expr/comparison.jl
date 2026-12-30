@@ -125,7 +125,7 @@ end
         rmin < lmin && append!(literals, [(R, lmin - 1, "l"), (R, missing, "l")])
         lmin < rmin && append!(literals, [(L, rmin - 1, "r"), (L, missing, "r")])
         for (D, v, column_name) in literals
-            value = ismissing(v) ? cast(lit(missing), D) : lit(D(v))
+            value = ismissing(v) ? cast(lit(missing), D) : lit(D(v); dtype = D)
             a = compare(lf, col(column_name), value)
             b = compare(with_columns(lf, alias(value, "value")), col(column_name), col("value"))
             cases += 1
@@ -170,9 +170,8 @@ end
     r = select(DataFrame((; x = [x])), exprs...)
     @test collect(r["binary"]) == [false] && collect(r["between"]) == [false]
     r = select(DataFrame((; x = Float32[x])), exprs...)
-    # the Float64 literal is typed here, so the column is compared as Float64; upstream gives true
-    @test_broken collect(r["binary"]) == [true]
-    @test_broken collect(r["between"]) == [true]
+    # The literal has no type of its own, so it is compared as a Float32.
+    @test collect(r["binary"]) == [true] && collect(r["between"]) == [true]
 
     f = DataFrame((; x = [0.5, 3.5, 7.5]))
     r = select(f, alias(is_between(col("x"), 3, 7), "integer"), alias(is_between(col("x"), 3, 7.0), "mixed"))
@@ -180,7 +179,7 @@ end
 
     for T in (Date, DateTime)
         lf = lazy(DataFrame((; value = T[])))
-        q = select(lf, is_between(col("value"), "2000-01-01", "2000-01-02"))
+        q = select(lf, is_between(col("value"), lit("2000-01-01"), lit("2000-01-02")))
         @test_throws PolarsError explain(q)
         @test_throws PolarsError collect(q)
     end

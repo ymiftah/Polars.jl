@@ -173,13 +173,17 @@ end
     for p in (Week(1), Day(2), Hour(3), Minute(4), Second(-5), Millisecond(6), Microsecond(7), Nanosecond(8))
         @test vals(lit(p))[1] == p
     end
-    # Nothing is rounded to the unit of the literal.
+    # All but a `Nanosecond` are in microseconds, as a `timedelta` is. Next to a column in nanoseconds, polars
+    # rounds that to microseconds, except in `<` and the like. Use a `Nanosecond` for exact results.
     ns = DataFrame((; n = [Nanosecond(1500), Nanosecond(1000), missing]))
     r(e) = collect(select(ns, alias(e, "r"))[1])
-    @test isequal(r(col("n") == Microsecond(1)), [false, true, missing])
+    @test isequal(r(col("n") == Microsecond(1)), [true, true, missing])
+    @test isequal(r(col("n") == Nanosecond(1000)), [false, true, missing])
     @test isequal(r(col("n") > Microsecond(1)), [true, false, missing])
-    @test isequal(r(col("n") + Second(1)), [Nanosecond(1_000_001_500), Nanosecond(1_000_001_000), missing])
-    @test isequal(r(fill_null(col("n"), Second(1))), [Nanosecond(1500), Nanosecond(1000), Nanosecond(10^9)])
+    @test isequal(r(col("n") + Second(1)), [Microsecond(1_000_001), Microsecond(1_000_001), missing])
+    @test isequal(r(col("n") + Nanosecond(Second(1))), [Nanosecond(1_000_001_500), Nanosecond(1_000_001_000), missing])
+    @test isequal(r(fill_null(col("n"), Second(1))), [Microsecond(1), Microsecond(1), Microsecond(10^6)])
+    @test isequal(r(fill_null(col("n"), Nanosecond(10^9))), [Nanosecond(1500), Nanosecond(1000), Nanosecond(10^9)])
     @test vals(lit(Day(200_000)))[1] == Day(200_000) # more than fits in nanoseconds
     @test_throws InexactError lit(Week(typemax(Int64)))
     @test_throws "months and years differ in length" lit(Month(1))
@@ -201,14 +205,15 @@ end
     @test isequal(vals(Int(big2) <= col("id")), [false, true, false, true, missing])
     @test isequal(vals(is_between(col("id"), Int(big2), Int(big2))), [false, true, false, false, missing])
     @test size(filter(df, col("id") == Int(big1))) == (1, 2)
-    @test isequal(vals(col("id") == -1), [false, false, false, false, missing])
-    @test isequal(vals(col("id") > typemin(Int)), [true, true, true, true, missing])
+    # Next to a negative number, polars compares in Int64, where the largest value is missing.
+    @test isequal(vals(col("id") == -1), [false, false, false, missing, missing])
+    @test isequal(vals(col("id") > typemin(Int)), [true, true, true, missing, missing])
 
     # Picking the literal for some of the rows leaves the others as they are.
     @test isequal(vals(fill_null(col("id"), 0)), UInt64[big1, big2, 5, typemax(UInt64), 0])
     @test eltype(vals(fill_null(col("id"), 0))) == UInt64
     @test isequal(vals(col("id") |> fill_null(7)), UInt64[big1, big2, 5, typemax(UInt64), 7])
-    @test isequal(vals(fill_null(col("id"), -1)), [2.0^53, 2.0^53, 5, 2.0^64, -1]) # no integer type holds these
+    @test_throws "conversion from `u64` to `i64` failed" vals(fill_null(col("id"), -1)) # no integer type holds these
     @test isequal(vals(coalesce(col("id"), 0)), UInt64[big1, big2, 5, typemax(UInt64), 0])
     @test isequal(vals(when(col("c"), col("id"), 0)), [big1, 0, 5, 0, missing])
     @test isequal(vals(when(col("c") => 1, col("id") == 5 => 2; otherwise = col("id"))), [1, big2, 1, typemax(UInt64), 1])
@@ -217,16 +222,23 @@ end
 @testset "The type of an integer literal" begin
     df = DataFrame((; a = Int8[1, 127], u = UInt32[1, 2], f = Float32[1, 2], c = [true, false], n = [missing, Int8(3)]))
     r(e) = collect(select(df, alias(e, "r"))[1])
-    for v in (1, typemin(Int), typemax(Int))
+    # As in Python, a plain number has the type of the column that it is next to, or the smallest that holds it.
+    for (v, by_itself, with_a) in ((1, Int32, Int8), (typemin(Int), Int64, Int64), (typemax(Int), Int64, Int64))
         @test r(lit(v)) == [v]
-        @test eltype(r(lit(v))) == Int64
-        # As in Julia, an Int64 widens smaller integers.
-        @test eltype(r(col("a") * 0 + v)) == Int64
+        @test eltype(r(lit(v))) == by_itself
+        @test eltype(r(col("a") * 0 + v)) == with_a
         @test r(when(col("c"), v, 0)) == [v, 0]
-        @test eltype(r(when(col("c"), v, 0))) == Int64
+        @test eltype(r(when(col("c"), v, 0))) == by_itself
     end
-    @test r(col("a") + 1) == [2, 128]
-    @test r(col("u") - 5) == [-4, -3]
+    @test r(col("a") + 1) == Int8[2, -128] # overflows without an error
+    @test r(col("u") - 5) == UInt32[2^32 - 4, 2^32 - 3]
+    @test eltype(r(col("f") * 2.0)) == Float32
+    # A number with a type of its own keeps it.
+    for typed in (lit(1; dtype = Int64), cast(lit(1), Int64))
+        @test r(col("a") + typed) == [2, 128]
+        @test eltype(r(col("a") + typed)) == Int64
+    end
+    @test r(col("a") + Int16(1)) == Int16[2, 128]
     # A value that stands in for another one doesn't change the column's type, unless it doesn't fit.
     @test r(fill_null(col("n"), 0)) == Int8[0, 3]
     @test eltype(r(fill_null(col("n"), 0))) == Int8
@@ -247,14 +259,15 @@ end
             big(2) => "such as `Int64` or `Float64`", sin => "use `map_batches`", Month(1) => "differ in length",
             (1, 2) => "of type `Tuple{Int64, Int64}`",
         )
-        for f in (lit, v -> x == v, v -> v != x, v -> fill_null(x, v), v -> is_between(x, 0, v))
+        for f in (lit, v -> x == v, v -> v != x, v -> fill_null(x, v))
             @test_throws ArgumentError f(value)
             @test_throws hint f(value)
         end
+        value isa Symbol || @test_throws hint is_between(x, 0, value) # which takes the name of a column
     end
     df = DataFrame((; x = [1, missing], g = ['a', 'b']))
     @test_throws "use `missing` for a null" fill_null(df, nothing)
-    @test_throws "expected a column" select(df, 1)
+    @test names(select(df, 1)) == ["literal"]
     @test_throws "expected a column" sort(df, nothing)
 
     # a `Char` is a string of one character, as in a column of them

@@ -15,6 +15,7 @@ end
 
 Base.unsafe_convert(::Type{Ptr{polars_lazy_frame_t}}, df::LazyFrame) = _handle_ptr(df)
 Base.deepcopy_internal(df::LazyFrame, ::IdDict) = df # see handles.jl
+Base.copy(df::LazyFrame) = df # nothing changes a frame
 
 # lazy is a no-op on a LazyFrame, same as in py-polars
 lazy(df::LazyFrame) = identity(df)
@@ -150,7 +151,7 @@ schema refined by actual null counts.
 Note: the type of a column whose values cannot be read into Julia, such as a `Datetime` with a time zone without TimeZones.jl, is `Any`.
 """
 function collect_schema(df::LazyFrame)
-    return Tables.Schema(_names_and_types(df)...)
+    return _tables_schema(_names_and_types(df)...)
 end
 _names_and_types(df::LazyFrame) = load_dataframe_schema(polars_lazy_frame_collect_schema(df))
 

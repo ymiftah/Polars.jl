@@ -38,6 +38,9 @@ function _path(path::AbstractString)
     return Sys.iswindows() ? replace(path, r"^file:///(?=[A-Za-z]:)" => "") : path
 end
 
+_only_char(c::AbstractChar) = c
+_only_char(s::AbstractString) = length(s) == 1 ? only(s) : throw(ArgumentError("expected a single character, got $(repr(s))"))
+
 """What a file can be read from instead of a path: its bytes, or an `IO` that gives them."""
 const InMemory = Union{IO, AbstractVector{UInt8}}
 

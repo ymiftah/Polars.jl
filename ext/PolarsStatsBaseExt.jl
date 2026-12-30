@@ -19,6 +19,7 @@ StatsBase.skewness(expr::Polars.Expr; bias::Bool = true) = Polars.skew(expr; bia
 # StatsBase owns `mode` and `sample` too, so `Polars.mode` and `Polars.sample` are not exported either.
 StatsBase.mode(expr::Polars.Expr; maintain_order::Bool = false) = Polars.mode(expr; maintain_order)
 StatsBase.sample(expr::Polars.Expr; options...) = Polars.sample(expr; options...)
+StatsBase.sample(expr::Polars.Expr, n; options...) = Polars.sample(expr, n; options...)
 StatsBase.sample(df::Polars.DataFrame, n::Union{Nothing, Integer} = nothing; options...) =
     Polars.sample(df, n; options...)
 

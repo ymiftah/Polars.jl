@@ -39,14 +39,12 @@ end
     @test run(a, 1, 10; default = 0) == [10, 0, 0, 0, 0]
 end
 
-# `lit(100)` is an Int64 where py-polars' is an Int32 here (src/expr/expr.jl, comment above
-# `convert(Expr, ::Int64)`).
 # py-polars: operations/test_replace_strict.py::test_replace_strict_fast_path_many_to_one_default
 @testset "replace_strict: many to one with a default" begin
     lf = lazy(DataFrame((; a = [1, 2, 2, 3])))
     r = collect(select(lf, replace_strict(col("a"), [2, 3], 100; default = -1)))
     @test collect(r[:a]) == [-1, 100, 100, 100]
-    @test eltype(r[:a]) == Int64
+    @test eltype(r[:a]) == Int32
 end
 
 # py-polars: operations/test_replace_strict.py::test_replace_strict_str_to_str_default_self

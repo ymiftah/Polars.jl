@@ -123,7 +123,7 @@ read_ndjson(source; kwargs...) = collect(scan_ndjson(source; kwargs...))
     write_json(io::IO, df::DataFrame)
     write_json(path::String, df::DataFrame)
 
-Writes `df` as a single top-level JSON array of objects.
+Writes `df` as a single top-level JSON array of objects. The frame can also come first, as in `write_json(df, path)`.
 
 For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.json"`) is
 rejected with an error -- there is no cloud-sink counterpart for plain JSON (matching upstream:
@@ -136,12 +136,13 @@ function write_json(p::String, df::DataFrame)
     occursin("://", p) && error("write_json writes local files only; there is no cloud sink for plain JSON")
     return _overwriting(p -> open(io -> write_json(io, df), p, "w"), p)
 end
+write_json(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_json(target, df; options...) # as in Python
 
 """
     write_ndjson(io::IO, df::DataFrame)
     write_ndjson(path::String, df::DataFrame)
 
-Writes `df` as newline-delimited JSON (NDJSON/JSON Lines).
+Writes `df` as newline-delimited JSON (NDJSON/JSON Lines). The frame can also come first, as in `write_ndjson(df, path)`.
 
 For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.jsonl"`) is
 rejected with an error pointing at [`sink_ndjson`](@ref) instead of silently writing a local file.
@@ -153,6 +154,7 @@ function write_ndjson(p::String, df::DataFrame)
     occursin("://", p) && error("write_ndjson writes local files; use sink_ndjson for cloud URIs")
     return _overwriting(p -> open(io -> write_ndjson(io, df), p, "w"), p)
 end
+write_ndjson(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ndjson(target, df; options...) # as in Python
 
 """
     sink_ndjson(lf::LazyFrame, path::String; kwargs...)

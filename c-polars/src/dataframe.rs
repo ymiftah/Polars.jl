@@ -87,7 +87,7 @@ pub unsafe extern "C" fn polars_dataframe_schema(
             arrow::datatypes::ArrowDataType::Struct(schema.iter_values().cloned().collect()),
             false,
         );
-        out.write(ffi::export_field_to_c(&structfield));
+        out.write(export_field(structfield));
         std::ptr::null()
     })
 }
@@ -629,6 +629,27 @@ pub unsafe extern "C" fn polars_lazy_frame_sort(
     );
 }
 
+lazy_frame_fn!(
+    /// As `polars_lazy_frame_sort`, but with a `nulls_last` for each of the `exprs`.
+    polars_lazy_frame_sort_nulls_last(
+        df,
+        exprs: *const *const polars_expr_t,
+        nexprs: usize,
+        descending: *const bool,
+        nulls_last: *const bool,
+        maintain_order: bool,
+    ) => {
+        let options = SortMultipleOptions {
+            descending: read_bool_mask(descending, nexprs),
+            nulls_last: read_bool_mask(nulls_last, nexprs),
+            maintain_order,
+            multithreaded: true,
+            limit: None,
+        };
+        df.sort_by_exprs(read_exprs(exprs, nexprs), options)
+    }
+);
+
 /// `how` selects the concat mode.
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_concat(
@@ -953,7 +974,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_schema(
         // `write` (aka `std::ptr::write`) stores the value without touching/dropping the
         // destination first, which is the correct way to populate caller-allocated-but-not-yet-
         // initialized memory.
-        out.write(ffi::export_field_to_c(&structfield));
+        out.write(export_field(structfield));
         std::ptr::null()
     })
 }
@@ -1268,6 +1289,28 @@ pub unsafe extern "C" fn polars_lazy_frame_unique(
             lf.unique(subset, keep.to_keep_strategy())
         };
         *out = make_lazy_frame(result);
+        std::ptr::null()
+    })
+}
+
+/// As `polars_lazy_frame_unique`, but for expressions, which can be selectors.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_unique_by_exprs(
+    lf: *mut polars_lazy_frame_t,
+    exprs: *const *const polars_expr_t,
+    n: usize,
+    keep: polars_unique_keep_t,
+    maintain_order: bool,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let subset = Some(read_exprs(exprs, n));
+        let lf = (*lf).inner.clone();
+        *out = make_lazy_frame(if maintain_order {
+            lf.unique_stable_generic(subset, keep.to_keep_strategy())
+        } else {
+            lf.unique_generic(subset, keep.to_keep_strategy())
+        });
         std::ptr::null()
     })
 }

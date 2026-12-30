@@ -50,32 +50,14 @@ function Base.convert(::Type{Expr}, v::Int32)
     out = polars_expr_literal_i32(v)
     return Expr(out)
 end
-# Next to a UInt64 column, an Int64 literal makes polars compute in Float64, which can't tell integers
-# from 2^53 on apart. An untyped literal keeps to integers. It becomes an Int64 by itself or next to a
-# smaller integer type only if it is as large as these are, so smaller ones need to have the type.
-Base.convert(::Type{Expr}, v::Int64) =
-    v < 2^53 ? Expr(polars_expr_literal_i64(v)) : _untyped_literal(v)
+# As in Python, a plain number has no type of its own: it takes that of the column it is combined with, if it
+# fits in there. By itself, an integer is an `Int32` if it fits in one, and an `Int64` otherwise. Numbers of any
+# other type than these two keep it, as they don't come about by just writing them.
+Base.convert(::Type{Expr}, v::Int64) = Expr(API.polars_expr_literal_untyped_int(v))
+Base.convert(::Type{Expr}, v::Float64) = Expr(API.polars_expr_literal_untyped_float(v))
 
-"""An integer literal that takes the type of the column it is combined with, if it fits in there. Not
-for negative ones: these turn a UInt64 column into an Int64 one, and its values above that into nulls."""
-_untyped_literal(v::Int64) = Expr(API.polars_expr_literal_untyped_int(v))
-
-_choice(v) = convert(Expr, v)
-# The smallest type that holds a negative one is no wider than the column, unless it has to be.
-_choice(v::Int64) = v >= 0 ? _untyped_literal(v) :
-    v >= typemin(Int8) ? convert(Expr, Int8(v)) :
-    v >= typemin(Int16) ? convert(Expr, Int16(v)) :
-    v >= typemin(Int32) ? convert(Expr, Int32(v)) : convert(Expr, v)
-
-"""
-    _choices(values)::Vector{Expr}
-
-Converts values of which an operation picks one per row. Integers among them must not change the type
-of the columns, which for a UInt64 column would be to an inexact Float64.
-"""
-_choices(values) = any(v -> v isa ExprLike, values) ?
-    Expr[_choice(v) for v in values] :
-    Expr[convert(Expr, v) for v in values]
+"""An `Int64` literal, for the numbers that polars stores other types as."""
+_int64_literal(v::Integer) = Expr(polars_expr_literal_i64(v))
 function Base.convert(::Type{Expr}, v::UInt32)
     out = polars_expr_literal_u32(v)
     return Expr(out)
@@ -98,10 +80,6 @@ function Base.convert(::Type{Expr}, f::Float32)
 end
 # There is no C function for a Float16 literal, nor for a cast to it. A Float32 holds the same value.
 Base.convert(::Type{Expr}, f::Float16) = convert(Expr, Float32(f))
-function Base.convert(::Type{Expr}, f::Float64)
-    out = polars_expr_literal_f64(f)
-    return Expr(out)
-end
 function Base.convert(::Type{Expr}, ::Missing)
     out = polars_expr_literal_null()
     return Expr(out)
@@ -110,6 +88,7 @@ function Base.convert(::Type{Expr}, s::String)
     return Expr(polars_expr_literal_utf8(_str(s)...))
 end
 Base.convert(::Type{Expr}, s::AbstractString) = convert(Expr, String(s))
+Base.convert(::Type{Expr}, x::Enum) = convert(Expr, string(x)) # as `cast_enum` has it
 Base.convert(::Type{Expr}, c::AbstractChar) = convert(Expr, string(c)) # as a column of them is sent
 Base.convert(::Type{Expr}, v::AbstractVector) = convert(Expr, DataFrame((; literal = collect(v)))[:literal])
 Base.convert(::Type{Expr}, series::Series) = Expr(API.polars_expr_lit_series(series))
@@ -130,27 +109,20 @@ end
 function Base.convert(::Type{Expr}, t::Dates.Time)
     # nanoseconds since midnight
     ns = Int64(Dates.value(t))
-    return cast(convert(Expr, ns), Dates.Time)
+    return cast(_int64_literal(ns), Dates.Time)
 end
 function Base.convert(::Type{Expr}, dt::DateTime)
     # Microseconds since 1970-01-01, as in a column of `DateTime`s, and as in py-polars. In nanoseconds, an
     # Int64 goes from 1678 to 2262 only, and polars makes a null of each `Date` outside of that when it
     # compares a column of these with the literal, such as of the 9999-12-31 that stands for "no end".
     us = Dates.Microsecond(dt - DateTime(1970, 01, 01)).value
-    return cast_datetime(convert(Expr, us); time_unit = :us, strict = false)
+    return cast_datetime(_int64_literal(us); time_unit = :us, strict = false)
 end
 Base.convert(::Type{Expr}, p::Dates.Nanosecond) =
-    cast_duration(convert(Expr, Dates.value(p)); time_unit = :ns, strict = false)
-# In nanoseconds if they fit. Polars computes in the coarser of two units, so a
-# literal in a coarser one would round the values of the column. A finer one is itself converted.
-function Base.convert(::Type{Expr}, p::Dates.FixedPeriod)
-    try
-        return convert(Expr, Dates.Nanosecond(p))
-    catch e
-        e isa InexactError || rethrow()
-    end
-    return cast_duration(convert(Expr, Dates.value(Dates.Microsecond(p))); time_unit = :us, strict = false)
-end
+    cast_duration(_int64_literal(Dates.value(p)); time_unit = :ns, strict = false)
+# In microseconds, as in a column of them, and as in py-polars.
+Base.convert(::Type{Expr}, p::Dates.FixedPeriod) =
+    cast_duration(_int64_literal(Dates.value(Dates.Microsecond(p))); time_unit = :us, strict = false)
 
 # From its digits, since there is no C function for a literal of this type. For the precision, see `_wiretype`.
 function Base.convert(::Type{Expr}, x::DataDecimals.AbstractDecimal)
@@ -158,8 +130,10 @@ function Base.convert(::Type{Expr}, x::DataDecimals.AbstractDecimal)
     return cast_decimal(convert(Expr, string(x)), precision(x), DataDecimals.scale(x); strict = false)
 end
 
-Base.convert(::Type{Expr}, p::Dates.CompoundPeriod) =
-    convert(Expr, _total(p, "can't be a value, as months and years differ in length. Add it to a column of dates instead"))
+function Base.convert(::Type{Expr}, p::Dates.CompoundPeriod)
+    total = _total(p, "can't be a value, as months and years differ in length. Add it to a column of dates instead")
+    return convert(Expr, Dates.value(total) % 1000 == 0 ? Dates.Microsecond(total) : total)
+end
 
 # Anything else. A `MethodError` would only say that there is no such method of `convert`.
 Base.convert(::Type{Expr}, x::Expr) = x
@@ -211,17 +185,21 @@ export eq_missing, ne_missing
 #     with the `(E, Any)` method above and make `col("x") == missing` raise a `MethodError:
 #     ambiguous`. These route `missing` through `convert(Expr, missing)` -- a real DSL null
 #     literal -- so it participates in the DSL's own null-propagation instead of Julia's.
-for (op, dsl) in (
-        (:(==), :eq), (:!=, :_neq),
-        (:<, :(Base.lt)), (:<=, :_le),
-        (:>, :gt), (:>=, :_ge),
-        (:+, :add), (:-, :sub), (:*, :mul), (:/, :_true_div), (:^, :pow),
-        (:&, :and), (:|, :or),
+#
+# As in Python, a string is a value next to `+` and in a comparison, and the name of a column next to the others,
+# which polars doesn't have for strings.
+for (op, dsl, operand) in (
+        (:(==), :eq, :_value), (:!=, :_neq, :_value),
+        (:<, :(Base.lt), :_value), (:<=, :_le, :_value),
+        (:>, :gt, :_value), (:>=, :_ge, :_value),
+        (:+, :add, :_value), (:-, :sub, :_column_or_value), (:*, :mul, :_column_or_value),
+        (:/, :_true_div, :_column_or_value), (:^, :pow, :_column_or_value),
+        (:&, :and, :_column_or_value), (:|, :or, :_column_or_value),
     )
     @eval begin
         Base.$op(a::ExprLike, b::ExprLike) = $dsl(convert(Expr, a), convert(Expr, b))
-        Base.$op(a::ExprLike, b) = $dsl(convert(Expr, a), convert(Expr, b))
-        Base.$op(a, b::ExprLike) = $dsl(convert(Expr, a), convert(Expr, b))
+        Base.$op(a::ExprLike, b) = $dsl(convert(Expr, a), $operand(b))
+        Base.$op(a, b::ExprLike) = $dsl($operand(a), convert(Expr, b))
         Base.$op(a::ExprLike, ::Missing) = $dsl(convert(Expr, a), convert(Expr, missing))
         Base.$op(::Missing, b::ExprLike) = $dsl(convert(Expr, missing), convert(Expr, b))
     end
@@ -237,7 +215,7 @@ _move(a, p::Dates.Period, sign = +) = Dt.offset_by(a, _duration_string(sign(p)))
 # One after the other, the longest first, as Julia does.
 _move(a, p::Dates.CompoundPeriod, sign = +) = foldl((a, p) -> _move(a, p, sign), p.periods; init = convert(Expr, a))
 
-Base.xor(a, b::ExprLike) = xor(convert(Expr, a), convert(Expr, b))
+Base.xor(a, b::ExprLike) = xor(_column_or_value(a), convert(Expr, b))
 Base.xor(a::ExprLike, b::ExprLike) = xor(convert(Expr, a), convert(Expr, b))
 
 # Julia rewrites a literal negative exponent, `x^-1`, to a call of `inv`, which an `Expr` hasn't got.
@@ -316,8 +294,8 @@ function _rounded_away(a::Expr, b::Expr)
 end
 
 for f in (:fld, :mod, :div, :rem)
-    @eval Base.$f(a::ExprLike, b) = $f(convert(Expr, a), convert(Expr, b))
-    @eval Base.$f(a, b::ExprLike) = $f(convert(Expr, a), convert(Expr, b))
+    @eval Base.$f(a::ExprLike, b) = $f(convert(Expr, a), _column_or_value(b))
+    @eval Base.$f(a, b::ExprLike) = $f(_column_or_value(a), convert(Expr, b))
     @eval Base.$f(a::ExprLike, b::ExprLike) = $f(convert(Expr, a), convert(Expr, b))
 end
 
@@ -337,16 +315,20 @@ Base.:~(expr::Expr) = not(expr)
     col(name::Union{String,Symbol})::Polars.Expr
     col(names...)::Polars.Expr
     col(names::AbstractVector)::Polars.Expr
+    col(dtypes::Type...)::Polars.Expr
 
 Returns an expression referencing a column in a dataframe. The special
 column name `"*"` will select all columns in the dataframe.
 
 Several names select multiple columns by name: `col("a", "b") |> sum` sums each of the two.
+Types select all columns of these types, as in `col(Float64) |> mean`: see [`Selectors.by_dtype`](@ref).
 """
 col(name::AbstractString) = Expr(polars_expr_col(_str(name)...))
 col(name::Symbol) = col(String(name))
 col(first::ColId, second::ColId, rest::ColId...) = col(ColId[first, second, rest...])
 col(names::AbstractVector{<:ColId}) = Expr(polars_expr_cols(_names(names)...))
+col(dtype::Type, dtypes::Type...) = Selectors.as_expr(Selectors.by_dtype(dtype, dtypes...))
+col(dtypes::AbstractVector{<:Type}) = Selectors.as_expr(Selectors.by_dtype(dtypes))
 
 """
     _as_expr(x)::Expr
@@ -371,9 +353,10 @@ _as_expr(x) = throw(
     )
 )
 
-"""The expression of a number: a value, or the name of a column that has one for each row."""
-_count(x) = convert(Expr, x)
-_count(x::ColId) = _as_expr(x)
+"""The expression of an argument that is a value, or the name of a column that has one for each row."""
+_column_or_value(x) = _value(x)
+_column_or_value(x::ColId) = _as_expr(x)
+_value(x) = convert(Expr, x)
 
 _not_a_column(x) = "Use `lit` for a column of a single value"
 
@@ -391,23 +374,26 @@ _not_a_column(::Bool) =
     "about the expression itself: write `col(\"a\") == \"x\"`, `is_null(col(\"a\"))` or `is_in(col(\"a\"), values)`. " *
     "Use `lit` for a column of a single value"
 _not_a_column(::Function) =
-    "A function with a piped form returns a function when its last argument is left out, as `Strings.strip_chars(expr)` " *
-    "does: pass that argument, which is `lit(missing)` where polars has a default"
+    "A function with a piped form returns a function when the expression is left out, as `Strings.contains(\"x\")` " *
+    "does: write `col(\"a\") |> Strings.contains(\"x\")` or `Strings.contains(col(\"a\"), \"x\")`"
 _not_a_column(::Pair) =
     "Name a new column with `alias`, as in `col(\"a\") * 2 |> alias(\"double\")`, or with a keyword, as in " *
     "`with_columns(df; double = col(\"a\") * 2)`"
 
 """
-    nth(n::Int64)::Polars.Expr
+    nth(n::Integer...)::Polars.Expr
+    nth(ns::AbstractVector{<:Integer})::Polars.Expr
 
-Returns an expression referencing the nth column in a dataframe.
+Returns an expression referencing the nth column in a dataframe, or several of them.
 `n` counts from 0: `nth(0)` is the first column. Negative numbers reference columns starting from the
 end: `nth(-1)` is the last one.
 
 Note: brackets count from 1, as everywhere in Julia, so `df[:, 1]` is the column of `nth(0)`. Before
 Polars.jl 0.11, `nth` counted from 1 as well.
 """
-nth(n) = Expr(polars_expr_nth(n))
+nth(n::Integer) = Expr(polars_expr_nth(n))
+nth(n::Integer, m::Integer, others::Integer...) = nth([n, m, others...])
+nth(ns::AbstractVector{<:Integer}) = convert(Expr, Selectors.by_index(ns...))
 
 """
     element()::Polars.Expr
@@ -432,6 +418,13 @@ function len()
     return Expr(API.polars_expr_len())
 end
 
+"""
+    len(expr::Polars.Expr)::Polars.Expr
+
+The number of values of `expr`, with the null ones. See [`Polars.count`](@ref) for those that aren't null.
+"""
+len(expr::ExprLike) = count(is_null(expr))
+
 @wrap_expr_method alias(expr::Expr, s::AbstractString) polars_expr_alias "Renames the result of this expression to a new name." curried = true
 alias(expr::ExprLike, name::Symbol) = alias(expr, String(name))
 alias(name::Symbol) = alias(String(name))
@@ -441,16 +434,20 @@ alias(name::Symbol) = alias(String(name))
 @wrap_expr_method suffix_fields(expr::Expr, s::AbstractString) polars_expr_suffix_fields "Adds a suffix to every *field name* of a Struct-typed expression (contrast [`suffix`](@ref), which renames the expression's own output name, not its fields)." curried = true
 
 """
-    lit(x)::Polars.Expr
+    lit(x; dtype=nothing)::Polars.Expr
 
 Transforms a literal value as an expression which will broadcast when used with other
-expressions.
+expressions. With `dtype`, a Julia type, it is of that type.
+
+A number that you just write, an `Int64` or a `Float64`, has no type of its own: it takes that of the column it is
+combined with, as in Python. So `col("x") + 1` leaves an `Int8` column an `Int8` one. By itself, an integer is an
+`Int32`, or an `Int64` if it doesn't fit in there. For a certain type, use `dtype`, or a value of any other type,
+such as `Int16(1)`.
 
 Note: a vector is a column of its values, and a [`Series`](@ref) one that keeps its name.
 """
-function lit(v)
-    return convert(Expr, v)
-end
+lit(v; dtype = nothing) = dtype === nothing ? convert(Expr, v) : cast(convert(Expr, v), dtype)
+lit(v, dtype) = lit(v; dtype)
 
 """
 Maps a Julia type to its `polars_value_type_t` C enum code for a *plain, parameter-free* dtype
@@ -513,8 +510,9 @@ Supported targets: `Missing`, the physical numeric types, `Bool`, `String`, `Vec
 below), and `Dates.Nanosecond`/`Dates.Microsecond`/`Dates.Millisecond` (Duration, resolution
 implied by the chosen `Period` subtype). Any other target raises an error.
 
-A `Decimal{P, S}` of DataDecimals.jl is a target too, short for [`cast_decimal`](@ref). `Categorical`,
-`List`, and `Struct` have no Julia type for this form -- see [`cast_categorical`](@ref) for the first.
+A `Decimal{P, S}` of DataDecimals.jl is a target too, short for [`cast_decimal`](@ref), as are lists, such as
+`Vector{String}`, and structs, such as `@NamedTuple{a::Int64, b::String}`. For a Categorical, see
+[`cast_categorical`](@ref).
 
 `time_unit`/`time_zone` only apply to a `DateTime` target (ignored otherwise):
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
@@ -539,6 +537,10 @@ function cast(
     elseif dtype isa Type{<:Decimal}
         return _cast_decimal(expr, dtype; strict)
     end
+    dtype isa Type && Missing <: dtype && dtype !== Missing && dtype !== Any &&
+        return cast(expr, nonmissingtype(dtype); time_unit, time_zone, strict)
+    dtype isa Type && dtype <: Union{AbstractVector, NamedTuple, Tuple} && dtype !== Vector{UInt8} &&
+        return Expr(polars_expr_cast_to_dtype_of(expr, _dtype_series(dtype, "dtype"; option = "dtype"), strict))
 
     value_type = _plain_value_type_code(dtype)
     value_type === nothing && error(
@@ -607,6 +609,9 @@ DataDecimals`, `dec"1.25"` is such a value, which can be used in an expression a
 `cast(expr, Decimal{10, 2})` is the same as `cast_decimal(expr, 10, 2)`.
 """
 function cast_decimal(expr::ExprLike, precision::Integer, scale::Integer; strict::Bool = true)
+    1 <= precision <= 38 && 0 <= scale <= precision || throw(
+        ArgumentError("a decimal has 1 to 38 digits in total, and at most as many after the point, not $precision and $scale")
+    )
     cast = strict ? API.polars_expr_strict_cast_decimal : API.polars_expr_cast_decimal
     return Expr(cast(expr, precision, scale))
 end
@@ -662,16 +667,13 @@ cast_enum(expr::ExprLike, ::Type{T}; strict::Bool = true) where {T <: Enum} =
 
 Start a `when-then-otherwise` expression: evaluates to `then` for rows where `cond` is `true`, and to
 `otherwise` for the other rows, or to `missing` if there is no `otherwise`. `then` and `otherwise` are
-expressions or plain values (as with [`lit`](@ref)). `cond` is an expression, or the name of a Boolean
-column.
+expressions, names of columns, or plain values. `cond` is an expression, or the name of a Boolean column.
 
-Note: a string in the place of `then` or `otherwise` is that string, and not the name of a column:
-`when(col("x") > 0, "positive", "other")`. Use [`col`](@ref) for a column.
+Note: a string is the name of a column. Use [`lit`](@ref) for the string itself:
+`when(col("x") > 0, lit("positive"), lit("other"))`.
 """
 function when(cond::Union{ExprLike, ColId}, then, otherwise = missing)
-    then, otherwise = _choices((then, otherwise))
-    out = API.polars_expr_when_then_otherwise(_condition(cond), then, otherwise)
-    return Expr(out)
+    return Expr(API.polars_expr_when_then_otherwise(_condition(cond), _column_or_value(then), _column_or_value(otherwise)))
 end
 when(::Union{ExprLike, ColId}) = throw(
     ArgumentError(
@@ -690,13 +692,13 @@ _condition(cond) = convert(Expr, cond)
 Chained `when-then-otherwise` expression. Evaluates each `cond => value` pair in order and takes the
 first `value` whose `cond` is `true`, falling back to `otherwise` if none match, or to `missing` if
 there is no `otherwise`. Each `cond` is an expression or the name of a Boolean column; each `value` and
-`otherwise` are expressions or plain values (as with [`lit`](@ref)).
+`otherwise` are expressions, names of columns, or plain values.
 
 ```julia
-when(col("x") == 1 => "one", col("x") == 2 => "two"; otherwise = "other")
+when(col("x") == 1 => lit("one"), col("x") == 2 => lit("two"); otherwise = lit("other"))
 ```
 
-Note: a string in the place of a `value` or of `otherwise` is that string, and not the name of a column.
+Note: a string is the name of a column. Use [`lit`](@ref) for the string itself, as above.
 """
 function when(pairs::Pair...; otherwise = missing)
     isempty(pairs) && otherwise === missing && throw(
@@ -706,9 +708,8 @@ function when(pairs::Pair...; otherwise = missing)
         )
     )
     conds = Expr[_condition(first(p)) for p in pairs]
-    vals = _choices((map(last, pairs)..., otherwise))
-    otherwise = pop!(vals)
-    return Expr(API.polars_expr_when_then(conds, vals, length(conds), otherwise))
+    vals = Expr[_column_or_value(last(p)) for p in pairs]
+    return Expr(API.polars_expr_when_then(conds, vals, length(conds), _column_or_value(otherwise)))
 end
 
 # We just copy the rust code here and generate functions on the fly.
@@ -759,8 +760,6 @@ end
     gen_impl_expr!(polars_expr_is_first_distinct, Expr::is_first_distinct, "Row-wise boolean flag: `true` only for the first occurrence of each distinct value in `expr`. See [`is_last_distinct`](@ref) for the complementary flag.")
     gen_impl_expr!(polars_expr_is_last_distinct, Expr::is_last_distinct, "Row-wise boolean flag: `true` only for the last occurrence of each distinct value in `expr`. See [`is_first_distinct`](@ref) for the complementary flag.")
     gen_impl_expr!(polars_expr_count, Expr::count, "Counts the number of non-null values in `expr`, one result per group (or a single overall count outside a `group_by`). See [`null_count`](@ref) for the complementary count.")
-    gen_impl_expr!(polars_expr_first, Expr::first, "Returns the first value of `expr` within its group, by row order (not sorted order).")
-    gen_impl_expr!(polars_expr_last, Expr::last, "Returns the last value of `expr` within its group, by row order (not sorted order).")
 
     gen_impl_expr!(polars_expr_not, Expr::not, "Logical negation of a boolean expression: `true`↔`false`, and `null` stays `null` (matches polars' three-valued logic). Also written `!expr` or `~expr`.")
     gen_impl_expr!(polars_expr_is_finite, Expr::is_finite, "Row-wise boolean flag: `true` where the (float) value is finite (neither `±Inf` nor `NaN`); `null` stays `null`.")
@@ -798,17 +797,61 @@ end
     gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan, "Replaces every `NaN` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_nan(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_is_in, Expr::is_in, "Row-wise boolean flag: `true` where the value of `a` appears in `b`, a `Vector` or `Set` of values or a `List` expression.\n\n!!! note \"Has a curried form\"\n    `is_in(values)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
 
-    gen_impl_expr_binary!(polars_expr_shift, Expr::shift, "Shifts `a`'s values down by `b` rows (negative `b` shifts up), filling the vacated positions with `null`.\n\n!!! note \"Has a curried form\"\n    `shift(n)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
-    gen_impl_expr_binary!(polars_expr_pct_change, Expr::pct_change, "Percent change between each value of `a` and the value `b` rows earlier: `(a[i] - a[i-b]) / a[i-b]`.\n\n!!! note \"Has a curried form\"\n    `pct_change(n)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
-
     gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2, "Two-argument inverse tangent: `arctan2(y, x)` is the angle in radians between the positive x-axis and the point `(x, y)`, using both signs to pick the correct quadrant. Note the `y`-then-`x` argument order, matching upstream polars and C's `atan2`.")
     gen_impl_expr_binary!(polars_expr_dot, Expr::dot, "The dot product of two columns: the sum of their elementwise product, as a single row.")
 end
 
-# See `Count` in `src/macros.jl`.
-for f in (:shift, :pct_change, :dot, :arctan2)
-    @eval $f(a::ExprLike, b::ColId) = $f(a, _count(b))
+"""
+    first(expr::Polars.Expr; ignore_nulls::Bool=false)::Polars.Expr
+
+Returns the first value of `expr` within its group, by row order (not sorted order). With `ignore_nulls`, it is the
+first one that isn't null.
+"""
+Base.first(expr::ExprLike; ignore_nulls::Bool = false) =
+    Expr(API.polars_expr_first(ignore_nulls ? drop_nulls(expr) : expr))
+
+"""
+    last(expr::Polars.Expr; ignore_nulls::Bool=false)::Polars.Expr
+
+Returns the last value of `expr` within its group, by row order (not sorted order). With `ignore_nulls`, it is the
+last one that isn't null.
+"""
+Base.last(expr::ExprLike; ignore_nulls::Bool = false) =
+    Expr(API.polars_expr_last(ignore_nulls ? drop_nulls(expr) : expr))
+
+# See `ColumnOrValue` in `src/macros.jl`.
+for f in (:is_in, :dot, :arctan2)
+    @eval $f(a::ExprLike, b::ColId) = $f(a, _as_expr(b))
 end
+for f in (:sub, :mul, :pow, :and, :or) # as their operators
+    @eval $f(a::ExprLike, b::ColId) = $f(a, _as_expr(b))
+end
+Base.xor(a::ExprLike, b::ColId) = xor(a, _as_expr(b))
+arctan2(a::Union{ColId, Real}, b::ExprLike) = arctan2(_column_or_value(a), b)
+arctan2(a::ColId, b::Union{ColId, Real}) = arctan2(_as_expr(a), _column_or_value(b))
+
+"""
+    shift(expr::Polars.Expr, n=1; fill_value=nothing)::Polars.Expr
+    shift(n=1; fill_value=nothing)
+
+Shift the values by `n` rows, down or, if `n` is negative, up. The rows this vacates are `missing`, or
+`fill_value` if there is one. `n` can also be an expression or the name of a column with a single value, and
+`fill_value` an expression with one.
+
+Note: with `|>`, `n` can't be an expression. What comes first in `shift(col("n"))` is the column to shift.
+"""
+shift(expr::ExprLike, n = 1; fill_value = nothing) = fill_value === nothing ?
+    Expr(API.polars_expr_shift(expr, _column_or_value(n))) : shift_and_fill(expr, n, fill_value)
+@curry shift(n = 1; fill_value = nothing)
+
+"""
+    pct_change(expr::Polars.Expr, n=1)::Polars.Expr
+    pct_change(n=1)
+
+Computes the percentage change (as a fraction) between each value and the one `n` rows before it.
+"""
+@wrap_expr_method pct_change(expr::Expr, n::ColumnOrValue = 1) polars_expr_pct_change curried = true
+export shift, pct_change
 
 """
     entropy(expr::Polars.Expr; base::Real=ℯ, normalize::Bool=true)::Polars.Expr
@@ -828,7 +871,7 @@ The Shannon entropy of `expr`'s value distribution, as a single row. `base` is t
 Appends `n` copies of `value` to the end of `expr`. `value` and `n` may be expressions or plain
 scalars; `value` may be `missing`, which appends nulls.
 """
-@wrap_expr_method extend_constant(expr::Expr, value::Expr, n::Count) polars_expr_extend_constant
+@wrap_expr_method extend_constant(expr::Expr, value::Expr, n::ColumnOrValue) polars_expr_extend_constant
 
 """
     shuffle(expr::Polars.Expr; seed::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -847,6 +890,7 @@ dimension is inferred from the length (only that position; a `-1` elsewhere rais
 
 Note: each value of an `Array` column is read as a `Vector`, like that of a `List` column.
 """
+Base.reshape(expr::ExprLike, dims::Tuple{Integer, Vararg{Integer}}) = reshape(expr, dims...)
 function Base.reshape(expr::ExprLike, dims::Integer...)
     isempty(dims) && throw(ArgumentError("reshape needs at least one dimension"))
     return Expr(API.polars_expr_reshape(expr, collect(Int64, dims), length(dims)))
@@ -876,6 +920,13 @@ Base.unique(expr::ExprLike; maintain_order::Bool = false) =
 
 @wrap_expr_method flatten(expr::Expr; empty_as_null::Bool = true, keep_nulls::Bool = true) polars_expr_flatten "Explodes a `List`-typed `expr` back into one row per element -- the expression-level inverse of [`implode`](@ref). `empty_as_null`: an empty list produces one `null` row when `true` (default), rather than disappearing. `keep_nulls`: a `null` list entry produces one `null` row when `true` (default), rather than disappearing."
 export flatten
+
+"""
+    explode(expr::Polars.Expr; empty_as_null::Bool=true, keep_nulls::Bool=true)::Polars.Expr
+
+The same as [`flatten`](@ref).
+"""
+explode(expr::ExprLike; empty_as_null::Bool = true, keep_nulls::Bool = true) = flatten(expr; empty_as_null, keep_nulls)
 
 """
     all(expr::Polars.Expr; ignore_nulls::Bool=true)::Polars.Expr
@@ -914,14 +965,14 @@ function Base.log(base::ExprLike, x::ExprLike)
     return Expr(out)
 end
 
-Base.log(base::Real, x::ExprLike) = log(convert(Expr, base), x)
+Base.log(base::Union{Real, ColId}, x::ExprLike) = log(_column_or_value(base), x)
 
 """
-    log(expr::Polars.Expr)::Polars.Expr
+    log(expr::Polars.Expr; base=ℯ)::Polars.Expr
 
-Compute the natural logarithm of `expr`.
+Compute the logarithm of `expr` to the given `base`, which is a number, an expression or the name of a column.
 """
-Base.log(expr::ExprLike) = log(convert(Expr, ℯ), expr)
+Base.log(expr::ExprLike; base = ℯ) = log(_column_or_value(base), expr)
 
 """
     log10(expr::Polars.Expr)::Polars.Expr
@@ -979,9 +1030,6 @@ is_in(expr::ExprLike, other::AbstractSet) = is_in(expr, collect(other))
 # already-constructed `Expr`s, not bare literals -- defeating the ergonomic point of currying at
 # all, so it isn't worth doing either.
 
-# See `_choices`: the value fills in for a null, so it doesn't change the column's type.
-fill_null(expr::ExprLike, value::Int64) = fill_null(expr, _choice(value))
-
 """
     fill_null(expr::Polars.Expr; strategy::Symbol, limit::Union{Nothing,Integer}=nothing)::Polars.Expr
     fill_null(; strategy::Symbol, limit::Union{Nothing,Integer}=nothing)
@@ -1021,6 +1069,8 @@ how many consecutive nulls a single value may fill (`nothing` for unlimited). Sh
     The keyword-only method above, for `|>` pipelines.
 """
 forward_fill(expr::ExprLike; limit::Union{Nothing, Integer} = nothing) = fill_null(expr; strategy = :forward, limit)
+forward_fill(expr::ExprLike, limit::Integer) = forward_fill(expr; limit)
+forward_fill(limit::Integer) = forward_fill(; limit)
 @curry forward_fill(; limit::Union{Nothing, Integer} = nothing)
 
 """
@@ -1035,22 +1085,23 @@ how many consecutive nulls a single value may fill (`nothing` for unlimited). Sh
     The keyword-only method above, for `|>` pipelines.
 """
 backward_fill(expr::ExprLike; limit::Union{Nothing, Integer} = nothing) = fill_null(expr; strategy = :backward, limit)
+backward_fill(expr::ExprLike, limit::Integer) = backward_fill(expr; limit)
+backward_fill(limit::Integer) = backward_fill(; limit)
 @curry backward_fill(; limit::Union{Nothing, Integer} = nothing)
 
 export forward_fill, backward_fill
 
-@wrap_expr_method shift_and_fill(expr::Expr, n::Count, fill_value::Expr) polars_expr_shift_and_fill "Like [`shift`](@ref), but the positions vacated by the shift are filled with `fill_value` instead of `missing`."
-# See `_choices`: the value fills in for a null, so it doesn't change the column's type.
-shift_and_fill(expr::ExprLike, n, fill_value::Int64) = shift_and_fill(expr, _count(n), _choice(fill_value))
+@wrap_expr_method shift_and_fill(expr::Expr, n::ColumnOrValue, fill_value::Expr) polars_expr_shift_and_fill "Like [`shift`](@ref), but the positions vacated by the shift are filled with `fill_value` instead of `missing`."
 export shift_and_fill
 
 """
     round(expr::Polars.Expr, decimals::Integer=0; mode::Symbol=:half_to_even)::Polars.Expr
 
-Rounds to `decimals` decimal places, breaking ties according to `mode`: one of
+Rounds to `decimals` decimal places, which can also be given as `decimals` or `digits`, breaking ties according to `mode`: one of
 `:half_to_even` (default, banker's rounding), `:half_away_from_zero`, `:to_zero`.
 """
-@wrap_expr_method Base.round(expr::Expr, decimals::Integer = 0; mode::Symbol = :half_to_even) polars_expr_round
+Base.round(expr::ExprLike, places::Integer = 0; digits::Integer = places, decimals::Integer = digits, mode::Symbol = :half_to_even) =
+    Expr(API.polars_expr_round(expr, decimals, mode))
 
 @wrap_expr_method round_sig_figs(expr::Expr, digits::Integer) polars_expr_round_sig_figs "Round to a number of significant figures." curried = true
 
@@ -1074,7 +1125,7 @@ of a column.
 
 Note: `a ≈ b` does the same with the tolerance of Julia's `isapprox`, about `1.5e-8` relative to the values.
 """
-@wrap_expr_method is_close(expr::Expr, other::Count; abs_tol::Real = 0.0, rel_tol::Real = 1.0e-9, nans_equal::Bool = false) polars_expr_is_close curried = true
+@wrap_expr_method is_close(expr::Expr, other::ColumnOrValue; abs_tol::Real = 0.0, rel_tol::Real = 1.0e-9, nans_equal::Bool = false) polars_expr_is_close curried = true
 
 """
     a ≈ b
@@ -1092,31 +1143,66 @@ end
 Base.isapprox(a::ExprLike, b::Number; options...) = isapprox(a, convert(Expr, b); options...)
 Base.isapprox(a::Number, b::ExprLike; options...) = isapprox(convert(Expr, a), b; options...)
 
+"""
+    asin(expr::Polars.Expr)::Polars.Expr
+
+The names that Julia has for [`arcsin`](@ref) and the like: `asin`, `acos`, `atan`, `asinh`, `acosh`, `atanh`.
+"""
+Base.asin(expr::ExprLike) = arcsin(expr)
+Base.acos(expr::ExprLike) = arccos(expr)
+Base.atan(expr::ExprLike) = arctan(expr)
+Base.asinh(expr::ExprLike) = arcsinh(expr)
+Base.acosh(expr::ExprLike) = arccosh(expr)
+Base.atanh(expr::ExprLike) = arctanh(expr)
+
 export round_sig_figs, is_close
 
-@wrap_expr_method clip(expr::Expr, min::Count, max::Count) polars_expr_clip "Clips the values to the `[min, max]` range (values outside are set to the nearest bound)." curried = true
+"""
+    clip(expr::Polars.Expr, lower_bound=nothing, upper_bound=nothing)::Polars.Expr
+    clip(expr::Polars.Expr; lower_bound=nothing, upper_bound=nothing)::Polars.Expr
+
+Set the values outside of the given boundaries to the boundary value. Without one of them, or with `nothing`,
+there is no limit on that side. Each is a value, an expression or the name of a column.
+
+With `|>`, it is `clip(lower_bound, upper_bound)`, or `clip(; lower_bound, upper_bound)` with one or both.
+"""
+Base.clamp(expr::ExprLike, low, high) = clip(expr, low, high)
+clip(expr::ExprLike; lower_bound = nothing, upper_bound = nothing) = _clip(expr, lower_bound, upper_bound)
+clip(expr::ExprLike, lower_bound) = _clip(expr, lower_bound, nothing)
+clip(expr::ExprLike, lower_bound, upper_bound) = _clip(expr, lower_bound, upper_bound)
+clip(lower_bound, upper_bound) = expr -> _clip(expr, lower_bound, upper_bound)
+@curry clip(; lower_bound = nothing, upper_bound = nothing)
+
+_clip(expr, ::Nothing, ::Nothing) = convert(Expr, expr)
+_clip(expr, lower_bound, ::Nothing) = clip_min(expr, lower_bound)
+_clip(expr, ::Nothing, upper_bound) = clip_max(expr, upper_bound)
+_clip(expr, lower_bound, upper_bound) =
+    Expr(API.polars_expr_clip(expr, _column_or_value(lower_bound), _column_or_value(upper_bound)))
 export clip
 
-@wrap_expr_method clip_min(expr::Expr, min::Count) polars_expr_clip_min "Clips values below `min` up to `min` (values `>= min`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_max`](@ref) for the upper-bound-only form." curried = true
+@wrap_expr_method clip_min(expr::Expr, min::ColumnOrValue) polars_expr_clip_min "Clips values below `min` up to `min` (values `>= min`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_max`](@ref) for the upper-bound-only form." curried = true
 
-@wrap_expr_method clip_max(expr::Expr, max::Count) polars_expr_clip_max "Clips values above `max` down to `max` (values `<= max`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_min`](@ref) for the lower-bound-only form." curried = true
+@wrap_expr_method clip_max(expr::Expr, max::ColumnOrValue) polars_expr_clip_max "Clips values above `max` down to `max` (values `<= max`, and any `missing`, pass through unchanged). The single-sided counterpart to [`clip`](@ref); see [`clip_min`](@ref) for the lower-bound-only form." curried = true
 
 export clip_min, clip_max
 
 """
     is_between(expr::Polars.Expr, lower_bound, upper_bound; closed::Symbol=:both)::Polars.Expr
 
-Check if the values are between `lower_bound` and `upper_bound` (accepted as expressions or
-literals). Returns a `Boolean` expression.
+Check if the values are between `lower_bound` and `upper_bound`, each of which is a value, an expression or the
+name of a column. Returns a `Boolean` expression.
 
 `closed` controls which sides of the interval are inclusive: `:both` (default), `:left`, `:right`,
 or `:none`.
 
 If `lower_bound` is greater than `upper_bound`, the result is `false` everywhere, since no value
 can satisfy the condition.
+
+Note: a string is the name of a column. Use [`lit`](@ref) for the string itself:
+`is_between(col("name"), lit("a"), lit("f"))`.
 """
 @wrap_expr_method is_between(
-    expr::Expr, lower_bound::Expr, upper_bound::Expr; closed::Symbol = :both
+    expr::Expr, lower_bound::ColumnOrValue, upper_bound::ColumnOrValue; closed::Symbol = :both
 ) polars_expr_is_between curried = true
 
 export is_between
@@ -1140,31 +1226,37 @@ Base.replace(expr::ExprLike, mapping::AbstractDict) =
 """The keys and the values of pairs or of a dictionary, each with the element type that they have in common."""
 function _old_new(pairs)
     isempty(pairs) && throw(ArgumentError("replace_strict needs at least one value to replace"))
+    any(pair -> any(x -> x isa ExprLike, pair), pairs) && throw(
+        ArgumentError(
+            "the pairs of `replace` are values, not expressions. Use " *
+                "`when(expr == 1 => col(\"a\"); otherwise = expr)` to take the new ones from a column"
+        )
+    )
     return [first(pair) for pair in pairs], [last(pair) for pair in pairs]
 end
 
 """
-    replace_strict(expr::Polars.Expr, old, new; default=nothing)::Polars.Expr
-    replace_strict(expr::Polars.Expr, old_new::Pair...; default=nothing)::Polars.Expr
-    replace_strict(expr::Polars.Expr, mapping::AbstractDict; default=nothing)::Polars.Expr
+    replace_strict(expr::Polars.Expr, old, new; default=nothing, return_dtype=nothing)::Polars.Expr
+    replace_strict(expr::Polars.Expr, old_new::Pair...; default=nothing, return_dtype=nothing)::Polars.Expr
+    replace_strict(expr::Polars.Expr, mapping::AbstractDict; default=nothing, return_dtype=nothing)::Polars.Expr
 
 Like [`replace`](@ref), but values not found in `old` take the value `default`. If that is not given,
-finding one raises an error when the query runs; pass `default = missing` to make them `null`.
+finding one raises an error when the query runs; pass `default = missing` to make them `null`. `return_dtype` is
+the type of the result, a Julia type.
 """
-function replace_strict(expr::ExprLike, old, new; default = nothing)
+function replace_strict(expr::ExprLike, old, new; default = nothing, return_dtype = nothing)
     old = convert(Expr, old)
-    new = convert(Expr, new)
-    default = default === nothing ? C_NULL : convert(Expr, default)
+    new = lit(new; dtype = return_dtype)
+    default = default === nothing ? C_NULL : lit(default; dtype = return_dtype)
     return Expr(API.polars_expr_replace_strict(expr, old, new, default))
 end
 
-@curry replace_strict(old, new; default = nothing)
-replace_strict(expr::ExprLike, pair::Pair, pairs::Pair...; default = nothing) =
-    replace_strict(expr, _old_new((pair, pairs...))...; default)
-replace_strict(expr::ExprLike, mapping::AbstractDict; default = nothing) =
-    replace_strict(expr, _old_new(mapping)...; default)
-replace_strict(pair::Pair, pairs::Pair...; default = nothing) = expr -> replace_strict(expr, pair, pairs...; default)
-replace_strict(mapping::AbstractDict; default = nothing) = expr -> replace_strict(expr, mapping; default)
+@curry replace_strict(old, new; default = nothing, return_dtype = nothing)
+replace_strict(expr::ExprLike, pair::Pair, pairs::Pair...; options...) =
+    replace_strict(expr, _old_new((pair, pairs...))...; options...)
+replace_strict(expr::ExprLike, mapping::AbstractDict; options...) = replace_strict(expr, _old_new(mapping)...; options...)
+replace_strict(pair::Pair, pairs::Pair...; options...) = expr -> replace_strict(expr, pair, pairs...; options...)
+replace_strict(mapping::AbstractDict; options...) = expr -> replace_strict(expr, mapping; options...)
 
 export replace_strict
 
@@ -1191,7 +1283,7 @@ returns, per row, the sum of `x` within that row's `g` group.
   row of that group).
 - `order_by`: an optional column/expression (string/symbol/`Expr`), or a vector of several, to sort by
   *within* each group before evaluating `expr`, without affecting the frame's own row order.
-  `descending`/`nulls_last` control that ordering.
+  `descending`, or `rev`, and `nulls_last` control that ordering.
 
 Without any `partition_by`, the whole frame is one group.
 """
@@ -1199,7 +1291,8 @@ function over(
         expr::ExprLike, partition_by...;
         mapping_strategy::Symbol = :group_to_rows,
         order_by = nothing,
-        descending::Bool = false,
+        rev::Bool = false,
+        descending::Bool = rev,
         nulls_last::Bool = false
     )
     partition_by = _expr_vector(partition_by)
@@ -1229,41 +1322,41 @@ over(partition_by::Vararg{Union{ColId, AbstractVector{<:ColId}}}; kwargs...) =
 export over
 
 """
-    sort_by(expr::Polars.Expr, by...; rev=false, nulls_last::Bool=false, maintain_order::Bool=false)::Polars.Expr
+    sort_by(expr::Polars.Expr, by...; rev=false, nulls_last=false, maintain_order::Bool=false)::Polars.Expr
 
 Sorts the values of `expr` according to `by` (columns or expressions), rather than by `expr`'s
 own values -- typically used inside [`over`](@ref)/[`agg`](@ref) for "most recent row per group",
-"top N per group", etc. `rev` is either a single `Bool` (applied to every `by` expression) or a
-`Vector{Bool}` the same length as `by`.
+"top N per group", etc. `rev`, which can also be called `descending`, and `nulls_last` are either a single
+`Bool` (applied to every `by` expression) or a `Vector{Bool}` the same length as `by`.
 """
-function sort_by(expr::ExprLike, by...; rev = false, nulls_last::Bool = false, maintain_order::Bool = false)
+function sort_by(expr::ExprLike, by...; rev = false, descending = rev, nulls_last = false, maintain_order::Bool = false)
     by = _expr_vector(by)
     n_by = length(by)
-    return Expr(API.polars_expr_sort_by(expr, by, n_by, _descending(rev, n_by), nulls_last, maintain_order))
+    descending = _flags(descending, n_by)
+    nulls_last isa Bool && return Expr(API.polars_expr_sort_by(expr, by, n_by, descending, nulls_last, maintain_order))
+    return Expr(API.polars_expr_sort_by_nulls_last(expr, by, n_by, descending, _flags(nulls_last, n_by, "nulls_last"), maintain_order))
 end
 
 """
-    sort_by(by...; rev=false, nulls_last::Bool=false, maintain_order::Bool=false)::Base.Callable
+    sort_by(by...; rev=false, nulls_last=false, maintain_order::Bool=false)::Base.Callable
 
 Curried form of [`sort_by`](@ref) for use with `|>` — e.g. `col("x") |> sort_by("y"; rev=true)`.
 Only accepts column names (`String`s, `Symbol`s, or `Vector`s of them), not `Expr` by-keys (an `Expr` argument is ambiguous
 with `sort_by`'s own `expr` argument and always resolves to that instead); for expression-valued
 by-keys, call `sort_by(expr, by...; kwargs...)` directly.
 """
-function sort_by(by::Vararg{Union{ColId, AbstractVector{<:ColId}}}; rev = false, nulls_last::Bool = false, maintain_order::Bool = false)
-    return expr -> sort_by(expr, by...; rev, nulls_last, maintain_order)
-end
+sort_by(by::Vararg{Union{ColId, AbstractVector{<:ColId}}}; options...) = expr -> sort_by(expr, by...; options...)
 
 export sort_by
 
 """
-    arg_sort(expr::Polars.Expr; descending::Bool=false, nulls_last::Bool=false)::Polars.Expr
+    arg_sort(expr::Polars.Expr; rev::Bool=false, nulls_last::Bool=false)::Polars.Expr
 
-Returns the index values that would sort `expr`, counting from 0.
+Returns the index values that would sort `expr`, counting from 0. `rev` can also be called `descending`.
 """
-@wrap_expr_method arg_sort(
-    expr::Expr; descending::Bool = false, nulls_last::Bool = false
-) polars_expr_arg_sort curried = true
+arg_sort(expr::ExprLike; rev::Bool = false, descending::Bool = rev, nulls_last::Bool = false) =
+    Expr(API.polars_expr_arg_sort(expr, descending, nulls_last))
+arg_sort(; options...) = expr -> arg_sort(expr; options...)
 
 export arg_sort
 
@@ -1290,9 +1383,8 @@ index_of(expr::ExprLike, element) = Expr(API.polars_expr_index_of(expr, _index_o
 # number has no type, a `DateTime` or a duration has the unit it has in Julia, and a decimal its own digits only.
 _index_of_element(x) = convert(Expr, x)
 _index_of_element(x::Integer) =
-    typemin(Int64) <= x <= typemax(Int64) ? _untyped_literal(Int64(x)) : convert(Expr, x)
+    typemin(Int64) <= x <= typemax(Int64) ? convert(Expr, Int64(x)) : convert(Expr, x)
 _index_of_element(x::Bool) = convert(Expr, x)
-_index_of_element(x::Float64) = Expr(API.polars_expr_literal_untyped_float(x))
 _index_of_element(x::Dates.Millisecond) = cast_duration(convert(Expr, x); time_unit = :ms, strict = false)
 _index_of_element(x::Dates.Microsecond) = cast_duration(convert(Expr, x); time_unit = :us, strict = false)
 _index_of_element(x::DateTime) = cast_datetime(convert(Expr, x); time_unit = :ms, strict = false)
@@ -1306,11 +1398,12 @@ Get the indices where `expr` evaluates `true`, 0-based. [`arg_where`](@ref) is a
 arg_true(expr::ExprLike) = Expr(API.polars_expr_arg_where(expr))
 
 """
-    arg_where(condition::Polars.Expr)::Polars.Expr
+    arg_where(condition)::Polars.Expr
 
-Get the indices where `condition` evaluates `true`, 0-based. The same as [`arg_true`](@ref).
+Get the indices where `condition`, an expression or the name of a column, evaluates `true`, 0-based. The same as
+[`arg_true`](@ref).
 """
-arg_where(condition::ExprLike) = arg_true(condition)
+arg_where(condition::Union{ExprLike, ColId}) = arg_true(_as_expr(condition))
 
 """
     search_sorted(expr::Polars.Expr, element; side::Symbol=:any, descending::Bool=false)::Polars.Expr
@@ -1322,13 +1415,13 @@ sorted already.
 - `element`: a plain value, a vector of them, or an expression.
 - `side`: `:any` (default) returns any of the suitable indices, `:left` the leftmost of them, and `:right`
   the rightmost.
-- `descending`: whether `expr` is sorted in descending order.
+- `descending`, or `rev`: whether `expr` is sorted in descending order.
 """
-function search_sorted(expr::ExprLike, element; side::Symbol = :any, descending::Bool = false)
+function search_sorted(expr::ExprLike, element; side::Symbol = :any, rev::Bool = false, descending::Bool = rev)
     return Expr(API.polars_expr_search_sorted(expr, convert(Expr, element), side, descending))
 end
 
-@curry search_sorted(element; side::Symbol = :any, descending::Bool = false)
+search_sorted(element; options...) = expr -> search_sorted(expr, element; options...)
 
 """
     repeat_by(expr::Polars.Expr, by)::Polars.Expr
@@ -1367,11 +1460,12 @@ end
 
 export index_of, arg_true, arg_where, search_sorted, repeat_by, hash_values
 
-@wrap_expr_method gather(expr::Expr, idx::Count; null_on_oob::Bool = false) polars_expr_gather "Take values by index. `idx` is an expression, or an integer vector promoted via [`lit`](@ref).\n\n`null_on_oob` sets the behaviour when an index is out of bounds: `true` gives `missing`, `false` (the default) raises a [`PolarsError`](@ref) when the result is collected.\n\n!!! note \"Indices are 0-based\"\n    `idx` is 0-based, and negative indices count from the end. This differs from [`Polars.nth`](@ref) and `Selectors.by_index`, which are 1-based: those select a column from a position the caller writes literally, whereas `idx` here is data, and usually comes from [`arg_sort`](@ref), `arg_min` or `arg_max`, which return 0-based positions. Sharing one convention lets `gather(x, arg_sort(y))` compose without an offset."
+@wrap_expr_method gather(expr::Expr, idx::ColumnOrValue; null_on_oob::Bool = false) polars_expr_gather "Take values by index. `idx` is an expression, or an integer vector promoted via [`lit`](@ref).\n\n`null_on_oob` sets the behaviour when an index is out of bounds: `true` gives `missing`, `false` (the default) raises a [`PolarsError`](@ref) when the result is collected.\n\n!!! note \"Indices are 0-based\"\n    `idx` is 0-based, and negative indices count from the end. So are the positions that [`arg_sort`](@ref), `arg_min` and `arg_max` return, which makes `gather(x, arg_sort(y))` work."
 
 export gather
 
 @wrap_expr_method gather_every(expr::Expr, n::Integer; offset::Integer = 0) polars_expr_gather_every "Take every `n`th value. `offset` is the starting index, 0-based."
+gather_every(expr::ExprLike, n::Integer, offset::Integer) = gather_every(expr, n; offset)
 
 export gather_every
 
@@ -1408,24 +1502,30 @@ Base.filter(predicate::ExprLike) = x -> filter(x, predicate)
               nulls_last::Union{Nothing,Bool}=false)::Polars.Expr
 
 Check whether the values are in the order that [`sort`](@ref) with the same `rev` and `nulls_last` gives.
-If `rev` is `nothing`, either direction is fine, and if `nulls_last` is `nothing`, the nulls can be at
-either end.
+If `rev`, which can also be called `descending`, is `nothing`, either direction is fine, and if `nulls_last` is
+`nothing`, the nulls can be at either end.
 """
-@wrap_expr_method is_sorted(expr::Expr; rev::Union{Nothing, Bool} = false, nulls_last::Union{Nothing, Bool} = false) polars_expr_is_sorted curried = true
+function is_sorted(
+        expr::ExprLike; rev::Union{Nothing, Bool} = false, descending::Union{Nothing, Bool} = rev,
+        nulls_last::Union{Nothing, Bool} = false
+    )
+    return Expr(API.polars_expr_is_sorted(expr, Nullable(descending), Nullable(nulls_last)))
+end
+is_sorted(; options...) = expr -> is_sorted(expr; options...)
 export is_sorted
 
 """
     sort(expr::Polars.Expr; rev::Bool=false, nulls_last::Bool=false, multithreaded::Bool=true)::Polars.Expr
 
-Sorts `expr`'s own values, as opposed to [`sort_by`](@ref) (sorts by a different key) or `sort` on
+`rev` can also be called `descending`. Sorts `expr`'s own values, as opposed to [`sort_by`](@ref) (sorts by a different key) or `sort` on
 a `LazyFrame`/`DataFrame` (sorts whole rows).
 """
 function Base.sort(
         expr::ExprLike;
-        rev::Bool = false, nulls_last::Bool = false, multithreaded::Bool = true
+        rev::Bool = false, descending::Bool = rev, nulls_last::Bool = false, multithreaded::Bool = true
     )
     # polars rejects `maintain_order = true` here, where equal values can't be told apart anyway.
-    out = API.polars_expr_sort(expr, rev, nulls_last, multithreaded, false)
+    out = API.polars_expr_sort(expr, descending, nulls_last, multithreaded, false)
     return Expr(out)
 end
 
@@ -1464,13 +1564,12 @@ export limit
 # LazyFrame/DataFrame methods in src/select.jl) -- no separate export needed here.
 
 """
-    slice(expr::Polars.Expr, offset, length)::Polars.Expr
+    slice(expr::Polars.Expr, offset, length=missing)::Polars.Expr
 
 Slices `expr`'s own result: `length` values starting at `offset` (0-based; `offset` may be
-negative, counting from the end). `offset`/`length` accept anything `lit` does (an `Expr`, or a
-literal value promoted via `convert(Expr, ...)`).
+negative, counting from the end), or all from there on without a `length`. Both can be numbers or expressions.
 """
-@wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr) polars_expr_slice
+@wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr = missing) polars_expr_slice
 
 export slice
 
@@ -1487,37 +1586,41 @@ behaviour when `index` is out of bounds: `true` gives `missing`, `false` (the de
     (or possible) here; see the matching note on [`tail`](@ref) above for why this must be
     `Base.get(...)`, not a plain `function get(...)`.
 """
-@wrap_expr_method Base.get(expr::Expr, index::Count; null_on_oob::Bool = false) polars_expr_get
+@wrap_expr_method Base.get(expr::Expr, index::ColumnOrValue; null_on_oob::Bool = false) polars_expr_get
 
 """
     top_k_by(expr::Polars.Expr, k, by...; rev=false)::Polars.Expr
+    top_k_by(expr::Polars.Expr, by, k::Integer; rev=false)::Polars.Expr
 
 Returns the `k` rows of `expr` with the largest values of `by` (columns or expressions) -- the
 `by`-key counterpart to [`top_k`](@ref), analogous to how [`sort_by`](@ref) relates to `sort`.
-`rev` is either a single `Bool` (applied to every `by` expression) or a `Vector{Bool}` the same
-length as `by`.
+`rev`, which can also be called `reverse`, is either a single `Bool` (applied to every `by` expression) or a
+`Vector{Bool}` the same length as `by`.
 """
-function top_k_by(expr::ExprLike, k, by...; rev = false)
-    k = convert(Expr, k)
+function top_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev)
+    k = _column_or_value(k)
     by = _expr_vector(by)
     n_by = length(by)
-    return Expr(API.polars_expr_top_k_by(expr, k, by, n_by, _descending(rev, n_by)))
+    return Expr(API.polars_expr_top_k_by(expr, k, by, n_by, _flags(reverse, n_by)))
 end
+top_k_by(expr::ExprLike, by::Union{ExprLike, ColId, AbstractVector}, k::Integer; options...) = top_k_by(expr, k, by; options...)
 
 export top_k_by
 
 """
     bottom_k_by(expr::Polars.Expr, k, by...; rev=false)::Polars.Expr
+    bottom_k_by(expr::Polars.Expr, by, k::Integer; rev=false)::Polars.Expr
 
 Returns the `k` rows of `expr` with the smallest values of `by` (columns or expressions) -- the
 complement of [`top_k_by`](@ref).
 """
-function bottom_k_by(expr::ExprLike, k, by...; rev = false)
-    k = convert(Expr, k)
+function bottom_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev)
+    k = _column_or_value(k)
     by = _expr_vector(by)
     n_by = length(by)
-    return Expr(API.polars_expr_bottom_k_by(expr, k, by, n_by, _descending(rev, n_by)))
+    return Expr(API.polars_expr_bottom_k_by(expr, k, by, n_by, _flags(reverse, n_by)))
 end
+bottom_k_by(expr::ExprLike, by::Union{ExprLike, ColId, AbstractVector}, k::Integer; options...) = bottom_k_by(expr, k, by; options...)
 
 export bottom_k_by
 
@@ -1528,14 +1631,19 @@ one level (so `sort(df, [:a, :b])` means the same as `sort(df, :a, :b)`, matchin
 form `drop`/`unique`/`drop_nulls` already accept), anything else contributes itself. Only one
 level: a genuine list *value* reaches the plan through `lit`, which returns an `Expr` and so is
 never a `Vector` here."""
-_expr_flatten(x) = (_as_expr(x),)
-_expr_flatten(xs::Union{AbstractVector, Tuple}) = (_as_expr(x) for x in xs)
-_expr_flatten(x::Series) = (_as_expr(x),)
+_expr_flatten(as_expr, x) = (as_expr(x),)
+_expr_flatten(as_expr, xs::Union{AbstractVector, Tuple}) = (as_expr(x) for x in xs)
+_expr_flatten(as_expr, x::Series) = (_as_expr(x),)
 
 """Coerces an iterable of column references (names, `Expr`s, `Selector`s, or `Vector`s of any of
 those, flattened one level via [`_expr_flatten`](@ref)) into a `Vector{Expr}` ready to have its
-pointers marshalled."""
-_expr_vector(args) = Expr[e for arg in args for e in _expr_flatten(arg)]
+pointers marshalled. With `_operand` or `_verb_operand` as `as_expr`, there can be values as well."""
+_expr_vector(args, as_expr = _as_expr) = Expr[e for arg in args for e in _expr_flatten(as_expr, arg)]
+
+_operand(x) = _column_or_value(x)
+_operand(x::Union{AbstractChar, Function, Pair}) = _as_expr(x) # which has an error for each of them
+_verb_operand(x) = _operand(x)
+_verb_operand(x::Bool) = _as_expr(x) # a mistake: that of `"a" == 1` for `col("a") == 1`
 
 """
     coalesce(first::Polars.Expr, rest...)::Polars.Expr
@@ -1547,7 +1655,7 @@ Note: a string is a column name here. Wrap it in [`lit`](@ref) to fall back to t
 """
 function Base.coalesce(first::ExprLike, rest...)
     rest = map(x -> x isa Union{Selector, AbstractString, Symbol} ? _as_expr(x) : x, rest)
-    exprs = _choices((first, rest...))
+    exprs = Expr[convert(Expr, x) for x in (first, rest...)]
     return Expr(API.polars_expr_coalesce(exprs, length(exprs)))
 end
 
@@ -1579,9 +1687,7 @@ export concat_str
     format(fmt::AbstractString, args...)::Polars.Expr
 
 Formats `args` into `fmt`, where each `{}` placeholder consumes one argument in order. Each
-argument is an `Expr`, or a `String`/`Symbol` naming a column (as in [`col`](@ref)) -- a bare
-numeric literal is **not** accepted here, unlike some other functions in this package; wrap it in
-[`lit`](@ref) first. The number of `{}` placeholders must equal the number of `args`, or a
+argument is an expression, the name of a column, or a value. The number of `{}` placeholders must equal the number of `args`, or a
 `PolarsError` is raised. `fmt` also accepts upstream's `{0}`/`{name}` forms (positional/named
 placeholders, matching `args` by index or resolving `name` directly as a column reference) --
 but not mixed with bare `{}` in the same call. The row-wise counterpart of `Base.string` over
@@ -1589,7 +1695,7 @@ several columns; see also [`concat_str`](@ref), which joins with a fixed separat
 template.
 """
 function format(fmt::AbstractString, args...)
-    exprs = _expr_vector(args)
+    exprs = _expr_vector(args, _operand)
     return Expr(API.polars_expr_format(_str(fmt)..., exprs, length(exprs)))
 end
 
@@ -1599,10 +1705,10 @@ export format
 
 export concat_arr
 
-@wrap_expr_method all_horizontal(exprs...) polars_expr_all_horizontal "Row-wise (horizontal) boolean AND across `exprs`. The output column is named `\"all\"` unless [`alias`](@ref)ed."
-@wrap_expr_method any_horizontal(exprs...) polars_expr_any_horizontal "Row-wise (horizontal) boolean OR across `exprs`. The output column is named `\"any\"` unless [`alias`](@ref)ed."
-@wrap_expr_method min_horizontal(exprs...) polars_expr_min_horizontal "Row-wise (horizontal) minimum across `exprs`. The output column is named `\"min\"` unless [`alias`](@ref)ed."
-@wrap_expr_method max_horizontal(exprs...) polars_expr_max_horizontal "Row-wise (horizontal) maximum across `exprs`. The output column is named `\"max\"` unless [`alias`](@ref)ed."
+@wrap_expr_method all_horizontal(exprs...) polars_expr_all_horizontal "Row-wise (horizontal) boolean AND across `exprs`. The output column has the name of the first of `exprs`."
+@wrap_expr_method any_horizontal(exprs...) polars_expr_any_horizontal "Row-wise (horizontal) boolean OR across `exprs`. The output column has the name of the first of `exprs`."
+@wrap_expr_method min_horizontal(exprs...) polars_expr_min_horizontal "Row-wise (horizontal) minimum across `exprs`. The output column has the name of the first of `exprs`."
+@wrap_expr_method max_horizontal(exprs...) polars_expr_max_horizontal "Row-wise (horizontal) maximum across `exprs`. The output column has the name of the first of `exprs`."
 @wrap_expr_method sum_horizontal(exprs...; ignore_nulls::Bool = true) polars_expr_sum_horizontal "Row-wise (horizontal) sum across `exprs`. If `ignore_nulls` is `true` (default), nulls are treated as `0`; if `false`, any null in a row makes that row's sum `null`.\n\nNote: the values are added up in the type `exprs` have in common, like with `+`. Unlike with [`sum`](@ref), small integer types are not widened and can overflow."
 @wrap_expr_method _mean_horizontal(exprs...; ignore_nulls::Bool = true) polars_expr_mean_horizontal "polars' own, which overflows on small integers."
 
@@ -1615,7 +1721,7 @@ export concat_arr
 Row-wise (horizontal) mean across `exprs`. If `ignore_nulls` is `true` (default), nulls are excluded from the average; if `false`, any null in a row makes that row's mean `null`.
 """
 mean_horizontal(exprs...; ignore_nulls::Bool = true) =
-    _mean_horizontal([e / _untyped_literal(1) for e in _expr_vector(exprs)]; ignore_nulls)
+    _mean_horizontal([e / 1 for e in _expr_vector(exprs, _operand)]; ignore_nulls)
 
 export all_horizontal, any_horizontal, min_horizontal, max_horizontal, sum_horizontal, mean_horizontal
 
@@ -1637,7 +1743,7 @@ Computes the first discrete difference between shifted items (`expr[i] - expr[i 
 `null_behavior` is one of `:ignore` (default, pads the first `n` values with `null`) or `:drop`
 (drops the first `n` values instead).
 """
-@wrap_expr_method Base.diff(expr::Expr, n::Count = 1; null_behavior::Symbol = :ignore) polars_expr_diff
+@wrap_expr_method Base.diff(expr::Expr, n::ColumnOrValue = 1; null_behavior::Symbol = :ignore) polars_expr_diff
 
 # `to_lowercase`/`to_uppercase` are exported by `@wrap_simple_ops` itself (they're generated in
 # this file's block alongside `keep_name`), so they are deliberately absent here.

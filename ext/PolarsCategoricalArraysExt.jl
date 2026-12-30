@@ -22,6 +22,9 @@ function Polars._wirecolumn(v::CategoricalArray{T, 1}) where {T <: Union{Missing
     return Polars.Arrow.DictEncode(fill!(Vector{Union{Missing, String}}(undef, length(v)), missing))
 end
 
+# As the string or number it stands for, since a string in an expression could also be the name of a column.
+Base.convert(::Type{Polars.Expr}, x::CategoricalValue) = convert(Polars.Expr, unwrap(x))
+
 # Inside a list or a struct, a categorical value is stored as the value it stands for.
 Polars._wiretype(::Type{<:CategoricalValue{T}}, outer::Tuple) where {T} = Polars._wiretype(T, outer)
 Polars._wirevalue(::Type{W}, x::CategoricalValue) where {W} = Polars._wirevalue(W, unwrap(x))
@@ -30,6 +33,6 @@ Polars._wirevalue(::Type{W}, x::CategoricalValue) where {W} = Polars._wirevalue(
 Polars._schema_series(::Type{<:Union{Missing, CategoricalValue{<:AbstractString}}}, name; option) =
     Polars.Series(name, categorical(String[]))
 # `Missing` alone is a subtype of that `Union` too.
-Polars._schema_series(::Type{Missing}, name; option) = Polars._empty_series(Missing, name; option)
+Polars._schema_series(::Type{Missing}, name; option) = Polars._dtype_series(Missing, name; option)
 
 end

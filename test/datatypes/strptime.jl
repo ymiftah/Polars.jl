@@ -227,3 +227,28 @@ end
     @test_throws PolarsError select(df, Strings.to_time(col("t")))
     @test_throws PolarsError select(DataFrame((; n = [1])), Strings.to_time(col("n")))
 end
+
+@testset "Strings.to_datetime: zone, unit and ambiguous times as in Python" begin
+    df = DataFrame(
+        (;
+            u = ["2024-10-27 02:30", "2024-06-01 12:00", missing],
+            m = ["2024-01-01 00:00:00.123", "2024-01-01 00:00:01.500", missing],
+        )
+    )
+    u, m, format = col("u"), col("m"), "%Y-%m-%d %H:%M"
+    column(e) = select(df, alias(e, "r"))["r"]
+    utc(e) = collect(column(e |> Dt.convert_time_zone("UTC") |> Dt.replace_time_zone(nothing)))
+    in_paris(; options...) = Strings.to_datetime(u, format; time_zone = "Europe/Paris", options...)
+    @test isequal(utc(in_paris(ambiguous = "earliest")), [DateTime(2024, 10, 27, 0, 30), DateTime(2024, 6, 1, 10), missing])
+    @test isequal(utc(in_paris(ambiguous = lit("latest"))), [DateTime(2024, 10, 27, 1, 30), DateTime(2024, 6, 1, 10), missing])
+    @test_throws "is ambiguous in time zone" in_paris() |> utc
+    # The digits of the format decide on the unit, unless there is one.
+    unit(e) = isempty(names(select(select(df, alias(e, "r")), Selectors.datetime(:ms)))) ? :us : :ms
+    @test unit(Strings.to_datetime(m, "%Y-%m-%d %H:%M:%S%.3f")) == :ms
+    @test unit(Strings.to_datetime(m, "%Y-%m-%d %H:%M:%S%.f")) == :us
+    @test unit(Strings.to_datetime(m, "%Y-%m-%d %H:%M:%S%.3f"; time_unit = :us)) == :us
+    @test unit(Strings.to_datetime(m)) == :us && unit(Strings.to_datetime(m; time_unit = :ms)) == :ms
+    seconds = collect(column(Dt.second(Strings.to_datetime(m); fractional = true)))
+    @test seconds[1] ≈ 0.123 && seconds[2] == 1.5 && ismissing(seconds[3])
+    @test isequal(collect(column(Dt.second(Strings.to_datetime(m)))), [0, 1, missing])
+end

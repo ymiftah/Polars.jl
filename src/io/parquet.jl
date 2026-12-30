@@ -32,6 +32,8 @@ end
                  allow_extra_columns::Bool=false,
                  include_file_paths::Union{Nothing,AbstractString}=nothing,
                  hive_partitioning::Union{Nothing,Bool}=nothing,
+                 hive_schema::Union{Nothing,AbstractDict,AbstractVector{<:Pair}}=nothing,
+                 try_parse_hive_dates::Bool=true,
                  cast_policy::Union{Nothing,CastPolicy,AbstractDict}=nothing,
                  storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
@@ -57,6 +59,9 @@ list are read one after the other into the same frame.
 - `include_file_paths`: if given, adds a column with this name containing each row's source path.
 - `hive_partitioning`: force Hive-style partition-column detection on (`true`) or off (`false`);
   `nothing` (default) auto-detects.
+- `hive_schema`: the names and types of the partition columns, as `["year" => Int32]` or a `Dict`, with all of
+  them. By default, the types are inferred, so that `"001"` becomes `1`.
+- `try_parse_hive_dates`: whether to try parsing the values of the partition columns as dates and times.
 - `cast_policy`: a [`CastPolicy`](@ref) (or `Dict{Symbol,Bool}` with the same field names) controlling
   how type mismatches during the scan are handled. `nothing` (default) uses polars' strict
   `ERROR_ON_MISMATCH` behavior — see [`CastPolicy`](@ref) for the available relaxations.
@@ -92,6 +97,7 @@ function scan_parquet(
         allow_extra_columns::Bool = false,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         hive_partitioning::Union{Nothing, Bool} = nothing,
+        hive_schema::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing, try_parse_hive_dates::Bool = true,
         cast_policy::Union{Nothing, CastPolicy, AbstractDict} = nothing,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
@@ -108,17 +114,24 @@ function scan_parquet(
         source isa AbstractString || return polars_lazy_frame_scan_parquet_sources(_sources(source)..., options..., cloud_options)
         polars_lazy_frame_scan_parquet(_str(_path(source))..., options..., cloud_options)
     end
-    return LazyFrame(out)
+    return _set_hive_types(LazyFrame(out), hive_schema, try_parse_hive_dates)
 end
 
+"""The columns to read, by name or, counting from 0, by position."""
+_only_columns(lf::LazyFrame, ::Nothing) = lf
+_only_columns(lf::LazyFrame, column) = _only_columns(lf, [column])
+_only_columns(lf::LazyFrame, columns::AbstractVector) =
+    select(lf, (column isa Integer ? nth(column) : _as_expr(column) for column in columns)...)
+
 """
-    read_parquet(source; kwargs...)::DataFrame
+    read_parquet(source; columns=nothing, kwargs...)::DataFrame
 
 Reads a dataframe stored in a parquet file, or a directory/glob of parquet files. `source` is a path, a
-list of paths, a `Vector{UInt8}` with the contents of a file, or an `IO` to read them from. Accepts the same
-keyword options as [`scan_parquet`](@ref) (`n_rows`, `row_index_name`, `hive_partitioning`, etc).
+list of paths, a `Vector{UInt8}` with the contents of a file, or an `IO` to read them from. `columns` are those to
+read, by name or, counting from 0, by position. Accepts the same keyword options as [`scan_parquet`](@ref)
+(`n_rows`, `row_index_name`, `hive_partitioning`, etc).
 """
-read_parquet(source; kwargs...) = collect(scan_parquet(source; kwargs...))
+read_parquet(source; columns = nothing, kwargs...) = collect(_only_columns(scan_parquet(source; kwargs...), columns))
 
 """
     _page_options(rows, data_page_size, statistics)
@@ -148,7 +161,7 @@ _sink_page_options(row_group_size, data_page_size, statistics) =
                   data_page_size::Union{Nothing,Integer}=nothing)
     write_parquet(path::String, df::DataFrame; kwargs...)
 
-Writes a dataframe to a parquet file, or to an `IO`.
+Writes a dataframe to a parquet file, or to an `IO`. The frame can also come first, as in `write_parquet(df, path)`.
 
 - `compression`: one of `:zstd` (default), `:snappy`, `:gzip`, `:brotli`, `:lz4`,
   `:uncompressed`.
@@ -182,6 +195,7 @@ function write_parquet(
     return nothing
 end
 write_parquet(path::String, df::DataFrame; kwargs...) = (sink_parquet(df, path; kwargs...); nothing)
+write_parquet(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_parquet(target, df; options...) # as in Python
 
 """
     sink_parquet(lf::LazyFrame, path::String;

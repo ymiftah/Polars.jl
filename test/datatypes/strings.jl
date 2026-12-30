@@ -916,8 +916,8 @@ end
     @test filter(df, s |> Strings.contains_any(["ell", "hi"]))[:ps] == ["lo", "hi"]
     @test isequal(collect(select(lazy(df), Strings.contains_any(s, ["ell"])); engine = :streaming)[:s], [true, false, missing, false, false])
 
-    # A single string would be the name of a column in py-polars, and one pattern in other functions here.
-    @test_throws ArgumentError Strings.contains_any(s, "ell")
+    # A single string is the name of a column.
+    @test_throws "ell" select(df, Strings.contains_any(s, "ell"))
     @test_throws PolarsError select(DataFrame((; n = [1])), Strings.contains_any(col("n"), ["a"]))
 end
 
@@ -955,7 +955,7 @@ end
     # ::test_replace_many_invalid_inputs
     @test_throws PolarsError run(["a"], ["b", "c"])
     @test_throws ArgumentError run([1], [2])
-    @test_throws ArgumentError run("me", "you")
+    @test_throws "unable to find column" run("me", "you")
     # plain text, nulls, and patterns from columns, which can't be different in each row
     df = DataFrame((; s = ["a.c abc", missing, "héé"], old = ["a.c", "x", "é"]))
     @test isequal(collect(select(df, Strings.replace_many(col("s"), ["a.c", "é"], ["1", "ee"]))["s"]), ["1 abc", missing, "heeee"])
@@ -986,7 +986,8 @@ end
     # ::test_find_many_raises, ::test_extract_many_raises
     for f in (Strings.find_many, Strings.extract_many)
         @test_throws PolarsError run(f(v, patterns; leftmost = true, overlapping = true))
-        @test_throws ArgumentError f(v, "disco")
+        @test run(f(v, "patterns")) == run(f(v, col("patterns")))
+        @test_throws "unable to find column" run(f(v, "disco"))
     end
 end
 
@@ -1025,4 +1026,22 @@ end
     @test isequal(collect(select(df, Strings.normalize(col("s")))["s"]), collect(select(df, col("s") |> Strings.normalize(:NFC))["s"]))
     # ::test_string_normalize_wrong_input
     @test_throws ErrorException Strings.normalize(col("s"), :foobar)
+end
+
+@testset "Strings.split: inclusive" begin
+    df = DataFrame((; s = ["a-b-c", "x", "-", missing], by = ["-", "-", "-", "-"]))
+    column(e) = collect(select(df, alias(e, "r"))["r"])
+    for by in ("-", col("by"))
+        @test isequal(column(Strings.split(col("s"), by; inclusive = true)), [["a-", "b-", "c"], ["x"], ["-"], missing])
+    end
+    @test isequal(column(col("s") |> Strings.split("-"; inclusive = true)), [["a-", "b-", "c"], ["x"], ["-"], missing])
+    @test isequal(column(Strings.split(col("s"), "-")), [["a", "b", "c"], ["x"], ["", ""], missing])
+end
+
+@testset "Strings.json_decode: a length of time has the unit of its type" begin
+    df = DataFrame((; j = ["{\"us\":1,\"ms\":2}"]))
+    decoded = select(df, Strings.json_decode(col("j"), @NamedTuple{us::Microsecond, ms::Millisecond}))
+    @test collect(decoded["j"]) == [(us = Microsecond(1), ms = Millisecond(2))]
+    @test collect(unnest(decoded, "j")["ms"]) == [Millisecond(2)]
+    @test_throws ArgumentError Strings.json_decode(col("j"), Hour) # which polars doesn't have
 end

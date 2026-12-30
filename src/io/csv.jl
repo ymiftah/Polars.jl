@@ -28,7 +28,14 @@ function _schema_frame(schema::Union{AbstractDict, AbstractVector{<:Pair}}, opti
     )
 end
 # The CategoricalArrays extension adds a method, for a Categorical column.
-_schema_series(T, name; option) = _empty_series(T, name; option)
+_schema_series(T, name; option) = _dtype_series(T, name; option)
+
+"""The scan `lf` with these types for its partition columns, see `scan_parquet`."""
+function _set_hive_types(lf::LazyFrame, schema, try_parse_dates::Bool)
+    schema === nothing && try_parse_dates && return lf
+    schema = something(_schema_frame(schema, "hive_schema"), C_NULL)
+    return LazyFrame(polars_lazy_frame_scan_set_hive_types(lf, schema, try_parse_dates))
+end
 
 const _NO_NAMES = (C_NULL, C_NULL, 0)
 
@@ -222,12 +229,13 @@ function scan_csv(
 end
 
 """
-    read_csv(source; kwargs...)::DataFrame
+    read_csv(source; columns=nothing, kwargs...)::DataFrame
 
 Reads a dataframe stored in a CSV file. `source` is a path, a list of paths, a `Vector{UInt8}` with the contents of a
-file, or an `IO` to read them from. Accepts the same keyword options as [`scan_csv`](@ref).
+file, or an `IO` to read them from. `columns` are those to read, by name or, counting from 0, by position. Accepts the
+same keyword options as [`scan_csv`](@ref).
 """
-read_csv(source; kwargs...) = collect(scan_csv(source; kwargs...))
+read_csv(source; columns = nothing, kwargs...) = collect(_only_columns(scan_csv(source; kwargs...), columns))
 
 """
     write_csv(io::IO, df::DataFrame;
@@ -245,7 +253,7 @@ read_csv(source; kwargs...) = collect(scan_csv(source; kwargs...))
               decimal_comma::Bool=false)
     write_csv(path::String, df::DataFrame; kwargs...)
 
-Writes a dataframe to a CSV file provided as an `IO`.
+Writes a dataframe to a CSV file, or to an `IO`. The frame can also come first, as in `write_csv(df, path)`.
 
 - `include_header`/`include_bom`: whether to write a header row / UTF-8 byte-order mark.
 - `separator`/`quote_char`: field separator and quote character.
@@ -293,6 +301,7 @@ function write_csv(p::String, df::DataFrame; kwargs...)
     occursin("://", p) && error("write_csv writes local files; use sink_csv for cloud URIs")
     return _overwriting(p -> open(io -> write_csv(io, df; kwargs...), p, "w"), p)
 end
+write_csv(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_csv(target, df; options...) # as in Python
 
 """
     sink_csv(lf::LazyFrame, path::String; kwargs..., compression::Symbol=:uncompressed,
