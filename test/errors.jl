@@ -266,7 +266,10 @@ end
         for change in (() -> df["c"] = [1, 2, 3], () -> push!(df, (1, "z")), () -> append!(df, df))
             @test contains(error_text(change), "with_columns(df; c = ")
         end
-        @test !contains(error_text(() -> a(1)), "Polars.jl") # calling an expression has no hint, and doesn't fail
+        # On Julia 1.12, showing the error of a call of an expression didn't end.
+        @test contains(error_text(() -> a(a + 1)), "can't be called")
+        @test contains(error_text(() -> Selectors.numeric()(1; b = 2)), "can't be called")
+        @test contains(error_text(() -> df(1)), "not callable") && contains(error_text(() -> df["a"](1)), "not callable")
         @test contains(error_text(() -> replace(a, 1 => col("b"))), "not expressions")
         @test contains(error_text(() -> cast_decimal(a, 2, 5)), "1 to 38 digits")
         @test contains(error_text(() -> with_columns(df, "z" => a * 2)), "with_columns(df; double")

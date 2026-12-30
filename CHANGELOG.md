@@ -10,7 +10,7 @@ Where a call gave another result than the same one in Python, it now gives that 
 - **A string is the name of a column next to `-`, `*`, `/`, `^`, `&` and `|`, in `is_between`, and in `when`.** It was a value before. Write `lit("text")` for a value. Next to `+` and in comparisons, it still is one.
 - **`shift(expr)`, `pct_change(expr)`, `head(expr)` and others with an expression alone use their defaults,** such as 1 row, instead of taking the expression for the number. So with `|>`, the argument can't be an expression: write `shift(col("a"), col("n"))` instead of `col("a") |> shift(col("n"))`.
 - **A `Dates` period is a length of time in microseconds,** as a `timedelta` is, except for a `Nanosecond`. Next to a column in nanoseconds, use a `Nanosecond` if you need all digits.
-- **A dictionary with names as keys is a struct,** instead of a list of its pairs. Rows with other fields than the first one are combined, with `missing` for the fields that aren't there.
+- **A dictionary with names as keys is a struct,** instead of a list of its pairs. Rows with other fields than the first one are combined, with `missing` for the fields that aren't there. The names of a `Dict` are sorted, as it has no order.
 - **A column without values, such as `[]`, or only `missing` has the type `Missing`** instead of being an error.
 - **The values of an `@enum` are those of an `Enum` column,** in the order of the enum, instead of an error.
 - **`unpivot(df, on; index)` takes the columns to unpivot first.** Without `on`, these are all the others, and with an empty one, none.
@@ -42,6 +42,7 @@ Where a call gave another result than the same one in Python, it now gives that 
 - Calls that work in Python and were an error: `min_horizontal(col("a"), 0)`, `concat_list` with numbers, `Strings.slice(expr, -4)` and `Lists.slice` without a length, `qcut(expr, 4)`, `len(expr)`, `Dt.combine` with a `Time`, `cast(expr, Vector{String})`, `col("a") & 1` for a `UInt64`, `DataFrame()`, `DataFrame(series)`, and a value of a CategoricalArray next to a column.
 - Reading the result of `is_in` for a column of structs or lists with nulls was an error.
 - Reading a whole `Categorical` or `Enum` column takes a tenth of the time or less.
+- Calling an expression by mistake, as in `col("a")(1)`, has an error that says so. On Julia 1.12, showing the error could take forever.
 - Names of columns can have a NUL character, as those of a CSV file in UTF-16 do.
 - An error of polars names the options as they are called in Julia, and a type that polars doesn't have, such as a `Month` or a `Set`, gives an error that says what to use.
 

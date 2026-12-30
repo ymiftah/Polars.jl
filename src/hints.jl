@@ -54,6 +54,12 @@ for T in (:Expr, :Selector, :DataFrame, :LazyFrame, :GroupBy, :LazyGroupBy)
         hasfield(typeof(x), name) ? getfield(x, name) : _no_property(x, name)
 end
 
+# Without this, it would be a `MethodError`, for which Julia 1.12 looks for hints with `f == setindex!`. That `==` is
+# ours if `f` is an expression, and throws, and showing its error showed the first one again, without an end.
+(::ExprLike)(args...; options...) = throw(
+    ArgumentError("an expression isn't a function, and can't be called: write `a * (b + 1)` for a product, not `a(b + 1)`")
+)
+
 # ## Functions of Base that polars has under another name, and arguments in the order or under the name of Python
 
 const _OTHER_NAMES = Dict{Any, String}(
@@ -93,7 +99,7 @@ _is_frame_type(T) = T isa Type && T <: Union{DataFrame, LazyFrame}
 function _method_hint(io::IO, exc, argtypes, kwargs)
     f = exc.f
     argtypes = collect(Any, argtypes)
-    # Not what else can be called, such as an expression by mistake, for which `==` makes an expression.
+    # Not an object that was called by mistake, such as a frame.
     f isa Union{Function, Type} || return nothing
     in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Selectors, Meta)
     any(_is_polars_type, argtypes) || in_polars || return nothing
