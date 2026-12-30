@@ -408,30 +408,31 @@ module Selectors
     matches(pattern::AbstractString) = _matches_kind(API.PolarsSelectorMatchKindRegex, pattern)
 
     """
-        alpha(ascii_only::Bool=false; ignore_spaces::Bool=false)::Selector
+        alpha(; ascii_only::Bool=false, ignore_spaces::Bool=false)::Selector
 
     Selects all columns with alphabetic names (e.g. only letters). With `ascii_only`, these are only the letters
-    `a` to `z` and `A` to `Z`. With `ignore_spaces`, the names can have spaces too.
+    `a` to `z` and `A` to `Z`. With `ignore_spaces`, the names can have spaces too. As in Python, `ascii_only` can also
+    be given without its name.
     """
-    alpha(ascii_only::Bool = false; ignore_spaces::Bool = false) =
+    alpha(ascii::Bool = false; ascii_only::Bool = ascii, ignore_spaces::Bool = false) =
         matches("^[$(ascii_only ? "a-zA-Z" : "\\p{Alphabetic}")$(ignore_spaces ? " " : "")]+\$")
 
     """
-        alphanumeric(ascii_only::Bool=false; ignore_spaces::Bool=false)::Selector
+        alphanumeric(; ascii_only::Bool=false, ignore_spaces::Bool=false)::Selector
 
     Selects all columns with alphanumeric names (e.g. only letters and the digits 0-9). See [`alpha`](@ref) for
     `ascii_only` and `ignore_spaces`.
     """
-    alphanumeric(ascii_only::Bool = false; ignore_spaces::Bool = false) =
+    alphanumeric(ascii::Bool = false; ascii_only::Bool = ascii, ignore_spaces::Bool = false) =
         matches("^[$(ascii_only ? "a-zA-Z0-9" : "\\p{Alphabetic}\\d")$(ignore_spaces ? " " : "")]+\$")
 
     """
-        digit(ascii_only::Bool=false)::Selector
+        digit(; ascii_only::Bool=false)::Selector
 
     Selects all columns having names consisting only of digits: 0 to 9 with `ascii_only`, and those of any script
     otherwise.
     """
-    digit(ascii_only::Bool = false) = matches(ascii_only ? "^[0-9]+\$" : "^\\d+\$")
+    digit(ascii::Bool = false; ascii_only::Bool = ascii) = matches(ascii_only ? "^[0-9]+\$" : "^\\d+\$")
 
     """
         starts_with(prefixes::AbstractString...)::Selector

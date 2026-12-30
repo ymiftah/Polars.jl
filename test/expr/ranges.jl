@@ -423,8 +423,36 @@ end
     @test _col1(time_range(Time(22))) == Time.([22, 23])
 end
 
+@testset "datetime_range, datetime_ranges: the unit is that of the columns" begin
+    days = DataFrame((; a = [DateTime(2024), DateTime(2024, 1, 2)], b = [DateTime(2024, 1, 2), DateTime(2024, 1, 4)]))
+    first_last = (minimum(col("a")), maximum(col("b")))
+    ticks(df, expr) = collect(select(select(df, alias(expr, "r")), cast(col("r"), Int64))["r"])
+    for (unit, day) in ((:ms, 86_400_000), (:us, 86_400_000_000), (:ns, 86_400_000_000_000))
+        df = select(days, cast_datetime(col("a"); time_unit = unit), cast_datetime(col("b"); time_unit = unit))
+        for time_zone in (nothing, "UTC")
+            @test diff(ticks(df, explode(datetime_ranges("a", "b"; time_zone)))) == [day, 0, day, day]
+            @test diff(ticks(df, datetime_range(first_last...; time_zone))) == fill(day, 3)
+        end
+        @test diff(ticks(df, datetime_range(first_last...; time_unit = :ms))) == fill(86_400_000, 3)
+        @test diff(ticks(df, datetime_range(first_last..., "24h1ns"))) == fill(86_400_000_000_001, 2)
+    end
+    ns = select(DataFrame((; a = [10^18 + 1], b = [10^18 + 1001])), cast_datetime(col("*"); time_unit = :ns))
+    @test ticks(ns, explode(datetime_ranges("a", "b", "1us"))) == [10^18 + 1, 10^18 + 1001]
+    # That of a `DateTime` is `:us`.
+    @test diff(ticks(DataFrame((; x = [1])), datetime_range(DateTime(2024), DateTime(2024, 1, 2)))) == [86_400_000_000]
+end
+
+@testset "time_range, time_ranges: no intervals of days" begin
+    for interval in ("1d", "1w", "1mo", "1q", "1y", "1h1d", Day(1), Month(1)), f in (time_range, time_ranges)
+        @test_throws ArgumentError f(Time(1), Time(5), interval)
+    end
+    @test _col1(time_range(Time(1), Time(3), Minute(60))) == Time.(1:3)
+end
+
 @testset "linear_space / linear_spaces" begin
-    @test _col1(linear_space(0, 1, 5)) == [0, 0.25, 0.5, 0.75, 1]
+    @test _col1(linear_space(0, 1, 5)) == [0, 0.25, 0.5, 0.75, 1] == _col1(linear_space(0, 1; num_samples = 5))
+    @test _col1(linear_spaces(0, 1; num_samples = 2)) == [[0, 1]]
+    @test_throws "`num_samples` is missing" linear_space(0, 1)
     @test _col1(linear_space(0, 1, 4; closed = :left)) == [0, 0.25, 0.5, 0.75]
     @test _col1(linear_space(0, 1, 4; closed = :right)) == [0.25, 0.5, 0.75, 1]
     @test _col1(linear_space(0, 1, 4; closed = :none)) ≈ [0.2, 0.4, 0.6, 0.8]

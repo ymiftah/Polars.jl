@@ -609,7 +609,9 @@ end
     @test selected(Selectors.alphanumeric()) == ["abc", "12", "a1", "é", "٣", "e"]
     @test selected(Selectors.alphanumeric(true; ignore_spaces = true)) == ["abc", "12", "a1", "a b", "e"]
     @test selected(Selectors.digit()) == ["12", "٣"]
-    @test selected(Selectors.digit(true)) == ["12"]
+    @test selected(Selectors.digit(true)) == ["12"] == selected(Selectors.digit(ascii_only = true))
+    @test selected(Selectors.alpha(ascii_only = true)) == ["abc", "e"]
+    @test selected(Selectors.alphanumeric(ascii_only = true)) == ["abc", "12", "a1", "e"]
 
     kinds = select(DataFrame((; s = ["x"])), cast_enum(col("s"), ["x", "y"]) |> alias("e"), cast_categorical(col("s")) |> alias("c"), col("s"))
     @test selected(Selectors.enum(); df = kinds) == ["e"]

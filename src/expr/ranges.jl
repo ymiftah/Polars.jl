@@ -211,12 +211,24 @@ Create a column of type `Datetime` with a sequential range of datetimes from `st
 (inclusive or exclusive per `closed`), separated by `interval`, such as `"1h"` or `Hour(1)`, which can also be a
 keyword, at resolution `time_unit`. `start` and `stop` are `DateTime`s, or expressions or names of columns with a
 single one; `stop` is named `end` upstream -- `end` is a reserved word in Julia. By default, `time_unit` is `:ns` if
-`interval` has nanoseconds, and `:us` otherwise.
+`interval` has nanoseconds, and otherwise that of `start` and `stop`: `:us` for a `DateTime`.
 
 See [`datetime_ranges`](@ref) for a range in each row.
 """
-datetime_range(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, options...) =
-    _datetime_range(API.polars_expr_datetime_range, start, stop, interval; options...)
+function datetime_range(
+        start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::Symbol = :both,
+        time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing
+    )
+    # Without a column, there is only our own `:us`, and the released library doesn't have the function for one.
+    values = !(start isa Union{ExprLike, ColId} || stop isa Union{ExprLike, ColId})
+    time_unit = something(time_unit, _datetime_unit(interval), values ? :us : _SAME_UNIT)
+    f = time_unit === _SAME_UNIT ? API.polars_expr_datetime_range_in_unit : API.polars_expr_datetime_range
+    return _range(f, start, stop, interval, closed, time_unit, _str(time_zone)...)
+end
+
+"""The unit of a range by its `interval`, or `nothing` for that of its `start` and `stop`."""
+_datetime_unit(interval) = occursin("ns", _duration_string(interval)) ? :ns : nothing
+const _SAME_UNIT = API.PolarsTimeUnitInvalid
 
 """
     datetime_ranges(start, stop, interval="1d"; closed::Symbol=:both,
@@ -226,16 +238,13 @@ datetime_range(start, stop, every::DurationLike = "1d"; interval::DurationLike =
 Create a column of datetime ranges: a `List` column, whose value in each row is the range from `start` to `stop`.
 See [`datetime_range`](@ref) for the arguments, which are expressions, names of columns or values.
 """
-datetime_ranges(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, options...) =
-    _datetime_range(API.polars_expr_datetime_ranges, start, stop, interval; options...)
-
-function _datetime_range(
-        f, start, stop, interval; closed::Symbol = :both,
-        time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing
-    )
-    time_unit = something(time_unit, occursin("ns", _duration_string(interval)) ? :ns : :us)
-    return _range(f, start, stop, interval, closed, time_unit, _str(time_zone)...)
-end
+datetime_ranges(
+    start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::Symbol = :both,
+    time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing
+) = _range(
+    API.polars_expr_datetime_ranges, start, stop, interval, closed,
+    something(time_unit, _datetime_unit(interval), _SAME_UNIT), _str(time_zone)...
+)
 
 export datetime_range, datetime_ranges
 
@@ -253,7 +262,7 @@ keyword. `start` and `stop` are `Dates.Time`s, or expressions or names of column
 See [`time_ranges`](@ref) for a range in each row.
 """
 time_range(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; interval::DurationLike = every, closed::Symbol = :both) =
-    _range(API.polars_expr_time_range, start, stop, interval, closed)
+    _range(API.polars_expr_time_range, start, stop, _within_a_day(interval), closed)
 
 """
     time_ranges(start=Time(0), stop=Time(23, 59, 59, 999, 999), interval="1h"; closed::Symbol=:both)::Polars.Expr
@@ -262,16 +271,23 @@ Create a column of time ranges: a `List` column, whose value in each row is the 
 [`time_range`](@ref) for the arguments, which are expressions, names of columns or values.
 """
 time_ranges(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; interval::DurationLike = every, closed::Symbol = :both) =
-    _range(API.polars_expr_time_ranges, start, stop, interval, closed)
+    _range(API.polars_expr_time_ranges, start, stop, _within_a_day(interval), closed)
+
+"""The interval of a range of times, which polars would take for 0 if it has days."""
+function _within_a_day(interval)
+    unit = match(r"\d(y|q|mo|w|d)", _duration_string(interval))
+    unit === nothing || throw(ArgumentError("the interval of a range of times has to be in hours or smaller units, and not in \"$(unit[1])\""))
+    return interval
+end
 
 export time_range, time_ranges
 
 """
     linear_space(start, stop, num_samples; closed::Symbol=:both)::Polars.Expr
 
-Generate a series of equally-spaced points: `num_samples` of them from `start` to `stop`. Each of the three is a
-value, or an expression or the name of a column with a single one. `start` and `stop` can be numbers, `Date`s,
-`DateTime`s or lengths of time.
+Generate a series of equally-spaced points: `num_samples` of them, which can also be a keyword, from `start` to
+`stop`. Each of the three is a value, or an expression or the name of a column with a single one. `start` and `stop`
+can be numbers, `Date`s, `DateTime`s or lengths of time.
 
 `closed` is which of `start` and `stop` are among the points: `:both` (default), `:left`, `:right` or `:none`.
 
@@ -282,7 +298,7 @@ select(DataFrame(), linear_space(0, 1, 5))   # 0.0, 0.25, 0.5, 0.75, 1.0
 Note: `stop` is named `end` in Python, which is a reserved word in Julia. Its name for the column is that of
 `start`, as in Python, or `literal` for a value.
 """
-linear_space(start, stop, num_samples; closed::Symbol = :both) =
+linear_space(start, stop, n = nothing; num_samples = _required(n, "num_samples"), closed::Symbol = :both) =
     Expr(API.polars_expr_linear_space(_column_or_value(start), _column_or_value(stop), _column_or_value(num_samples), closed))
 
 """
@@ -292,11 +308,14 @@ Create a column of linearly-spaced sequences: a `List` column, whose value in ea
 [`linear_space`](@ref) of `start`, `stop` and `num_samples` there. With `as_array`, it is an `Array` column, and
 `num_samples` has to be a number.
 """
-linear_spaces(start, stop, num_samples; closed::Symbol = :both, as_array::Bool = false) = Expr(
+linear_spaces(start, stop, n = nothing; num_samples = _required(n, "num_samples"), closed::Symbol = :both, as_array::Bool = false) = Expr(
     API.polars_expr_linear_spaces(
         _column_or_value(start), _column_or_value(stop), _column_or_value(num_samples), closed, as_array
     )
 )
+
+_required(x, name) = x
+_required(::Nothing, name) = throw(ArgumentError("`$name` is missing"))
 
 export linear_space, linear_spaces
 

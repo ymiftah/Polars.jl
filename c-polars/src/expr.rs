@@ -2831,6 +2831,7 @@ try_expr_fn!(
         descending: *const bool,
         nulls_last: *const bool,
         maintain_order: bool,
+        multithreaded: bool,
     ) => {
         if n == 0 {
             return Err("`arg_sort_by` needs at least one expression to sort by".into());
@@ -2839,7 +2840,7 @@ try_expr_fn!(
             descending: read_bool_mask(descending, n),
             nulls_last: read_bool_mask(nulls_last, n),
             maintain_order,
-            multithreaded: true,
+            multithreaded,
             limit: None,
         };
         let by = read_exprs(by, n);
@@ -2854,7 +2855,14 @@ try_expr_fn!(
     polars_expr_cum_sum_horizontal(exprs: *const *const polars_expr_t, n: usize) => {
         let exprs = read_exprs(exprs, n);
         let total = DataTypeExpr::OfExpr(Box::new(sum_horizontal(&exprs, true)?));
-        let add = PlanCallback::new(|(sum, next): (Series, Series)| sum + next);
+        let add = PlanCallback::new(|(sum, next): (Series, Series)| {
+            // polars would add the number of days or of units of a time to another number.
+            let (a, b) = (sum.dtype(), next.dtype());
+            if a.is_temporal() && b.is_primitive_numeric() || a.is_primitive_numeric() && b.is_temporal() {
+                polars_bail!(InvalidOperation: "`cum_sum_horizontal` can't add {} and {}", a, b);
+            }
+            sum + next
+        });
         cum_fold_exprs(lit(0).cast(total), add, &exprs, false, None, false)
     }
 );
@@ -2997,28 +3005,47 @@ try_expr_fn!(
     }
 );
 
-try_expr_fn!(
-    /// As `polars_expr_datetime_range`, with a list of datetimes for each row.
-    polars_expr_datetime_ranges(
-        start: Expr,
-        end: Expr,
-        interval: *const u8,
-        interval_len: usize,
-        closed: polars_closed_window_t,
-        time_unit: polars_time_unit_t,
-        tz: *const u8,
-        tz_len: usize,
-    ) => {
-        datetime_ranges(
-            Some(start),
-            Some(end),
-            Some(Duration::try_parse(read_str(interval, interval_len)?)?),
-            None,
-            closed.to_closed_window(),
-            Some(time_unit.to_time_unit()?),
-            TimeZone::opt_try_new(read_opt_str(tz, tz_len)?)?,
-        )?
-    }
+macro_rules! gen_datetime_range {
+    ($(#[$doc:meta])* $n:ident, $f:path) => {
+        try_expr_fn!(
+            $(#[$doc])*
+            $n(
+                start: Expr,
+                end: Expr,
+                interval: *const u8,
+                interval_len: usize,
+                closed: polars_closed_window_t,
+                time_unit: polars_time_unit_t,
+                tz: *const u8,
+                tz_len: usize,
+            ) => {
+                let unit = match time_unit {
+                    polars_time_unit_t::PolarsTimeUnitInvalid => None,
+                    unit => Some(unit.to_time_unit()?),
+                };
+                $f(
+                    Some(start),
+                    Some(end),
+                    Some(Duration::try_parse(read_str(interval, interval_len)?)?),
+                    None,
+                    closed.to_closed_window(),
+                    unit,
+                    TimeZone::opt_try_new(read_opt_str(tz, tz_len)?)?,
+                )?
+            }
+        );
+    };
+}
+
+gen_datetime_range!(
+    /// As `polars_expr_datetime_range`, but with `PolarsTimeUnitInvalid`, the unit is that of `start` and `end`.
+    polars_expr_datetime_range_in_unit,
+    datetime_range
+);
+gen_datetime_range!(
+    /// As `polars_expr_datetime_range_in_unit`, with a list of datetimes for each row.
+    polars_expr_datetime_ranges,
+    datetime_ranges
 );
 
 try_expr_fn!(

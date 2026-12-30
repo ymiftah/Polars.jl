@@ -437,7 +437,7 @@ rolling_cov(a, b, window::Union{Nothing, Integer} = nothing; window_size::Union{
     _rolling_cov(API.polars_expr_rolling_cov, a, b, window_size; options...)
 
 function _rolling_cov(f, a, b, window_size; min_samples::Union{Nothing, Integer} = nothing, ddof::Integer = 1)
-    window_size === nothing && throw(ArgumentError("the length of the window is missing: `rolling_corr(a, b, window_size)`"))
+    window_size === nothing && throw(ArgumentError("`window_size`, the length of the window, is missing, as the 3 in `rolling_corr(a, b, 3)`"))
     return Expr(f(_as_expr(a), _as_expr(b), window_size, something(min_samples, window_size), ddof))
 end
 
@@ -620,13 +620,12 @@ Curried form of [`rolling`](@ref) for use with `|>`. `index_column` is the name 
 rolling(index_column::ColId; options...) = expr -> rolling(expr, index_column; options...)
 
 # The length of the window as a keyword, as it is often written in Python.
-for f in (:rolling_skew, :rolling_kurtosis)
+for f in (:rolling_skew, :rolling_kurtosis, :rolling_rank)
     @eval $f(expr::ExprLike; window_size::Integer, options...) = $f(expr, window_size; options...)
     @eval $f(; window_size::Integer, options...) = expr -> $f(expr, window_size; options...)
 end
 for f in (
         :rolling_mean, :rolling_sum, :rolling_min, :rolling_max, :rolling_std, :rolling_var, :rolling_median,
-        :rolling_rank,
     )
     @eval $f(expr::ExprLike; window_size::Integer, options...) = $f(expr, window_size; options...)
     @eval $f(; window_size::Integer, options...) = expr -> $f(expr, window_size; options...)

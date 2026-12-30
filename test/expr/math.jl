@@ -329,6 +329,11 @@ end
     @test isequal(collect(out["i"]), [UInt64(1), typemax(UInt64), missing])
     @test out["f"] == reinterpret(UInt32, Float32[1, 2, -1])
     @test isequal(collect(select(df, reinterpret(col("i"), Float64))[1])[1:2], reinterpret(Float64, [1, -1]))
+    for same in (reinterpret(Float64, col("i")), reinterpret(col("i"); dtype = Float64))
+        @test isequal(collect(select(df, same)[1]), collect(select(df, reinterpret(col("i"), Float64))[1]))
+    end
+    @test_throws "either `signed` or a type" reinterpret(col("i"))
+    @test_throws ArgumentError reinterpret(col("i"); signed = true, dtype = UInt64)
     @test_throws PolarsError select(df, reinterpret(col("f"), UInt64))
     @test_throws PolarsError select(DataFrame((; s = ["a"])), reinterpret(col("s"); signed = true))
 end

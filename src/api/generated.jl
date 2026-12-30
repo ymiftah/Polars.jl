@@ -3510,13 +3510,13 @@ function polars_expr_reinterpret(expr, signed_, dtype)
 end
 
 """
-    polars_expr_arg_sort_by(by, n, descending, nulls_last, maintain_order)
+    polars_expr_arg_sort_by(by, n, descending, nulls_last, maintain_order, multithreaded)
 
 The positions that sort by several expressions, counting from 0.
 """
-function polars_expr_arg_sort_by(by, n, descending, nulls_last, maintain_order)
+function polars_expr_arg_sort_by(by, n, descending, nulls_last, maintain_order, multithreaded)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_arg_sort_by(by::Ptr{Ptr{polars_expr_t}}, n::Csize_t, descending::Ptr{Bool}, nulls_last::Ptr{Bool}, maintain_order::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_arg_sort_by(by::Ptr{Ptr{polars_expr_t}}, n::Csize_t, descending::Ptr{Bool}, nulls_last::Ptr{Bool}, maintain_order::Bool, multithreaded::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
@@ -3599,9 +3599,20 @@ function polars_expr_date_ranges(start, _end, interval, interval_len, closed)
 end
 
 """
+    polars_expr_datetime_range_in_unit(start, _end, interval, interval_len, closed, time_unit, tz, tz_len)
+
+As [`polars_expr_datetime_range`](@ref), but with `PolarsTimeUnitInvalid`, the unit is that of `start` and `end`.
+"""
+function polars_expr_datetime_range_in_unit(start, _end, interval, interval_len, closed, time_unit, tz, tz_len)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_datetime_range_in_unit(start::Ptr{polars_expr_t}, _end::Ptr{polars_expr_t}, interval::Ptr{UInt8}, interval_len::Csize_t, closed::polars_closed_window_t, time_unit::polars_time_unit_t, tz::Ptr{UInt8}, tz_len::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
     polars_expr_datetime_ranges(start, _end, interval, interval_len, closed, time_unit, tz, tz_len)
 
-As [`polars_expr_datetime_range`](@ref), with a list of datetimes for each row.
+As [`polars_expr_datetime_range_in_unit`](@ref), with a list of datetimes for each row.
 """
 function polars_expr_datetime_ranges(start, _end, interval, interval_len, closed, time_unit, tz, tz_len)
     out = Ref{Ptr{polars_expr_t}}()

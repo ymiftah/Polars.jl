@@ -3062,6 +3062,7 @@ const struct polars_error_t *polars_expr_arg_sort_by(const struct polars_expr_t 
                                                      const bool *descending,
                                                      const bool *nulls_last,
                                                      bool maintain_order,
+                                                     bool multithreaded,
                                                      const struct polars_expr_t **out);
 
 /**
@@ -3148,7 +3149,21 @@ const struct polars_error_t *polars_expr_date_ranges(const struct polars_expr_t 
                                                      const struct polars_expr_t **out);
 
 /**
- * As `polars_expr_datetime_range`, with a list of datetimes for each row.
+ * As `polars_expr_datetime_range`, but with `PolarsTimeUnitInvalid`, the unit is that of `start`
+ * and `end`.
+ */
+const struct polars_error_t *polars_expr_datetime_range_in_unit(const struct polars_expr_t *start,
+                                                                const struct polars_expr_t *end,
+                                                                const uint8_t *interval,
+                                                                uintptr_t interval_len,
+                                                                enum polars_closed_window_t closed,
+                                                                enum polars_time_unit_t time_unit,
+                                                                const uint8_t *tz,
+                                                                uintptr_t tz_len,
+                                                                const struct polars_expr_t **out);
+
+/**
+ * As `polars_expr_datetime_range_in_unit`, with a list of datetimes for each row.
  */
 const struct polars_error_t *polars_expr_datetime_ranges(const struct polars_expr_t *start,
                                                          const struct polars_expr_t *end,

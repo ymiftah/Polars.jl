@@ -188,6 +188,7 @@ end
     # equal rows
     ones = DataFrame((; a = fill(1, 1000), b = 1:1000))
     @test select(ones, arg_sort_by("a"; maintain_order = true))[1] == 0:999
+    @test select(ones, arg_sort_by("a"; maintain_order = true, multithreaded = false))[1] == 0:999
 
     out = select(df, arg_sort_by("z", "x"))
     @test names(out) == ["z"] && eltype(out[1]) == UInt32

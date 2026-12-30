@@ -1361,7 +1361,8 @@ arg_sort(; options...) = expr -> arg_sort(expr; options...)
 export arg_sort
 
 """
-    arg_sort_by(exprs...; rev=false, nulls_last=false, maintain_order::Bool=false)::Polars.Expr
+    arg_sort_by(exprs...; rev=false, nulls_last=false, maintain_order::Bool=false,
+                multithreaded::Bool=true)::Polars.Expr
 
 Return the row indices that would sort the columns, counting from 0: by the first of `exprs`, which are
 expressions or names of columns, rows with the same value by the second, and so on.
@@ -1369,15 +1370,16 @@ expressions or names of columns, rows with the same value by the second, and so 
 - `rev`, `nulls_last`: whether to sort from the largest to the smallest value, and to put nulls at the end. Each
   is a `Bool`, or a vector of them with one for each of `exprs`. `rev` can also be called `descending`.
 - `maintain_order`: whether rows that are equal in all `exprs` stay in their order.
+- `multithreaded`: whether to sort with several threads.
 
 ```julia
-select(df, col("name") |> gather(arg_sort_by("age", "name"; rev = [true, false])))
+select(df, gather(col("name"), arg_sort_by("age", "name"; rev = [true, false])))
 ```
 """
-function arg_sort_by(exprs...; rev = false, descending = rev, nulls_last = false, maintain_order::Bool = false)
+function arg_sort_by(exprs...; rev = false, descending = rev, nulls_last = false, maintain_order::Bool = false, multithreaded::Bool = true)
     by = _expr_vector(exprs)
     n = length(by)
-    return Expr(API.polars_expr_arg_sort_by(by, n, _flags(descending, n), _flags(nulls_last, n, "nulls_last"), maintain_order))
+    return Expr(API.polars_expr_arg_sort_by(by, n, _flags(descending, n), _flags(nulls_last, n, "nulls_last"), maintain_order, multithreaded))
 end
 
 export arg_sort_by
@@ -1823,13 +1825,18 @@ end
 
 """
     reinterpret(expr::Polars.Expr, type::Type)::Polars.Expr
+    reinterpret(type::Type, expr::Polars.Expr)::Polars.Expr
     reinterpret(expr::Polars.Expr; signed::Bool)::Polars.Expr
 
 Reinterpret the underlying bits as another type of the same size: `type`, a number type such as `Float64`, or with
-`signed` the signed (`true`) or unsigned (`false`) integer.
+`signed` the signed (`true`) or unsigned (`false`) integer. `type` can also be the keyword `dtype`.
 """
 Base.reinterpret(expr::ExprLike, type::Type) = Expr(API.polars_expr_reinterpret(expr, false, _dtype_series(type, "type"; option = "type")))
-Base.reinterpret(expr::ExprLike; signed::Bool) = Expr(API.polars_expr_reinterpret(expr, signed, C_NULL))
+Base.reinterpret(type::Type, expr::ExprLike) = reinterpret(expr, type)
+function Base.reinterpret(expr::ExprLike; signed::Union{Nothing, Bool} = nothing, dtype::Union{Nothing, Type} = nothing)
+    (signed === nothing) == (dtype === nothing) && throw(ArgumentError("`reinterpret` needs either `signed` or a type"))
+    return dtype === nothing ? Expr(API.polars_expr_reinterpret(expr, signed, C_NULL)) : reinterpret(expr, dtype)
+end
 
 """
     cumulative_eval(expr::Polars.Expr, evaluation::Polars.Expr; min_samples::Integer=1)::Polars.Expr

@@ -184,6 +184,11 @@ end
     @test eltype(sums("z", "y")["z"]) == Float64
     @test names(sums(col("z") * 2, col("x") |> alias("k"), lit(1) |> alias("one"))) == ["z", "k", "one"]
     @test names(select(df, cum_sum_horizontal("x"))) == ["cum_sum"]
+    # Not the number of days
+    dates = DataFrame((; n = [1], x = [1.5], d = [Date(2024)], t = [Millisecond(5)]))
+    for (a, b) in (("n", "d"), ("d", "n"), ("x", "t"), ("t", "x"))
+        @test_throws PolarsError select(dates, cum_sum_horizontal(a, b))
+    end
     @test size(select(head(df, 0), cum_sum_horizontal("x", "z"))) == (0, 1)
 
     flags = sums("a", "b"; df = DataFrame((; a = [true, false], b = [true, missing])))
