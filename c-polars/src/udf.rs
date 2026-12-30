@@ -24,6 +24,7 @@ use polars_plan::prelude::{
 };
 
 use crate::{
+    batches::Batches,
     dataframe::{all_frames, collect_all, polars_lazy_frame_collect},
     expr::make_expr,
     ffi_util::*,
@@ -388,10 +389,8 @@ const QUERY_STACK: usize = 64 << 20;
 struct Query {
     frame: polars_lazy_frame_t,
     engine: polars_engine_t,
-    notify: CollectNotify,
-    handle: *mut c_void,
     out: QueryOut,
-    out_err: *mut *const polars_error_t,
+    caller: Caller,
     /// What [`INTERRUPTIONS`] was when the caller asked for this query.
     interruptions: u64,
 }
@@ -400,10 +399,38 @@ struct Query {
 /// `catch_polars_abort` yet, so one that is only being started has to find out by itself.
 static INTERRUPTIONS: AtomicU64 = AtomicU64::new(0);
 
-/// Where the result of a query goes: one frame, or an array of this many of them.
+/// Where the result of a query goes: one frame, or an array of this many of them, or nowhere, if the query
+/// itself hands it over in batches.
 enum QueryOut {
     One(*mut *mut polars_dataframe_t),
     All(usize, *mut *mut *mut polars_dataframe_t),
+    Batches,
+}
+
+/// Who wants to know when a query is over, and how it ended.
+enum Caller {
+    Waiting {
+        notify: CollectNotify,
+        handle: *mut c_void,
+        out_err: *mut *const polars_error_t,
+    },
+    Batches(Arc<Batches>),
+}
+
+impl Caller {
+    unsafe fn tell(self, err: *const polars_error_t) {
+        match self {
+            Caller::Waiting {
+                notify,
+                handle,
+                out_err,
+            } => {
+                *out_err = err;
+                notify(handle);
+            }
+            Caller::Batches(batches) => batches.end(err),
+        }
+    }
 }
 
 // SAFETY: the caller leaves the pointers alone until `notify` is called.
@@ -421,12 +448,12 @@ impl Query {
     /// Runs the query on the current thread, which gets its next one through `thread`.
     unsafe fn run(self, thread: &Sender<Query>) {
         let Query {
+            mut frame,
             engine,
             out,
+            caller,
             interruptions,
-            ..
         } = self;
-        let mut frame = self.frame;
         // The frame is dropped in here too, before anyone hears that the query is done.
         let run = AssertUnwindSafe(move || {
             // From here on, polars notices an interruption. The fence is for one that comes right now:
@@ -439,11 +466,12 @@ impl Query {
             match out {
                 QueryOut::One(out) => polars_lazy_frame_collect(&mut frame, engine, out),
                 QueryOut::All(n, out) => collect_all(&frame, n, engine, out),
+                QueryOut::Batches => run_sink(frame, engine),
             }
         });
         // Only what runs in `catch_polars_abort` can be interrupted. The error is made in `run` already,
         // unless another query was interrupted that isn't over yet.
-        *self.out_err = guard_error(|| {
+        let err = guard_error(|| {
             catch_polars_abort(run).unwrap_or_else(|_| {
                 // Waiting for the end of the other isn't an option, as that may be waiting for this one.
                 make_error(
@@ -451,9 +479,9 @@ impl Query {
                 )
             })
         });
-        // Before `notify`, or the caller's next query might find no idle thread.
+        // First, or the caller's next query might find no idle thread.
         idle_threads().push(thread.clone());
-        (self.notify)(self.handle);
+        caller.tell(err);
     }
 
     /// Runs the query on an idle thread, or on a new one if there is none.
@@ -517,6 +545,34 @@ pub extern "C" fn polars_interrupt_queries() {
     let _ = catch_unwind(|| polars_abort_ooc_out_of_disk());
 }
 
+/// Runs a query that hands over its result by itself.
+unsafe fn run_sink(frame: polars_lazy_frame_t, engine: polars_engine_t) -> *const polars_error_t {
+    guard_error(|| {
+        tri!(frame.inner.collect_with_engine(engine.into()));
+        std::ptr::null()
+    })
+}
+
+/// Starts `lf`, which sends its result to `batches`, on another thread. If this returns an error, the query
+/// was not started.
+pub(crate) fn start_batches(
+    lf: LazyFrame,
+    engine: polars_engine_t,
+    batches: Arc<Batches>,
+) -> std::io::Result<()> {
+    Query {
+        frame: polars_lazy_frame_t {
+            inner: lf,
+            sink: None,
+        },
+        engine,
+        out: QueryOut::Batches,
+        caller: Caller::Batches(batches),
+        interruptions: INTERRUPTIONS.load(SeqCst),
+    }
+    .start()
+}
+
 /// Starts `df` on another thread and returns at once. When the query is done, writes its result to
 /// `out` and null to `out_err`, or its error to `out_err`, then calls `notify(handle)`.
 ///
@@ -538,10 +594,12 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_async(
                 sink: (*df).sink.clone(),
             },
             engine,
-            notify,
-            handle,
             out: QueryOut::One(out),
-            out_err,
+            caller: Caller::Waiting {
+                notify,
+                handle,
+                out_err,
+            },
             interruptions: INTERRUPTIONS.load(SeqCst),
         };
         if let Err(err) = query.start() {
@@ -569,10 +627,12 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_all_async(
         let query = Query {
             frame: tri!(all_frames(frames, n)),
             engine,
-            notify,
-            handle,
             out: QueryOut::All(n, out),
-            out_err,
+            caller: Caller::Waiting {
+                notify,
+                handle,
+                out_err,
+            },
             interruptions: INTERRUPTIONS.load(SeqCst),
         };
         tri!(query.start());

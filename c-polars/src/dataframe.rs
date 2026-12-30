@@ -922,12 +922,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect(
         // An error may be here before the sink's own tasks are done. Don't let them go on.
         let _stop = (*df).sink.as_ref().map(|sink| sink.stop_on_drop());
         let df = (*df).inner.clone();
-        let engine = match engine {
-            polars_engine_t::PolarsEngineAuto => Engine::Auto,
-            polars_engine_t::PolarsEngineStreaming => Engine::Streaming,
-            polars_engine_t::PolarsEngineInMemory => Engine::InMemory,
-        };
-        let result = tri!(df.collect_with_engine(engine));
+        let result = tri!(df.collect_with_engine(engine.into()));
         let df = match result {
             QueryResult::Single(df) => df,
             QueryResult::Multiple(_) => {
@@ -1567,6 +1562,15 @@ pub unsafe extern "C" fn polars_lazy_group_by_destroy(gb: *const polars_lazy_gro
     Opaque::destroy(gb.cast_mut());
 }
 
+/// Keeps the groups for which `predicate` is true, also after earlier ones.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_group_by_having(
+    gb: *mut polars_lazy_group_by_t,
+    predicate: *const polars_expr_t,
+) -> *mut polars_lazy_group_by_t {
+    make_lazy_group_by((*gb).inner.clone().having((*predicate).inner.clone()))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_group_by_agg(
     gb: *mut polars_lazy_group_by_t,
@@ -1748,15 +1752,10 @@ pub(crate) unsafe fn collect_all(
     out: *mut *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let engine = match engine {
-            polars_engine_t::PolarsEngineAuto => Engine::Auto,
-            polars_engine_t::PolarsEngineStreaming => Engine::Streaming,
-            polars_engine_t::PolarsEngineInMemory => Engine::InMemory,
-        };
         let frames = if n == 0 {
             Vec::new()
         } else {
-            match tri!(all.inner.clone().collect_with_engine(engine)) {
+            match tri!(all.inner.clone().collect_with_engine(engine.into())) {
                 QueryResult::Multiple(frames) => frames,
                 QueryResult::Single(_) => return make_error("expected a result for each query"),
             }
