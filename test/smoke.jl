@@ -75,6 +75,40 @@ using Polars, Test, Dates
         end
     end
 
+    @testset "results in parts, types of a new frame and other encodings" begin
+        query = with_columns(lazy(sales), alias(col("items") * 2, "twice"))
+        parts = collect(collect_batches(query; chunk_size = 2))
+        @test [size(part, 1) for part in parts] == [2, 2, 1] && vcat(parts...)["twice"] == 2:2:10
+        @test size(first(collect_batches(query; chunk_size = 1))) == (1, 5) # and the rest is left
+        seen = Int[]
+        sink_batches(df -> (append!(seen, df["items"]); nothing), query)
+        @test seen == 1:5
+        @test [size(part, 1) for part in iter_slices(sales, 3)] == [3, 2]
+
+        typed = DataFrame([[1, 2], ["x", "y"]]; schema = ["a" => Int8, "b" => String])
+        @test names(typed) == ["a", "b"] && eltype(typed["a"]) == Int8
+        @test occursin("<table", repr(MIME("text/html"), typed))
+        mktempdir() do dir
+            path = joinpath(dir, "latin1.csv")
+            write(path, UInt8['c', 'i', 't', 'y', '\n', 'Z', 0xfc, 'r', 'i', 'c', 'h', '\n'])
+            @test collect(read_csv(path; encoding = "latin1")["city"]) == ["Zürich"]
+        end
+    end
+
+    @testset "values by other columns and evenly spaced ones" begin
+        best = agg(group_by(sales, "shop"; maintain_order = true), col("items") |> max_by("time"))
+        @test collect(best["items"]) == [3, 5, 4]
+        @test isempty(agg(group_by(head(sales, 0), "shop"), col("items") |> max_by("time")))
+        @test collect(select(sales, arg_sort_by([col("shop"), col("items")]; descending = [false, true]))[1]) == [2, 0, 4, 1, 3]
+        @test collect(select(sales, cumulative_eval(col("items"), sum(element())))["items"]) == [1, 3, 6, 10, 15]
+        @test collect(select(sales, linear_space(0, 1, 5))[1]) == 0:0.25:1
+        @test isequal(collect(select(sales, rolling_corr(col("items"), col("items") * 2; window_size = 3))[1])[1:2], [missing, missing])
+        @test collect(remove(sales, col("items") > 2)["items"]) == [1, 2]
+        @test size(agg(having(group_by(sales, "shop"), len() > 1), len())) == (2, 2)
+        days = select(sales, datetime_range(first(col("time")), DateTime(2024, 1, 3)))[1]
+        @test collect(days) == DateTime(2024):Day(1):DateTime(2024, 1, 3)
+    end
+
     @testset "groups" begin
         groups = sort(agg(group_by(sales, "shop"), sum(col("amount")), alias(count(col("items")), "n")), "shop")
         @test same(groups, (; shop = ["a", "b", "c"], amount = [5.0, 3.0, 0.0], n = [2, 2, 1]))
