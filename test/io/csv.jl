@@ -296,7 +296,13 @@ end
     )
     check_columns(df, (a = ["a", missing], b = [missing, 2], c = [missing, 3.0]))
     @test isequal(read_csv_text("a\nx\n"; null_values = String[]), read_csv_text("a\nx\n"))
+    for null_values in (("na", "x"), Any["na", SubString("x")])
+        @test isequal(collect(read_csv_text("a\nna\nx\ny\n"; null_values)["a"]), [missing, missing, "y"])
+    end
     @test_throws ArgumentError read_csv_text("a\n1\n"; null_value = "x", null_values = "y")
+    for null_values in (1, [1], ("a", 1), Dict("a" => ["x", "y"]), Dict("a" => 1))
+        @test_throws ArgumentError read_csv_text("a\n1\n"; null_values)
+    end
 end
 
 @testset "read_csv: schema" begin
@@ -306,6 +312,15 @@ end
     # py-polars: io/test_csv.py::test_provided_schema_mismatch_raise, ::test_provided_schema_mismatch_truncate
     @test_throws PolarsError read_csv_text("A,B\n1,2"; schema = ["A" => Int])
     check_columns(read_csv_text("A,B\n1,2"; schema = ["A" => Int], truncate_ragged_lines = true), (A = [1],))
+    # Missing columns are filled if there is a header, as in py-polars.
+    three = ["a" => Int, "b" => Int, "c" => Int]
+    check_columns(read_csv_text("a,b\n1,2\n"; schema = three), (a = [1], b = [2], c = Union{Missing, Int}[missing]))
+    @test_throws PolarsError read_csv_text("a,b\n1,2\n"; schema = three, allow_missing_columns = false)
+    @test_throws PolarsError read_csv_text("1,2\n"; schema = three, has_header = false)
+    @test isequal(
+        read_csv_text("1,2\n"; schema = three, has_header = false, allow_missing_columns = true),
+        read_csv_text("a,b\n1,2\n"; schema = three)
+    )
     # the types and names are taken as they are
     lf = scan_csv(csv_file("a,b\n1,2\n"); schema = [:x => Float64, :y => String])
     @test collect(collect(lf)["x"]) == [1.0] && collect(collect(lf)["y"]) == ["2"]

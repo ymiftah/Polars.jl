@@ -948,6 +948,10 @@ end
     for f in (Strings.replace_many("me" => "é"), Strings.replace_many(Dict("me" => "é")))
         @test only(collect(select(text, col("text") |> f)["text"])) == "Tell é what you want"
     end
+    # `leftmost` needs an order, which a `Dict` doesn't have
+    @test run("Tell me" => "A", "Tell" => "B", "Tell me what" => "C"; leftmost = true) == "A what you want"
+    @test run(["Tell" => "B", "Tell me" => "A"]; leftmost = true) == "B me what you want"
+    @test_throws ArgumentError run(Dict("Tell me" => "A", "Tell" => "B"); leftmost = true)
     # ::test_replace_many_invalid_inputs
     @test_throws PolarsError run(["a"], ["b", "c"])
     @test_throws ArgumentError run([1], [2])
@@ -972,6 +976,9 @@ end
     @test isequal(run(Strings.extract_many(v, ["DISCO"]; ascii_case_insensitive = true)), [["disco"], [], missing])
     @test isequal(run(Strings.extract_many(v, ["discontent", "disco"]; leftmost = true)), [["discontent"], [], missing])
     @test isequal(run(v |> Strings.find_many(patterns; overlapping = true)), [[0, 4, 0], [], missing])
+    @test isequal(run(Strings.find_many(v, ["ONTE"]; ascii_case_insensitive = true)), [[4], [], missing])
+    @test isequal(run(Strings.find_many(v, ["content", "tent", "onte"]; leftmost = true)), [[3], [], missing])
+    @test isequal(run(Strings.find_many(v, ["content", "tent", "onte"])), [[4], [], missing])
     df = DataFrame((; values = ["discontent", "rhapsody", "éa"], patterns = [["disco", "onte"], ["rhap", "ody"], ["a"]]))
     @test run(Strings.extract_many(v, col("patterns"))) == [["disco"], ["rhap", "ody"], ["a"]]
     # in bytes, as in polars

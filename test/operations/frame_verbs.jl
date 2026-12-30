@@ -59,19 +59,14 @@ end
     @test_broken size(drop(df, ["*"])) == (3, 0)
 end
 
-# py-polars: operations/test_drop.py::test_drop_nulls_empty_subset
-@testset "drop_nulls: empty explicit subset does NOT no-op here (py-polars test_drop_nulls_empty_subset diverges)" begin
-    # Upstream distinguishes subset=None (check all columns, the default) from subset=[]
-    # (explicitly check zero columns -> nothing can be null -> unchanged). Our FFI layer collapses
-    # both onto the same `None` (see `c-polars/src/ffi_util.rs::selector_by_name_opt`'s doc
-    # comment), so an explicitly-empty `String[]` here means "check all columns", the same as
-    # omitting the argument -- not upstream's no-op. Confirmed live: both give the same (smaller)
-    # result on a frame where every row has a null somewhere.
-    df = DataFrame((; a = [1, missing], b = [missing, 2]))
-    r_explicit_empty = drop_nulls(df, String[])
-    r_default = drop_nulls(df)
-    @test size(r_explicit_empty) == size(r_default) == (0, 2)
-    @test_broken size(drop_nulls(df, String[])) == (2, 2)  # upstream: explicit [] is a no-op
+# py-polars: operations/test_drop.py::test_drop_nulls_empty_subset, ::test_drop_nans_empty_subset
+@testset "drop_nulls, drop_nans: an empty subset drops nothing" begin
+    df = DataFrame((; a = [1.0, missing, NaN], b = [missing, 2.0, 3.0]))
+    @test size(drop_nulls(df)) == (1, 2) && size(drop_nans(df)) == (2, 2)
+    for drop in (drop_nulls, drop_nans), empty in (String[], Symbol[])
+        @test isequal(drop(df, empty), df)
+        @test isequal(collect(drop(lazy(df), empty)), df)
+    end
 end
 
 @testset "rename" begin
@@ -940,5 +935,9 @@ end
     @test names(cor(df; label = "column")) == ["column", "a", "b"]
     @test isequal(collect(cor(DataFrame((; a = [1, 2, 4, 3], b = [-1.0, 23.0, 8.0, missing])))["a"])[2], out[2, "a"])
     @test_throws ArgumentError cor(DataFrame((; a = ["x", "y"], b = [1, 2])))
+    # any names
+    out = cor(DataFrame(["" => [1, 2, 4], "column_0" => [-1.0, 23.0, 8.0]]); label = :x)
+    @test names(out) == ["x", "", "column_0"] && collect(out["x"]) == ["", "column_0"]
+    @test size(cor(DataFrame(Series[]))) == (0, 0)
     @test collect(cor(DataFrame((; a = [true, false], b = [1, 2])))["b"]) ≈ [-1.0, 1.0]
 end

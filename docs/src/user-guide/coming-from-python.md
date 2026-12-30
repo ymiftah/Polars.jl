@@ -80,11 +80,12 @@ Functions that Julia already has keep Julia's name and its meaning:
 | Python | Julia |
 |---|---|
 | `.product()` | `prod(expr)` |
-| `df.height`, `df.shape`, `df.columns` | `size(df, 1)`, `size(df)`, `names(df)` |
+| `df.height`, `df.shape`, `df.columns`, `df.is_empty()` | `size(df, 1)`, `size(df)`, `names(df)`, `isempty(df)` |
 | `df.schema`, `lf.collect_schema()` | `Polars.schema(df)`, `collect_schema(lf)` |
 | `a // b`, `a % b` | `fld(a, b)`, `mod(a, b)` |
 | `a ** b` | `a ^ b` |
 | `~a`, `a & b`, `a \| b` | `!a` or `~a`, `a & b`, `a \| b` |
+| `.truncate(2)`, `.is_sorted(descending=True)` | `trunc(expr, 2)`, `is_sorted(expr; rev = true)` |
 | `.is_nan()`, `.is_null()` | `is_nan(expr)`, `is_null(expr)` |
 | `.cast(pl.Int64)`, `pl.String`, `pl.Date`, `pl.Datetime` | `cast(expr, Int64)`, `String`, `Date`, `DateTime` |
 | `df.join(other, on="k", how="left")` | `leftjoin(df, other, "k")`, and `innerjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin`, `crossjoin` |
@@ -119,12 +120,13 @@ select(
 
 ## A string is the name of a column, or a value
 
-As in Python, a string is a column where a column is expected (`select`, `group_by`, `sort`, `over`, the arguments of `coalesce` and of `concat_str`, and in place of a number, as in `Lists.get(expr, "index")`), and a value next to an operator or where a value is expected (`col("store") == "north"`, `fill_null`). Three cases differ:
+As in Python, a string is a column where a column is expected (`select`, `group_by`, `sort`, `over`, the arguments of `coalesce` and of `concat_str`, and in place of a number, as in `Lists.get(expr, "index")`), and a value next to an operator or where a value is expected (`col("store") == "north"`, `fill_null`). Four cases differ:
 
 | | Python | Julia |
 |---|---|---|
 | `then` and `otherwise` of `when` | a column: `.then("store")` | a value: `when(cond, "many", "few")`. Write `col("store")` for the column |
 | a function with the name of a column | `pl.sum("qty")`, `pl.max("qty")` | `sum(col("qty"))`. `sum("qty")` is Julia's own function of the text `"qty"` |
+| the patterns of `Strings.contains_any`, `replace_many`, `extract_many` and `find_many` | a column: `.str.extract_many("words")` | an error. Write `col("words")` for the column, and `["a"]` for one pattern |
 | a list or vector as a value | `pl.lit([1, 2])` is one list | `lit([1, 2])` is a column with the values 1 and 2 |
 
 !!! warning "`min(\"a\", \"b\")` and `first(\"a\")` are calls of Julia's functions"

@@ -24,6 +24,17 @@ const _NO_FRIDAY = (true, true, true, true, false, false, true)
     df = DataFrame((; start = Date.(2020, 1, [1, 2, 2]), stop = Date.(2020, 1, [2, 10, 9])))
     @test count_days(df, "start", "stop"; holidays = Date.(2020, 1, [1, 9])) == [0, 5, 5]
     @test_throws PolarsError count_days(DataFrame((; a = ["x"])), "a", "a")
+    # py-polars: ::test_business_day_count_multiple_holidays
+    df = DataFrame(
+        (;
+            start = Date.(2020, 1, [1, 2, 2]), stop = Date.(2020, 1, [2, 10, 9]),
+            holidays = [[Date(2020, 1, 1)], Date[], missing],
+        )
+    )
+    @test isequal(count_days(df, "start", "stop"; holidays = col("holidays")), [0, 6, missing])
+    for holidays in ("holidays", ["2020-01-01"], Date(2020), [Date(2020), missing], 1)
+        @test_throws ArgumentError business_day_count("start", "stop"; holidays)
+    end
 end
 
 @testset "Dt.add_business_days" begin
@@ -60,6 +71,12 @@ end
     @test add(df, 0; roll = :backward) == Date.(2020, 1, [1, 3])
     df = DataFrame((; start = [DateTime(2020, 1, 1, 13), missing]))
     @test isequal(add(df, 3), [DateTime(2020, 1, 6, 13), missing])
+    # py-polars: ::test_add_business_days_datetime. The day is the local one: a Tuesday there, a Monday in UTC.
+    df = with_columns(DataFrame((; start = [DateTime(2020, 1, 7, 0, 30)])), Dt.replace_time_zone(col("start"), "Asia/Kathmandu"))
+    local_time(e) = Dt.replace_time_zone(e, nothing)
+    monday = (true, false, false, false, false, false, false)
+    @test collect(select(df, local_time(Dt.add_business_days(col("start"), 4)))["start"]) == [DateTime(2020, 1, 13, 0, 30)]
+    @test collect(select(df, Dt.is_business_day(col("start"); week_mask = monday))["start"]) == [false]
 end
 
 @testset "Dt.is_business_day" begin

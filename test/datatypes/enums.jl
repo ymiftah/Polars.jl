@@ -1,6 +1,7 @@
 # `Enum` columns, ported from py-polars' datatypes/test_enum.py.
 
 @enum _Size small medium large
+@enum _Fruit apple = 3 banana = 1
 
 _enum(values, categories; strict = true) = select(DataFrame((; x = values)), cast_enum(col("x"), categories; strict))
 
@@ -23,6 +24,8 @@ _enum(values, categories; strict = true) = select(DataFrame((; x = values)), cas
     # py-polars: ::test_enum_init_from_python
     @test collect(_enum(["large", "small"], _Size)["x"]) == ["large", "small"]
     @test_throws PolarsError _enum(["huge"], _Size)
+    # in the order of Julia, which isn't the one of the declaration here
+    @test banana < apple && collect(sort(_enum(["apple", "banana"], _Fruit), "x")["x"]) == ["banana", "apple"]
     @test collect(select(DataFrame((; x = ["b", "a"])), col("x") |> cast_enum(["b", "a"]) |> sort)["x"]) == ["b", "a"]
     @test_throws MethodError cast_enum(col("x"), "a")
 end

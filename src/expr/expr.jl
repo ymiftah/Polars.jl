@@ -632,7 +632,8 @@ end
     cast_enum(categories; strict::Bool=true)::Base.Callable
 
 Casts `expr` to an `Enum`: strings that can only be one of `categories`, which are all known beforehand.
-`categories` is a vector of different strings, or a Julia enum, which stands for the names of its values.
+`categories` is a vector of different strings, or a Julia enum, which stands for the names of its values in
+the order that they have in Julia.
 
 An `Enum` column is sorted and compared in the order of `categories`, unlike a `Categorical`, whose order
 is that of the strings. With `strict` (default), a value that isn't one of `categories` raises an error,
@@ -652,7 +653,7 @@ function cast_enum(expr::ExprLike, categories::AbstractVector{<:AbstractString};
     return Expr(API.polars_expr_cast_enum(expr, names..., strict))
 end
 cast_enum(expr::ExprLike, ::Type{T}; strict::Bool = true) where {T <: Enum} =
-    cast_enum(expr, [string(value) for value in instances(T)]; strict)
+    cast_enum(expr, [string(value) for value in sort!(collect(instances(T)))]; strict)
 @curry cast_enum(categories; strict::Bool = true)
 
 """
@@ -1064,7 +1065,8 @@ Truncate underlying floating point array toward zero to given decimal.
     is_close(a::Polars.Expr, b; abs_tol=0.0, rel_tol=1e-9, nans_equal::Bool=false)::Polars.Expr
 
 Check whether floating point values are close to each other: whether their difference is at most `abs_tol`,
-or at most `rel_tol` times the larger of their absolute values.
+or at most `rel_tol` times the larger of their absolute values. `b` is a number, an expression, or the name
+of a column.
 
 - `abs_tol`: the largest difference, which can't be negative.
 - `rel_tol`: the largest difference relative to the values, which can't be negative.
@@ -1072,14 +1074,17 @@ or at most `rel_tol` times the larger of their absolute values.
 
 Note: `a ≈ b` does the same with the tolerance of Julia's `isapprox`, about `1.5e-8` relative to the values.
 """
-@wrap_expr_method is_close(expr::Expr, other::Expr; abs_tol::Real = 0.0, rel_tol::Real = 1.0e-9, nans_equal::Bool = false) polars_expr_is_close curried = true
+@wrap_expr_method is_close(expr::Expr, other::Count; abs_tol::Real = 0.0, rel_tol::Real = 1.0e-9, nans_equal::Bool = false) polars_expr_is_close curried = true
 
 """
     a ≈ b
     isapprox(a, b; atol=0, rtol=atol > 0 ? 0 : √eps(), nans::Bool=false)::Polars.Expr
 
-Check whether floating point values are close to each other, as `isapprox` does in Julia. `a` or `b` can be
-a plain value. See [`is_close`](@ref) for the tolerances of Polars.
+Check whether floating point values are close to each other, as `isapprox` does for `Float64` in Julia. One
+of `a` and `b` can be a number. See [`is_close`](@ref) for the tolerances of Polars.
+
+Note: columns of integers and of `Float32` have the default tolerance of `Float64` too, where Julia has none
+for integers, and a larger one for `Float32`.
 """
 function Base.isapprox(a::ExprLike, b::ExprLike; atol::Real = 0, rtol::Real = atol > 0 ? 0 : √eps(Float64), nans::Bool = false)
     return is_close(a, b; abs_tol = atol, rel_tol = rtol, nans_equal = nans)

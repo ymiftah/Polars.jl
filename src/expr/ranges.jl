@@ -276,4 +276,12 @@ end
 
 """One list of all holidays, which is what polars wants."""
 _holidays(holidays::ExprLike) = convert(Expr, holidays)
-_holidays(holidays) = implode(convert(Expr, collect(Date, holidays)))
+function _holidays(holidays)
+    applicable(iterate, holidays) && all(day -> day isa Union{Date, DateTime}, holidays) || throw(
+        ArgumentError(
+            "expected `holidays` as a vector of `Date`s, or as an expression with a list of them for each row, " *
+                "such as `col(\"holidays\")`, got $(repr(holidays))"
+        )
+    )
+    return implode(convert(Expr, collect(Date, holidays)))
+end

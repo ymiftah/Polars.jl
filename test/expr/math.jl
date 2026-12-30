@@ -275,6 +275,9 @@ end
     @test isequal(run(is_close(col("a"), col("b"); abs_tol = 1.0)), [true, true, false, missing, true, true])
     @test isequal(run(col("a") |> is_close(1.05; rel_tol = 0.05)), [true, true, false, missing, false, false])
     @test_throws PolarsError run(is_close(col("a"), 1; rel_tol = -1.0))
+    # a string is the name of a column, as in Python
+    @test isequal(run(is_close(col("a"), "b")), run(is_close(col("a"), col("b"))))
+    @test isequal(run(col("a") |> is_close("b"; nans_equal = true)), run(is_close(col("a"), col("b"); nans_equal = true)))
     @test_throws PolarsError run(is_close(col("a"), 1; abs_tol = -1.0))
     # as `isapprox` of Julia
     ab = collect(zip([1.0, 1.0, NaN, Inf, 100.0], [1.0 + 1.0e-10, 1.1, NaN, Inf, 101.0]))

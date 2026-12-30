@@ -119,39 +119,38 @@ function Base.rename(f::Base.Callable, df::Union{DataFrame, LazyFrame})
 end
 
 """
-    drop_nulls(lf::LazyFrame, subset::Vector{String}=String[])::LazyFrame
-    drop_nulls(df::DataFrame, subset::Vector{String}=String[])::DataFrame
+    drop_nulls(lf::LazyFrame, subset::Union{Nothing,Vector{String}}=nothing)::LazyFrame
+    drop_nulls(df::DataFrame, subset::Union{Nothing,Vector{String}}=nothing)::DataFrame
     drop_nulls(df, column, columns...)
 
 Drop rows containing one or more `null` values, considering only `subset` columns (all columns if
-not provided).
-
-Note: an explicitly-empty `subset` behaves the same as omitting it (checks *all* columns) rather
-than py-polars' `subset=[]`, which checks zero columns and is therefore a no-op — this wrapper has
-no way to distinguish "not provided" from "provided empty" once both collapse to an empty
-`Vector`.
+not provided). An empty `subset` drops nothing.
 """
 drop_nulls(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...) =
     drop_nulls(df, ColId[column, columns...])
-drop_nulls(df::DataFrame, subset::Vector{<:ColId} = String[]) = drop_nulls(lazy(df), subset) |> _collect_eager(df)
-drop_nulls(lf::LazyFrame, subset::Vector{<:ColId} = String[]) =
-    LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(subset)...))
+drop_nulls(df::DataFrame, subset::Union{Nothing, Vector{<:ColId}} = nothing) =
+    drop_nulls(lazy(df), subset) |> _collect_eager(df)
+drop_nulls(lf::LazyFrame, ::Nothing = nothing) = LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(String[])...))
+drop_nulls(lf::LazyFrame, subset::Vector{<:ColId}) =
+    isempty(subset) ? lf : LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(subset)...))
 
 """
-    drop_nans(lf::LazyFrame, subset::Vector{String}=String[])::LazyFrame
-    drop_nans(df::DataFrame, subset::Vector{String}=String[])::DataFrame
+    drop_nans(lf::LazyFrame, subset::Union{Nothing,Vector{String}}=nothing)::LazyFrame
+    drop_nans(df::DataFrame, subset::Union{Nothing,Vector{String}}=nothing)::DataFrame
     drop_nans(df, column, columns...)
 
 Drop rows containing one or more `NaN` values, considering only `subset` columns (all columns with
-floating-point numbers if not provided).
+floating-point numbers if not provided). An empty `subset` drops nothing.
 
 Note: a row with a `missing` stays. Use [`drop_nulls`](@ref) for these.
 """
 drop_nans(df::Union{DataFrame, LazyFrame}, column::ColId, columns::ColId...) =
     drop_nans(df, ColId[column, columns...])
-drop_nans(df::DataFrame, subset::Vector{<:ColId} = String[]) = drop_nans(lazy(df), subset) |> _collect_eager(df)
-drop_nans(lf::LazyFrame, subset::Vector{<:ColId} = String[]) =
-    LazyFrame(polars_lazy_frame_drop_nans(lf, _names(subset)...))
+drop_nans(df::DataFrame, subset::Union{Nothing, Vector{<:ColId}} = nothing) =
+    drop_nans(lazy(df), subset) |> _collect_eager(df)
+drop_nans(lf::LazyFrame, ::Nothing = nothing) = LazyFrame(polars_lazy_frame_drop_nans(lf, _names(String[])...))
+drop_nans(lf::LazyFrame, subset::Vector{<:ColId}) =
+    isempty(subset) ? lf : LazyFrame(polars_lazy_frame_drop_nans(lf, _names(subset)...))
 
 """
     with_row_index(lf::LazyFrame, name::String="index"; offset::Integer=0)::LazyFrame
@@ -647,7 +646,7 @@ end
 export set_sorted
 
 """
-    cor(df::DataFrame; label::Union{Nothing,AbstractString}=nothing)::DataFrame
+    cor(df::DataFrame; label::Union{Nothing,AbstractString,Symbol}=nothing)::DataFrame
 
 Return pairwise Pearson product-moment correlation coefficients between columns: a frame with a row and a
 column for each column of `df`, in the same order. All columns have to be numeric. `label` is the name of
@@ -655,7 +654,7 @@ one more column, with the name of the column of each row.
 
 Note: a row where one of the two columns is `missing` doesn't count for their coefficient.
 """
-function Statistics.cor(df::DataFrame; label::Union{Nothing, AbstractString} = nothing)
+function Statistics.cor(df::DataFrame; label::Union{Nothing, ColId} = nothing)
     columns = names(df)
     for name in columns
         T = nonmissingtype(eltype(df[name]))
@@ -668,7 +667,8 @@ function Statistics.cor(df::DataFrame; label::Union{Nothing, AbstractString} = n
     for (i, j) in pairs
         out[i, j] = out[j, i] = row[1, "$i $j"]
     end
-    series = Series[Series(name, out[:, j]) for (j, name) in enumerate(columns)]
-    label === nothing || pushfirst!(series, Series(String(label), columns))
-    return DataFrame(series)
+    # Not from a vector of `Series`: that would give a column without a name another one.
+    result = Pair{String, AbstractVector}[name => out[:, j] for (j, name) in enumerate(columns)]
+    label === nothing || pushfirst!(result, String(label) => columns)
+    return isempty(result) ? DataFrame(Series[]) : DataFrame(result)
 end

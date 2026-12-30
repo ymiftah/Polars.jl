@@ -2,6 +2,10 @@
 
 ## 0.13.0
 
+### Breaking
+
+- **`drop_nulls(df, String[])` drops nothing, as in Python.** It looked at all columns before, as `drop_nulls(df)` does.
+
 ### New
 
 - **`Enum` columns:** `cast_enum` casts to strings that can only be one of the categories given, and that are sorted in the order of these. The categories can also come from a Julia `@enum`.

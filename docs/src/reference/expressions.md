@@ -705,7 +705,7 @@ select(
 
 !!! note "Exceptions to currying"
     - **`over` and `sort_by`** only accept column names (`String`, `Symbol`, or vectors of them) in their curried form to avoid ambiguity with the leading `expr` argument. For expression-valued keys, call `over(expr, key_expr)` or `sort_by(expr, key_expr)` directly.
-    - **`Base` and `Statistics` methods** (`log`, `rem`, `replace`, `diff`, `round`, `quantile`, `std`, `var`) do not define curried multi-argument or keyword forms to avoid type piracy (unary `col("x") |> std`, `col("x") |> var`, `col("x") |> round`, and `col("x") |> diff` still work with default arguments). Call them directly or with an anonymous function (`x -> std(x; ddof = 2)`).
+    - **`Base` and `Statistics` methods** (`log`, `rem`, `replace`, `diff`, `round`, `trunc`, `quantile`, `std`, `var`) do not define curried multi-argument or keyword forms to avoid type piracy (unary `col("x") |> std`, `col("x") |> var`, `col("x") |> round`, and `col("x") |> diff` still work with default arguments). Call them directly or with an anonymous function (`x -> std(x; ddof = 2)`).
 
 ## Multi-value literals
 

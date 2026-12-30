@@ -38,15 +38,18 @@ const _NO_NAMES = (C_NULL, C_NULL, 0)
 The C arguments of what stands for a null in a CSV file. The last two are three arguments each, as from `_names`.
 """
 _null_values(value::Union{Nothing, AbstractString}) = (value, _NO_NAMES..., _NO_NAMES...)
-function _null_values(values::AbstractVector{<:AbstractString})
-    return (nothing, (isempty(values) ? _NO_NAMES : _names(values))..., _NO_NAMES...)
+function _null_values(values::Union{AbstractVector, Tuple})
+    all(value -> value isa AbstractString, values) || _null_values_error(values)
+    return (nothing, (isempty(values) ? _NO_NAMES : _names(collect(String, values)))..., _NO_NAMES...)
 end
 function _null_values(values::Union{AbstractDict, AbstractVector{<:Pair}})
     isempty(values) && return _null_values(nothing)
+    all(((_, value),) -> value isa AbstractString, values) || _null_values_error(values)
     columns = [String(column) for (column, _) in values]
     return (nothing, _names([String(value) for (_, value) in values])..., _names(columns)...)
 end
-_null_values(values) = throw(
+_null_values(values) = _null_values_error(values)
+_null_values_error(values) = throw(
     ArgumentError(
         "expected `null_values` as a string, a vector of strings, or a `Dict` with a string for each column, got $(repr(values))"
     )
@@ -65,6 +68,7 @@ _null_values(values) = throw(
              skip_lines::Integer=0,
              skip_rows_after_header::Integer=0,
              null_values=nothing,
+             null_value=nothing,
              missing_is_null::Bool=true,
              truncate_ragged_lines::Bool=false,
              decimal_comma::Bool=false,
@@ -78,9 +82,9 @@ _null_values(values) = throw(
              cache::Bool=true,
              glob::Bool=true,
              include_file_paths::Union{Nothing,AbstractString}=nothing,
-             allow_missing_columns::Bool=false,
-             schema=nothing,
-             schema_overrides::AbstractDict=Dict{String,Type}(),
+             schema::Union{Nothing,AbstractDict,AbstractVector{<:Pair}}=nothing,
+             schema_overrides::Union{AbstractDict,AbstractVector{<:Pair}}=Dict{String,Type}(),
+             allow_missing_columns::Bool=schema !== nothing && has_header,
              new_columns::Union{Nothing,AbstractVector}=nothing,
              encoding::Symbol=:utf8,
              raise_if_empty::Bool=true,
@@ -114,7 +118,9 @@ read to its end right away. The files of a list are read one after the other int
 - `infer_schema_length`: rows to sample for schema inference (`nothing` does a full scan).
 - `schema`: the names and types of all columns, in the order of the file, as in
   `["id" => Int64, "price" => Float64]`. Then nothing is inferred, and the names of the header are not used.
-  If the first line has fewer fields than `schema`, set `truncate_ragged_lines = true`.
+  The last columns can be missing in the file, if it has a header: they are filled with nulls. Without a
+  header, that needs `allow_missing_columns = true`, or `truncate_ragged_lines = true` if later lines have
+  more fields than the first one.
 - `schema_overrides`: the types of some columns, as in `Dict("id" => String, "price" => Float64)`,
   which overwrite the inferred ones. The other columns are still inferred. Without a header, the
   names are `"column_1"`, `"column_2"`, ... The type of a categorical column is the element type of a
@@ -131,7 +137,8 @@ read to its end right away. The files of a list are read one after the other int
 - `cache`: cache the result of the scan (only relevant if reused within the same plan).
 - `glob`: expand `path` as a glob pattern.
 - `include_file_paths`: if given, adds a column with this name containing each row's source path.
-- `allow_missing_columns`: allow columns present in some files but not others (filled with nulls).
+- `allow_missing_columns`: allow columns that are in `schema` or in the first file, but not in another file.
+  They are filled with nulls. The default is `true` only if there is a `schema` and a header.
 - `storage_options`: a `Dict` of cloud object-store configuration keys/values (e.g.
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
@@ -168,9 +175,9 @@ function scan_csv(
         cache::Bool = true,
         glob::Bool = true,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
-        allow_missing_columns::Bool = false,
         schema::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing,
         schema_overrides::Union{AbstractDict, AbstractVector{<:Pair}} = Dict{String, Type}(),
+        allow_missing_columns::Bool = schema !== nothing && has_header,
         new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing,
         encoding::Symbol = :utf8,
         raise_if_empty::Bool = true,

@@ -102,13 +102,13 @@ end
 read_parquet(out_path)
 ```
 
-## Partitioned Parquet sinks
+## Partitioned sinks
 
 ```@docs
 PartitionByKey
 ```
 
-Pass a [`PartitionByKey`](@ref) as the destination to `sink_parquet` to write a Hive-partitioned directory tree. `by` accepts column names or arbitrary elementwise expressions (e.g. `col("date") |> Dt.year |> alias("year")`). Parent partition directories are created automatically.
+Pass a [`PartitionByKey`](@ref) as the destination to `sink_parquet`, `sink_csv`, `sink_ipc` or `sink_ndjson` to write a Hive-partitioned directory tree. `by` accepts column names or arbitrary elementwise expressions (e.g. `col("date") |> Dt.year |> alias("year")`). Parent partition directories are created automatically.
 
 ```julia
 df = DataFrame((; year = [2023, 2023, 2024], month = [1, 2, 1], value = [10, 20, 30]))

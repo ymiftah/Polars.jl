@@ -148,7 +148,7 @@ module Strings
     - `ascii_case_insensitive`: Enable ASCII-aware case-insensitive matching. When this option is
       enabled, searching will be performed without respect to case for ASCII letters (a-z and A-Z) only.
     - `leftmost`: if several patterns match at the same place, take the first one of `patterns`, instead
-      of the one whose match ends first.
+      of the one whose match ends first. The patterns can't come from a `Dict` then, which has no order.
     """
     function replace_many(
             expr::ExprLike, patterns, replace_with; ascii_case_insensitive::Bool = false, leftmost::Bool = false
@@ -157,9 +157,18 @@ module Strings
         return Expr(API.polars_expr_str_replace_many(expr, _patterns(patterns), replace_with, ascii_case_insensitive, leftmost))
     end
     replace_many(expr::ExprLike, replacements::Pair...; options...) = replace_many(expr, collect(Pair, replacements); options...)
-    function replace_many(expr::ExprLike, replacements::Union{AbstractDict, AbstractVector{<:Pair}}; options...)
+    function replace_many(
+            expr::ExprLike, replacements::Union{AbstractDict, AbstractVector{<:Pair}}; leftmost::Bool = false, options...
+        )
         isempty(replacements) && return convert(Expr, expr)
-        return replace_many(expr, [old for (old, _) in replacements], [new for (_, new) in replacements]; options...)
+        leftmost && replacements isa Dict && throw(
+            ArgumentError(
+                "`leftmost` takes the first pattern that matches, but a `Dict` has no order: give the replacements " *
+                    "as pairs, such as `replace_many(expr, \"a\" => \"b\", \"c\" => \"d\"; leftmost = true)`"
+            )
+        )
+        patterns, replace_with = [old for (old, _) in replacements], [new for (_, new) in replacements]
+        return replace_many(expr, patterns, replace_with; leftmost, options...)
     end
     @curry replace_many(patterns, replace_with; ascii_case_insensitive::Bool = false, leftmost::Bool = false)
     replace_many(replacements::Union{AbstractDict, AbstractVector{<:Pair}}; options...) =
