@@ -40,12 +40,12 @@ PDS-H is derived from TPC-H. These results aren't comparable with published TPC-
   between 22 and 33 s, against 21 to 23 s in Python. Parquet is faster still: `sink_parquet(scan_csv(…), …)` converts a file.
 - **`sort` needs the whole table in memory**, in Python too. 60 million rows of 16 columns were too much for 15 GB, and the process was
   killed. `files.jl` writes a folder for each year and sorts one after the other, with 5 GB.
-- **Make a `Vector` of a column before a loop over it.** `sum(df["x"])` reads one value at a time: 9.4 s for 60 million, against 0.5 s for
-  `collect(df["x"])`. Better still, let Polars do it: `select(df, sum(col("x")))`.
+- **Make a `Vector` of a column before a loop over it.** A loop over `df["x"]` reads one value at a time: 9.4 s to add up 60 million, against
+  0.5 s for `collect(df["x"])`. `sum(df["x"])`, `mean(df["x"])` and the like need no `Vector`, as Polars does them.
 - **Julia functions are fast enough for large data**: over 60 million rows, `map_batches` took 0.9 s and `map_elements` 0.4 s on numbers and
   2.0 s on text. An expression took 0.4 s.
-- **A Julia integer makes small integer columns Int64.** `col("x") + 1` on an Int16 column gives Int64, where Python keeps Int16. With
-  `Int16(1)` it stays small. A query with many such sums took 0.2 s instead of 0.8 s.
+- **Small integer columns stay small.** `col("x") + 1` on an Int16 column is Int16, as in Python. Before 0.13.0 it was Int64, and a query with
+  many such sums took 0.8 s instead of 0.2 s.
 
 Files with the queries of others: `pdsh.jl` is under the Apache License 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), and `dbbench.jl`, `dbbench.py`
 and `data_dbbench.py` under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).

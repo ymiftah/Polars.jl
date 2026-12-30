@@ -63,15 +63,107 @@ function item(series::Series)
     length(series) == 1 || error("item() requires a Series of length 1, got length $(length(series))")
     return series[1]
 end
-# DataDecimals.jl would round these to the digits of the values. They are `Float64`s, as in an expression.
-const _DecimalSeries = Series{<:Union{Missing, Decimal}}
-_floats(series::_DecimalSeries) = [_float(x) for x in collect(series)]
-_float(x) = ismissing(x) ? missing : Float64(x)
-Statistics.mean(series::_DecimalSeries) = _float(sum(series)) / length(series)
-Statistics.median(series::_DecimalSeries) = median(_floats(series))
-Statistics.std(series::_DecimalSeries; options...) = std(_floats(series); options...)
-Statistics.var(series::_DecimalSeries; options...) = var(_floats(series); options...)
-Statistics.quantile(series::_DecimalSeries, p::Union{Real, AbstractArray{<:Real}}; options...) = quantile(_floats(series), p; options...)
+# ## Statistics of a series
+#
+# These are the expressions of the same name, so that a column has the same sum, mean and maximum in a query, as a
+# `Series` and in py-polars: without the missing values, where Julia's functions for vectors give `missing`.
+# Those with a function, such as `sum(ismissing, series)`, stay Julia's, as the function may be about these values.
+
+"""The value of the aggregation `f`, a function of an expression, over a series."""
+_aggregate(f, series::Series) = select(DataFrame(series), f(nth(0)))[1][1]
+
+"""
+    _statistic(f, series, own, options, aggregation = f)
+
+`aggregation` for a series, with the keywords `own` of polars. With those of Julia, such as `dims`, `init` or
+`corrected`, and for lists, such as those that `sum` adds up, it is Julia's `f`, also without the missing values. So are
+`any` and `all` of what isn't `Bool`, for their error.
+"""
+function _statistic(f, series::Series, own, options, aggregation = f)
+    issubset(keys(options), own) && !_in_lists(series) && !(f in (any, all) && nomissing(eltype(series)) !== Bool) &&
+        return _aggregate(expr -> aggregation(expr; options...), series)
+    return f(collect(skipmissing(collect(series))); options...)
+end
+
+_in_lists(::Series{T}) where {T} = nomissing(T) <: Union{AbstractVector, NamedTuple}
+
+# polars keeps the type of an `Int32` for the sum, which can be too large for it, and counts with unsigned numbers.
+_sum_type(::Type{<:Union{Bool, Int8, Int16, Int32}}) = Int64
+_sum_type(::Type{<:Union{UInt8, UInt16, UInt32}}) = UInt64
+_sum_type(::Type) = nothing
+_widened(f, ::Series{T}) where {T} = _widened(f, _sum_type(nomissing(T)))
+_widened(f, ::Nothing) = f
+_widened(f, T::Type) = expr -> f(cast(expr, T))
+
+Base.sum(series::Series; options...) = _statistic(sum, series, (), options, _widened(sum, series))
+Base.prod(series::Series; options...) = _statistic(prod, series, (), options, _widened(prod, series))
+Base.maximum(series::Series; options...) = _statistic(maximum, series, (), options)
+Base.minimum(series::Series; options...) = _statistic(minimum, series, (), options)
+Base.extrema(series::Series; options...) =
+    isempty(options) ? (minimum(series), maximum(series)) : extrema(collect(skipmissing(collect(series))); options...)
+Base.any(series::Series; options...) = _statistic(any, series, (:ignore_nulls,), options)
+Base.all(series::Series; options...) = _statistic(all, series, (:ignore_nulls,), options)
+Statistics.mean(series::Series; options...) = _statistic(mean, series, (), options)
+Statistics.median(series::Series; options...) = _statistic(median, series, (), options)
+Statistics.std(series::Series; options...) = _statistic(std, series, (:ddof,), options)
+Statistics.var(series::Series; options...) = _statistic(var, series, (:ddof,), options)
+
+# A vector of quantiles is a list in polars.
+function Statistics.quantile(series::Series, q::Union{Real, AbstractArray{<:Real}, Tuple{Vararg{Real}}}; options...)
+    result = _statistic((x; options...) -> quantile(x, q isa Tuple ? collect(q) : q; options...), series, (:method,), options)
+    return result isa AbstractVector ? identity.(result) : result
+end
+
+# Where the value is that `maximum` gives, for the brackets, so from 1 as for any vector.
+for (f, position, find, value) in (
+        (:argmax, :arg_max, :findmax, :maximum), (:argmin, :arg_min, :findmin, :minimum),
+    )
+    @eval function Base.$f(series::Series; options...)
+        isempty(options) || return $f(collect(series); options...)
+        _in_lists(series) && return $f(skipmissing(collect(series)))
+        found = _aggregate($position, series)
+        return ismissing(found) ? missing : Int(found) + 1
+    end
+    @eval Base.$find(series::Series; options...) =
+        isempty(options) ? ($value(series), $f(series)) : $find(collect(series); options...)
+end
+
+const _STATISTICS_DOC = """
+    sum(series::Series)
+    prod(series::Series)
+    maximum(series::Series)
+    minimum(series::Series)
+    extrema(series::Series)
+    argmax(series::Series)
+    argmin(series::Series)
+    findmax(series::Series)
+    findmin(series::Series)
+    mean(series::Series)
+    median(series::Series)
+    std(series::Series; ddof::Integer=1)
+    var(series::Series; ddof::Integer=1)
+    quantile(series::Series, q; method::Symbol=:nearest)
+    any(series::Series; ignore_nulls::Bool=true)
+    all(series::Series; ignore_nulls::Bool=true)
+
+The same as the expressions with these names, as a value. So missing values are left out, `maximum` and `minimum` leave
+out `NaN` too, and without any value all but `sum`, `prod`, `any` and `all` give `missing`.
+
+`argmax` and `argmin` give the position of the `maximum` and the `minimum` for the brackets, so counting from 1. `findmax`
+and `findmin` give the value and its position.
+`quantile` takes a vector for `q` too.
+
+Note: for a `Vector` of Julia, a missing value makes the result `missing`, and `quantile` interpolates, as
+`method = :linear` does here. That is still so for `sum(collect(series))`. The functions with a function as their first
+argument, such as `count(ismissing, series)` or `sum(abs, series)`, are those of Julia, and get the missing values too.
+"""
+for f in (
+        :(Base.sum), :(Base.prod), :(Base.maximum), :(Base.minimum), :(Base.extrema), :(Base.argmax), :(Base.argmin), :(Base.findmax), :(Base.findmin),
+        :(Base.any), :(Base.all), :(Statistics.mean), :(Statistics.median), :(Statistics.std), :(Statistics.var),
+    )
+    @eval @doc _STATISTICS_DOC $f(::Series)
+end
+@doc _STATISTICS_DOC Statistics.quantile(::Series, ::Any)
 
 # No `Base.eltype(::Series{T}) where {T} = T` method is needed: `Series{T} <: AbstractVector{T}`
 # gets it for free from `AbstractArray`'s own default (`eltype(::Type{<:AbstractArray{T}}) where

@@ -372,10 +372,90 @@ end
     s = Series("a", [dec"1.10", dec"1.25", dec"1.26"])
     # As in Python, floats, except for those that are one of the values, or their sum.
     @test mean(s) ≈ 1.2033333333333334 && median(s) == 1.25 && std(s) ≈ 0.08962886439832497 && var(s) ≈ 0.008033333333333325
-    @test quantile(s, 0.3) ≈ 1.19 # between two of the values, as for any vector, where Python takes the nearest one
+    @test quantile(s, 0.3) == 1.25 && quantile(s, 0.3; method = :linear) ≈ 1.19
     @test sum(s) == dec"3.61" && minimum(s) == dec"1.10"
-    # A null makes it `missing`, as for any other vector of Julia.
-    @test ismissing(mean(Series("a", [dec"1.10", missing])))
+    # A null is left out.
+    s = Series("a", [dec"1.10", dec"2.25", missing])
+    @test sum(s) == dec"3.35" && mean(s) ≈ 1.675 && maximum(s) == dec"2.25" && std(s) ≈ 0.8131727983645296
+end
+
+# What Python gives for the methods of a `Series` with these names.
+@testset "statistics of a Series" begin
+    series(values) = Series("a", values)
+    all_of(s) = (sum(s), mean(s), maximum(s), minimum(s), std(s), var(s), median(s), prod(s), quantile(s, 0.3))
+    empty = (0, missing, missing, missing, missing, missing, missing, 1, missing)
+    @testset "$(eltype(values)) $values" for (values, expected) in (
+            [1, 2, missing] => (3, 1.5, 2, 1, sqrt(0.5), 0.5, 1.5, 2, 1.0),
+            Union{Missing, Float32}[1.5, 2, missing] => (3.5, 1.75, 2, 1.5, sqrt(0.125f0), 0.125, 1.75, 3, 1.5),
+            Union{Missing, Int8}[100, 100, missing] => (200, 100, 100, 100, 0, 0, 100, 10_000, 100),
+            [NaN, 1.0, 2.0] => (NaN, NaN, 2, 1, NaN, NaN, 2, NaN, 2),
+            [1.5, NaN, missing] => (NaN, NaN, 1.5, 1.5, NaN, NaN, NaN, NaN, 1.5),
+            [1] => (1, 1, 1, 1, missing, missing, 1, 1, 1),
+            Int[] => empty, Float64[] => empty, Union{Missing, Int}[missing, missing] => empty,
+        )
+        for (found, wanted) in zip(all_of(series(values)), expected)
+            @test isequal(found, wanted) || found ≈ wanted
+        end
+        # They are those of a query.
+        df = DataFrame((; a = values))
+        for f in (sum, mean, maximum, minimum, std, var, median, prod)
+            @test isequal(f(df["a"]), select(df, f(col("a")))["a"][1])
+        end
+    end
+    @testset "other types" begin
+        days = series([Date(2024, 1, 4), missing, Date(2024, 1, 1)])
+        @test (maximum(days), minimum(days), mean(days)) == (Date(2024, 1, 4), Date(2024, 1, 1), DateTime(2024, 1, 2, 12))
+        @test sum(series([Day(1), Day(2), missing])) == Day(3)
+        @test extrema(series(["b", missing, "a"])) == ("a", "b")
+        @test_throws PolarsError sum(series(["a", "b"]))
+        flags = series([true, false, missing])
+        @test sum(flags) === 1 && any(flags) && !all(flags) && mean(flags) == 0.5
+        @test all(series([true, missing])) && ismissing(all(series([true, missing]); ignore_nulls = false))
+        @test_throws TypeError any(series([1, 2]))
+        @test ismissing(sum(series([missing, missing])))
+        # polars doesn't add lists
+        @test sum(series([[1, 2], missing, [3, 4]])) == [4, 6]
+        @test maximum(series([[1], [2], missing])) == [2]
+        sizes = select(DataFrame((; a = ["small", "large"])), cast_enum(col("a"), ["small", "large"]))["a"]
+        @test maximum(sizes) == "large"
+    end
+    @testset "no overflow" begin
+        for T in (Int8, Int16, Int32, UInt8, UInt16, UInt32)
+            @test sum(series([typemax(T), T(1)])) == Int(typemax(T)) + 1
+            @test typeof(sum(series(T[1, 2]))) == typeof(sum(T[1, 2]))
+        end
+        @test sum(series([false, true])) - 5 == -4
+    end
+    @testset "positions" begin
+        s = series([missing, 3, 1, 3])
+        @test argmax(s) === 2 && argmin(s) === 3 && s[argmax(s)] == maximum(s)
+        @test findmax(s) == (3, 2) && findmin(s) == (1, 3)
+        @test argmax(series([NaN, 1.0, 2.0])) == 3
+        @test ismissing(argmax(series(Int[]))) && isequal(findmin(series(Int[])), (missing, missing))
+        @test argmax(series([[1], missing, [2]])) == 3
+    end
+    @testset "options" begin
+        s = series([1, 2, missing, 4])
+        @test std(s; ddof = 0) ≈ std([1, 2, 4]; corrected = false) ≈ std(s; corrected = false)
+        @test var(s; ddof = 0) ≈ var(s; corrected = false)
+        @test sum(s; init = 10) == 17 && maximum(s; init = 9) == 9 && extrema(s; init = (0, 9)) == (0, 9)
+        @test sum(s; dims = 1) == [7] && argmax(series([1, 4, 2]); dims = 1) == [2]
+        @test quantile(s, [0.25, 0.5]) == quantile(s, (0.25, 0.5)) == [2, 2]
+        @test quantile(s, [0.25, 0.5]; method = :linear) isa Vector{Float64}
+        @test quantile(s, 0.25; method = :linear) == quantile([1, 2, 4], 0.25)
+    end
+    @testset "Julia's functions still see the missing values" begin
+        s = series([1, missing, 3])
+        @test count(ismissing, s) == sum(ismissing, s) == 1 && any(ismissing, s) && !all(ismissing, s)
+        @test ismissing(sum(abs, s)) && ismissing(sum(collect(s))) && sum(skipmissing(s)) == 4
+    end
+    @testset "in a function that polars calls" begin
+        df = DataFrame((; g = [1, 1, 2, 2], x = [1, 3, missing, 5]))
+        means = agg(group_by(df, "g"; maintain_order = true), map_batches(mean, col("x"); return_type = Float64, returns_scalar = true))
+        @test collect(means["x"]) == [2, 5]
+        centred = select(df, map_batches(s -> s .- mean(s), col("x"); return_type = Float64))
+        @test isequal(collect(centred["x"]), [-2, 0, missing, 2])
+    end
 end
 
 @testset "value_counts and n_unique of a Series" begin
