@@ -141,8 +141,8 @@ select(df, when(col("qty") > 1, lit("many"), "store") |> alias("label"), sum(col
 
 A null is `missing`, and a column with nulls is read as a `Vector{Union{Missing, T}}`. `nothing` is not accepted as a value. `NaN` is a floating-point value and not a null, as in Python.
 
-!!! warning "A `Series` is a vector of Julia"
-    Expressions ignore nulls as in Python: `select(df, sum(col("qty")))` is 6. A `Series` is a vector, for which `sum`, `mean`, `maximum` and the like are those of Julia and Statistics, and these give `missing` if there is one: use `sum(skipmissing(df["qty"]))`. `quantile(df["price"], 0.3)` interpolates between two values, where Python takes the nearest one.
+!!! warning "`sum` of a `Series` ignores nulls, `sum` of a `Vector` doesn't"
+    `sum`, `mean`, `maximum`, `std`, `quantile` and the like ignore nulls as in Python, for an expression and for a `Series`: both `select(df, sum(col("qty")))` and `sum(df["qty"])` are 6. A `Vector` follows the rule of Julia: `sum(collect(df["qty"]))` is `missing`, and `sum(skipmissing(collect(df["qty"])))` is 6. That rule also holds for a `Series` where you give a function first, as in `sum(abs, df["qty"])`, so that `count(ismissing, df["qty"])` works.
 
 | Python | Julia |
 |---|---|

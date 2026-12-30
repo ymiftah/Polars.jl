@@ -26,6 +26,16 @@ Polars.dtype
 
 [`Polars.item`](@ref) also accepts a length-1 `Series` and returns its sole value.
 
+## Statistics
+
+```@docs
+Base.sum(::Polars.Series)
+```
+
+```@example series
+sum(df[:x]), mean(df[:x]), maximum(df[:x]), count(ismissing, df[:x])
+```
+
 ## Indexing and slicing
 
 Indexing a single position (`series[i]`) returns a Julia scalar (or `missing`). Slicing (`series[a:b]`) returns a zero-copy `Series` view sharing the underlying buffer:

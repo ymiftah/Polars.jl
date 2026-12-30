@@ -313,9 +313,10 @@ end
             """,
         "Ctrl-C without functions" => """
             Base.exit_on_sigint(false)
-            numbers = lazy(DataFrame((; a = 1:100_000)))
-            # 10^10 rows, which would take minutes
-            endless = select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") * col("b")))
+            numbers = lazy(DataFrame((; a = 1:1_000_000)))
+            # 10^12 rows, which take many minutes, however late the signal comes. The sum must not overflow, as that
+            # ends the query in a debug build.
+            endless = select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") - col("b")))
             for query in (() -> collect(endless; engine = :streaming), () -> collect_all([endless, endless]; engine = :streaming))
                 # From another process, as Julia might interrupt a task that sends it instead of the query.
                 Base.run(`sh -c "sleep 0.5; kill -INT \$(getpid())"`; wait = false)
@@ -324,7 +325,7 @@ end
                 catch err
                     err isa InterruptException && print("stopped, ")
                 end
-                collect(select(numbers, sum(col("a"))))[1, 1] == 5000050000 || error("the next query is wrong")
+                collect(select(numbers, sum(col("a"))))[1, 1] == 500000500000 || error("the next query is wrong")
             end
             Polars.RUNNING_QUERIES[] == 0 && print("done")
             """,

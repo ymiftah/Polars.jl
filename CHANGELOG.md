@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0
+
+### Breaking
+
+- **`sum`, `mean`, `median`, `std`, `var`, `quantile`, `maximum`, `minimum`, `extrema`, `argmax`, `argmin`, `findmax`, `findmin`, `prod`, `any` and `all` of a `Series` leave out missing values, as in Python.** One missing value made the result `missing` before. They now give what the expressions of the same name do, so `maximum` leaves out `NaN` too, and the maximum of a column without values is `missing` instead of an error. For what Julia gives, make a `Vector` of the column: `sum(collect(df["a"]))`. With a function as the first argument, as in `count(ismissing, df["a"])`, nothing changes.
+- **`quantile(series, q)` gives the nearest value,** as in Python, instead of interpolating. Write `quantile(series, q; method = :linear)` for what it did before.
+
+### Fixed
+
+- `sum`, `mean` and the like of a `Series` read one value at a time, and are 20 to 30 times faster for a million values.
+
 ## 0.13.0
 
 ### Breaking

@@ -17,5 +17,6 @@ df = step(() -> collect(select(items, price, "l_shipdate", "l_returnflag")), "Re
 step(() -> length(collect(df["l_shipdate"])), "Dates to a Vector")
 step(() -> length(collect(df["l_returnflag"])), "Text to a Vector")
 # Reading a column one value at a time is much slower than making a Vector of it first.
-one_by_one = step(() -> sum(df["l_extendedprice"]), "Sum of a column, one value at a time")
+one_by_one = step(() -> sum(identity, df["l_extendedprice"]), "Sum of a column, one value at a time")
 @test step(() -> sum(collect(df["l_extendedprice"])), "Sum of a column, as a Vector") ≈ one_by_one
+@test step(() -> sum(df["l_extendedprice"]), "Sum of a column, by Polars") ≈ one_by_one
