@@ -26,8 +26,8 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 
 ## Expression and query limitations
 
-- **`UInt64` mixed with signed integers:** arithmetic or column comparisons between a `UInt64` column and a signed integer use `Float64`, which is only exact below $2^{53}$ (e.g. `col("id") + 1`). Write `col("hash") % UInt64(10)` or cast explicitly. Comparisons with plain integer literals (e.g. `col("id") == 5`) and choices in `fill_null`, `coalesce`, and `when` remain exact.
-- **`Float32` mixed with plain numbers:** unlike Python Polars, `col("x") * 2` widens a `Float32` column to `Float64`, and `col("x") == 0.1` is `false` for `0.1f0`. Pass `Float32` literals (`2.0f0`, `0.1f0`) when keeping `Float32` precision.
+- **`UInt64` mixed with signed integers:** arithmetic between a `UInt64` column and a column of signed integers uses `Float64`, which is only exact below $2^{53}$. Cast one of the two. Plain numbers, as in `col("id") + 1`, don't change the type of the column.
+- **Small integer types overflow:** as in Python, a plain number takes the type of the column, so `col("n") * 100` of an `Int8` column wraps around without an error. Cast the column first, or give the number a type: `col("n") * lit(100; dtype = Int64)` is an `Int64`.
 - **Integer division and remainder by zero:** `÷`, `%`, `fld`, and `mod` on integer columns return `missing` on division by zero (rather than throwing `DivideError`); `/` returns `Inf` or `NaN` as in Julia.
 - **Float `÷`, `%`, `fld`, and `mod`:** Polars computes these from the rounded quotient rather than Julia's exact remainder, which can differ near integer multiples (e.g. `1.0 ÷ 0.1` gives `10.0` in Polars vs `9.0` in Julia). `÷` and `fld` by `0.0` give `Inf` rather than `NaN`.
 - **Nested `over` on a bare column:** `col("x") |> over("g") |> over("h")` shuffles values; compute the inner `over` in a separate `with_columns` step.

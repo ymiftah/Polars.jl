@@ -14,18 +14,16 @@ ran("c08-03")
 check("c08-04", head(df))
 
 types = ["students", "us_students", "undergraduate", "graduate", "non_degree", "opt"]
-long_df = unpivot(df, ["academic_year"]; on = types, variable_name = "student_type", value_name = "count")
+long_df = unpivot(df, types; index = ["academic_year"], variable_name = "student_type", value_name = "count")
 check("c08-05", head(long_df))
 check("c08-06", select(long_df, unique(col("student_type"))))
 
-gap("c08-07", "unpivot(on = selector): `on` takes names only (and `index` is positional)"; workaround = "on = names(select(df, cs.numeric()))")
-numeric_names = names(select(df, cs.numeric()))
-check("c08-07", head(unpivot(df, ["academic_year"]; on = numeric_names)))
+check("c08-07", head(unpivot(df, cs.numeric(); index = "academic_year")))
 lf = lazy(df)
 ran("c08-08")
-check("c08-09", head(collect(unpivot(lf, ["academic_year"]; on = numeric_names, variable_name = "student_type", value_name = "count"))))
+check("c08-09", head(collect(unpivot(lf, cs.numeric(); index = ["academic_year"], variable_name = "student_type", value_name = "count"))))
 
-long_df = unpivot(prep(read_csv("../data/academic.csv")), ["academic_year"]; on = types, variable_name = "student_type", value_name = "count")
+long_df = unpivot(prep(read_csv("../data/academic.csv")), types; index = ["academic_year"], variable_name = "student_type", value_name = "count")
 ran("c08-10")
 check("c08-11", head(long_df))
 
@@ -43,7 +41,7 @@ check("c08-15", concat(parts; how = :horizontal))
 
 dups = concat([head(df, 1), df])
 check("c08-16", dups)
-long_dups = unpivot(dups, ["academic_year"]; on = types, variable_name = "student_type", value_name = "count")
+long_dups = unpivot(dups, types; index = ["academic_year"], variable_name = "student_type", value_name = "count")
 ran("c08-17")
 fails("c08-18") do
     pivot(long_dups, "student_type", "academic_year", "count")
@@ -62,13 +60,13 @@ joined = select(innerjoin(academic_df, status_df, "academic_year", "year"), col(
 check("c08-25", head(joined))
 visa = names(select(joined, cs.contains("visa")))
 viz = with_columns(
-    unpivot(joined, ["academic_year", "students"]; on = visa, variable_name = "visa_type", value_name = "count"),
+    unpivot(joined, visa; index = ["academic_year", "students"], variable_name = "visa_type", value_name = "count"),
     col("count") / col("students") |> alias("percent_of_total")
 )
 ran("c08-26", viz)
 
 svisa = names(select(status_df, cs.contains("visa")))
-status_long = unpivot(status_df, ["year"]; on = svisa, variable_name = "visa_type", value_name = "count")
+status_long = unpivot(status_df, svisa; index = ["year"], variable_name = "visa_type", value_name = "count")
 check("c08-27", head(status_long))
 jn(v) = select(innerjoin(academic_df, status_long, "academic_year", "year"; validate = v), "academic_year", "students", "visa_type", "count")
 check("c08-28", jn(:one_to_many))

@@ -22,7 +22,7 @@ lf = lazy(DataFrame((; col1 = ["a", "a", "a", "b", "b", "b"], col2 = ["x", "x", 
 aggregate_function = c -> mean(tanh(c))
 check("g15-09", collect(agg(group_by(lf, col("col1")), [aggregate_function(filter(col("col3"), col("col2") == v)) |> alias(v) for v in ["x", "y"]]...)))
 check("g15-10", grades_wide)
-check("g15-11", unpivot(grades_wide, ["student"]; on = ["math", "science", "history"], variable_name = "subject", value_name = "grade"))
+check("g15-11", unpivot(grades_wide, ["math", "science", "history"]; index = ["student"], variable_name = "subject", value_name = "grade"))
 df = DataFrame(
     (;
         student = ["Jeroen", "Thijs", "Ritchie", "Jeroen", "Thijs", "Ritchie"], class = ["Math101", "Math101", "Math101", "Math102", "Math102", "Math102"],
@@ -31,7 +31,7 @@ df = DataFrame(
     )
 )
 check("g15-12", df)
-check("g15-13", unpivot(df, ["student", "class", "age", "semester"]; on = ["math", "science", "history"], variable_name = "subject", value_name = "grade"))
+check("g15-13", unpivot(df, ["math", "science", "history"]; index = ["student", "class", "age", "semester"], variable_name = "subject", value_name = "grade"))
 check("g15-14", grades_wide)
 check("g15-15", Polars.transpose(grades_wide; keep_names_as = "original_headers", new_col_names = ["report_$i" for i in 1:size(grades_wide, 1)]))
 try
@@ -52,7 +52,7 @@ check("g15-18", grades_nested)
 fails("g15-19") do
     explode(grades_nested, ["math", "science", "history"])
 end
-grades_nested_long = unpivot(grades_nested, ["student"]; variable_name = "subject", value_name = "grade")
+grades_nested_long = unpivot(grades_nested; index = ["student"], variable_name = "subject", value_name = "grade")
 check("g15-20", grades_nested_long)
 check("g15-21", explode(grades_nested_long, ["grade"]))
 nested_lists = DataFrame((; id = [1, 2], nested_value = [[["a", "b"]], [["c"], ["d", "e"]]]))

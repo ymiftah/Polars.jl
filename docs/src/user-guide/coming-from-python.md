@@ -44,16 +44,16 @@ A pipeline of frames is written with `@chain` of [Chain.jl](https://github.com/j
 ```@example python
 @chain df begin
     filter(col("price") > 2)
-    with_columns(; label = when(col("qty") > 1, "many", "few"))
+    with_columns(; label = when(col("qty") > 1, lit("many"), lit("few")))
     sort("price"; rev = true)
 end
 ```
 
 The piped form `expr |> f(arguments...)` exists where the arguments can't be mistaken for a call of Julia's own function: `col("qty") |> fill_null(0)`, `col("store") |> Strings.contains("o")`, `col("qty") |> cast(Float64)`. Where they can, as in `round(1)` or `quantile(0.5)`, write `round(col("price"), 1)` or `col("price") |> x -> round(x, 1)`.
 
-A function with a piped form and one argument returns a function, so Python's `.str.strip_chars()` without arguments is `Strings.strip_chars(col("store"), lit(missing))`, and `Strings.strip_chars(col("store"))` is not an expression.
+What comes first in a call is the column if it is an expression: `shift(col("qty"))` shifts `qty` by 1, as `.shift()` does. So with `|>`, the first argument can't be an expression. Give the name of a column, or write the call in full: `shift(col("qty"), col("n"))`.
 
-An error for a call written the Python way, such as `col("qty").sum()` or `sort(df, "qty"; descending = true)`, says how it is written here.
+Options can be written with their name in Python, also where Julia has another one: `sort(df, "qty"; descending = true)` is `sort(df, "qty"; rev = true)`, and `innerjoin(df, other; on = "store")` is `innerjoin(df, other, "store")`. An error for a method, such as `col("qty").sum()`, says how it is written here.
 
 ## Names that differ
 
@@ -85,15 +85,18 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `a // b`, `a % b` | `fld(a, b)`, `mod(a, b)` |
 | `a ** b` | `a ^ b` |
 | `~a`, `a & b`, `a \| b` | `!a` or `~a`, `a & b`, `a \| b` |
-| `.truncate(2)`, `.is_sorted(descending=True)` | `trunc(expr, 2)`, `is_sorted(expr; rev = true)` |
+| `.truncate(2)`, `.log(10)` | `trunc(expr, 2)`, `log(10, expr)` |
 | `.is_nan()`, `.is_null()` | `is_nan(expr)`, `is_null(expr)` |
 | `.cast(pl.Int64)`, `pl.String`, `pl.Date`, `pl.Datetime` | `cast(expr, Int64)`, `String`, `Date`, `DateTime` |
 | `df.join(other, on="k", how="left")` | `leftjoin(df, other, "k")`, and `innerjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin`, `crossjoin` |
 | `df.update(other, on="k")`, `df.merge_sorted(other, key="k")` | `update(df, other, "k")`, `merge_sorted(df, other, "k")` |
 | `pl.fold(acc, f, exprs)` | `fold(f, acc, exprs)` |
-| `df.sort("a", descending=True)` | `sort(df, "a"; rev = true)` |
-| `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `flatten(col("a"))` |
-| `df.unique(subset=["a"])` | `unique(df, "a")` |
+| `df.sort("a", descending=True)` | `sort(df, "a"; rev = true)`, or `descending = true` |
+| `df.unpivot(["a", "b"], index="id")` | `unpivot(df, ["a", "b"]; index = "id")` |
+| `df.pivot("k", index="id", values="v")` | `pivot(df, "k"; index = "id", values = "v")` |
+| `df.write_csv(path)` | `write_csv(df, path)`, or `write_csv(path, df)` |
+| `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `explode(col("a"))` |
+| `df.unique(subset=["a"])` | `unique(df, "a")`, or `unique(df; subset = ["a"])` |
 | `df.rename({"a": "x"})` | `rename(df, "a" => "x")` |
 | `pl.all()`, `pl.exclude("a")` | `col("*")` or `Selectors.all()`, `exclude("a")` |
 | `df.item()` | `Polars.item(df)` |
@@ -120,25 +123,26 @@ select(
 
 ## A string is the name of a column, or a value
 
-As in Python, a string is a column where a column is expected (`select`, `group_by`, `sort`, `over`, the arguments of `coalesce` and of `concat_str`, and in place of a number, as in `Lists.get(expr, "index")`), and a value next to an operator or where a value is expected (`col("store") == "north"`, `fill_null`). Four cases differ:
+A string is a column in the same places as in Python: in `select`, `group_by`, `sort` and `over`, in place of a number (`Lists.get(expr, "index")`, `clip(expr, "low", "high")`, `is_between`, `datetime("year", "month", "day")`), as the values of `when`, and next to `-`, `*`, `/`, `^`, `&` and `|`. It is a value next to `+` and in a comparison, and where text makes sense: `col("store") == "north"`, `fill_null(expr, "none")`, `Strings.starts_with(expr, "n")`. For the text where a column is expected, write `lit("text")`. Two cases differ:
 
 | | Python | Julia |
 |---|---|---|
-| `then` and `otherwise` of `when` | a column: `.then("store")` | a value: `when(cond, "many", "few")`. Write `col("store")` for the column |
-| a function with the name of a column | `pl.sum("qty")`, `pl.max("qty")` | `sum(col("qty"))`. `sum("qty")` is Julia's own function of the text `"qty"` |
-| the patterns of `Strings.contains_any`, `replace_many`, `extract_many` and `find_many` | a column: `.str.extract_many("words")` | an error. Write `col("words")` for the column, and `["a"]` for one pattern |
+| a function with the name of a column | `pl.sum("qty")`, `pl.max("qty")`, `pl.coalesce("a", "b")` | `sum(col("qty"))`, `max(col("qty"))`, `coalesce(col("a"), "b")` |
 | a list or vector as a value | `pl.lit([1, 2])` is one list | `lit([1, 2])` is a column with the values 1 and 2 |
 
-!!! warning "`min(\"a\", \"b\")` and `first(\"a\")` are calls of Julia's functions"
-    Functions such as `sum`, `min`, `max`, `first`, `count` and `mean` are those of Julia, with methods for expressions. Given a string, they do what Julia does with text: `min("a", "b")` is `"a"`, so `select(df, min("a", "b"))` selects the column `a`. Always give them a `col`.
+!!! warning "`min(\"a\", \"b\")`, `first(\"a\")` and `coalesce(\"a\", \"b\")` are calls of Julia's functions"
+    Functions such as `sum`, `min`, `max`, `first`, `coalesce`, `count` and `mean` are those of Julia, with methods for expressions. Given only strings, they do what Julia does with text: `min("a", "b")` and `coalesce("a", "b")` are `"a"`, so `select(df, coalesce("a", "b"))` selects the column `a`. Always give them a `col`.
 
 ```@example python
-select(df, when(col("qty") > 1, "many", col("store")) |> alias("label"), sum(col("qty")) |> alias("total"))
+select(df, when(col("qty") > 1, lit("many"), "store") |> alias("label"), sum(col("qty")) |> alias("total"))
 ```
 
 ## `missing`, not `None`
 
 A null is `missing`, and a column with nulls is read as a `Vector{Union{Missing, T}}`. `nothing` is not accepted as a value. `NaN` is a floating-point value and not a null, as in Python.
+
+!!! warning "A `Series` is a vector of Julia"
+    Expressions ignore nulls as in Python: `select(df, sum(col("qty")))` is 6. A `Series` is a vector, for which `sum`, `mean`, `maximum` and the like are those of Julia and Statistics, and these give `missing` if there is one: use `sum(skipmissing(df["qty"]))`. `quantile(df["price"], 0.3)` interpolates between two values, where Python takes the nearest one.
 
 | Python | Julia |
 |---|---|
@@ -201,16 +205,17 @@ An expression has no brackets, as in Python: write `get(expr, 0)` or `gather(exp
 
 | | Python | Julia |
 |---|---|---|
-| a whole number as a value | takes the type of the column: an `Int8` column plus `1` is `Int8`. `pl.lit(1)` is `Int32` | is an `Int64`: an `Int8` column plus `1` is `Int64`. Write `Int8(1)` to keep `Int8` |
-| a `Float32` column times `2` | `Float32` | `Float64`. Write `2.0f0` to keep `Float32` |
-| `describe` | numbers | text |
+| `df.describe()` | a length of time as `1 day, 12:00:00` | `1d 12h` |
 | `df.corr()` | `NaN` for a column with a null | `cor(df)` leaves out the rows with a `missing` |
+
+A number has no type of its own, as in Python: an `Int8` column plus `1` is `Int8`, and a `Float32` column times `2` is `Float32`. That is what an `Int64` or a `Float64` is, the types of numbers that you just write. Values of all other types keep theirs, as `pl.lit(1, dtype=pl.Int16)` does:
 
 ```@example python
 select(
     DataFrame((; n = Int8[1, 2])),
-    (col("n") + 1) |> alias("Int64"),
-    (col("n") + Int8(1)) |> alias("Int8"),
+    (col("n") + 1) |> alias("Int8"),
+    (col("n") + Int16(1)) |> alias("Int16"),
+    (col("n") + lit(1; dtype = Int64)) |> alias("Int64"),
 )
 ```
 

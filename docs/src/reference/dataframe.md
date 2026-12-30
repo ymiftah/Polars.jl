@@ -40,6 +40,8 @@ Use `size(df)` for `(nrows, ncols)`, `df[:col]` or `df["col"]` to extract a [`Se
 df[:x], size(df), df[2, :x]
 ```
 
+`Matrix(df)` has all values in one matrix. `copy(df)` is `df` itself, as nothing changes a frame.
+
 A range, vector, or `Bool` mask of rows, and a vector or [selector](@ref Selectors) of columns, gives another `DataFrame`:
 
 ```@example dataframe
@@ -404,7 +406,7 @@ pivot
 
 ```@example dataframe
 wide = DataFrame((; id = [1, 2], a = [10, 20], b = [100, 200]))
-unpivot(wide, "id")
+unpivot(wide; index = "id")
 ```
 
 ```@example dataframe

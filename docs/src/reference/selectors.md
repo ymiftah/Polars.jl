@@ -29,6 +29,7 @@ select(df, Selectors.numeric())
 
 ```@docs
 Selectors.all
+Selectors.exclude
 Selectors.numeric
 Selectors.integer
 Selectors.unsigned_integer
@@ -120,9 +121,3 @@ select(df, (Selectors.numeric() - mean(Selectors.numeric())) / std(Selectors.num
 ```@example selectors
 select(df, ~Selectors.as_expr(Selectors.boolean()))
 ```
-
-## Scope notes
-
-- `Selectors.datetime()` and `Selectors.duration()` match any time unit and time zone.
-- `Selectors.list()` and `Selectors.array()` match any inner data type.
-- For functions that take column names instead of expressions (`drop`, `unique`, ...), pass `names(select(df, selector))`.

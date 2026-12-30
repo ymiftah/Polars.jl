@@ -75,12 +75,12 @@ select(
 
 ## Conditionals
 
-Use `when` to build conditional expressions. The 3-argument form `when(cond, then, otherwise)` handles a single branch:
+Use `when` to build conditional expressions. The 3-argument form `when(cond, then, otherwise)` handles a single branch. A string is the name of a column, so a text goes in `lit`:
 
 ```@example basic-ops
 with_columns(
     df,
-    when(col("nrs") >= 3, "large", "small") |> alias("size"),
+    when(col("nrs") >= 3, lit("large"), lit("small")) |> alias("size"),
 )
 ```
 
@@ -90,9 +90,9 @@ For multiple branches, pass `condition => value` pairs with an `otherwise` keywo
 with_columns(
     df,
     when(
-        col("nrs") == 1 => "one",
-        col("nrs") >= 3 => "three or more";
-        otherwise = "other",
+        col("nrs") == 1 => lit("one"),
+        col("nrs") >= 3 => lit("three or more");
+        otherwise = lit("other"),
     ) |> alias("label"),
 )
 ```

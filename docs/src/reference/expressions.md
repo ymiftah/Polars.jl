@@ -333,7 +333,9 @@ select(
 ```
 
 !!! note "`log` argument order"
-    `log(x)` is the natural logarithm. `log(base, x)` follows `Base.log` (`log(2, 8) == 3`), taking the base first rather than the value first. Write `log(lit(2), col("x"))` for $\log_2(x)$.
+    `log(x)` is the natural logarithm. `log(base, x)` follows `Base.log` (`log(2, 8) == 3`), taking the base first rather than the value first. Write `log(2, col("x"))` for $\log_2(x)$, or `log(col("x"); base = 2)`.
+
+Julia's names `asin`, `acos`, `atan`, `asinh`, `acosh`, `atanh` and `clamp` do the same as `arcsin`, `arccos`, `arctan`, `arcsinh`, `arccosh`, `arctanh` and `clip`.
 
 ```@example expressions
 df_math2 = DataFrame((; x = [1.0, 100.0], theta = [1.0, 0.0]))

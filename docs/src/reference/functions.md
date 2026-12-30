@@ -38,7 +38,7 @@ filter(df_dates, col("d") == lit(Date(2024, 3, 15)))
 
 ```@example functions
 df_cond = DataFrame((; x = [1, 2, 3, 4], y = [true, false, true, false]))
-select(df_cond, when(col("y"), "yes", "no") |> alias("flag"))
+select(df_cond, when(col("y"), lit("yes"), lit("no")) |> alias("flag"))
 ```
 
 Without a value for the other rows, these are `missing`. Several conditions are given as pairs, of which the first that holds counts:
@@ -47,7 +47,7 @@ Without a value for the other rows, these are `missing`. Several conditions are 
 select(
     df_cond,
     when(col("x") > 2, col("x") * 10) |> alias("large"),
-    when(col("x") == 1 => "one", col("x") == 2 => "two") |> alias("name"),
+    when(col("x") == 1 => lit("one"), col("x") == 2 => lit("two")) |> alias("name"),
 )
 ```
 

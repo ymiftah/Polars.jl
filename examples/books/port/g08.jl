@@ -89,7 +89,7 @@ stock = with_columns(
     rolling_mean(col("close"), 7) |> alias("rolling_mean"), rolling_min(col("close"), 7) |> alias("rolling_min")
 )
 check("g08-16", stock)
-unpivot(stock, ["date"])
+unpivot(stock; index = ["date"])
 skip("g08-17", "plotting", "plotnine; the unpivot ran")
 
 check(

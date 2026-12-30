@@ -11,7 +11,7 @@ s = select(df, "Quantity")[1]
 value("c04-05", sum(s), 43517)
 check("c04-06", select(df, sum(col("Quantity"))))
 check("c04-07", select(df, first(col("Customer Name")) |> alias("Cust Name First"), last(col("Customer Name")) |> alias("Cust Name Last")))
-check("c04-08", describe(select(df, Selectors.numeric())); note = "describe returns every statistic as a String")
+check("c04-08", describe(select(df, Selectors.numeric())))
 check("c04-09", select(df, sum(col("Quantity") >= 4)))
 check("c04-10", select(df, sum(filter(col("Quantity"), col("Store Name") == "Online store"))))
 ran("c04-11")
@@ -102,7 +102,7 @@ check(
     "c04-58", head(
         select(
             df, "Customer Age", when(
-                (a < 18) => "~17", (a <= 30) => "18~30", (a <= 50) => "31~50", (a <= 70) => "51~70", (a > 70) => "71~"; otherwise = missing
+                (a < 18) => lit("~17"), (a <= 30) => lit("18~30"), (a <= 50) => lit("31~50"), (a <= 70) => lit("51~70"), (a > 70) => lit("71~"); otherwise = missing
             ) |> alias("Age Range")
         )
     )
