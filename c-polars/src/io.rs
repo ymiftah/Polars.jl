@@ -943,6 +943,25 @@ impl Partitions {
             approximate_bytes_per_file: approximate_bytes_per_file.as_ref().copied().unwrap_or(0),
         })
     }
+
+    fn destination(
+        &self,
+        base_path: &str,
+        extension: &'static str,
+        state: &SinkState,
+    ) -> SinkDestination {
+        SinkDestination::Partitioned {
+            base_path: PlRefPath::new(base_path),
+            file_path_provider: file_provider(base_path, extension, state),
+            partition_strategy: PartitionStrategy::Keyed {
+                keys: self.keys.clone(),
+                include_keys: self.include_keys,
+                keys_pre_grouped: false,
+            },
+            max_rows_per_file: self.max_rows_per_file,
+            approximate_bytes_per_file: self.approximate_bytes_per_file,
+        }
+    }
 }
 
 /// A query that writes the rows of `lf` to one file for each partition, in directories below `base_path`.
@@ -958,17 +977,7 @@ fn sink_to_partitions(
 ) -> PolarsResult<*mut polars_lazy_frame_t> {
     lf.collect_schema()?; // see `sink_to_file`
     let state = SinkState::default();
-    let sink_type = SinkDestination::Partitioned {
-        base_path: PlRefPath::new(base_path),
-        file_path_provider: file_provider(base_path, extension, &state),
-        partition_strategy: PartitionStrategy::Keyed {
-            keys: partitions.keys,
-            include_keys: partitions.include_keys,
-            keys_pre_grouped: false,
-        },
-        max_rows_per_file: partitions.max_rows_per_file,
-        approximate_bytes_per_file: partitions.approximate_bytes_per_file,
-    };
+    let sink_type = partitions.destination(base_path, extension, &state);
     let sink_args = UnifiedSinkArgs {
         // `mkdir` has no effect on partitioned sinks -- the partitioned file provider always
         // recursively creates each partition's parent directory regardless of this flag
@@ -1374,6 +1383,14 @@ fn json_format(
     lf = match partitions {
         None => lf.select([line(all())]),
         Some(partitions) => {
+            // The keys become columns below, so let polars check them as keys first.
+            lf.clone()
+                .sink(
+                    partitions.destination("", "jsonl", &SinkState::default()),
+                    FileWriteFormat::NDJson(NDJsonWriterOptions::default()),
+                    UnifiedSinkArgs::default(),
+                )?
+                .collect_schema()?;
             let keys = std::mem::take(&mut partitions.keys);
             let names: Vec<PlSmallStr> = (lf.clone().select(keys.clone()).collect_schema()?)
                 .iter_names_cloned()

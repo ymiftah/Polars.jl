@@ -118,6 +118,7 @@ read to its end right away. The files of a list are read one after the other int
 - `infer_schema_length`: rows to sample for schema inference (`nothing` does a full scan).
 - `schema`: the names and types of all columns, in the order of the file, as in
   `["id" => Int64, "price" => Float64]`. Then nothing is inferred, and the names of the header are not used.
+  That is why it can't be a `Dict`, which has no order.
   The last columns can be missing in the file, if it has a header: they are filled with nulls. Without a
   header, that needs `allow_missing_columns = true`, or `truncate_ragged_lines = true` if later lines have
   more fields than the first one.
@@ -184,6 +185,12 @@ function scan_csv(
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
     overrides = something(_schema_frame(schema_overrides, "schema_overrides"), C_NULL)
+    schema isa Dict && length(schema) > 1 && throw(
+        ArgumentError(
+            "`schema` needs the columns in the order of the file, but a `Dict` has no order: " *
+                "write `[\"a\" => Int64, \"b\" => String]`. For the types of some columns by name, use `schema_overrides`"
+        )
+    )
     schema = something(_schema_frame(schema, "schema"), C_NULL)
     new_names = new_columns === nothing || isempty(new_columns) ? _NO_NAMES : _names(new_columns)
     infer_schema || (infer_schema_length = 0)

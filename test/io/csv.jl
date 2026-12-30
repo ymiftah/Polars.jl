@@ -321,6 +321,9 @@ end
         read_csv_text("1,2\n"; schema = three, has_header = false, allow_missing_columns = true),
         read_csv_text("a,b\n1,2\n"; schema = three)
     )
+    # A `Dict` has no order, and its names would end up at other columns.
+    @test_throws ArgumentError read_csv_text("a,b\n1,2\n"; schema = Dict("a" => String, "b" => String))
+    check_columns(read_csv_text("a\n1\n"; schema = Dict("a" => String)), (a = ["1"],))
     # the types and names are taken as they are
     lf = scan_csv(csv_file("a,b\n1,2\n"); schema = [:x => Float64, :y => String])
     @test collect(collect(lf)["x"]) == [1.0] && collect(collect(lf)["y"]) == ["2"]

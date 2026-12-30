@@ -158,4 +158,16 @@ end
     sink_ndjson(df, PartitionByKey(dir; by = "k", include_key = false))
     @test read(first(_part_files(dir)), String) == "{\"x\":[1,2],\"y\":{\"a\":1}}\n{\"x\":[4,null],\"y\":{\"a\":3}}\n"
     @test_throws PolarsError sink_csv(DataFrame((; k = [1], x = [[1]])), PartitionByKey(mktempdir(); by = "k"))
+    # py-polars: io/test_partition.py::test_sink_partitioned_forbid_non_elementwise_key_expr_25535
+    # A key has to be elementwise, also if nested values make us compute it before the sink.
+    df = select(df, "k", s = concat_list(as_struct("k")))
+    for key in (sum(col("k")), cum_sum(col("k")), over(sum(col("k")), "k"))
+        dir = joinpath(mktempdir(), "out")
+        @test_throws PolarsError sink_ndjson(select(df, "k"), PartitionByKey(dir; by = alias(key, "key")))
+        @test_throws PolarsError sink_ndjson(df, PartitionByKey(dir; by = alias(key, "key")))
+        @test !ispath(dir)
+    end
+    dir = mktempdir()
+    sink_ndjson(df, PartitionByKey(dir; by = alias(col("k") + 1, "key"), include_key = false))
+    @test read(first(_part_files(dir)), String) == "{\"k\":1,\"s\":[{\"k\":1}]}\n{\"k\":1,\"s\":[{\"k\":1}]}\n"
 end
