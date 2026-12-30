@@ -27,6 +27,7 @@
 
 - `datetime_range` with columns has the time unit of the columns, as in Python, instead of always `:us`, which cut nanoseconds off.
 - `time_range` with an interval of days or more is an error, as in Python, instead of a single time.
+- A script that Ctrl-C ends could hang while its frames were freed.
 - `sum`, `mean` and the like of a `Series` read one value at a time, and are 20 to 30 times faster for a million values.
 
 ## 0.13.0

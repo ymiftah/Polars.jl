@@ -112,14 +112,22 @@ the running queries wait for a query that has to wait for its turn.
 `collect_batches` always runs its query on one of these threads, with functions or without (`src/batches.jl`,
 `c-polars/src/batches.rs`). The query waits until its last batch is taken before it hands over the next one. If the
 iterator is garbage collected before the end, `polars_batches_destroy` tells the query to stop, or its threads would wait
-forever. At exit, all of them are told to.
+forever. At exit, all of them are told to, and also when Ctrl-C interrupts any query: polars starts no other one before
+all interrupted ones have ended, and one that waits for its reader can't see that it should. polars has 512 threads for
+such waiting, and to Julia an iterator is a few bytes, so `collect_batches` collects garbage if many queries wait.
 
 polars also calls the function to find the schema, if there is no `return_type`. Upstream's
 `collect_schema` holds a lock meanwhile that all clones of a frame share, so it could block the thread
 that the function needs. Call it on `with_own_lock(...)` (`c-polars/src/dataframe.rs`).
 
 Julia never ends precompiling a package if a thread that it didn't start has run Julia code and lives on.
-That is why `map_batches` passes no callback then, and its queries fail.
+That is why `map_batches` passes no callback then, and its queries fail. `collect_batches` collects the whole result at
+once then, because its own thread could be the last to hold a column of Julia's, and call Julia to free it.
+
+If a signal ends Julia, such as Ctrl-C in a script, its main thread stops wherever it is, and runs the exit hooks and
+finalizers there. It may have been in the middle of `free`, or have a lock of ours. So `KILLED` in `src/handles.jl` makes
+the finalizers do nothing then, and `polars_batches_destroy` doesn't wait for a lock for long. Julia's own exit hooks can
+still hang there, rarely, with or without polars.
 
 polars' own parallelism (rayon) is independent of Julia's thread pool: it's hard-enabled on the
 Rust side for the operations that support it, runs on rayon's own pool sized by

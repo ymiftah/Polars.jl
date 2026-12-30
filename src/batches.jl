@@ -7,8 +7,17 @@
 mutable struct Batches
     ptr::Ptr{polars_batches_t} # null until the query is started
     start::Union{Nothing, Function}
+    # Of several tasks that read them, each gets other batches. Rust can only tell one that there is something new.
+    const lock::ReentrantLock
+    # How Rust tells it. One for all batches, because opening and closing it takes locks of Julia's, and a script that
+    # Ctrl-C ends while it has one of them can hang.
+    news::Union{Nothing, Base.AsyncCondition}
+    # Whether a task waits for `news`
+    waiting::Bool
+    # The batches themselves, while a package is precompiled
+    slices::Union{Nothing, Iterators.Stateful}
 
-    Batches(start) = new(C_NULL, start)
+    Batches(start) = new(C_NULL, start, ReentrantLock(), nothing, false, nothing)
 end
 
 Base.unsafe_convert(::Type{Ptr{polars_batches_t}}, batches::Batches) = _handle_ptr(batches)
@@ -22,6 +31,34 @@ const BATCHES_USED = Threads.Atomic{Bool}(false)
 
 """Whether no query is being read in batches any more. Tells those that are to end."""
 _stop_all_batches() = !BATCHES_USED[] || polars_batches_stop_all() == 0
+
+"""
+Ctrl-C stops the queries that are read in batches too. Waits a moment for that, because polars doesn't start another
+query before.
+"""
+function _wait_for_stopped_batches()
+    BATCHES_USED[] && timedwait(() -> polars_batches_running(true) == 0, 2; pollint = 0.001)
+    return nothing
+end
+
+# With this many queries that are being read, it is worth a look whether some of them are garbage.
+const MANY_BATCHES = Threads.Atomic{Int}(16)
+
+"""
+Stops queries whose batches nobody reads any more, if there are many. Each of them has a thread that waits, and there
+can only be 512, but to Julia's garbage collector it is a few bytes.
+"""
+function _stop_unread_batches()
+    BATCHES_USED[] && _can_wait_as_task() || return nothing
+    many = MANY_BATCHES[]
+    polars_batches_running(false) < many && return nothing
+    GC.gc(false)
+    # What has survived a few of those takes a full collection.
+    polars_batches_running(false) > many ÷ 2 && GC.gc(true)
+    # Rare for a program that reads that many at once.
+    MANY_BATCHES[] = max(16, 2 * polars_batches_running(false))
+    return nothing
+end
 
 """
     collect_batches(lf::LazyFrame; chunk_size::Union{Nothing,Integer}=nothing, maintain_order::Bool=true,
@@ -38,8 +75,9 @@ runs while they are read, and stays only one batch ahead, so the whole result do
 - `engine`: that of [`collect`](@ref), where `:default` means `:streaming`. `:in_memory` computes the whole result
   first.
 
-The iterator can be read once. If a loop is left early, the query waits until the garbage collector finds the iterator,
-and is then stopped. `finalize(batches)` stops it right away.
+The iterator can be read once, and several tasks can share it, which then get different batches. If a loop is left early,
+the query waits until the garbage collector finds the iterator, and is then stopped. `finalize(batches)` stops it right
+away. After an exception such as Ctrl-C, reading on is an error.
 
 ```julia
 total = 0
@@ -57,10 +95,18 @@ function _collect_batches(
     )
     chunk_size === nothing || chunk_size > 0 || throw(ArgumentError("`chunk_size` must be at least 1, got $chunk_size"))
     engine === :default && (engine = :streaming)
-    batches = Batches() do
-        polars_lazy_frame_collect_batches(lf, engine, maintain_order, Nullable(chunk_size))
+    start = if ccall(:jl_generating_output, Cint, ()) == 1
+        # Precompiling a package never ends once a thread that Julia didn't start has run Julia code. The query's would,
+        # to free the columns that are Julia's.
+        () -> iter_slices(collect(lf; engine), something(chunk_size, typemax(Int)))
+    else
+        () -> polars_lazy_frame_collect_batches(lf, engine, maintain_order, Nullable(chunk_size))
     end
-    later || _start(batches)
+    batches = Batches(start)
+    if !later
+        _stop_unread_batches()
+        _start(batches)
+    end
     return batches
 end
 
@@ -68,15 +114,54 @@ function _start(batches::Batches)
     start = batches.start
     start === nothing && return nothing
     batches.start = nothing
-    batches.ptr = start()
-    # One that nobody reads to the end stops its query when it is garbage collected.
-    _own_handle!(polars_batches_destroy, batches)
-    BATCHES_USED[] = true
+    started = start()
+    if started isa Ptr
+        batches.ptr = started
+        # One that nobody reads to the end stops its query when it is garbage collected.
+        finalizer(_stop_reading, batches)
+        BATCHES_USED[] = true
+    else
+        batches.slices = Iterators.Stateful(started)
+    end
+    return nothing
+end
+
+function _stop_reading(batches::Batches)
+    ptr = batches.ptr
+    batches.ptr = C_NULL
+    KILLED[] && return nothing
+    polars_batches_destroy(ptr)
+    # A task that waits, if another one called `finalize`. It then finds that there is nothing to read.
+    news = batches.news
+    batches.waiting && news !== nothing && !EXITING[] && ccall(:uv_async_send, Cint, (Ptr{Cvoid},), news.handle)
     return nothing
 end
 
 function Base.iterate(batches::Batches, ::Nothing = nothing)
+    batches.start === nothing || _stop_unread_batches()
+    # Before there is a batch that an exception could lose, and outside of the lock, which keeps finalizers from running
+    _collect_garbage_if_memory_grew()
+    _can_wait_as_task() ? lock(batches.lock) : trylock(batches.lock) || error("another task is reading these batches")
+    batch = try
+        _next_batch(batches)
+    catch err
+        # The query itself failed, or was stopped. Otherwise, a batch could be lost, so whoever goes on reading has to
+        # get an error.
+        err isa PolarsError || batches.ptr == C_NULL || polars_batches_stop(batches)
+        rethrow()
+    finally
+        unlock(batches.lock)
+    end
+    return batch === nothing ? nothing : (batch, nothing)
+end
+
+"""The next batch, or `nothing` if there are no more."""
+function _next_batch(batches)
     _start(batches)
+    if batches.slices !== nothing
+        next = iterate(batches.slices)
+        return next === nothing ? nothing : first(next)::DataFrame
+    end
     out = Ref{Ptr{polars_dataframe_t}}(C_NULL)
     over = Ref(false)
     if _can_wait_as_task()
@@ -91,10 +176,7 @@ function Base.iterate(batches::Batches, ::Nothing = nothing)
     else
         polars_error(polars_batches_next(batches, C_NULL, C_NULL, out, over))
     end
-    over[] && return nothing
-    batch = DataFrame(out[])
-    _collect_garbage_if_memory_grew()
-    return batch, nothing
+    return over[] ? nothing : DataFrame(out[])
 end
 
 """
@@ -104,11 +186,15 @@ polars doesn't start another one before.
 """
 function _wait_for_batch(batches, out, over)
     interruption = nothing
-    news = Base.AsyncCondition()
+    news = batches.news
+    news === nothing && (news = batches.news = Base.AsyncCondition())
     GC.disable_finalizers() # see `_run_to_the_end`
+    batches.waiting = true
     try
         while true
-            polars_error(polars_batches_next(batches, cglobal(:uv_async_send), news.handle, out, over))
+            err = polars_batches_next(batches, cglobal(:uv_async_send), news.handle, out, over)
+            # That the query was stopped is no news then.
+            interruption === nothing ? polars_error(err) : polars_error_destroy(err)
             (over[] || out[] != C_NULL) && break
             try
                 reenable_sigint(() -> wait(news))
@@ -119,11 +205,13 @@ function _wait_for_batch(batches, out, over)
                 polars_interrupt_queries()
             end
         end
+        interruption isa InterruptException && _wait_for_stopped_batches()
     finally
+        batches.waiting = false
+        GC.enable_finalizers()
         # Rust doesn't use the handle any more: it only keeps it while there is neither a batch nor an end, and until
         # it is told to stop.
-        GC.enable_finalizers()
-        close(news)
+        over[] && close(news)
     end
     return interruption
 end
@@ -144,8 +232,10 @@ end
 
 Note: `f` runs in the task that calls `sink_batches`, one batch after the other.
 """
-function sink_batches(f, lf::LazyFrame; options...)
-    batches = collect_batches(lf; options...)
+function sink_batches(
+        f, lf::LazyFrame; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::Symbol = :default
+    )
+    batches = collect_batches(lf; chunk_size, maintain_order, engine)
     try
         for df in batches
             f(df) === true && break

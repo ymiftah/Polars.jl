@@ -66,17 +66,57 @@ end
     @test_throws "no longer holds" iterate(batches)
     @test stopped()
 
+    # Nor more than polars has threads for them, which is 512, while the garbage collector has no reason to run.
+    @test all(size(first(collect_batches(lf; chunk_size = 1))) == (1, 1) for _ in 1:600)
+    @test stopped()
+
     # An exception from elsewhere doesn't have to wait for the query, which goes on for minutes.
     numbers = lazy(DataFrame((; a = 1:1_000_000)))
     endless = select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") - col("b")))
-    reader = @async collect(collect_batches(endless))
+    batches = collect_batches(endless)
+    reader = @async collect(batches)
     sleep(0.3)
     schedule(reader, ErrorException("stop"); error = true)
     @test timedwait(() -> istaskdone(reader), 30) === :ok
     @test_throws TaskFailedException wait(reader)
     Polars.polars_interrupt_queries()
+    # It could have lost a batch, so this isn't the end of the result.
+    @test_throws "interrupted" iterate(batches)
+    @test_throws "interrupted" iterate(batches)
     @test stopped()
     @test collect(lf) == DataFrame((; x = 1:1000)) # polars goes on
+end
+
+@testset "collect_batches: Ctrl-C while others aren't read" begin
+    lf = lazy(DataFrame((; x = 1:1000)))
+    unread, finished = collect_batches(lf; chunk_size = 1), collect_batches(lf)
+    @test size(first(unread)) == (1, 1) && size(first(finished)) == (1000, 1) && iterate(finished) === nothing
+    Polars.polars_interrupt_queries()
+    Polars._wait_for_stopped_batches()
+    @test collect(lf) == DataFrame((; x = 1:1000)) # polars goes on
+    @test_throws "interrupted" foreach(identity, unread)
+    @test_throws "interrupted" iterate(unread)
+    @test iterate(finished) === nothing
+end
+
+@testset "collect_batches: several tasks" begin
+    slow(s) = (sleep(0.01); collect(s))
+    lf = select(lazy(DataFrame((; x = 1:40))), col("x") |> map_batches(slow; return_type = Int64))
+    batches, seen = collect_batches(lf; chunk_size = 5), Int[]
+    readers = [@async(foreach(df -> append!(seen, df["x"]), batches)) for _ in 1:3]
+    @test timedwait(() -> all(istaskdone, readers), 60) === :ok
+    @test sort(seen) == 1:40
+
+    # `finalize` ends the waiting of another task.
+    numbers = lazy(DataFrame((; a = 1:1_000_000)))
+    batches = collect_batches(select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") - col("b"))))
+    reader = @async collect(batches)
+    sleep(0.1)
+    finalize(batches)
+    @test timedwait(() -> istaskdone(reader), 30) === :ok
+    @test_throws "no longer holds" fetch(reader)
+    Polars.polars_interrupt_queries()
+    Polars._wait_for_stopped_batches()
 end
 
 @testset "sink_batches" begin
@@ -92,6 +132,7 @@ end
     end
     @test calls == 2
     @test_throws "no luck" sink_batches(_ -> error("no luck"), lf)
+    @test_throws MethodError sink_batches(identity, lf; lazy = true)
 end
 
 @testset "iter_slices" begin

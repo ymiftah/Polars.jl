@@ -411,11 +411,12 @@ const struct polars_error_t *polars_lazy_frame_collect_batches(struct polars_laz
 
 /**
  * Writes the next batch to `out`, or true to `over` if there are no more. An error of the query is
- * returned once, in place of the batch that it kept from being made.
+ * returned once, in place of the batch that it kept from being made. That the query was interrupted
+ * or stopped is an error each time.
  *
- * If there is no batch yet, and `notify` isn't null, this writes null and false, and calls
- * `notify(handle)` once when it is worth asking again. `handle` has to stay valid until this
- * function returned something else, or an error, or until [`polars_batches_stop`]. Without
+ * If there is no batch within a millisecond, and `notify` isn't null, this writes null and false,
+ * and calls `notify(handle)` once when it is worth asking again. `handle` has to stay valid until
+ * this function returned something else, or an error, or until [`polars_batches_stop`]. Without
  * `notify`, this waits.
  */
 const struct polars_error_t *polars_batches_next(struct polars_batches_t *batches,
@@ -435,6 +436,12 @@ void polars_batches_stop(struct polars_batches_t *batches);
  * finalizer can call this.
  */
 void polars_batches_destroy(struct polars_batches_t *batches);
+
+/**
+ * How many queries that are read in batches haven't ended: those that were told to, or the others.
+ * Each of them has a thread that may be waiting, of which polars doesn't start more than 512.
+ */
+uintptr_t polars_batches_running(bool stopped);
 
 /**
  * Tells all queries whose batches are being read to end, and returns how many haven't yet.

@@ -24,7 +24,7 @@ use polars_plan::prelude::{
 };
 
 use crate::{
-    batches::Batches,
+    batches::{interrupt_all, Batches},
     dataframe::{all_frames, collect_all, polars_lazy_frame_collect},
     expr::make_expr,
     ffi_util::*,
@@ -541,6 +541,7 @@ pub extern "C" fn polars_interrupt_queries() {
     });
     INTERRUPTIONS.fetch_add(1, SeqCst);
     fence(SeqCst);
+    interrupt_all();
     // It panics here too.
     let _ = catch_unwind(|| polars_abort_ooc_out_of_disk());
 }

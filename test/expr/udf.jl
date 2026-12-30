@@ -535,19 +535,28 @@ end
                     err.message
                 end
                 collect(select(lf, col("x"))) # this works
+                # Also if they aren't read to the end, and the query is left to the garbage collector.
+                rows() = sum(size(df, 1) for later in (false, true) for df in collect_batches(select(lazy(DataFrame((; x = 1:5))), col("x")); chunk_size = 2, lazy = later))
+                first(collect_batches(lazy(DataFrame((; x = 1:5))); chunk_size = 1))
+                const read = rows()
+                GC.gc()
                 end
                 \"""
             )
             push!(LOAD_PATH, packages)
             pushfirst!(DEPOT_PATH, mktempdir())
             using RunsAQuery
-            occursin("being precompiled", RunsAQuery.message) && print("done")
+            occursin("being precompiled", RunsAQuery.message) && RunsAQuery.read == RunsAQuery.rows() == 10 && print("done")
             """,
         "the exit hook after a signal" => """
             # Waiting would hang there, as the queries can't go on.
             Polars.RUNNING_QUERIES[] = 1
-            (@elapsed Polars._wait_for_queries_at_exit(128)) < 1 && print("done")
+            quick = (@elapsed Polars._wait_for_queries_at_exit(128)) < 1
             Polars.RUNNING_QUERIES[] = 0
+            # Nor is there anything freed: it may have been in the middle of that.
+            foreach(finalize, [DataFrame((; x = 1:100_000)) for _ in 1:10])
+            finalize(collect_batches(lazy(DataFrame((; x = 1:10)))))
+            quick && Polars.KILLED[] && print("done")
             """,
     ]
     Sys.iswindows() && startswith(name, "Ctrl-C") && continue # which sends the signal as Unix does

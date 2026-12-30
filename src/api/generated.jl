@@ -461,9 +461,9 @@ end
 """
     polars_batches_next(batches, notify, handle, out, over)
 
-Writes the next batch to `out`, or true to `over` if there are no more. An error of the query is returned once, in place of the batch that it kept from being made.
+Writes the next batch to `out`, or true to `over` if there are no more. An error of the query is returned once, in place of the batch that it kept from being made. That the query was interrupted or stopped is an error each time.
 
-If there is no batch yet, and `notify` isn't null, this writes null and false, and calls `notify(handle)` once when it is worth asking again. `handle` has to stay valid until this function returned something else, or an error, or until [[`polars_batches_stop`](@ref)]. Without `notify`, this waits.
+If there is no batch within a millisecond, and `notify` isn't null, this writes null and false, and calls `notify(handle)` once when it is worth asking again. `handle` has to stay valid until this function returned something else, or an error, or until [[`polars_batches_stop`](@ref)]. Without `notify`, this waits.
 """
 function polars_batches_next(batches, notify, handle, out, over)
     return @ccall gc_safe = true libpolars.polars_batches_next(batches::Ptr{polars_batches_t}, notify::BatchNotify, handle::Ptr{Cvoid}, out::Ptr{Ptr{polars_dataframe_t}}, over::Ptr{Bool})::Ptr{polars_error_t}
@@ -485,6 +485,15 @@ Tells the query to end, if it hasn't, and doesn't wait for that. Never waits for
 """
 function polars_batches_destroy(batches)
     return @ccall gc_safe = true libpolars.polars_batches_destroy(batches::Ptr{polars_batches_t})::Cvoid
+end
+
+"""
+    polars_batches_running(stopped)
+
+How many queries that are read in batches haven't ended: those that were told to, or the others. Each of them has a thread that may be waiting, of which polars doesn't start more than 512.
+"""
+function polars_batches_running(stopped)
+    return @ccall gc_safe = true libpolars.polars_batches_running(stopped::Bool)::Csize_t
 end
 
 """

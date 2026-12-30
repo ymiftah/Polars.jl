@@ -1372,7 +1372,10 @@ mod batches {
         // The query waits for the second one to be taken.
         let batches = read_one(start(numbers(100_000), 1));
         unsafe { polars_batches_stop(batches) };
-        assert_eq!(next(batches), Ok(None));
+        // Whoever goes on reading mustn't take this for the end of the result.
+        for _ in 0..2 {
+            assert!(next(batches).unwrap_err().contains("interrupted"));
+        }
         unsafe { polars_batches_destroy(batches) };
 
         let udf = TestUdf::new(super::double);
@@ -1386,6 +1389,14 @@ mod batches {
             std::thread::sleep(super::Duration::from_millis(10));
         }
         panic!("the query is still there after a minute");
+    }
+
+    /// As a finalizer does it, if a signal ended Julia while this thread was reading.
+    #[test]
+    fn can_be_stopped_by_the_thread_that_has_their_lock() {
+        let batches = Batches::default();
+        let _held = batches.lock();
+        batches.stop();
     }
 
     #[test]

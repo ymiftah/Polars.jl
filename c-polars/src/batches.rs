@@ -5,14 +5,15 @@
 //! reading at any time. Then the query has to end too, or its threads would wait forever.
 use std::ffi::c_void;
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError, Weak};
+use std::time::Duration;
 
 use polars::prelude::*;
 
 use crate::{
-    guard_error, polars_error_t,
+    guard_error, make_error, polars_error_t,
     types::*,
-    udf::{start_batches, CollectNotify},
+    udf::{start_batches, CollectNotify, INTERRUPTED},
 };
 
 /// Wakes whoever waits for a batch, see [`CollectNotify`].
@@ -26,9 +27,9 @@ pub(crate) struct Batches {
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     ready: Option<DataFrame>,
-    /// Nobody wants any more batches.
+    /// The query was told to end early, so its result is cut short. Whoever goes on reading hears of it.
     stopped: bool,
     over: bool,
     error: Option<Box<polars_error_t>>,
@@ -47,7 +48,7 @@ fn running() -> MutexGuard<'static, Vec<Weak<Batches>>> {
 }
 
 impl Batches {
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|err| err.into_inner())
     }
 
@@ -89,9 +90,30 @@ impl Batches {
         self.announce(state);
     }
 
-    /// Makes the query end when it has its next batch.
-    fn stop(&self) {
-        let mut state = self.lock();
+    /// Makes the query end when it has its next batch, which it doesn't wait for then.
+    fn interrupt(&self) {
+        self.lock().stopped = true;
+        self.changed.notify_all();
+    }
+
+    /// The same, for a reader that doesn't want to hear of it.
+    pub(crate) fn stop(&self) {
+        // If a signal ends Julia, it may leave the code of its main thread anywhere, and run the finalizers there. So
+        // this thread may hold the lock itself, in a `polars_batches_next` that never goes on. Nobody else has
+        // it for long.
+        let mut state = self.state.try_lock();
+        for _ in 0..200 {
+            if !matches!(state, Err(TryLockError::WouldBlock)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            state = self.state.try_lock();
+        }
+        let mut state = match state {
+            Ok(state) => state,
+            Err(TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
         state.stopped = true;
         state.waiting = None;
         let unread = state.ready.take();
@@ -99,6 +121,13 @@ impl Batches {
         self.changed.notify_all();
         drop(unread);
     }
+}
+
+/// Makes all queries end that are read in batches. One that waits for its reader can't see that polars wants
+/// it to stop, and until it has ended, polars doesn't start another one.
+pub(crate) fn interrupt_all() {
+    let running: Vec<_> = running().iter().filter_map(Weak::upgrade).collect();
+    running.iter().for_each(|batches| batches.interrupt());
 }
 
 /// The reader's end of a query that [`polars_lazy_frame_collect_batches`] started.
@@ -140,7 +169,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_batches(
         running().push(Arc::downgrade(&batches));
         if let Err(err) = start_batches(lf, engine, batches.clone()) {
             batches.end(std::ptr::null());
-            return crate::make_error(err);
+            return make_error(err);
         }
         *out = polars_batches_t { inner: batches }.into_handle();
         std::ptr::null()
@@ -148,9 +177,10 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_batches(
 }
 
 /// Writes the next batch to `out`, or true to `over` if there are no more. An error of the query is
-/// returned once, in place of the batch that it kept from being made.
+/// returned once, in place of the batch that it kept from being made. That the query was interrupted or
+/// stopped is an error each time.
 ///
-/// If there is no batch yet, and `notify` isn't null, this writes null and false, and calls
+/// If there is no batch within a millisecond, and `notify` isn't null, this writes null and false, and calls
 /// `notify(handle)` once when it is worth asking again. `handle` has to stay valid until this function
 /// returned something else, or an error, or until [`polars_batches_stop`]. Without `notify`, this waits.
 #[no_mangle]
@@ -167,6 +197,14 @@ pub unsafe extern "C" fn polars_batches_next(
         *over = false;
         let mut state = batches.lock();
         state.waiting = None;
+        if notify.is_some() && state.ready.is_none() && !state.over {
+            // Often it is ready soon, and to be told so through an event loop takes longer than that.
+            let timeout = Duration::from_millis(1);
+            state = match batches.changed.wait_timeout(state, timeout) {
+                Ok((state, _)) => state,
+                Err(err) => err.into_inner().0,
+            };
+        }
         while state.ready.is_none() && !state.over {
             if let Some(notify) = notify {
                 state.waiting = Some((notify, handle));
@@ -181,11 +219,13 @@ pub unsafe extern "C" fn polars_batches_next(
             return std::ptr::null();
         }
         *over = true;
-        match state.error.take() {
-            // What ends a query that nobody reads is no news.
-            Some(err) if !state.stopped => Box::into_raw(err),
-            _ => std::ptr::null(),
+        if state.stopped {
+            return make_error(INTERRUPTED);
         }
+        state
+            .error
+            .take()
+            .map_or(std::ptr::null(), |err| Box::into_raw(err).cast_const())
     })
 }
 
@@ -201,6 +241,15 @@ pub unsafe extern "C" fn polars_batches_stop(batches: *mut polars_batches_t) {
 #[no_mangle]
 pub unsafe extern "C" fn polars_batches_destroy(batches: *mut polars_batches_t) {
     Opaque::destroy(batches);
+}
+
+/// How many queries that are read in batches haven't ended: those that were told to, or the others. Each of
+/// them has a thread that may be waiting, of which polars doesn't start more than 512.
+#[no_mangle]
+pub extern "C" fn polars_batches_running(stopped: bool) -> usize {
+    let running: Vec<_> = running().iter().filter_map(Weak::upgrade).collect();
+    let is_counted = |batches: &&Arc<Batches>| batches.lock().stopped == stopped;
+    running.iter().filter(is_counted).count()
 }
 
 /// Tells all queries whose batches are being read to end, and returns how many haven't yet.
