@@ -46,6 +46,16 @@ using Polars, Test, Dates
         @test size(concat([sales, sales])) == (10, 4)
     end
 
+    @testset "casts and nested columns" begin
+        df = DataFrame((; n = ["1", "x"], day = [Date(2024, 1, 31), Date(2024, 2, 1)]))
+        @test_throws PolarsError select(df, cast(col("n"), Int64))
+        @test isequal(collect(select(df, cast(col("n"), Int64; strict = false))["n"]), [1, missing])
+        @test collect(select(df, cast(col("day"), DateTime))["day"]) == [DateTime(2024, 1, 31), DateTime(2024, 2, 1)]
+        @test collect(select(sales, Categoricals.starts_with(cast_categorical(col("shop")), "a"))["shop"]) == [true, false, true, false, false]
+        pairs = select(sales, alias(Lists.to_array(concat_list(col("items"), col("items") * 2), 2), "pair"))
+        @test collect(select(pairs, Arrays.sum(col("pair")))["pair"]) == 3:3:15
+    end
+
     @testset "groups" begin
         groups = sort(agg(group_by(sales, "shop"), sum(col("amount")), alias(count(col("items")), "n")), "shop")
         @test same(groups, (; shop = ["a", "b", "c"], amount = [5.0, 3.0, 0.0], n = [2, 2, 1]))
