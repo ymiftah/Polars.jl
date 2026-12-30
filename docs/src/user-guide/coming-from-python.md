@@ -29,6 +29,7 @@ Everything that is a method in Python is a function here, and a chain of methods
 | `pl.when(a).then(x).otherwise(y)` | `when(a, x, y)` |
 | `pl.when(a).then(x).when(b).then(y)` | `when(a => x, b => y)` |
 | `lf.collect()` | `collect(lf)` |
+| `for df in lf.collect_batches(chunk_size=1000):` | `for df in collect_batches(lf; chunk_size = 1000)` |
 
 ```@example python
 agg(
@@ -70,7 +71,7 @@ The namespaces of expressions are modules, and `polars.selectors` is `Selectors`
 | `.list.eval(...)`, `.arr.eval(...)` | `Lists.apply(expr, ...)`, `Arrays.apply(expr, ...)` |
 | `.struct.field("x")` | `Structs.field_by_name(expr, "x")` |
 | `.name.suffix("_x")`, `.name.keep()`, `.name.to_uppercase()` | `suffix(expr, "_x")`, `keep_name(expr)`, `to_uppercase(expr)` |
-| `cs.numeric()`, `cs.by_name("a")` | `Selectors.numeric()`, `Selectors.by_name("a")` |
+| `cs.numeric()`, `cs.by_name("a")`, `cs.first()` | `Selectors.numeric()`, `Selectors.by_name("a")`, `Selectors.first()` |
 
 !!! warning "`to_uppercase` changes the name of the column"
     `to_uppercase(expr)` and `to_lowercase(expr)` are Python's `.name.to_uppercase()` and `.name.to_lowercase()`. For the values, use `Strings.uppercase` and `Strings.lowercase`.
