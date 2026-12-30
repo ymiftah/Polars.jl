@@ -56,6 +56,25 @@ using Polars, Test, Dates
         @test collect(select(pairs, Arrays.sum(col("pair")))["pair"]) == 3:3:15
     end
 
+    @testset "ordered categories, business days and text" begin
+        sizes = DataFrame((; size = ["large", "small", "medium"], day = Date(2024, 1, 4) .+ Day.(0:2)))
+        ordered = with_columns(sizes, cast_enum(col("size"), ["small", "medium", "large"]))
+        @test collect(sort(ordered, "size")["size"]) == ["small", "medium", "large"]
+        @test_throws PolarsError select(sizes, cast_enum(col("size"), ["small"]))
+        @test collect(select(sizes, Dt.is_business_day(col("day")))["day"]) == [true, true, false]
+        @test collect(select(sizes, n = business_day_count(Date(2024, 1, 1), "day"))["n"]) == [3, 4, 5]
+        @test collect(select(sizes, Strings.replace_many(col("size"), ["large", "small"], ["L", "S"]))["size"]) == ["L", "S", "medium"]
+        @test collect(select(sales, is_close(col("items") / 10, 0.3))["items"]) == [false, false, true, false, false]
+        mktempdir() do dir
+            for (sink, read) in ((sink_csv, read_csv), (sink_parquet, read_parquet))
+                root = joinpath(dir, string(nameof(sink)))
+                sink(lazy(sales), PartitionByKey(root; by = "shop"))
+                files = [joinpath(folder, file) for (folder, _, names) in walkdir(root) for file in names]
+                @test length(files) == 3 && sum(size(read(file), 1) for file in files) == 5
+            end
+        end
+    end
+
     @testset "groups" begin
         groups = sort(agg(group_by(sales, "shop"), sum(col("amount")), alias(count(col("items")), "n")), "shop")
         @test same(groups, (; shop = ["a", "b", "c"], amount = [5.0, 3.0, 0.0], n = [2, 2, 1]))
