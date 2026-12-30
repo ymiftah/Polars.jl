@@ -6,6 +6,7 @@ include("fixtures.jl")
     include("aqua.jl")
     include("smoke.jl")
     include("macros.jl")
+    include("python_forms.jl")
 
     include("dataframe/construction.jl")
     include("dataframe/tables_interface.jl")

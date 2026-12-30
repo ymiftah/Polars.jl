@@ -89,6 +89,11 @@ _is_record(x) = false
 _is_record(::NamedTuple) = true
 _is_record(x::AbstractDict) = keytype(x) <: ColId || (keytype(x) === Any && isempty(x)) || (!isempty(x) && all(key -> key isa ColId, keys(x)))
 
+"""The names in `record`, a dictionary or a `NamedTuple`. Those of a `Dict`, which has no order, are sorted, as
+DataFrames.jl does it: its own order changes with its size and the version of Julia."""
+_names_of(record) = keys(record)
+_names_of(record::Dict) = sort!(collect(keys(record)); by = String)
+
 """The value of `record` under `name`, or `missing`."""
 _field(record::NamedTuple, name::Symbol) = get(record, name, missing)
 _field(record::AbstractDict, name::Symbol) = get(() -> get(record, name, missing), record, String(name))
@@ -100,7 +105,7 @@ function _field_names(records)
         # Nearly always the same as in the record before.
         (record === missing || (record isa NamedTuple && typeof(record) === previous)) && continue
         previous = typeof(record)
-        for key in keys(record)
+        for key in _names_of(record)
             name = Symbol(key)
             name in seen || (push!(seen, name); push!(names, name))
         end
@@ -347,9 +352,9 @@ const SingleValue = Union{Missing, Number, AbstractString, Symbol, Char, Enum, D
 
 """The table with these columns by name. As in Python, a single value is repeated to the length of the others."""
 function _columns_table(columns)
-    names = Symbol[Symbol(name) for name in keys(columns)]
+    names = Symbol[Symbol(name) for name in _names_of(columns)]
     allunique(names) || throw(ArgumentError("DataFrame: several columns have the same name, in $names"))
-    values = Any[_column_or_value_of(name, column) for (name, column) in zip(names, Base.values(columns))]
+    values = Any[_column_or_value_of(name, column) for (name, column) in zip(names, (columns[key] for key in _names_of(columns)))]
     i = findfirst(column -> column isa AbstractVector, values)
     height = i === nothing ? 1 : length(values[i])
     return WireTable(

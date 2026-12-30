@@ -286,6 +286,10 @@ end
         @test Set(names(df)) == Set(["a", "b", "c"])
         @test collect(df["a"]) == [1, 2] && isequal(collect(df["b"]), ["x", missing]) && isequal(collect(df["c"]), [missing, 1.5])
     end
+    # A `Dict` has no order, so its names are sorted.
+    many = Dict(name => [1] for name in ["q", "b", "z", "a", "m"])
+    @test names(DataFrame(many)) == names(DataFrame([Dict(name => 1 for name in keys(many))])) == ["a", "b", "m", "q", "z"]
+    @test fieldnames(typeof(DataFrame((; s = [Dict("z" => 1, "a" => 2)]))["s"][1])) == (:a, :z)
     # An integer and a float are floats, and a number and a string are strings, among the rows only.
     @test collect(DataFrame([(a = 1,), (a = 2.5,)])["a"]) == [1.0, 2.5]
     @test collect(DataFrame([(a = 1,), (a = "x",)])["a"]) == ["1", "x"]

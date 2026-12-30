@@ -23,7 +23,8 @@ columns of a matrix or in a vector. Columns of different lengths raise an error,
 the other columns.
 
 A table can also be a vector of dictionaries or `NamedTuple`s, one for each row. The frame has a column for
-every field of any of them, with `missing` where a row lacks it.
+every field of any of them, with `missing` where a row lacks it. The names of a `Dict`, which has no order, are
+sorted. Those of an `OrderedDict` or a `NamedTuple` keep their order.
 
 A `DateTime` or a length of time such as `Day` is stored at microsecond resolution. A `Tuple`, a plain struct
 or a dictionary with names as keys becomes a struct, with fields `"1"`, `"2"`, ... for a `Tuple`. A
