@@ -127,3 +127,40 @@ end
     @test contains(sprint(println, df), "Int64")
     @test repr([df, df]) == "DataFrame[2×1 DataFrame, 2×1 DataFrame]"
 end
+
+# py-polars: dataframe/test_repr_html.py. The tables are for the same notebooks, but have our names of types.
+@testset "HTML, for notebooks" begin
+    html(df; context...) = sprint(show, MIME("text/html"), df; context = IOContext(devnull, context...))
+    # each row, with its cells
+    rows(text) = [[m[1] for m in eachmatch(r"<t[hd]>(.*?)</t[hd]>"s, row[1])] for row in eachmatch(r"<tr>(.*?)</tr>"s, text)]
+
+    df = DataFrame(
+        (;
+            a = [1, missing], b = ["<x>", "\"y\" & z"], c = [[1, 2], [3]], d = [1.123456789, 2.0],
+            e = [Date(2024), missing], f = [(; u = 1, v = "p"), (; u = 2, v = "q")],
+        )
+    )
+    text = html(df)
+    @test showable(MIME("text/html"), df)
+    @test occursin("<small>2×6 DataFrame</small>", text)
+    names_of, types, first_row, second_row = rows(text)
+    @test names_of == ["a", "b", "c", "d", "e", "f"]
+    @test types[[1, 2, 4, 5]] == ["Int64?", "String", "Float64", "Date?"]
+    @test first_row == ["1", "&lt;x&gt;", "[1, 2]", "1.12346", "2024-01-01", "(u = 1, v = &quot;p&quot;)"]
+    @test second_row[1:5] == ["missing", "&quot;y&quot; &amp; z", "[3]", "2.0", "missing"]
+    # A name can have markup too.
+    @test rows(html(rename(df[:, ["a"]], "a" => "<b>")))[1] == ["&lt;b&gt;"]
+
+    # py-polars: ::test_html_tables_max_rows, and more columns than there is room for
+    column(df; context...) = [row[1] for row in rows(html(df; context...))[3:end]]
+    @test column(DataFrame((; a = 1:10))) == string.(1:10)
+    @test column(DataFrame((; a = 1:11))) == ["1", "2", "3", "4", "5", "…", "7", "8", "9", "10", "11"]
+    @test column(DataFrame((; a = 1:11)); limit = false) == string.(1:11)
+    wide = rows(html(DataFrame(ones(1, 80))))[1]
+    @test length(wide) == 76 && wide[37:40] == ["column_36", "column_37", "…", "column_43"]
+    # A long text is cut.
+    @test rows(html(DataFrame((; a = ["x"^50]))))[3] == ["x"^31 * "…"]
+
+    @test isempty(rows(html(DataFrame()))[1])
+    @test length(rows(html(head(df, 0)))) == 2
+end

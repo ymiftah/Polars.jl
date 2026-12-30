@@ -389,3 +389,31 @@ end
     @test_throws ArgumentError map_groups(identity, group_by(head(df, 0), "g"))
     @test_throws MethodError map_groups(identity, group_by(lazy(df), "g"))
 end
+
+@testset "having" begin
+    df = DataFrame((; g = ["a", "a", "b", "b", missing], x = [1, 3, missing, 2, 5]))
+    groups = group_by(df, "g"; maintain_order = true)
+    lazy_groups = group_by(lazy(df), "g"; maintain_order = true)
+    kept(gb) = collect(agg(gb, maximum(col("x"))))
+    kept(gb::Polars.GroupBy) = agg(gb, maximum(col("x")))
+
+    @test isequal(kept(having(groups, sum(col("x")) > 2)), DataFrame((; g = ["a", missing], x = [3, 5])))
+    @test isequal(kept(having(lazy_groups, sum(col("x")) > 2)), DataFrame((; g = ["a", missing], x = [3, 5])))
+    both = DataFrame((; g = ["a", "b"], x = [3, 2]))
+    @test kept(having(groups, sum(col("x")) > 1, len() > 1)) == both
+    @test kept(having(groups, [sum(col("x")) > 1, len() > 1])) == both
+    @test kept(having(having(groups, sum(col("x")) > 1), len() > 1)) == both
+    @test isequal(kept(having(groups, first(col("x")) > 0))["g"], kept(having(groups, sum(col("x")) > 2))["g"]) # missing isn't true
+    @test isempty(kept(having(groups, len() > 10)))
+    @test_throws PolarsError kept(having(groups, col("x") > 1)) # not one value
+
+    many = having(groups, len() > 1)
+    @test sum(many)["x"] == [4, 2]
+    @test collect(head(many, 1)["g"]) == ["a", "b"]
+    @test [key.g => size(group, 1) for (key, group) in many] == ["a" => 2, "b" => 2]
+    # A missing key is a group like the others.
+    @test [size(group, 1) for (key, group) in having(groups, len() < 2)] == [1]
+    @test size(map_groups(group -> head(group, 1), many), 1) == 2
+    # The groups that it was made of stay as they are.
+    @test size(kept(groups), 1) == 3
+end

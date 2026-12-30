@@ -173,3 +173,28 @@ _check_not_mask(::Union{Bool, Missing, AbstractVector{<:Union{Bool, Missing}}}) 
             "`is_null(col(\"a\"))` and not `ismissing(col(\"a\"))`"
     )
 )
+
+"""
+    remove(lf::LazyFrame, exprs...)::LazyFrame
+    remove(df::DataFrame, exprs...)::DataFrame
+    df |> remove(expr)
+
+Remove rows, dropping those that match the given predicate expression(s): the opposite of [`filter`](@ref), whose
+arguments it takes. Rows where the predicate is `missing` are kept.
+
+Given several expressions, also as a single vector, only the rows where all of them are `true` are removed.
+
+Note: `filter(df, !(predicate))` isn't the same, as it also leaves out the rows where the predicate is `missing`.
+
+```julia
+remove(df, col("status") == "deleted")
+```
+"""
+remove(df::DataFrame, exprs...) = remove(lazy(df), exprs...) |> _collect_eager(df)
+remove(df::LazyFrame, exprs...) = _filter!(clone(df), ne_missing(_all_of(_expr_args(exprs)), true))
+remove(predicate::ExprLike) = df -> remove(df, predicate)
+
+_expr_args(exprs::Tuple) = length(exprs) == 1 && only(exprs) isa AbstractVector ? _not_mask(only(exprs)) : collect(Any, exprs)
+_not_mask(exprs) = (_check_not_mask(exprs); exprs)
+
+export remove

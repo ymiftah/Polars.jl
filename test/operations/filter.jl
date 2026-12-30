@@ -78,3 +78,21 @@ end
     out = collect(sort(agg(group_by(lazy(df), "name"), alias(n_unique(kept), "n_unique")), "name"))
     @test collect(out[:n_unique]) == [1, 1]
 end
+
+@testset "remove" begin
+    df = DataFrame((; g = ["a", "a", "b", "b", missing], x = [1, 3, missing, 2, 5], t = [true, missing, false, true, true]))
+    left(result) = collect((result isa DataFrame ? result : collect(result))["x"])
+    # Unlike in `filter`, a missing condition keeps the row.
+    @test isequal(left(remove(df, col("x") > 2)), [1, missing, 2])
+    @test isequal(left(filter(df, !(col("x") > 2))), [1, 2])
+    @test isequal(left(df |> remove(col("t"))), [3, missing])
+    @test isequal(left(remove(df, "t")), [3, missing])
+    @test isequal(left(remove(lazy(df), is_null(col("x")))), [1, 3, 2, 5])
+    # Only where all are true.
+    for conditions in ((col("x") > 1, col("g") == "b"), ([col("x") > 1, col("g") == "b"],))
+        @test isequal(left(remove(df, conditions...)), [1, 3, missing, 5])
+    end
+    @test isempty(remove(df, lit(true))) && remove(df, lit(missing)) == df
+    @test isempty(remove(head(df, 0), col("x") > 2))
+    @test_throws PolarsError remove(df, col("nope"))
+end

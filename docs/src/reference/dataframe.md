@@ -30,6 +30,16 @@ DataFrame([
 ])
 ```
 
+`schema` names the columns and their types, and `schema_overrides` changes only some of the types:
+
+```@example dataframe
+DataFrame([1 "2024-01-31"; 2 "2024-02-29"]; schema = ["id" => Int32, "day" => Date])
+```
+
+```@example dataframe
+DataFrame(; schema = ["id" => Int64, "name" => String])
+```
+
 Columns support scalar types, `List` (`Vector{<:Vector}`), `Struct` (`Vector{<:NamedTuple}`), and `Binary` (`Vector{UInt8}`). See [Data types](@ref) for the complete mapping.
 
 ## Attributes
@@ -82,6 +92,12 @@ Polars.native_repr
 print(Polars.native_repr(orders))
 ```
 
+Notebooks such as Jupyter, Pluto and VS Code show a frame as an HTML table:
+
+```@docs
+Base.show(::IO, ::MIME"text/html", ::DataFrame)
+```
+
 ```@docs
 glimpse
 estimated_size
@@ -118,6 +134,7 @@ with_columns(orders; revenue = col("qty") * col("price"))
 
 ```@docs
 Base.filter
+remove
 ```
 
 ```@example dataframe
@@ -221,6 +238,7 @@ group_by
 agg
 Polars.GroupBy
 partition_by
+iter_slices
 ```
 
 ```@example dataframe
@@ -256,6 +274,20 @@ end
 end
 ```
 
+`having` keeps only some of the groups, by a condition on each:
+
+```@docs
+having
+```
+
+```@example dataframe
+@chain orders begin
+    group_by("store"; maintain_order = true)
+    having(sum(col("qty")) > 2)
+    agg(col("price") |> mean)
+end
+```
+
 ```@docs
 map_groups
 ```
@@ -266,7 +298,7 @@ map_groups(group_by(orders, "store"; maintain_order = true)) do group
 end
 ```
 
-You can also iterate over an eager `GroupBy` directly, or split it into a vector of frames with `partition_by`:
+You can also iterate over an eager `GroupBy` directly, or split it into a vector of frames with `partition_by`. [`iter_slices`](@ref) goes through any frame in parts of a given size.
 
 ```@example dataframe
 for (key, group) in group_by(orders, "store"; maintain_order = true)
