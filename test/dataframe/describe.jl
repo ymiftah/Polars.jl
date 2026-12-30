@@ -1,3 +1,5 @@
+using TimeZones
+
 @testset "describe: percentile labels keep their precision" begin
     df = DataFrame((; x = [1, 2, 3, 4, missing]))
     # fractional percentiles must keep their distinguishing precision in the label -- 99.9% and
