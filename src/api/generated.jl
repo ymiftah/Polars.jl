@@ -3453,12 +3453,12 @@ function polars_expr_truncate(expr, decimals)
     return out[]
 end
 
-function polars_expr_max_by(a, b)
-    return @ccall gc_safe = true libpolars.polars_expr_max_by(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+function polars_expr_max_by(expr, by)
+    return @ccall gc_safe = true libpolars.polars_expr_max_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
-function polars_expr_min_by(a, b)
-    return @ccall gc_safe = true libpolars.polars_expr_min_by(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+function polars_expr_min_by(expr, by)
+    return @ccall gc_safe = true libpolars.polars_expr_min_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
 function polars_expr_interpolate_by(a, b)

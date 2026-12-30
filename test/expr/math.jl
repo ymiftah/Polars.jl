@@ -346,5 +346,14 @@ end
     # polars 0.55 loses the last row if `min_samples` is 0, in Python too.
     @test_broken of([1, 2, 3], len(); min_samples = 0) == [1, 2, 3]
     @test isempty(of(Int[], sum(element())))
+    # An evaluation that doesn't depend on the elements is repeated, from the first one with enough samples on.
+    for (constant, value) in ((lit(1), 1), (lit(1) + lit(2), 3), (lit("a") |> Strings.uppercase, "A"), (when(lit(true), lit(1.5), lit(2.5)), 1.5))
+        @test of(x, constant) == fill(value, 5)
+        @test isequal(of(x, constant; min_samples = 2), [missing; fill(value, 4)])
+        @test all(ismissing, of(x, constant; min_samples = 9)) && isempty(of(Int[], constant))
+    end
+    @test all(ismissing, of(x, lit(missing)))
+    grouped = DataFrame((; g = [1, 1, 2], x = [1, missing, 3]))
+    @test select(grouped, col("x") |> cumulative_eval(lit(1); min_samples = 1) |> over("g"))["x"] == [1, 1, 1]
     @test_throws PolarsError of([1, 2], element())
 end

@@ -3019,11 +3019,11 @@ const struct polars_error_t *polars_expr_truncate(const struct polars_expr_t *ex
                                                   uint32_t decimals,
                                                   const struct polars_expr_t **out);
 
-const struct polars_expr_t *polars_expr_max_by(const struct polars_expr_t *a,
-                                               const struct polars_expr_t *b);
+const struct polars_expr_t *polars_expr_max_by(const struct polars_expr_t *expr,
+                                               const struct polars_expr_t *by);
 
-const struct polars_expr_t *polars_expr_min_by(const struct polars_expr_t *a,
-                                               const struct polars_expr_t *b);
+const struct polars_expr_t *polars_expr_min_by(const struct polars_expr_t *expr,
+                                               const struct polars_expr_t *by);
 
 const struct polars_expr_t *polars_expr_interpolate_by(const struct polars_expr_t *a,
                                                        const struct polars_expr_t *b);

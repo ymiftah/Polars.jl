@@ -2783,8 +2783,45 @@ try_expr_fn!(polars_expr_round_sig_figs(expr: Expr, digits: i32) => expr.round_s
 
 try_expr_fn!(polars_expr_truncate(expr: Expr, decimals: u32) => expr.truncate(decimals));
 
-gen_impl_expr_binary!(polars_expr_max_by, Expr::max_by);
-gen_impl_expr_binary!(polars_expr_min_by, Expr::min_by);
+/// `by`, laid out so that the `max_by` and `min_by` of polars 0.55 look at the values of the right rows. They take a
+/// column for granted that stores one value per row, but polars may store only one if all are the same or
+/// there are none, and an aggregation has one per group. They then fail in `group_by`, or read the values of
+/// other groups or beyond the end of the column.
+fn one_value_per_row(by: Expr, expr: &Expr) -> Expr {
+    let mut inputs = vec![by];
+    if !matches!(inputs[0], Expr::Column(_)) {
+        inputs.push(expr.clone()); // so that polars compares the lengths
+    }
+    let mut by = map_multiple(
+        |columns| {
+            let by = std::mem::take(&mut columns[0]);
+            let is_constant = matches!(by, Column::Scalar(_));
+            let mut by = by.take_materialized_series();
+            if is_constant {
+                // It counts as sorted, and `max_by` would take the last row for that, not the first.
+                by.set_sorted_flag(polars::series::IsSorted::Not);
+            }
+            Ok(by.into_column())
+        },
+        inputs,
+        |_, fields| Ok(fields[0].clone()),
+    );
+    if let Expr::AnonymousFunction { fmt_str, .. } = &mut by {
+        **fmt_str = "one_value_per_row".into(); // for `explain`
+    }
+    by
+}
+
+expr_fn!(polars_expr_max_by(expr: Expr, by: Expr) => {
+    let by = one_value_per_row(by, &expr);
+    expr.max_by(by)
+});
+
+expr_fn!(polars_expr_min_by(expr: Expr, by: Expr) => {
+    let by = one_value_per_row(by, &expr);
+    expr.min_by(by)
+});
+
 gen_impl_expr_binary!(polars_expr_interpolate_by, Expr::interpolate_by);
 
 gen_impl_expr!(polars_expr_bitwise_count_ones, Expr::bitwise_count_ones);
@@ -2809,6 +2846,15 @@ gen_impl_expr!(polars_expr_bitwise_xor, Expr::bitwise_xor);
 expr_fn!(polars_expr_str_to_decimal(expr: Expr, scale: usize) => expr.str().to_decimal(scale));
 
 expr_fn!(polars_expr_cumulative_eval(expr: Expr, evaluation: Expr, min_samples: usize) => {
+    // A constant is a single value to polars 0.55, not one per row. With `min_samples`, that fails a debug
+    // assertion, though a release build repeats the value. So this makes it depend on the row.
+    let depends_on_row =
+        (&evaluation).into_iter().any(|part| matches!(part, Expr::Element | Expr::Len));
+    let evaluation = if depends_on_row || min_samples == 0 {
+        evaluation
+    } else {
+        when(len().gt_eq(lit(0))).then(evaluation).otherwise(lit(NULL))
+    };
     expr.cumulative_eval(evaluation, min_samples)
 });
 
