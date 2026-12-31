@@ -417,7 +417,7 @@ end
 
     # upstream test_fill_nan (py-polars dataframe/test_df.py + lazyframe/test_lazyframe.py):
     # fill_nan(None) turns NaN into a genuine null, not a no-op -- distinct from the default-value
-    # case above (verified live: `convert(Expr, missing)` already exists, see src/expr/expr.jl)
+    # case above (verified live: `convert(Expr, missing)` already exists)
     df_fn = DataFrame((; a = [1.0, NaN, 3.0]))
     r_fn_none = fill_nan(df_fn, missing)
     @test isequal(collect(r_fn_none[:a]), [1.0, missing, 3.0])

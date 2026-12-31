@@ -120,7 +120,7 @@ end
 
 @testset "derived comparison operators: <=, >=, != (Julia-side P2.1)" begin
     # polars' C ABI only wraps `eq`/`lt`/`gt` directly; `<=`/`>=`/`!=` are composed from those via
-    # `not` (see `_le`/`_ge`/`_neq` in expr/expr.jl). Must agree with `eq`/`lt`/`gt` themselves,
+    # `not` (see `_le`/`_ge`/`_neq` in expr/operators.jl). Must agree with `eq`/`lt`/`gt` themselves,
     # including on rows with a null operand (where `not` must propagate null, not just flip a
     # `Bool`, for `<=`/`>=`/`!=` to have the right null semantics).
     df = DataFrame((; x = [1, 2, 3, missing], y = [2, 2, 2, 2]))
@@ -157,7 +157,7 @@ end
     # a literal `missing` operand builds a real null-literal comparison, not Julia's own
     # `missing`-propagation short-circuit (which would return the bare value `missing`, not an
     # `Expr`) -- this is what resolves the `Expr`/`Missing` method ambiguity described in
-    # expr/expr.jl.
+    # expr/operators.jl.
     for expr in (
             col("x") == missing, missing == col("x"),
             col("x") < missing, missing < col("x"),

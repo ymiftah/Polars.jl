@@ -163,8 +163,12 @@ include("./lazyframe.jl")
 # `expr/*.jl` must precede `reshape.jl`: `pivot`'s `agg::Expr` keyword argument is itself an
 # eager type annotation needing `Expr` already defined.
 include("./expr/expr.jl")
+include("./expr/operators.jl")
+include("./expr/cast.jl")
+include("./expr/functions.jl")
 include("./expr/ranges.jl")
 include("./expr/statistics.jl")
+include("./expr/rolling.jl")
 include("./expr/list.jl")
 include("./expr/array.jl")
 include("./expr/categorical.jl")
@@ -196,9 +200,7 @@ include("./io/csv.jl")
 include("./io/ipc.jl")
 include("./io/json.jl")
 
-# `Expr` methods export themselves inline in src/expr/expr.jl, next to their definitions, rather than here --
-# see that file for the full list. The `Lists`/`Arrays`/`Strings`/`Dt`/... namespace submodules
-# likewise export their own members from their own files, for qualified use (`Lists.get`, etc.).
+# The files in `expr/`, and some others, export their functions themselves, next to their definitions.
 export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
     read_series, names, dtype, native_repr,
     select, with_columns, head, tail, collect_schema,

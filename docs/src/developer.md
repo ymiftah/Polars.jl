@@ -98,7 +98,7 @@ middle of a call that uses it, unless something keeps it alive: `@ccall` does th
 passed, but a raw pointer to one needs a `GC.@preserve` around the whole call.
 
 While a function given to `map_batches` is alive, `collect` runs the query on another thread and waits
-for it as a Julia task (`src/expr/udf.jl`, `c-polars/src/udf.rs`). polars calls the function on its own
+for it as a Julia task (`src/lazyframe.jl`, `c-polars/src/udf.rs`). polars calls the function on its own
 threads, and it hangs if it prints, sleeps or waits for a lock while Julia's main thread is inside a call
 into Rust, since only that thread runs the event loop. So don't add another way to run a query that
 skips this. A query that a function runs itself, on a thread of polars', is the exception: it makes the

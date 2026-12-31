@@ -1,7 +1,7 @@
 # The result of a query in parts, for one that doesn't fit into memory.
 #
 # The query runs on a thread of Rust's and stays one batch ahead (`c-polars/src/batches.rs`). As in `collect`, Julia
-# waits for it as a task, see `expr/udf.jl`.
+# waits for it as a task, see `expr/udf.jl` and `lazyframe.jl`.
 
 """What `collect_batches` returns."""
 mutable struct Batches
