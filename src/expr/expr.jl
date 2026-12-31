@@ -18,7 +18,7 @@ A column selector, made by a function of [`Selectors`](@ref).
 
 `|`, `&`, `-`, `⊻` and `~` combine selectors into another one. Anywhere else, a selector is the
 expression for the columns it selects, so that what is computed from it is computed for every one of
-them: `Selectors.numeric() * 2`, `sum(Selectors.numeric())`.
+them: `Selectors.numeric() * 2`, `Selectors.numeric() |> sum`.
 """
 struct Selector
     expr::Expr
@@ -784,7 +784,7 @@ If `lower_bound` is greater than `upper_bound`, the result is `false` everywhere
 can satisfy the condition.
 
 Note: a string is the name of a column. Use [`lit`](@ref) for the string itself:
-`is_between(col("name"), lit("a"), lit("f"))`.
+`col("name") |> is_between(lit("a"), lit("f"))`.
 """
 @wrap_expr_method is_between(
     expr::Expr, lower_bound::ColumnOrValue, upper_bound::ColumnOrValue; closed::OptionName = :both
@@ -958,7 +958,7 @@ expressions or names of columns, rows with the same value by the second, and so 
 - `multithreaded`: whether to sort with several threads.
 
 ```julia
-select(df, gather(col("name"), arg_sort_by("age", "name"; rev = [true, false])))
+select(df, col("name") |> gather(arg_sort_by("age", "name"; rev = [true, false])))
 ```
 """
 function arg_sort_by(exprs...; rev = false, descending = rev, nulls_last = false, maintain_order::Bool = false, multithreaded::Bool = true)
@@ -1089,10 +1089,8 @@ export gather_every
     expr |> filter(predicate)
 
 Filters `expr`'s own values by `predicate`, both evaluated in the same context -- typically inside
-[`agg`](@ref)/[`over`](@ref), e.g. `filter(col("x"), col("x") > 0) |> sum`. `predicate`
-accepts anything `_as_expr` does (an `Expr`, a [`Selector`](@ref), or a column-name
-`String`/`Symbol`). In the piped form it is an `Expr` or a `Selector`:
-`col("x") |> filter(col("x") > 0) |> sum`.
+[`agg`](@ref)/[`over`](@ref), e.g. `col("x") |> filter(col("x") > 0) |> sum`. `predicate` is an `Expr` or a
+[`Selector`](@ref), or, without the pipe, the name of a column.
 
 Distinct from `filter` on a `LazyFrame`/`DataFrame`, which filters a whole frame's rows -- this
 filters one expression's values without touching the rest of the row.
@@ -1310,7 +1308,7 @@ Note: this can be really slow, as it can have `O(n^2)` complexity. Don't use it 
 of its own, such as [`cum_sum`](@ref).
 
 ```julia
-select(df, col("x") |> cumulative_eval(first(element()) - last(element())^2))
+select(df, col("x") |> cumulative_eval((element() |> first) - (element() |> last)^2))
 ```
 """
 @wrap_expr_method cumulative_eval(expr::Expr, evaluation::Expr; min_samples::Integer = 1) polars_expr_cumulative_eval curried = true

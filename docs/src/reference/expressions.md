@@ -166,7 +166,7 @@ xor
 and
 ```
 
-The bits of integers, for each value or over all of them. The functions of a single number that `Base` has work for expressions too, such as `count_ones(col("x"))`:
+The bits of integers, for each value or over all of them. The functions of a single number that `Base` has work for expressions too, such as `col("x") |> count_ones`:
 
 ```@docs
 bitwise_count_ones
@@ -339,9 +339,9 @@ select(
 ```@example expressions
 select(
     df_math,
-    pow(col("x"), lit(2.0)) |> alias("squared"),
-    log(lit(2.0), col("x") |> abs) |> alias("log2"),
-    rem(col("x"), lit(3.0)) |> alias("rem3"),
+    (col("x") ^ 2) |> alias("squared"),
+    log(2, col("x") |> abs) |> alias("log2"),
+    (col("x") % 3) |> alias("rem3"),
 )
 ```
 
@@ -413,7 +413,7 @@ select(
 df_rep = DataFrame((; x = ["a", "b", "c", "d"]))
 select(
     df_rep,
-    replace(col("x"), lit(["a", "c"]), lit(["A", "C"])) |> alias("replaced"),
+    replace(col("x"), "a" => "A", "c" => "C") |> alias("replaced"),
     col("x") |> replace_strict("a", "A"; default = "?") |> alias("strict"),
 )
 ```
@@ -550,8 +550,8 @@ select(df_sample, col("x") |> sample_n(3; seed = 42))
 df_gather = DataFrame((; x = [10, 20, 30, 40]))
 select(
     df_gather,
-    gather(col("x"), lit([0, -1])) |> alias("first_last"),
-    gather_every(col("x"), 2) |> alias("every_other"),
+    col("x") |> gather([0, -1]) |> alias("first_last"),
+    col("x") |> gather_every(2) |> alias("every_other"),
 )
 ```
 

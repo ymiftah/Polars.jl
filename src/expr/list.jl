@@ -173,7 +173,7 @@ module Lists
         filter(expr::Polars.Expr, predicate::Polars.Expr)::Polars.Expr
 
     Filter elements in each list by a boolean expression, in which [`element`](@ref) stands for them:
-    `Lists.filter(col("x"), element() > 2)`.
+    `col("x") |> Lists.filter(element() > 2)`.
     """
     filter(expr::ExprLike, predicate::ExprLike) = apply(expr, Base.filter(element(), predicate))
     filter(predicate::ExprLike) = expr -> filter(expr, predicate)

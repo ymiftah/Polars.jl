@@ -244,7 +244,7 @@ module Strings
     Uses aho-corasick to replace many patterns, which are plain substrings and not regular expressions.
 
     - `patterns`: a vector of strings, or an expression with one list of them for all rows, such as
-      `implode(col("old"))`.
+      `col("old") |> implode`.
     - `replace_with`: as many strings, or one string for all patterns.
     - `ascii_case_insensitive`: Enable ASCII-aware case-insensitive matching. When this option is
       enabled, searching will be performed without respect to case for ASCII letters (a-z and A-Z) only.

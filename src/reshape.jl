@@ -91,7 +91,7 @@ for each group of `index`.
   columns of a query are known before it runs.
 - `agg`: how to aggregate the values of each group: one of `:min`, `:max`, `:first`, `:last`, `:sum`, `:mean`,
   `:median`, `:len` and `:item`, or an expression of [`element`](@ref), which stands for the values, such as
-  `sum(element()) / 2`. Without it, several values for the same `index` and `on` are an error.
+  `(element() |> sum) / 2`. Without it, several values for the same `index` and `on` are an error.
 - `maintain_order`: keep the order in which the values of `index` come.
 - `sort_columns`: sort the new columns by name, without `on_columns`.
 - `separator`, `column_naming`: the columns have the name of the value of `on`. With several `values`, or

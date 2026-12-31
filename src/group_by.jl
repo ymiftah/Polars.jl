@@ -139,7 +139,7 @@ aggregation and filtering afterwards.
 ```julia
 @chain df begin
     group_by("store")
-    having(sum(col("sales")) > 1000)
+    having((col("sales") |> sum) > 1000)
     agg(col("sales") |> mean)
 end
 ```

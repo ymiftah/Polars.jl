@@ -73,6 +73,9 @@ as the old library stays loaded (with Kaimon: `manage_repl`, `command="restart"`
 (`~/.cargo/registry/src/*/polars-*-0.55*/`), not Python's. What differs here is a `Note:` paragraph. They are
 for callers: no FFI, ownership or "why it is implemented so", which belongs in a comment.
 
+**Examples in docs and docstrings use `|>` for expressions**: `col("x") |> sum |> over("g")`, not
+`over(sum(col("x")), "g")`. Only what has no piped form (`round(expr, 2)`, `quantile(expr, 0.5)`) is a call. Frames use `@chain`.
+
 ## Gotchas: the C ABI
 
 - **`main` runs with the released library until the next release.** Never change the arguments of a released C

@@ -283,7 +283,7 @@ having
 ```@example dataframe
 @chain orders begin
     group_by("store"; maintain_order = true)
-    having(sum(col("qty")) > 2)
+    having((col("qty") |> sum) > 2)
     agg(col("price") |> mean)
 end
 ```

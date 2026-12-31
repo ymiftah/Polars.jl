@@ -200,7 +200,7 @@ otherwise it becomes `missing`.
 ```julia
 sizes = ["small", "medium", "large"]
 with_columns(df, col("size") |> cast_enum(sizes))
-filter(df, cast_enum(col("size"), sizes) >= "medium")
+filter(df, (col("size") |> cast_enum(sizes)) >= "medium")
 ```
 
 Note: the values of an `Enum` column are read as `String`s. The functions of

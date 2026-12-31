@@ -17,7 +17,7 @@ Polars.Categoricals.physical
 ```
 
 ```@example categoricals
-df = select(DataFrame((; fruit = ["apple", "pear", "apple", missing])), cast_categorical(col("fruit")))
+df = select(DataFrame((; fruit = ["apple", "pear", "apple", missing])), col("fruit") |> cast_categorical)
 select(
     df,
     col("fruit"),

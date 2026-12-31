@@ -43,7 +43,7 @@ Polars.Arrays.to_struct
 ```@example arrays
 points = select(
     DataFrame((; xyz = [[3, 1, 4], [1, 5, 9]])),
-    Lists.to_array(col("xyz"), 3),
+    col("xyz") |> Lists.to_array(3),
 )
 select(
     points,
@@ -59,8 +59,8 @@ select(
 ```@example arrays
 select(
     points,
-    Arrays.apply(col("xyz"), element() * 10) |> alias("times 10"),
-    Arrays.agg(col("xyz"), max(element()) - min(element())) |> alias("range"),
+    col("xyz") |> Arrays.apply(element() * 10) |> alias("times 10"),
+    col("xyz") |> Arrays.agg((element() |> max) - (element() |> min)) |> alias("range"),
 )
 ```
 

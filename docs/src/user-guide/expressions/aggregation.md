@@ -76,8 +76,8 @@ Expressions can be filtered and sorted *inside* `agg` without filtering the enti
     group_by("store"; maintain_order = true)
     agg(
         col("revenue") |> sum |> alias("all_revenue"),
-        (filter(col("revenue"), col("category") == "Coffee") |> sum) |> alias("coffee_revenue"),
-        (col("category") |> sort_by("revenue"; rev = true) |> first) |> alias("top_category"),
+        col("revenue") |> filter(col("category") == "Coffee") |> sum |> alias("coffee_revenue"),
+        col("category") |> sort_by("revenue"; rev = true) |> first |> alias("top_category"),
     )
     collect
 end
