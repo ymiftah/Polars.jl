@@ -145,7 +145,7 @@ lazy_frame_fn!(polars_lazy_frame_slice(df, offset: i64, len: usize) => {
         df.slice(offset, row_count(len))
     } else {
         // A slice that both begins and ends at a distance from the end. The streaming engine of
-        // polars 0.55, and with it every sink, may add rows after it. Only the start is safe there,
+        // polars 0.55, and with it every sink, may add rows after it (tested in `sort.jl`). Only the start is safe there,
         // so take everything from it on, then drop the last rows.
         let height = polars::prelude::len().cast(DataType::Int64);
         let row = int_range(lit(0i64), height.clone(), 1, DataType::Int64);
@@ -194,15 +194,8 @@ lazy_frame_fn!(
 );
 
 lazy_frame_fn!(
-    /// Whole-frame reductions -- `LazyFrame::sum`/`mean`/`min`/`max`/`median`/`std`/`var`/`quantile`
-    /// (`polars-lazy-0.54.4/src/frame/mod.rs`) are genuine methods on the Rust `LazyFrame` itself, not
-    /// something this crate composes from `with_columns` + a wildcard selector: unlike the naive
-    /// `select(lf, wildcard.sum())` composition, they are null-tolerant per column rather than
-    /// erroring the whole frame on the first unsupported dtype (e.g. a `String` column sums to `None`,
-    /// per each method's own doc comment) -- verified live before choosing this shape over the
-    /// wildcard one. Aggregated columns keep their original names. All eight are infallible plan-build
-    /// operations (validated at `collect`, not here), so -- like `polars_lazy_frame_sort`/`slice`
-    /// above -- they mutate through `mem::take` and return void rather than threading an error out.
+    /// Reductions of a whole frame. Unlike `select(all().sum())`, these methods of polars give a null
+    /// for a column whose dtype has no sum, such as `String`, instead of an error for the whole frame.
     polars_lazy_frame_sum(df) => df.sum()
 );
 

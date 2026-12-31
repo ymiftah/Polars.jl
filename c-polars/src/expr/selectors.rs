@@ -1,14 +1,7 @@
 use super::*;
 
-// ------------------------------------------------------------------------------------------
-// Selectors (py-polars' `polars.selectors` / `cs.*`) -- see
-// `plans/definitive_guide_gap_closure.md`'s Phase 2 for the full design writeup. A `Selector` is
-// just another `Expr` variant (`Expr::Selector(Selector)`), so these functions reuse the same
-// `polars_expr_t` handle/destructor/error conventions as every other `Expr`-producing function
-// above -- no new opaque pointer type is introduced. The Julia-side `Polars.Selectors.Selector`
-// wrapper stays entirely on the Julia side (`struct Selector; expr::Expr; end`), just carrying
-// the `Expr` handle these functions hand back.
-// ------------------------------------------------------------------------------------------
+// A `Selector` is just another variant of `Expr`, so these functions return a `polars_expr_t` as all others.
+// Only Julia has a type of its own for it, around such a handle.
 
 expr_fn!(polars_expr_selector_all() => Expr::Selector(Selector::Wildcard));
 
@@ -39,7 +32,7 @@ expr_fn!(
 );
 
 #[repr(C)]
-#[allow(dead_code)]
+#[allow(dead_code)] // the values are made in Julia
 pub enum polars_selector_match_kind_t {
     PolarsSelectorMatchKindRegex,
     PolarsSelectorMatchKindStartsWith,
@@ -51,7 +44,7 @@ pub enum polars_selector_match_kind_t {
 /// (`\ . + * ? ( ) | [ ] { } ^ $ # & - ~`). `regex-syntax` is only a transitive dependency here
 /// (reached via `polars_utils::regex_cache`, which backs `Selector::Matches`' own regex
 /// compilation), not a direct one, so this small inline table avoids adding it just for
-/// `regex::escape` -- matching CLAUDE.md's "the C ABI layer does the minimum possible" principle.
+/// `regex::escape`.
 fn escape_regex_literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -114,7 +107,7 @@ try_expr_fn!(
 /// Zero-argument `DataTypeSelector` leaves. `Datetime`/`Duration`/`List`/`Array` match any
 /// unit/timezone rather than a specific one; List/Array do not support inner-selector composition.
 #[repr(C)]
-#[allow(dead_code)]
+#[allow(dead_code)] // the values are made in Julia
 pub enum polars_dtype_selector_kind_t {
     PolarsDtypeSelectorKindNumeric,
     PolarsDtypeSelectorKindInteger,

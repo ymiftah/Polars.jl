@@ -194,7 +194,8 @@ c_enum! {
 }
 
 /// The rolling rank with a window that is larger than most columns. polars 0.55 reserves memory for the whole window,
-/// and a failure to do so ends the process, so this takes no more than it needs to cover the column from each row.
+/// and a failure to do so ends the process, so this takes no more than it needs to cover the column from each row. Tested in
+/// `rolling.jl`.
 fn rolling_rank_in_large_window(
     expr: Expr,
     options: RollingOptionsFixedWindow,

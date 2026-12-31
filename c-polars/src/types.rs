@@ -160,7 +160,7 @@ pub(crate) fn make_value(value: AnyValue<'_>) -> *mut polars_value_t {
 }
 
 #[repr(C)]
-#[allow(dead_code)]
+#[allow(dead_code)] // the values are made in Julia
 pub enum polars_csv_compression_t {
     PolarsCsvCompressionUncompressed,
     PolarsCsvCompressionGzip,
@@ -182,7 +182,7 @@ impl polars_csv_compression_t {
 }
 
 #[repr(C)]
-#[allow(dead_code)]
+#[allow(dead_code)] // the values are made in Julia
 pub enum polars_ipc_compression_t {
     PolarsIpcCompressionUncompressed,
     PolarsIpcCompressionLz4,
@@ -217,7 +217,7 @@ c_enum! {
 }
 
 #[repr(C)]
-#[allow(dead_code)]
+#[allow(dead_code)] // the values are made in Julia
 pub enum polars_parquet_compression_t {
     PolarsParquetCompressionUncompressed,
     PolarsParquetCompressionSnappy,
@@ -244,7 +244,7 @@ c_enum! {
 }
 
 #[repr(C)]
-#[allow(dead_code)]
+#[allow(dead_code)] // the values are made in Julia
 pub enum polars_engine_t {
     // 0 was the in-memory engine up to libpolars 0.7.0, which is what Auto means in polars 0.55. So
     // the default is safe to pass to that version; 2 isn't.
@@ -327,7 +327,7 @@ c_enum! {
 }
 
 #[repr(C)]
-#[allow(dead_code)]
+#[allow(dead_code)] // the values are made in Julia
 pub enum polars_fill_null_strategy_t {
     PolarsFillNullStrategyBackward,
     PolarsFillNullStrategyForward,
@@ -355,7 +355,7 @@ impl polars_fill_null_strategy_t {
 }
 
 #[repr(C)]
-#[allow(dead_code)]
+#[allow(dead_code)] // the values are made in Julia
 pub enum polars_concat_how_t {
     PolarsConcatHowVertical,
     PolarsConcatHowVerticalRelaxed,

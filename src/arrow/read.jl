@@ -2,7 +2,7 @@
 #
 # The opposite direction of arrow/write.jl. Ownership flips here: Rust/Arrow
 # owns the exported buffers, so `ExportedArray` defers/guards the `release` callback instead of
-# eagerly building one. See plans/zero_copy_rust_to_julia.md for the full design rationale.
+# eagerly building one.
 
 using .API:
     ArrowArray as CArrowArray,

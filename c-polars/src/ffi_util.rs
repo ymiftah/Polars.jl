@@ -51,9 +51,8 @@ pub(crate) fn export_field(field: ArrowField) -> ffi::ArrowSchema {
 
 /// Reads a `(ptr-array, n)` of borrowed `polars_series_t` handles into an owned `Vec<Column>`
 /// (each `Series` is cloned -- an `Arc`-refcount bump, not a data copy -- then converted via
-/// `.into_column()`; the handles remain owned by the caller). Modeled on `read_exprs` above, but
-/// yields `Vec<Column>` rather than `Vec<Series>` since `DataFrame::hstack` takes `&[Column]`, not
-/// `&[Series]` (confirmed, `polars-core-0.54.4/src/frame/mod.rs:514`).
+/// `.into_column()`; the handles remain owned by the caller). `Column`s,
+/// as that is what `DataFrame::hstack` takes.
 ///
 /// `n == 0` short-circuits without touching `series` (see `read_exprs` for why).
 pub(crate) unsafe fn read_series(series: *const *mut polars_series_t, n: usize) -> Vec<Column> {

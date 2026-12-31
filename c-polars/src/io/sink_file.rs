@@ -1,6 +1,6 @@
 //! The local files a sink writes to.
 //!
-//! polars opens the files of a sink by itself if given a path, but 0.55 then loses errors and files:
+//! polars 0.55 opens the files of a sink by itself if given a path, but then loses errors and files:
 //!
 //! - It closes a CSV or NDJSON file without asking tokio whether the last write has succeeded, so a
 //!   full disk goes unnoticed and leaves a truncated file.
@@ -10,6 +10,8 @@
 //! So the files are opened here. A [`SinkFile`] hands on every error, and is closed once the query is
 //! over. Windows removes a file only when nobody has it open anymore, so without that, what a failed
 //! query has written would still be there after Julia has removed it.
+//!
+//! Tested in `test/dataframe/io.jl`.
 
 use std::collections::HashMap;
 use std::fs::File;

@@ -67,7 +67,7 @@ fn read_json<R: polars::io::mmap::MmapBytesReader>(
 
 /// `df`, laid out so that the JSON writer of polars 0.55 gets it right: in one chunk, as it stops at
 /// the first one that is empty, and with lists that begin at the start of their buffers, as it mixes
-/// up the nulls inside of others.
+/// up the nulls inside of others. Tested in `json_io.jl` and `sink_ndjson.jl`.
 pub(crate) fn for_json(df: &DataFrame) -> DataFrame {
     let mut df = df.clone();
     df.rechunk_mut_par();

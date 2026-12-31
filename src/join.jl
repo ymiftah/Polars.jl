@@ -7,7 +7,7 @@ function _join(
         maintain_order::OptionName = :none
     )
     # No `slice` keyword: `JoinArgs.slice` panics unconditionally in this polars version
-    # ("impl error: slice is not handled", verified live against both the in-memory and
+    # ("impl error: slice is not handled", with both the in-memory and
     # `:streaming` engines) -- caught by `guard_error`'s `catch_unwind` rather than aborting the
     # process, but there is no working codepath behind it to expose. The FFI parameter stays
     # (always null here) so a future polars upgrade that fixes this needs only a Julia-side change.

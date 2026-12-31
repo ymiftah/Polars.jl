@@ -49,10 +49,7 @@ gen_horizontal!(polars_expr_concat_list, concat_list);
 
 try_expr_fn!(
     /// `pl.concat_str`: row-wise (horizontal) string concatenation across `exprs`, joined by
-    /// `separator`. Unlike the `_horizontal` reductions above, upstream's `concat_str` is infallible
-    /// (it just builds a `Function` plan node -- see `polars-plan-0.54.4/src/dsl/functions/concat.rs`,
-    /// no `polars_ensure!` anywhere in it), but we keep the same fallible ABI shape as its siblings
-    /// for uniformity rather than special-casing the one exception.
+    /// `separator`.
     polars_expr_concat_str(
         exprs: *const *const polars_expr_t,
         n: usize,
@@ -68,8 +65,7 @@ try_expr_fn!(
 
 try_expr_fn!(
     /// `pl.format`: fills a `{}`-templated format string with `exprs`, one per placeholder, in order.
-    /// Fallible: a mismatched placeholder/argument count raises rather than panicking (see
-    /// `polars-plan-0.54.4/src/dsl/functions/concat.rs::format_str`).
+    /// Another number of placeholders than of expressions is an error.
     polars_expr_format(
         fmt: *const u8,
         fmt_len: usize,
@@ -84,8 +80,6 @@ try_expr_fn!(
 
 try_expr_fn!(
     /// `pl.concat_arr`: horizontally concatenates `exprs` into a single fixed-size `Array` column.
-    /// Gated on `dtype-array` inside `concat_arr` itself (`feature_gated!`), already enabled for
-    /// `Expr::reshape` (Task 2 of this same plan).
     polars_expr_concat_arr(exprs: *const *const polars_expr_t, n: usize) => {
         let exprs = read_exprs(exprs, n);
         concat_arr(exprs)?

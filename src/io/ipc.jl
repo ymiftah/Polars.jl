@@ -50,12 +50,7 @@ function scan_ipc(
         allow_missing_columns::Bool = false,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
     )
-    # No `allow_extra_columns` keyword: verified live that polars' IPC multi-scan source ignores
-    # `extra_columns_policy` (it still raises with `ExtraColumnsPolicy::Ignore` set) in this
-    # polars version, unlike `scan_parquet`'s identical plumbing, which works correctly -- an
-    # upstream inconsistency between formats, not something fixable from `c-polars` without
-    # patching vendored polars. The FFI parameter stays (always `false` here) so a future polars
-    # upgrade that fixes this needs only a Julia-side change.
+    # The last one is `allow_extra_columns`, which polars 0.55 ignores for IPC files.
     options = (
         Nullable(n_rows), _str(row_index_name)..., row_index_offset, rechunk, cache, glob,
         _str(include_file_paths)..., Nullable(hive_partitioning), allow_missing_columns, false,

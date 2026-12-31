@@ -4,7 +4,6 @@
 //! every case here exercises a path where a slip invokes undefined behaviour or aborts the
 //! process. `cargo test` compiles the crate with the unit-test harness even though it is a
 //! `cdylib`, so the `extern "C"` entry points are callable directly by their module paths.
-#![allow(clippy::undocumented_unsafe_blocks)]
 
 mod batches;
 mod macros;

@@ -126,8 +126,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_parquet_sources(
     include_file_paths_len: usize,
     hive_partitioning: *const bool,
     // By pointer, not by value: an 11-byte all-`bool` struct passed by value here corrupted the
-    // ABI-adjacent `cloud_options`/`out` args when marshalled through Julia's `@ccall` -- see
-    // `plans/cast_policy_abi_fix.md`.
+    // ABI-adjacent `cloud_options`/`out` args when marshalled through Julia's `@ccall`.
     cast_policy: *const polars_cast_columns_policy_t,
     cloud_options: *const polars_cloud_options_t,
     out: *mut *mut polars_lazy_frame_t,
@@ -175,22 +174,14 @@ unsafe fn scan_parquet(
     include_file_paths: Option<PlSmallStr>,
     hive_partitioning: *const bool,
     // By pointer, not by value: an 11-byte all-`bool` struct passed by value here corrupted the
-    // ABI-adjacent `cloud_options`/`out` args when marshalled through Julia's `@ccall` -- see
-    // `plans/cast_policy_abi_fix.md`.
+    // ABI-adjacent `cloud_options`/`out` args when marshalled through Julia's `@ccall`.
     cast_policy: *const polars_cast_columns_policy_t,
 ) -> PolarsResult<LazyFrame> {
-    // `LazyFrame::scan_parquet` only builds a lazy DSL scan node (confirmed empirically in
-    // `tests/mod.rs`'s `scanning_and_collecting_a_malformed_file_returns_an_error_not_a_crash`: it
-    // returns `Ok` even for a garbage-content path) -- the actual file read/validation is
-    // deferred to schema resolution inside `collect`/`collect_schema`, which already carry
-    // `guard_error` from an earlier hardening pass. This function is still guarded as
-    // defense-in-depth: unlike a plain `col()`/`select()`-style DSL constructor, it *does*
-    // resolve `hive_partitioning`/path arguments eagerly, and upstream's scan-builder chain is
-    // less audited for panic-freedom than the simple expression constructors.
+    // This only makes the plan: a file that isn't Parquet is an error of `collect` or `collect_schema`.
     //
-    // This bypasses `ScanArgsParquet`/`LazyFrame::scan_parquet` (which hardcodes
+    // It bypasses `ScanArgsParquet`/`LazyFrame::scan_parquet` (which hardcodes
     // `cast_columns_policy: CastColumnsPolicy::ERROR_ON_MISMATCH`) and instead reimplements what
-    // `LazyParquetReader::finish()` does internally (polars-lazy-0.54.4/src/scan/parquet.rs),
+    // `LazyParquetReader::finish()` does internally,
     // substituting our own `cast_columns_policy`. Every other field below is a direct
     // transcription of that upstream method, not a new default.
     {

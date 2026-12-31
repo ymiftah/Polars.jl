@@ -117,8 +117,7 @@ expr_fn!(
 
 expr_fn!(
     /// `pl.len()`: the number of rows in the current context (a whole frame, or the current group
-    /// inside `agg`) -- infallible, just `Expr::Len` (`polars-plan-0.54.4/src/dsl/functions/mod.rs`),
-    /// ungated by any Cargo feature.
+    /// inside `agg`).
     polars_expr_len() => polars_plan::dsl::functions::len()
 );
 
@@ -290,7 +289,7 @@ expr_fn!(polars_expr_rle_id(expr: Expr) => expr.rle_id());
 
 /// `Expr::rle`, but the same code for both engines. The streaming one of polars 0.55 declares its
 /// struct as `value, len` and fills it as `len, value`, so that what follows takes the one for the
-/// other, such as numbers for strings.
+/// other, such as numbers for strings. Tested in `order_window.jl`.
 fn rle(expr: Expr) -> Expr {
     expr.apply_with_fmt_str(
         |column| polars_ops::series::rle(&column),
@@ -351,8 +350,7 @@ expr_fn!(
     /// The aggregation form of `item()`: errors if the expression evaluates to `!= 1` values, unless
     /// `allow_empty` is set, in which case zero values also succeeds (producing `null`). Distinct from
     /// `DataFrame`/`Series` `item()`, which is a `(1,1)`-shape accessor, not an aggregation -- the two
-    /// share a name upstream but are different functions (see `plans/parity/batch-2-aggregation-
-    /// statistics.md`'s Step-9 finding).
+    /// share a name upstream but are different functions.
     polars_expr_item(expr: Expr, allow_empty: bool) => expr.item(allow_empty)
 );
 
@@ -437,7 +435,7 @@ fn constant_list(expr: Expr) -> Expr {
 
 /// `expr`, laid out so that `is_in` and `list.contains` of polars 0.55 look at the right elements if
 /// it is a column of lists. They don't if the lists begin further on in their buffer, as after a
-/// `filter` or in all but the first part of a streamed column.
+/// `filter` or in all but the first part of a streamed column. Tested in `lists.jl`.
 fn trimmed_lists(expr: Expr) -> Expr {
     if matches!(expr, Expr::Literal(_) | Expr::Agg(_)) {
         return expr; // a single list, which polars has faster ways for
@@ -641,7 +639,7 @@ try_expr_fn!(polars_expr_truncate(expr: Expr, decimals: u32) => expr.truncate(de
 /// `by`, laid out so that the `max_by` and `min_by` of polars 0.55 look at the values of the right rows. They take a
 /// column for granted that stores one value per row, but polars may store only one if all are the same or
 /// there are none, and an aggregation has one per group. They then fail in `group_by`, or read the values of
-/// other groups or beyond the end of the column.
+/// other groups or beyond the end of the column. Tested in `aggregation.jl`.
 fn one_value_per_row(by: Expr, expr: &Expr) -> Expr {
     let mut inputs = vec![by];
     if !matches!(inputs[0], Expr::Column(_)) {
@@ -695,7 +693,7 @@ expr_fn!(polars_expr_bitwise_xor(expr: Expr) => expr.bitwise_xor());
 
 expr_fn!(polars_expr_cumulative_eval(expr: Expr, evaluation: Expr, min_samples: usize) => {
     // A constant is a single value to polars 0.55, not one per row. With `min_samples`, that fails a debug
-    // assertion, though a release build repeats the value. So this makes it depend on the row.
+    // assertion, though a release build repeats the value. So this makes it depend on the row. Tested in `math.jl`.
     let depends_on_row =
         (&evaluation).into_iter().any(|part| matches!(part, Expr::Element | Expr::Len));
     let evaluation = if depends_on_row || min_samples == 0 {

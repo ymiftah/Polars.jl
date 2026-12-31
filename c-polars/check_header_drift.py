@@ -3,8 +3,8 @@
 
 `include/polars.h` is generated from the Rust source by cbindgen, and `src/api/generated.jl` is
 generated *from* it (see CLAUDE.md -- never hand-edit either end). Generation is not automatic
-though: it runs via `regen_header.sh`, and cbindgen can only see the ~143 macro-generated
-`#[no_mangle]` functions through `-Zunpretty=expanded`. So a symbol that exists in Rust but never
+though: it runs via `regen_header.sh`, and cbindgen sees the many functions that a macro defines
+only through `-Zunpretty=expanded`. So a symbol that exists in Rust but never
 makes it into the header -- because regeneration was skipped, or the expansion silently missed it
 -- is invisible to the Julia side and untested, while a header declaration with no Rust definition
 is a link error waiting to happen. CI already checks header -> generated.jl; this checks
@@ -85,7 +85,7 @@ JL_FIELD = re.compile(r"^\s*(\w+)\s*::\s*(.+?)\s*$", re.MULTILINE)
 NO_MANGLE_FN = re.compile(
     r'#\[no_mangle\]\s*(?:#\[[^\]]*\]\s*)*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(\w+)',
 )
-# Most of the expr/series/value surface is macro-generated (`gen_impl_expr!(polars_expr_abs, ...)`),
+# Most of the expr/value surface is macro-generated (`expr_fn!(polars_expr_abs(...) => ...)`),
 # so the symbol name only ever appears as a macro argument. Any `some_macro!(polars_xxx, ...)`
 # invocation defines `polars_xxx`; the macro bodies themselves are matched by NO_MANGLE_FN above
 # but with the literal `$n` placeholder, which never collides with a real symbol name.

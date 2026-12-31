@@ -1,7 +1,7 @@
 // Unary negation (`-expr`). Not reachable by composing `0 .- expr` from the existing binary
 // `sub` -- that silently wraps on an unsigned column (e.g. `UInt8` `0-1` -> `255`) where
 // `Expr::neg` (via `FunctionExpr::Negate`) has its own per-dtype validation and correctly raises
-// instead (upstream `test_neg_unsigned_int`, live-verified both directions before writing this).
+// instead.
 expr_fn!(polars_expr_neg(expr: Expr) => -expr);
 
 expr_fn!(polars_expr_not(expr: Expr) => expr.not());

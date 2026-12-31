@@ -1,12 +1,5 @@
 use super::*;
 
-// ------------------------------------------------------------------------------------------
-// Meta (`Expr.meta()` introspection namespace) -- see
-// `plans/definitive_guide_gap_closure.md`'s Phase 3 for the full design writeup. `.meta()`
-// consumes its receiver by value (`MetaNameSpace(pub(crate) Expr)`), so every function here
-// clones `(*expr).inner` first, same as the `.struct_()`/`.dt()` namespace functions above.
-// ------------------------------------------------------------------------------------------
-
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_meta_is_column(expr: *const polars_expr_t) -> bool {
     (*expr).inner.clone().meta().is_column()

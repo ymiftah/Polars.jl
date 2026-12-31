@@ -35,11 +35,7 @@ expr_fn!(polars_expr_list_drop_nulls(a: Expr) => a.list().drop_nulls());
 
 expr_fn!(
     /// `Lists.eval`: runs `evaluation` once per row, with `element()` bound to that row's list values
-    /// -- the same primitive the crate already uses internally for `reverse`/`unique`/`unique_stable`
-    /// above, exposed directly. This is the multiplier for the "most of the list namespace is
-    /// missing" finding (`plans/parity/batch-9-lists-structs.md`): `all`/`any` have no dedicated
-    /// `ListNameSpace` method in this polars version at all and are *only* reachable this way
-    /// (`eval(element().all(ignore_nulls))`), and `n_unique`/`filter` compose the same way.
+    /// -- the same that `reverse` and `unique` above are made from.
     polars_expr_list_eval(a: Expr, evaluation: Expr) => a.list().eval(evaluation)
 );
 

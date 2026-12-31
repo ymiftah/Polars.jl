@@ -35,8 +35,6 @@ expr_fn!(polars_expr_dt_truncate(a: Expr, b: Expr) => a.dt().truncate(b));
 expr_fn!(polars_expr_dt_round(a: Expr, b: Expr) => a.dt().round(b));
 expr_fn!(polars_expr_dt_offset_by(a: Expr, b: Expr) => a.dt().offset_by(b));
 
-// Both variants are only ever produced on the Julia side (`@cenum`) and received here as a
-// C-ABI parameter value, never constructed by Rust itself -- a false positive for dead_code.
 c_enum! {
     pub enum polars_non_existent_t => NonExistent, fn to_non_existent {
         PolarsNonExistentRaise => Raise,

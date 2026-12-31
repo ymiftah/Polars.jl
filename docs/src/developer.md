@@ -187,13 +187,8 @@ ordering matters when relying on either option.
 through `UnifiedScanArgs` exactly like the existing `MissingColumnsPolicy` support. `scan_csv` has
 no equivalent for the same structural reason as its missing `hive_partitioning`: `LazyCsvReader::
 finish()` hardcodes `ExtraColumnsPolicy::Raise` internally with no builder method to override it.
-`scan_ipc` *does* thread the identical FFI parameter through `UnifiedScanArgs` — but verified live
-that polars' IPC multi-scan source (`polars-stream`'s `ForbidExtraColumns`) still raises even with
-`ExtraColumnsPolicy::Ignore` set, unlike parquet's identical plumbing, which works correctly. This
-looks like an upstream inconsistency between formats in polars 0.54.4, not something fixable from
-`c-polars` without patching vendored polars (which `CLAUDE.md` rules out) — the FFI parameter stays
-wired but is always passed `false` from `src/io/ipc.jl`, the same treatment `join`'s `slice` option
-gets in `src/join.jl`, so a future polars upgrade that fixes this needs only a Julia-side change.
+`scan_ipc` has none either, as polars 0.55 ignores the policy for IPC files and raises an error in any
+case. The C function has the parameter, so that Julia can use it once polars does.
 
 ## API design rationale
 
@@ -217,8 +212,14 @@ ergonomic point of currying — so these five stay in their full, non-curried fo
 *exported* Base submodule, so exporting `Meta` from `Polars` would make plain `using Polars`
 immediately ambiguous-error on the bare name `Meta` in the importing module.
 
-## Test coverage
+## Tests
 
-The test suite has real gaps — some operations have shipped with zero automated coverage in the
-past. When adding or modifying a wrapped operation, verify it end-to-end in a live Julia session
-rather than assuming it works because it compiles and the happy path looks right.
+Each function is tested with the inputs of its tests in py-polars, and with nulls, NaN, empty frames and
+columns of the wrong type, as these are where a call goes wrong. That it compiles and gives the right result
+once says little: run a new function in a Julia session with all of these first.
+
+`test/smoke.jl` runs with the released library too, since users of `main` have that one until the next
+release. `cargo test` in `c-polars` checks the memory safety of the C functions.
+
+A comment with "polars 0.55" marks a workaround for a bug of that version, in the code and in its test. When
+upgrading polars, remove each and see whether its test still passes.

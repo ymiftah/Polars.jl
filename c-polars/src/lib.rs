@@ -50,8 +50,7 @@
 //! optional, it must be non-null.
 #![allow(non_camel_case_types)]
 #![allow(clippy::missing_safety_doc)]
-// The hand-written `#[repr(C)]` enum mirrors (see CLAUDE.md's "Rust enums crossing the
-// boundary" convention) all share one prefix per type by design, and their `to_*` conversion
+// The `#[repr(C)]` mirrors of polars' enums all share one prefix per type by design, and their `to_*` conversion
 // methods take `self` by value since these are small Copy-able marker types -- both trip
 // idioms clippy expects from ordinary Rust enums.
 #![allow(clippy::enum_variant_names)]
@@ -257,10 +256,12 @@ fn load_unknown_extension_types_as_storage() {
 }
 
 /// Runs `f`, the body of a function that can fail, and returns its error or null. In it, `?` and
-/// `return Err("...".into())` take anything with a `to_string()`. Converts a Rust panic into a `polars_error_t` instead of letting it unwind across
-/// the `extern "C"` boundary (which aborts the whole host process). Upstream polars still
-/// `panic!`s for some feature-gated / codec paths (see CLAUDE.md), and this turns those into a
-/// catchable error on the Julia side rather than a hard crash.
+/// `return Err("...".into())` take anything with a `to_string()`.
+///
+/// Converts a Rust panic into a `polars_error_t` instead of letting it unwind across the `extern "C"`
+/// boundary (which aborts the whole host process). polars still `panic!`s in some places, such as for a
+/// function whose Cargo feature isn't enabled, and this turns those into an error in Julia rather than a
+/// hard crash.
 ///
 /// **Every entry point returning `*const polars_error_t` is wrapped in this** -- the rule is the
 /// signature, not a per-function judgement about which upstream calls look risky. `catch_unwind`
