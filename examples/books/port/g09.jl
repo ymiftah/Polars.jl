@@ -39,10 +39,10 @@ check(
 r = select(
     DataFrame((;)),
     (lit(true) > 0) |> alias("bool_num"),
-    (time(23, 58) > time(0, 0)) |> alias("time_time"),
+    (Polars.time(23, 58) > Polars.time(0, 0)) |> alias("time_time"),
     (datetime(1969, 7, 21; hour = 2, minute = 56) < date(1976, 7, 20)) |> alias("datetime_date"),
     (lit("5") < cast(lit(3), String)) |> alias("str_num"),
-    (Dt.time(datetime(1999, 1, 1)) != time(0, 0)) |> alias("datetime_time")
+    (Dt.time(datetime(1999, 1, 1)) != Polars.time(0, 0)) |> alias("datetime_time")
 )
 check("g09-14", transpose(r; keep_names_as = "comparison", new_col_names = ["allowed"]))
 x = 7

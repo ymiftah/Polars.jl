@@ -105,6 +105,8 @@ end
     r_direct5 = select(df, alias(Strings.extract(col("s"), lit("(\\w+)"), 1), "r"))
     r_curried5 = select(df, alias(col("s") |> Strings.extract("(\\w+)", 1), "r"))
     @test r_direct5[:r] == r_curried5[:r] == ["hello", "foo", "baz"]
+    patterns = DataFrame((; s = ["ab 12", "cd 34"], p = [raw"(\d+)", raw"([a-z]+)"]))
+    @test values_of(patterns, col("s") |> Strings.extract(col("p"), 1)) == ["12", "cd"]
 
     r_direct6 = select(df, alias(Strings.count_matches(col("s"), lit("o")), "r"))
     r_curried6 = select(df, alias(col("s") |> Strings.count_matches("o"), "r"))
@@ -120,6 +122,22 @@ end
     @test values(Selectors.by_name("x") |> filter(Selectors.by_name("paid"))) == [4, 3]
     for frame in (df, lazy(df))
         @test collect(collect(lazy(frame |> filter(col("x") < 3)))["x"]) == [2, 1]
+    end
+    # several predicates, as in Python
+    x, vip = col("x"), col("vip")
+    for piped in (x |> filter([x > 1, vip]), x |> filter((x > 1, vip)), x |> filter((x > 1) & vip))
+        @test values(piped) == [4, 3, 2]
+    end
+    for e in (filter(x, x > 1, vip), filter(x, [x > 1, vip]), filter(x, (x > 1, vip)), filter(x, x > 1, "vip"), filter(x, view([x > 1, vip], 1:2)))
+        @test values(e) == [4, 3, 2]
+    end
+    @test values(filter(x, split("paid,x", ',')[1])) == [4, 3] == values(filter(x, "paid"))
+    for frame in (df, lazy(df)), several in ([x > 1, vip], (x > 1, vip))
+        @test collect(collect(lazy(filter(frame, several)))["x"]) == [4, 3, 2] == collect(collect(lazy(frame |> filter(several)))["x"])
+    end
+    for mask in ([true, false, true, true], trues(4), (true, false, true, true))
+        @test_throws "use lit(mask)" filter(x, mask)
+        @test_throws "use lit(mask)" filter(df, mask)
     end
     out = agg(group_by(df, "paid"; maintain_order = true), col("x") |> filter(col("vip")) |> sum)
     @test collect(out["x"]) == [7, 2]
@@ -350,4 +368,52 @@ end
     @test values_of(df, col("l") |> Lists.apply(element() * 2)) == [[2i, 4i] for i in 1:5]
     @test values_of(df, col("x") |> gather([4, 0])) == [5, 1]
     @test values_of(df, col("x") |> top_k_by(2, col("x") * -1) |> sort) == [1, 2]
+end
+
+@testset "piped forms of the functions for operators" begin
+    df = DataFrame((; x = [1.0, 2.0, missing], y = [2.0, 1.0, 5.0], b = [true, false, true], s = ["x", "y", missing]))
+    x, y, b = col("x"), col("y"), col("b")
+    # With arguments that can't be swapped. A string is a column or a value, as next to the operator.
+    for (piped, direct) in (
+            (x |> add(1), x + 1), (x |> sub(1), x - 1), (x |> sub("y"), x - y), (x |> mul("y"), x * y), (x |> pow(2), x^2), (x |> pow(y), x^y),
+            (x |> eq(1), x == 1), (x |> eq(missing), x == missing), (col("s") |> eq("x"), col("s") == "x"), (x |> gt(1), x > 1), (x |> gt(y), x > y),
+            (b |> and(y > 1), b & (y > 1)), (b |> or("b"), b | b), (x |> arctan2("y"), arctan2(x, "y")), (x |> arctan2(1), arctan2(x, 1)),
+            (x |> dot(y), dot(x, y)), (Selectors.by_name("x") |> pow(2), x^2),
+        )
+        @test isequal(values_of(df, piped), values_of(df, direct))
+    end
+    @test isequal(values_of(df, x |> sub("y")), [-1.0, 1.0, missing]) && values_of(df, x |> dot(y)) == [4.0]
+    # `dot` is a function of LinearAlgebra: we only add to it what has our own types
+    @test_throws MethodError dot("y")
+end
+
+@testset "piped forms: tail, Dt.second, Structs.with_fields" begin
+    df = DataFrame((; x = 1:12, t = DateTime(2024) .+ Millisecond.(1500 .* (1:12)), s = [(a = i, b = 2i) for i in 1:12]))
+    @test values_of(df, col("x") |> tail(2)) == [11, 12] == values_of(df, col("x") |> tail |> tail(2))
+    @test columns_of(df |> tail(2)) == columns_of(tail(df, 2))
+    @test collect(lazy(df) |> tail(1))[:x] == [12]
+    @test values_of(df, col("t") |> Dt.second(; fractional = true) |> head(2)) == [1.5, 3.0]
+    @test values_of(df, col("t") |> Dt.second |> head(2)) == [1, 3]
+    double = Structs.field_by_name(col("s"), "a") * 2
+    @test values_of(df, col("s") |> Structs.with_fields(; c = double) |> head(1)) == [(a = 1, b = 2, c = 2)]
+end
+
+@testset "piped forms with an option by position, as in Python" begin
+    df = DataFrame((; x = [1.0, missing, 4.0, 5.0], l = [[i, 2i, 3i] for i in 1:4], t = [Date(2024, 1, i) for i in 1:4], n = [1, 1, 0, 0]))
+    x, l = col("x"), col("l")
+    @test values_of(df, x |> interpolate("nearest")) == [1.0, 4.0, 4.0, 5.0] == values_of(df, x |> interpolate(:nearest))
+    @test isequal(values_of(df, x |> gather_every(2, 1)), [missing, 5.0])
+    @test values_of(df, l |> Lists.gather_every(2, 1)) == [[2i] for i in 1:4]
+    @test values_of(df, l |> Lists.gather_every(2, "n")) == values_of(df, Lists.gather_every(l, 2; offset = "n"))
+    @test values_of(df, l |> Lists.gather_every(2, col("n"))) == values_of(df, Lists.gather_every(l, 2; offset = "n"))
+    @test isequal(values_of(df, x |> is_between(1, 4, "right")), [false, missing, true, false])
+    @test isequal(values_of(df, x |> is_between(1, 4, :left)), [true, missing, false, false])
+    @test values_of(df, col("t") |> is_between(Date(2024, 1, 2), Date(2024, 1, 3), "none")) == [false, false, false, false]
+    @test values_of(df, col("n") |> is_between("n", 1, "left")) == [false, false, true, true]
+    @test values_of(df, col("n") |> rank("dense")) == [2, 2, 1, 1] == rank(df["n"], "dense")
+    @test values_of(df, col("n") |> rank(:dense; descending = true)) == [1, 1, 2, 2]
+    @test values_of(df, col("n") |> Polars.sample(3; seed = 1)) == values_of(df, Polars.sample(col("n"), 3; seed = 1))
+    @test size(df |> Polars.sample(3)) == (3, 4)
+    # With an expression first, it is the call for this column, and not the piped form.
+    @test values_of(df, is_between(col("n"), 0, "n")) == [true, true, true, true]
 end

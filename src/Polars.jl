@@ -1,6 +1,6 @@
 module Polars
 
-import Arrow, DataAPI, DataDecimals, Durations, PrecompileTools, PrettyTables, Tables
+import Arrow, DataAPI, DataDecimals, Durations, LinearAlgebra, PrecompileTools, PrettyTables, Tables
 using Arrow: ArrowTypes
 using DataDecimals: Decimal
 
@@ -13,9 +13,8 @@ const PhysicalDType = Union{
 
 const ColId = Union{AbstractString, Symbol}
 
-nomissing(::Type{Missing}) = Missing # the Null dtype
-nomissing(::Type{MaybeMissing{T}}) where {T} = T
-nomissing(::Type{T}) where {T} = T
+"""`T` without `Missing`, unless that is all there is, as for the Null dtype."""
+nomissing(::Type{T}) where {T} = T === Missing ? Missing : nonmissingtype(T)
 
 """Where [`_write_callback`](@ref) writes to, and the exception that stopped it, if any."""
 mutable struct _WriteTarget
@@ -78,7 +77,7 @@ using Statistics
 # the same function wherever it comes from, and `using Polars, DataFrames` or `using Polars, Random` leaves
 # no name undefined for being exported twice.
 import DataAPI: innerjoin, leftjoin, rightjoin, outerjoin, semijoin, antijoin, crossjoin, describe
-import LinearAlgebra: dot, rank
+import LinearAlgebra: dot
 import Random: shuffle
 
 include("./handles.jl")

@@ -4,7 +4,7 @@ Polars.jl wraps the same Rust library as Python Polars. A query is made of the s
 
 Three things are enough to read them:
 
-- **A method is a function.** `pl.col("qty").sum()` is `sum(col("qty"))`, or `col("qty") |> sum` in the order of Python. For a frame, `df.sort("price")` is `sort(df, "price")`.
+- **The `.` before a method is a `|>`.** `pl.col("qty").sum().alias("total")` is `col("qty") |> sum |> alias("total")`. A method of a frame is a function with the frame first: `df.sort("price")` is `sort(df, "price")`.
 - **A namespace is a module.** `.str` is `Strings`, `.dt` is `Dt`, `.list` is `Lists`, `.struct` is `Structs`, and `polars.selectors` is `Selectors`.
 - **`None` is `missing`.** Square brackets count from 1, as everywhere in Julia, and functions count from 0, as in Python.
 
@@ -82,6 +82,8 @@ with_columns(
 )
 ```
 
+`round` with a number of digits is one of the few functions that take the expression as an argument instead of after a `|>`, since the name is Julia's. [Curried forms for pipe-based composition](@ref) lists them.
+
 ## Filter and sort
 
 `@chain` puts the frame into the first argument of each line, so that a chain of methods keeps its order:
@@ -122,7 +124,7 @@ filter(orders, (col("qty") > 2) | ~(col("product") == "tea"))
     .agg(
         pl.len().alias("orders"),
         pl.col("qty").sum(),
-        pl.col("price").mean().round(2).alias("mean_price"),
+        pl.col("price").mean().alias("mean_price"),
         pl.col("qty").filter(pl.col("product") == "tea").sum().alias("tea"),
         pl.col("product").sort_by("price").last().alias("dearest"),
         revenue=(pl.col("qty") * pl.col("price")).sum(),
@@ -137,7 +139,7 @@ filter(orders, (col("qty") > 2) | ~(col("product") == "tea"))
     agg(
         len() |> alias("orders"),
         col("qty") |> sum,
-        round(mean(col("price")), 2) |> alias("mean_price"),
+        col("price") |> mean |> alias("mean_price"),
         col("qty") |> filter(col("product") == "tea") |> sum |> alias("tea"),
         col("product") |> sort_by("price") |> last |> alias("dearest");
         revenue = (col("qty") * col("price")) |> sum,
@@ -153,7 +155,7 @@ orders.select(
     "store",
     "price",
     pl.col("price").rank("dense", descending=True).over("store").alias("rank"),
-    (pl.col("price") / pl.col("price").sum().over("store")).round(3).alias("share"),
+    (pl.col("price") / pl.col("price").sum().over("store")).alias("share"),
     pl.col("price").cum_sum().over("store", order_by="day").alias("running"),
     pl.col("price").diff().over("store").alias("change"),
 )
@@ -164,8 +166,8 @@ select(
     orders,
     "store",
     "price",
-    col("price") |> rank(; method = "dense", descending = true) |> over("store") |> alias("rank"),
-    round(col("price") / over(sum(col("price")), "store"), 3) |> alias("share"),
+    col("price") |> rank("dense"; descending = true) |> over("store") |> alias("rank"),
+    (col("price") / (col("price") |> sum |> over("store"))) |> alias("share"),
     col("price") |> cum_sum |> over("store"; order_by = "day") |> alias("running"),
     col("price") |> diff |> over("store") |> alias("change"),
 )
@@ -202,7 +204,7 @@ rates = pl.DataFrame({"since": [date(2024, 1, 1), date(2024, 3, 1)], "rate": [1.
     orders
     .select("id", "day", "price")
     .join_asof(rates, left_on="day", right_on="since")
-    .with_columns(usd=(pl.col("price") * pl.col("rate")).round(2))
+    .with_columns(usd=pl.col("price") * pl.col("rate"))
 )
 ```
 
@@ -211,7 +213,7 @@ rates = DataFrame((; since = [Date(2024, 1, 1), Date(2024, 3, 1)], rate = [1.08,
 @chain orders begin
     select("id", "day", "price")
     join_asof(rates; left_on = "day", right_on = "since")
-    with_columns(; usd = round(col("price") * col("rate"), 2))
+    with_columns(; usd = col("price") * col("rate"))
 end
 ```
 
@@ -369,7 +371,7 @@ A length of time can also be a period of Julia: `every = Month(1)`.
 ```python
 orders.select(
     "day",
-    pl.col("price").rolling_mean(window_size=3, min_samples=1).round(2).alias("last 3 orders"),
+    pl.col("price").rolling_mean(window_size=3, min_samples=1).alias("last 3 orders"),
     pl.col("price").rolling_sum_by("day", window_size="30d").alias("last 30 days"),
 )
 ```
@@ -378,7 +380,7 @@ orders.select(
 select(
     orders,
     "day",
-    round(rolling_mean(col("price"); window_size = 3, min_samples = 1), 2) |> alias("last 3 orders"),
+    col("price") |> rolling_mean(3; min_samples = 1) |> alias("last 3 orders"),
     col("price") |> rolling_sum_by("day", Day(30)) |> alias("last 30 days"),
 )
 ```
@@ -418,7 +420,7 @@ orders.select(
 select(
     orders,
     "product",
-    map_elements(reverse, col("product"); return_type = String) |> alias("backwards"),
+    col("product") |> map_elements(reverse; return_type = String) |> alias("backwards"),
 )
 ```
 

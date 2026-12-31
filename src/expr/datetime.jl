@@ -156,6 +156,7 @@ module Dt
         seconds = Expr(API.polars_expr_dt_second(expr))
         return fractional ? cast(seconds, Float64) + nanosecond(expr) / 1.0e9 : seconds
     end
+    @curry second(; fractional::Bool = false)
     export second
 
     @wrap_expr_method total_seconds(expr::Expr; fractional::Bool = false) polars_expr_dt_total_seconds "Total number of whole seconds represented by each Duration value in `expr` (truncated toward zero). Pass `fractional=true` for the exact value as a `Float64` instead." curried = true

@@ -64,11 +64,14 @@ for (jl_name, how, description) in (
       guarantee), `:left`, `:right`, `:left_right` (left order first, right as the tiebreak), or
       `:right_left`.
     """
+    for F in (:DataFrame, :LazyFrame) # both of them are of the same kind
+        @eval begin
+            $jl_name(a::$F, b::$F; on = nothing, left_on = on, right_on = on, kwargs...) =
+                $jl_name(a, b, _join_keys($(QuoteNode(jl_name)), left_on, right_on)...; kwargs...)
+            $jl_name(a::$F, b::$F, expr; kwargs...) = $jl_name(a, b, expr, expr; kwargs...)
+        end
+    end
     @eval begin
-        $jl_name(a::Union{DataFrame, LazyFrame}, b::Union{DataFrame, LazyFrame}; on = nothing, left_on = on, right_on = on, kwargs...) =
-            $jl_name(a, b, _join_keys($(QuoteNode(jl_name)), left_on, right_on)...; kwargs...)
-        $jl_name(a::Union{DataFrame, LazyFrame}, b::Union{DataFrame, LazyFrame}, expr; kwargs...) =
-            $jl_name(a, b, expr, expr; kwargs...)
         $jl_name(a::DataFrame, b::DataFrame, exprs_a, exprs_b; kwargs...) =
             $jl_name(lazy(a), lazy(b), exprs_a, exprs_b; kwargs...) |> collect
         $jl_name(a::LazyFrame, b::LazyFrame, expr_a, expr_b; kwargs...) =

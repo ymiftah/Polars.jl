@@ -24,7 +24,7 @@ In Polars.jl, expressions are chained left-to-right with `|>`, matching the `.me
 col("weight") |> fill_null(0.0) |> mean |> alias("avg_weight")
 ```
 
-Unary functions (`mean`, `sum`, `abs`, `Dt.year`, `Strings.lowercase`, ...) work with `|>` automatically. Most multi-argument and keyword expression functions also provide a curried form (`alias("avg_weight")`, `fill_null(0.0)`, `is_in([1, 2])`, `over("group")`, ...) specifically for pipe composition.
+Unary functions (`mean`, `sum`, `abs`, `Dt.year`, `Strings.lowercase`, ...) work with `|>` automatically. Nearly all functions with more arguments or options also have a curried form (`alias("avg_weight")`, `fill_null(0.0)`, `is_in([1, 2])`, `over("group")`, ...) specifically for pipe composition.
 
 ## Contexts
 
@@ -113,7 +113,7 @@ filter(
 ```@example expr-contexts
 @chain df begin
     group_by(
-        fld(col("birthdate") |> Dt.year, 10) * 10 |> alias("decade");
+        ((col("birthdate") |> Dt.year) ÷ 10 * 10) |> alias("decade");
         maintain_order = true,
     )
     agg(col("name"))
@@ -127,7 +127,7 @@ You can group by multiple expressions and compute multiple aggregations at once:
 ```@example expr-contexts
 @chain df begin
     group_by(
-        fld(col("birthdate") |> Dt.year, 10) * 10 |> alias("decade"),
+        ((col("birthdate") |> Dt.year) ÷ 10 * 10) |> alias("decade"),
         (col("height") < 1.7) |> alias("short"),
         maintain_order = true,
     )

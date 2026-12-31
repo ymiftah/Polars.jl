@@ -96,7 +96,7 @@ Polars also supports *expression expansion*, where a single expression applies t
 result = select(
     df,
     col("name"),
-    round(col("weight", "height") * 0.95, 2) |> suffix("-5%"),
+    (col("weight", "height") * 0.95) |> suffix("-5%"),
 )
 ```
 
@@ -137,7 +137,7 @@ result = filter(
 ```@example getting-started
 result = @chain df begin
     group_by(
-        fld(col("birthdate") |> Dt.year, 10) * 10 |> alias("decade");
+        ((col("birthdate") |> Dt.year) ÷ 10 * 10) |> alias("decade");
         maintain_order = true,
     )
     agg(
@@ -158,7 +158,7 @@ Contexts chain naturally with `@chain` from Chain.jl, while individual expressio
 result = @chain df begin
     lazy
     with_columns(
-        fld(col("birthdate") |> Dt.year, 10) * 10 |> alias("decade"),
+        ((col("birthdate") |> Dt.year) ÷ 10 * 10) |> alias("decade"),
         col("name") |> Strings.split(" ") |> Lists.first,
     )
     select(exclude("birthdate"))
@@ -212,4 +212,4 @@ concat([df, df3])
 See [Joins and concatenation](@ref) for the full set of join algorithms and horizontal/vertical stacking operations.
 
 !!! tip "Style conventions in this documentation"
-    Throughout this documentation, **expressions use the piped API (`|>`)** (e.g. `col("x") |> mean |> alias("avg_x")`), which reads left-to-right just like Python and Rust Polars. Multi-step **frame pipelines use `@chain`** from Chain.jl. Every expression function also supports a direct functional call (`alias(mean(col("x")), "avg_x")`) when needed.
+    Throughout this documentation, **expressions use the piped API (`|>`)** (e.g. `col("x") |> mean |> alias("avg_x")`), which reads left-to-right just like Python and Rust Polars. Multi-step **frame pipelines use `@chain`** from Chain.jl. A few functions whose name is Julia's, such as `round(expr, 2)` and `quantile(expr, 0.5)`, only take the expression as an argument.

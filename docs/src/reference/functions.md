@@ -124,7 +124,7 @@ select(df_fmt, format("{} is {}", col("name"), col("age")) |> alias("greeting"))
 datetime
 duration
 date
-Base.time(::Union{Real, Polars.Expr}, ::Union{Real, Polars.Expr}, ::Union{Real, Polars.Expr}, ::Union{Real, Polars.Expr})
+Polars.time
 from_epoch
 ```
 

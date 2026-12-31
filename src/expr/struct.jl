@@ -31,6 +31,7 @@ module Structs
 
     """
         with_fields(expr::Polars.Expr, fields::Polars.Expr...; named_fields...)::Polars.Expr
+        with_fields(; named_fields...)::Base.Callable
 
     Adds or overwrites fields of the struct in `expr` with each (aliased) expression in `fields`
     (referencing existing fields via `field_by_name`/`field_by_index` on the struct itself), leaving
@@ -38,12 +39,15 @@ module Structs
     overwritten in place (count/order unchanged); an alias with no matching field is appended as a
     new field instead.
 
-    A keyword gives its name to a field: `with_fields(x; double = field_by_name(x, "a") * 2)`.
+    A keyword gives its name to a field: `x |> with_fields(; double = field_by_name(x, "a") * 2)`.
+
+    Note: with `|>`, there are only keywords. What comes first in `with_fields(x, y)` is the struct.
     """
     function with_fields(expr::ExprLike, fields::ExprLike...; named_fields...)
         fields = Expr[fields..., _named_exprs(named_fields)...]
         return Expr(API.polars_expr_struct_with_fields(expr, fields, length(fields)))
     end
+    with_fields(; named_fields...) = expr -> with_fields(expr; named_fields...)
 
     """
         json_encode(expr::Polars.Expr)::Polars.Expr

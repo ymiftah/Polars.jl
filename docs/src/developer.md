@@ -201,7 +201,7 @@ internal `Base` binding. The product aggregation faces the same collision under 
 like `sum`/`mean`.
 
 Functions with more than one argument have a curried form for pipe-based composition, but some —
-`log`, `rem`, `replace`, `diff`, `round`, `tail`, `quantile`, `std`, `var`, `shuffle`, `dot` — deliberately
+`log`, `rem`, `replace`, `diff`, `round`, `quantile`, `std`, `var`, `sort`, `unique`, `shuffle` — deliberately
 don't. These are names of `Base` or a standard library,
 and a curry useful for plain numeric literals would need an untyped argument (e.g. a hypothetical
 `log(2)` curry accepting a bare `Int`). Julia always prefers `Base`'s own concrete-type methods
@@ -209,7 +209,9 @@ over a package addition, so this wouldn't raise a dispatch *ambiguity* error —
 be real type piracy, claiming argument combinations `Base` currently leaves undefined and silently
 changing global `Base` behavior outside this package's own types. A curry typed narrowly to `Expr`
 would avoid the piracy but would then only accept already-constructed `Expr`s, defeating the
-ergonomic point of currying — so these stay in their full, non-curried form.
+ergonomic point of currying — so these stay in their full, non-curried form. `dot` is the exception, as what
+comes second is a column anyway: `col("x") |> dot(col("y"))`. The error for `expr |> round(2)` says what to
+write instead (`_method_hint` in `src/hints.jl`).
 
 `Polars.Meta` is never exported from `Polars`, unlike `Lists`/`Strings`/`Dt`/`Structs`/`Selectors`
 — always reached fully qualified as `Polars.Meta.output_name(...)` etc. `Base.Meta` is itself an
@@ -224,6 +226,19 @@ once says little: run a new function in a Julia session with all of these first.
 
 `test/smoke.jl` runs with the released library too, since users of `main` have that one until the next
 release. `cargo test` in `c-polars` checks the memory safety of the C functions.
+
+`test/aqua.jl` checks with Aqua.jl that no call is ambiguous and that no method takes only types of others, without
+exceptions. [JET.jl](https://github.com/aviatesk/JET.jl) isn't part of the tests, as its results change with each
+version of Julia. It finds nothing in our code, which can be checked with
+
+```julia
+using JET, Polars
+report_package(Polars; target_modules = (Polars,))
+```
+
+A report usually means that Julia can't tell the type of a value. The common causes are a variable that is assigned
+twice and used in a closure, and an indexed or stored value of type `Any`: use a second name, or say the type, as in
+`agg(gb)::DataFrame`.
 
 A comment with "polars 0.55" marks a workaround for a bug of that version, in the code and in its test. When
 upgrading polars, remove each and see whether its test still passes.

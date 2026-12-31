@@ -120,7 +120,7 @@ function _copy_to_series(::Type{T}, values::Vector{Union{Missing, T}}) where {T}
     return _copy_to_series(T, T[coalesce(value, zero(T)) for value in values], valid)
 end
 _copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T} =
-    polars_series_new_primitive(_plain_value_type_code(T), values, valid, length(values))
+    polars_series_new_primitive(_plain_value_type_code(T)::polars_value_type_t, values, valid, length(values))
 
 """
     map_batches(f, expr; return_type=nothing, elementwise=false, returns_scalar=false)::Polars.Expr

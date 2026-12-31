@@ -73,6 +73,9 @@ as the old library stays loaded (with Kaimon: `manage_repl`, `command="restart"`
 (`~/.cargo/registry/src/*/polars-*-0.55*/`), not Python's. What differs here is a `Note:` paragraph. They are
 for callers: no FFI, ownership or "why it is implemented so", which belongs in a comment.
 
+**Examples in docs and docstrings use `|>` for expressions**: `col("x") |> sum |> over("g")`, not
+`over(sum(col("x")), "g")`. Only what has no piped form (`round(expr, 2)`, `quantile(expr, 0.5)`) is a call. Frames use `@chain`.
+
 ## Gotchas: the C ABI
 
 - **`main` runs with the released library until the next release.** Never change the arguments of a released C
@@ -122,7 +125,8 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 - **Queries with Julia functions run on polars' threads.** Don't add another way to run a query without reading
   the headers of `query.rs` and `udf.rs`, and "Memory management & concurrency" in `developer.md`: the usual result is a hang.
 - **Handles aren't thread-safe.**
-- **An extension can only add methods**, so its hook in `src/` is a function without any (`arrow/schema.jl`).
+- **An extension can only add methods**, never replace one: its hook in `src/` has a method for any argument, and the
+  extension adds a narrower one (`_zoned_type` in `arrow/schema.jl`).
 - CSV scans have no `hive_partitioning`, and only Parquet scans can ignore extra columns: limits of polars.
 
 ## Gotchas: Windows

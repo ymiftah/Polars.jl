@@ -112,44 +112,44 @@ read_ndjson(source; kwargs...) = collect(scan_ndjson(source; kwargs...))
 
 """
     write_json(io::IO, df::DataFrame)
-    write_json(path::String, df::DataFrame)
+    write_json(path::AbstractString, df::DataFrame)
 
 Writes `df` as a single top-level JSON array of objects. The frame can also come first, as in `write_json(df, path)`.
 
-For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.json"`) is
+For the `path::AbstractString` method, a path containing `"://"` (e.g. `"s3://bucket/out.json"`) is
 rejected with an error -- there is no cloud-sink counterpart for plain JSON (matching upstream:
 only NDJSON has a streaming sink, see [`sink_ndjson`](@ref)).
 """
 function write_json(io::IO, df::DataFrame)
     return _write_through((user, callback) -> polars_dataframe_write_json(df, user, callback), io)
 end
-function write_json(p::String, df::DataFrame)
+function write_json(p::AbstractString, df::DataFrame)
     _check_local(p, "write_json", " only; there is no cloud sink for plain JSON")
     return _overwriting(p -> open(io -> write_json(io, df), p, "w"), p)
 end
-write_json(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_json(target, df; options...) # as in Python
+write_json(df::DataFrame, target::Union{IO, AbstractString}) = write_json(target, df) # as in Python
 
 """
     write_ndjson(io::IO, df::DataFrame)
-    write_ndjson(path::String, df::DataFrame)
+    write_ndjson(path::AbstractString, df::DataFrame)
 
 Writes `df` as newline-delimited JSON (NDJSON/JSON Lines). The frame can also come first, as in `write_ndjson(df, path)`.
 
-For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.jsonl"`) is
+For the `path::AbstractString` method, a path containing `"://"` (e.g. `"s3://bucket/out.jsonl"`) is
 rejected with an error pointing at [`sink_ndjson`](@ref) instead of silently writing a local file.
 """
 function write_ndjson(io::IO, df::DataFrame)
     return _write_through((user, callback) -> polars_dataframe_write_ndjson(df, user, callback), io)
 end
-function write_ndjson(p::String, df::DataFrame)
+function write_ndjson(p::AbstractString, df::DataFrame)
     _check_local(p, "write_ndjson", "; use sink_ndjson for cloud URIs")
     return _overwriting(p -> open(io -> write_ndjson(io, df), p, "w"), p)
 end
-write_ndjson(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ndjson(target, df; options...) # as in Python
+write_ndjson(df::DataFrame, target::Union{IO, AbstractString}) = write_ndjson(target, df) # as in Python
 
 """
-    sink_ndjson(lf::LazyFrame, path::String; kwargs...)
-    sink_ndjson(df::DataFrame, path::String; kwargs...)
+    sink_ndjson(lf::LazyFrame, path::AbstractString; kwargs...)
+    sink_ndjson(df::DataFrame, path::AbstractString; kwargs...)
 
 Executes the query and writes the result directly to a newline-delimited JSON (NDJSON) file via
 the streaming engine, without materializing the full result in memory.
@@ -164,9 +164,9 @@ the streaming engine, without materializing the full result in memory.
 Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
 also be one that the query reads.
 """
-sink_ndjson(df::DataFrame, path::String; kwargs...) = sink_ndjson(lazy(df), path; kwargs...)
+sink_ndjson(df::DataFrame, path::AbstractString; kwargs...) = sink_ndjson(lazy(df), path; kwargs...)
 function sink_ndjson(
-        lf::LazyFrame, path::String;
+        lf::LazyFrame, path::AbstractString;
         mkdir::Bool = false,
         maintain_order::Bool = true,
         storage_options::StorageOptions = nothing

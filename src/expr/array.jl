@@ -126,7 +126,7 @@ module Arrays
 
     Run `evaluation` on the items of every subarray, which are [`element`](@ref Polars.element) in it. The
     result has as many items for every row, unless `as_list` is `true`, which gives lists:
-    `Arrays.apply(col("x"), element() |> drop_nulls; as_list = true)`. This is `arr.eval` of polars.
+    `col("x") |> Arrays.apply(element() |> drop_nulls; as_list = true)`. This is `arr.eval` of polars.
 
     Use [`Arrays.agg`](@ref Polars.Arrays.agg) if there is a single result for every subarray.
     """

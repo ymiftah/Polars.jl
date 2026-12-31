@@ -592,6 +592,7 @@ end
         df = DataFrame(Tables.table(ones(shape); header))
         @test size(df) == shape
         @test DataFrame(Tables.table(Tables.matrix(df); header)) == df
+        @test Matrix(df) == Tables.matrix(df) && size(Matrix(DataFrame())) == (0, 0)
     end
     # a column of fixed-width vectors is a cast from a list
     df = select(DataFrame((; a = [collect(0:4), collect(5:9)])), Lists.to_array(col("a"), 5))

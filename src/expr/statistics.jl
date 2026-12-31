@@ -190,6 +190,7 @@ function sample(expr::ExprLike, count = nothing; n = count, fraction = nothing, 
     return fraction === nothing ? sample_n(expr, something(n, 1); options...) : sample_frac(expr, fraction; options...)
 end
 sample(; options...) = expr -> sample(expr; options...)
+sample(n::Integer; options...) = expr -> sample(expr, n; options...)
 
 """
     Polars.mode(expr::Polars.Expr; maintain_order::Bool=false)::Polars.Expr
@@ -265,7 +266,8 @@ function rank(
 end
 rank(expr::ExprLike, method::OptionName; options...) = rank(expr; method, options...)
 rank(; options...) = expr -> rank(expr; options...)
-rank(series::Series; options...) = select(DataFrame([series]), rank(col("*"); options...))[1] # not that of LinearAlgebra, which is 1
+rank(method::OptionName; options...) = rank(; method, options...)
+rank(series::Series, method...; options...) = _select_column(series, rank(nth(0), method...; options...))
 
 export rank
 

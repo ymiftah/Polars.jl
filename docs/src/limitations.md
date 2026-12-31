@@ -38,7 +38,7 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **No `slice` keyword on joins:** upstream Polars panics on `JoinArgs.slice` in this version; apply `head`, `tail`, or `slice` after the join instead.
 - **`select` after `crossjoin` + `filter` on suffixed columns:** filtering on a suffixed column from a `crossjoin` and dropping that column in an immediately following `select` can raise a "not found" error. Keep the filtered column in `select` or `collect` before selecting.
 - **`arg_sort_by` with several columns in groups:** in `agg` and `over`, the positions are wrong, or `gather` fails with them, in Python too. For the order by several columns, combine these in a struct: `arg_sort_by(as_struct("a", "b"))`.
-- **No `rolling_rank_by`:** upstream Polars gives wrong ranks if rows share a time and one of them is null, or if the time column isn't sorted. For a window of a number of rows, use [`rolling_rank`](@ref). For one of a length of time, use [`rank`](@ref) with [`rolling`](@ref) of an expression: `rank(col("x"); method = :average) |> last |> rolling("t"; period = "2d")`, on a sorted column without equal times.
+- **No `rolling_rank_by`:** upstream Polars gives wrong ranks if rows share a time and one of them is null, or if the time column isn't sorted. For a window of a number of rows, use [`rolling_rank`](@ref). For one of a length of time, use [`rank`](@ref) with [`rolling`](@ref) of an expression: `col("x") |> rank(; method = :average) |> last |> rolling("t"; period = "2d")`, on a sorted column without equal times.
 - **`cumulative_eval` with `min_samples = 0`:** the result has one row less than the column, in Python too. Use 1, the default.
 - **`Polars.Meta.is_literal` on temporal literals:** returns `false` for `lit(Date(...))`, `lit(Time(...))`, `lit(DateTime(...))`, and `lit(::Period)` because they are represented as casts over integer literals. Query results and optimization are unaffected.
 - **`Polars.Meta.tree_format` and `show_graph` on UDFs:** fail on `map_batches` and `map_elements` expressions because Polars cannot resolve their input types without a schema.
@@ -82,6 +82,7 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `kurtosis` | `Polars.kurtosis(...)` | Left open for StatsBase.jl |
 | `sample` | `Polars.sample(df; ...)` | Left open for StatsBase.jl |
 | `cut` | `Polars.cut(...)` | Left open for CategoricalArrays.jl |
+| `time` | `Polars.time("h", 30)` | `Base.time` is the clock. It works for expressions, as in `time(col("h"), 30)` |
 | `lt` | `Base.lt(...)` | Collides with unexported `Base.lt` |
 | `Dt.time` | `Dt.time(...)` | Collides with `Base.time` |
 | `Strings.contains`, `replace`, `join`, `reverse` | `Strings.foo(...)` | Collide with `Base` names |
@@ -91,12 +92,13 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `Selectors.all`, `float`, `string`, `time`, `contains`, `empty`, `first`, `last`, `enum` | `Selectors.foo(...)` | Collide with `Base` names |
 | `Meta` | `Polars.Meta.foo(...)` | Collides with exported `Base.Meta` |
 
-Some names are shared with other packages, so that they work for the types of both: the joins and `describe` with DataFrames.jl, `shuffle` with Random, and `dot` and `rank` with LinearAlgebra. These are still exported by two packages, and Julia reports them as not defined when both are loaded with `using`:
+Some names are shared with other packages, so that they work for the types of both: the joins and `describe` with DataFrames.jl, `shuffle` with Random, and `dot` with LinearAlgebra. These are still exported by two packages, and Julia reports them as not defined when both are loaded with `using`:
 
 | Package | Names |
 |---|---|
 | DataFrames.jl | `DataFrame`, `flatten`, `rename`, `select`, `unstack` |
 | StatsBase.jl | `entropy`, `rle` |
+| LinearAlgebra | `rank` |
 
 Load one of the two with `import`, as in `using Polars; import DataFrames`, and write `DataFrames.select(...)` for its functions. Or choose for a single name: `using Polars: select`.
 

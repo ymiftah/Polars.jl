@@ -33,14 +33,14 @@ end
 function _decoded(source, encoding)
     source isa Union{InMemory, AbstractString} ||
         throw(ArgumentError("a file in the encoding $(repr(encoding)) can only be read on its own, not as one of several"))
-    if source isa AbstractString
+    bytes = if source isa AbstractString
         path = _path(source)
         isfile(path) || throw(
             ArgumentError("there is no local file $(repr(path)). In the encoding $(repr(encoding)), only a single one can be read, by its path")
         )
-        bytes = read(path)
+        read(path)
     else
-        bytes = _bytes(source)
+        _bytes(source)
     end
     # Those of gzip and of zstd. The bytes of a compressed file would make some text in most encodings.
     any(start -> length(bytes) >= length(start) && view(bytes, eachindex(start)) == start, ([0x1f, 0x8b], [0x28, 0xb5, 0x2f, 0xfd])) &&
@@ -64,7 +64,7 @@ end
 function _decode(bytes, order::Function, encoding)
     iseven(length(bytes)) || _undecodable(encoding, length(bytes))
     units = UInt16[order(unit) for unit in reinterpret(UInt16, bytes)]
-    text = transcode(String, units)
+    text = transcode(String, units)::String
     Base.isvalid(text) || throw(ArgumentError("the file isn't valid in the encoding $(repr(encoding))"))
     return Vector{UInt8}(chopprefix(text, "\ufeff"))
 end

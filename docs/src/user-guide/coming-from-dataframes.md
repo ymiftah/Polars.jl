@@ -4,10 +4,10 @@ This page shows queries in [DataFrames.jl](https://dataframes.juliadata.org/), t
 
 In DataFrames.jl, an operation is a Julia function that gets the vectors of the columns. In Polars.jl, it is an *expression*: a description of what to compute, which polars runs itself, on all threads. Four things follow from that:
 
-- **An expression replaces `source => function => target`.** `:price => mean => :avg` is `col("price") |> mean |> alias("avg")`.
+- **An expression replaces `source => function => target`.** `:price => mean => :avg` is `col("price") |> mean |> alias("avg")`: a column, followed by what to do with it, one `|>` after the other.
 - **There is no `ByRow` and no broadcasting.** `col("qty") * col("price")` multiplies row by row.
 - **A frame never changes.** There are no functions with a `!`, and no `df.total = ...`: every function returns a new frame, which shares the columns that stay the same.
-- **Aggregations leave out missing values.** `sum(col("qty"))` needs no `skipmissing`.
+- **Aggregations leave out missing values.** `col("qty") |> sum` needs no `skipmissing`.
 
 DataFrames.jl holds columns of any Julia type and runs any Julia function at full speed. Polars.jl has the types of polars: numbers, text, dates and times, categories, lists and structs. What it offers for that are parallel queries, [lazy ones](@ref "Queries on files") that read only what they need, and data that doesn't fit into memory. Both work together, see [From one to the other](@ref).
 
@@ -73,7 +73,7 @@ A keyword gives a column its name, as `alias("revenue")` does. `transform`, whic
 ```julia
 transform(
     orders,
-    :price => ByRow(p -> round(p * 1.25; digits = 2)) => :with_tax,
+    :price => ByRow(p -> p * 1.25) => :with_tax,
     :qty => ByRow(q -> coalesce(q, 0)) => :qty,
     :qty => ByRow(q -> ismissing(q) ? "unknown" : q > 2 ? "large" : "small") => :size,
 )
@@ -82,10 +82,10 @@ transform(
 ```@example dfs
 with_columns(
     orders,
-    round(col("price") * 1.25, 2) |> alias("with_tax"),
+    (col("price") * 1.25) |> alias("with_tax"),
     col("qty") |> fill_null(0);
     size = when(
-        is_null(col("qty")) => lit("unknown"),
+        col("qty") |> is_null => lit("unknown"),
         col("qty") > 2 => lit("large");
         otherwise = lit("small"),
     ),
@@ -199,7 +199,7 @@ end
 select(
     orders,
     "id", "store", "price",
-    col("price") / over(sum(col("price")), "store") |> alias("share"),
+    (col("price") / (col("price") |> sum |> over("store"))) |> alias("share"),
     col("price") |> diff |> over("store") |> alias("change"),
 )
 ```
@@ -209,7 +209,7 @@ subset(groupby(orders, :store), :price => p -> p .== maximum(p))
 ```
 
 ```@example dfs
-filter(orders, col("price") == over(maximum(col("price")), "store"))
+filter(orders, col("price") == (col("price") |> maximum |> over("store")))
 ```
 
 ## Join
@@ -272,7 +272,7 @@ end
 | `df.total = df.qty .* df.price` | `df = with_columns(df; total = col("qty") * col("price"))` |
 | `df.x = values` | `df = with_columns(df; x = values)` |
 | `df[df.id .== 3, :qty] .= 0` | `df = with_columns(df; qty = when(col("id") == 3, 0, "qty"))` |
-| `replace!(df.store, "east" => "west")` | `df = with_columns(df, Polars.replace(col("store"), "east", "west"))` |
+| `replace!(df.store, "east" => "west")` | `df = with_columns(df, replace(col("store"), "east" => "west"))` |
 | `insertcols!(df, 1, :row => 1:nrow(df))` | `df = with_row_index(df, "row"; offset = 1)` |
 | `push!(df, (id = 7, ...))` | `df = concat([df, DataFrame([(id = 7, ...)])])` |
 | `sort!(df, :id)`, `unique!(df)`, `dropmissing!(df)` | `df = sort(df, "id")`, `df = unique(df)`, `df = drop_nulls(df)` |
@@ -281,7 +281,7 @@ Collect rows in a `Vector` of `NamedTuple`s and make one frame of it at the end:
 
 ## Julia functions
 
-Most functions that you would put into `ByRow` have a counterpart that polars runs itself: `uppercase` is `Strings.uppercase`, `year` is `Dt.year`, `ismissing` is `is_null`, and `clamp` is `clip`. The error for `uppercase(col("store"))` tells you its name. Only `ismissing(col("qty"))` is no error but always `false`, as it asks whether the expression itself is missing. For any other function, there is [`map_elements`](@ref), which gets one value at a time, and [`map_batches`](@ref), which gets the column:
+Most functions that you would put into `ByRow` have a counterpart that polars runs itself: `uppercase` is `Strings.uppercase`, `year` is `Dt.year`, `ismissing` is `is_null`, and `clamp` is `clip`. The error for `col("store") |> uppercase` tells you its name. Only `col("qty") |> ismissing` is no error but always `false`, as it asks whether the expression itself is missing. For any other function, there is [`map_elements`](@ref), which gets one value at a time, and [`map_batches`](@ref), which gets the column:
 
 ```julia
 select(orders, :product, :product => ByRow(reverse) => :backwards)
@@ -291,7 +291,7 @@ select(orders, :product, :product => ByRow(reverse) => :backwards)
 select(
     orders,
     "product",
-    map_elements(reverse, col("product"); return_type = String) |> alias("backwards"),
+    col("product") |> map_elements(reverse; return_type = String) |> alias("backwards"),
 )
 ```
 

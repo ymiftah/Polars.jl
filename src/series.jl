@@ -71,7 +71,7 @@ end
 # Those with a function, such as `sum(ismissing, series)`, stay Julia's, as the function may be about these values.
 
 """The value of the aggregation `f`, a function of an expression, over a series."""
-_aggregate(f, series::Series) = select(DataFrame(series), f(nth(0)))[1][1]
+_aggregate(f, series::Series) = _select_column(series, f(nth(0)))[1]
 
 """
     _statistic(f, series, own, options, aggregation = f)
@@ -204,60 +204,21 @@ _series_getter(::Type{UInt64}) = API.polars_series_get_u64
 _series_getter(::Type{Float32}) = API.polars_series_get_f32
 _series_getter(::Type{Float64}) = API.polars_series_get_f64
 
-function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Integer}, MaybeMissing{AbstractFloat}}}
+function Base.getindex(series::Series{T}, index::Int) where {T}
     checkbounds(series, index)
-    index = index - 1
-
-    if series.null_count > 0 && polars_series_is_null(series, index)
-        return missing
-    end
-
-    return _series_getter(nomissing(MT))(series, index)
+    T === Missing && return missing # the Null dtype, of which there is nothing to fetch from Rust
+    Missing <: T && polars_series_is_null(series, index - 1) && return missing # otherwise, there are no nulls
+    return _load_element(nomissing(T), series, index - 1)
 end
 
-Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Dates.TimeType}, Dates.TimeType, MaybeMissing{Dates.Period}, Dates.Period}} =
-    _load_element(series, index)
-# Numbers that have no getter in `_series_getter`.
-Base.getindex(series::Series{MT}, index::Int) where {MT <: MaybeMissing{Union{Float16, Int128, UInt128, Decimal}}} =
-    _load_element(series, index)
-
-function _load_element(series::Series{MT}, index::Int) where {MT}
-    checkbounds(series, index)
-    index = index - 1
-
-    if series.null_count > 0 && polars_series_is_null(series, index)
-        return missing
-    end
-
-    return load_value(Value{nomissing(MT)}(polars_series_get(series, index), series))
-end
-
-function Base.getindex(series::Series{MT}, index::Int) where {MT <: Union{MaybeMissing{Vector}, MaybeMissing{String}, MaybeMissing{NamedTuple}}}
-    checkbounds(series, index)
-    index = index - 1
-
-    if series.null_count > 0 && polars_series_is_null(series, index)
-        return missing
-    end
-
-    T = nomissing(MT)
-
-    value_at_index = Value{T}(polars_series_get(series, index), series)
-
-    # `parse_format` wraps every nesting level in `MaybeMissing` (it cannot know a child's real
-    # null count from the schema alone), while `load_value` builds the row from the *child
-    # series'* own null-count-narrowed type. `Vector` is invariant, so the narrower result is not
-    # a subtype of the declared `T` -- convert so `Series{T} <: AbstractVector{T}`'s `s[i]::T`
-    # promise actually holds. A no-op whenever the two already agree.
-    return convert(T, load_value(value_at_index))
-end
-
-# The Null dtype (produced by e.g. `lit(missing)`/`cast(expr, Missing)`) has no data/validity
-# buffers at all -- every element is unconditionally null, so there's nothing to fetch from Rust.
-function Base.getindex(series::Series{Missing}, index::Int)
-    checkbounds(series, index)
-    return missing
-end
+_load_element(::Type{T}, series::Series, index::Int) where {T <: PhysicalDType} = _series_getter(T)(series, index)
+# `parse_format` wraps every nesting level in `MaybeMissing` (it cannot know a child's real
+# null count from the schema alone), while `load_value` builds the row from the *child
+# series'* own null-count-narrowed type. `Vector` is invariant, so the narrower result is not
+# a subtype of the declared `T` -- convert so `Series{T} <: AbstractVector{T}`'s `s[i]::T`
+# promise actually holds. A no-op whenever the two already agree.
+_load_element(::Type{T}, series::Series, index::Int) where {T} =
+    convert(T, load_value(Value{T}(polars_series_get(series, index), series)))
 
 # Zero-copy row-range slicing, backed by polars_series_slice (Rust's Series::slice, an
 # Arc-refcount clone under the hood -- no data copy).

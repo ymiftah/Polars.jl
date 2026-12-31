@@ -3,12 +3,8 @@ module PolarsTimeZonesExt
 using Polars, TimeZones, Dates
 using Polars: Durations
 
-# Activates timezone-aware Datetime column support -- see `Polars._tz_aware_datetime_type`'s
-# docstring (src/arrow/schema.jl) for why this adds the first-ever method for
-# `_resolve_tz_aware_datetime_type` rather than redefining `_tz_aware_datetime_type` directly
-# (the latter would be a same-signature method *overwrite*, which Julia forbids during
-# precompilation).
-Polars._resolve_tz_aware_datetime_type(::AbstractString) = ZonedDateTime
+# What columns with a time zone are read as, see src/arrow/schema.jl.
+Polars._zoned_type(::Nothing, ::AbstractString) = ZonedDateTime
 
 """The name of `zone` for polars, which doesn't know zones that are just an offset, such as `tz"UTC+01:00"`.
 A column of these is in UTC, as in py-polars."""

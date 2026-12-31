@@ -115,6 +115,18 @@ end
 """Whether `f` has this keyword for such arguments, so that it is something else about the call that is wrong."""
 _has_keyword(f, argtypes, keyword::Symbol) = any(m -> keyword in Base.kwarg_decl(m), methods(f, Tuple{argtypes...}))
 
+"""Whether we have a method `f(expr, args...; keywords...)`, for the `args` of a call without an expression."""
+function _is_for_an_expression(f, argtypes, keywords)
+    signature = Tuple{Expr, argtypes...}
+    return hasmethod(f, signature, Tuple(keywords)) && Base.moduleroot(which(f, signature).module) === Polars
+end
+
+"""An argument as in the call that is suggested, or `...` if it is long."""
+function _short(x)
+    text = x isa Union{Number, AbstractString, Symbol, Pair, AbstractVector} ? repr(x; context = :limit => true) : "..."
+    return length(text) > 40 ? "..." : text
+end
+
 _is_polars_type(T) = T isa Type && T <: Union{ExprLike, DataFrame, LazyFrame, GroupBy, LazyGroupBy}
 _is_frame_type(T) = T isa Type && T <: Union{DataFrame, LazyFrame}
 
@@ -123,8 +135,33 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
     argtypes = collect(Any, argtypes)
     # `eval` is a name that each module of Julia has already.
     (f === Lists.eval || f === Arrays.eval) && return print(io, "\n\nThe `eval` of polars is called `apply` here: `Lists.apply(expr, element() * 2)`.")
+    if f isa Union{Number, AbstractString, Missing} && length(argtypes) == 1 && argtypes[1] isa Type && argtypes[1] <: ExprLike
+        return print(
+            io, "\n\nWhat comes after `|>` has to be a function, and this is the value `$(_short(f))`. Functions of Julia, such as " *
+                "`round` and `trunc`, have no piped form with arguments: write `round(expr, 2)`, not `expr |> round(2)`."
+        )
+    end
+    if f === Base.time && !isempty(argtypes) && !any(_is_polars_type, argtypes)
+        call = exc.args isa Tuple ? join(map(_short, exc.args), ", ") : "9, 30"
+        return print(
+            io, "\n\n`time` is the clock of Julia, and only takes the parts of a time if one of them is an expression. " *
+                "Without any, write `Polars.time($call)`."
+        )
+    end
+    # `filter` of `Base`, which takes any kind of vector that ours doesn't, calls the frame with each value.
+    f isa Union{DataFrame, LazyFrame} && length(argtypes) == 1 && argtypes[1] isa Type && argtypes[1] <: Union{Missing, Bool} &&
+        return print(io, "\n\nThe condition for `filter` is an expression. For a vector with a `Bool` for each row, write `filter(df, lit(mask))`.")
     # Not an object that was called by mistake, such as a frame.
     f isa Union{Function, Type} || return nothing
+    if f isa Function && exc.args isa Tuple && !any(_is_polars_type, argtypes) && _is_for_an_expression(f, argtypes, first.(collect(kwargs)))
+        # There are only the types of the keywords here.
+        name, options = nameof(f), join(("$keyword = ..." for (keyword, _) in kwargs), ", ")
+        call = "$name(expr" * join(", " * _short(x) for x in exc.args) * (isempty(options) ? "" : "; $options") * ")"
+        return print(
+            io, "\n\n", isempty(argtypes) && isempty(options) ? "For an expression, write `expr |> $name`, without `()`." :
+                "`$name` has no piped form with these arguments. For an expression, write `$call`."
+        )
+    end
     in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Selectors, Meta)
     any(_is_polars_type, argtypes) || in_polars || return nothing
     hints = String[]
@@ -140,7 +177,9 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
     elseif any(is_expr, eachindex(argtypes)) && haskey(_OTHER_NAMES, f)
         push!(hints, "For an expression, it is $(_OTHER_NAMES[f]).")
     elseif any(_is_frame_type, argtypes)
-        if f === length || f === iterate || f === eachrow || f === isempty || f === first || f === last
+        if DataFrame in argtypes && LazyFrame in argtypes
+            push!(hints, "The frames have to be of the same kind: `lazy(df)` makes a `LazyFrame` of a `DataFrame`, and `collect(lf)` the reverse.")
+        elseif f === length || f === iterate || f === eachrow || f === isempty || f === first || f === last
             push!(
                 hints, "A frame isn't a collection of its rows: `size(df, 1)` is their number, `head(df, n)` and " *
                     "`tail(df, n)` the first and the last, and `Tables.rows(df)` loops over them."

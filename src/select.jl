@@ -33,6 +33,10 @@ value is a literal: `select(df; y = "x", one = 1)` has the column `x` under the 
 select(df::LazyFrame, exprs...; named_exprs...) = _apply_exprs(polars_lazy_frame_select, df, exprs, named_exprs)
 select(df::DataFrame, exprs...; named_exprs...) = select(lazy(df), exprs...; named_exprs...) |> _collect_eager(df)
 
+"""The only column of `select(data, expr)`, or of the same for the frame that has nothing but a series."""
+_select_column(df::DataFrame, expr::ExprLike) = select(df, expr)[1]
+_select_column(series::Series, expr::ExprLike) = _select_column(DataFrame(series), expr)
+
 """
     with_columns(lf::LazyFrame, exprs...; named_exprs...)::LazyFrame
     with_columns(df::DataFrame, exprs...; named_exprs...)::DataFrame
@@ -85,15 +89,13 @@ head(df::Union{DataFrame, LazyFrame}, n = 5) = _apply(polars_lazy_frame_head, df
 _row_count(f, df::DataFrame, n) = n < 0 ? max(size(df, 1) + n, 0) : n
 _row_count(f, df, n) = n >= 0 ? n : throw(ArgumentError("$f: n must be non-negative, got $n"))
 
-import Base: tail
-
 """
     tail(lf::LazyFrame, n)::LazyFrame
     tail(df::DataFrame, n)::DataFrame
 
 Get the last `n` rows, like `slice(df, -n, n)`. For a `DataFrame`, a negative `n` is all rows but the first `-n`.
 """
-Base.tail(df::Union{DataFrame, LazyFrame}, n = 5) = _apply(polars_lazy_frame_tail, df, _row_count("tail", df, n))
+tail(df::Union{DataFrame, LazyFrame}, n = 5) = _apply(polars_lazy_frame_tail, df, _row_count("tail", df, n))
 
 """
     filter(lf::LazyFrame, exprs...)
@@ -104,18 +106,19 @@ Filter the rows of the frame based on an expression: a `String`/`Symbol` column 
 `Selector` (each treated as a boolean-dtype column reference). It must yield boolean values;
 rows where it resolves to `missing` are not included in the result.
 
-Given several expressions, also as a single vector, only the rows where all of them are `true` are
+Given several expressions, also as a vector or a tuple, only the rows where all of them are `true` are
 included: `filter(df, col("x") > 1, col("y") == "a")`.
 """
-Base.filter(df::Union{DataFrame, LazyFrame}, expr) = _filter(df, expr)
+Base.filter(df::Union{DataFrame, LazyFrame}, expr::_Condition) = _filter(df, expr)
 function _filter(df, expr)
     _check_not_mask(expr)
     return _apply(polars_lazy_frame_filter, df, _as_expr(expr))
 end
 
-# `Base` has methods for a string and for some arrays as the second argument, of which these would be ambiguous.
-Base.filter(df::Union{DataFrame, LazyFrame}, expr::Union{SubString{String}, String}) = _filter(df, expr)
-for T in (:AbstractVector, :Vector, :BitVector)
+for T in _STRINGS
+    @eval Base.filter(df::Union{DataFrame, LazyFrame}, expr::$T) = _filter(df, expr)
+end
+for T in _SEVERAL_CONDITIONS
     @eval Base.filter(df::Union{DataFrame, LazyFrame}, exprs::$T) = _filter(df, _all_of(exprs))
 end
 Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) = filter(df, Any[first, second, rest...])
@@ -144,7 +147,7 @@ _check_not_mask(::Union{Bool, Missing, AbstractVector{<:Union{Bool, Missing}}}; 
 Remove rows, dropping those that match the given predicate expression(s): the opposite of [`filter`](@ref), whose
 arguments it takes. Rows where the predicate is `missing` are kept.
 
-Given several expressions, also as a single vector, only the rows where all of them are `true` are removed.
+Given several expressions, also as a vector or a tuple, only the rows where all of them are `true` are removed.
 
 Note: `filter(df, !(predicate))` isn't the same, as it also leaves out the rows where the predicate is `missing`.
 

@@ -18,7 +18,7 @@ A column selector, made by a function of [`Selectors`](@ref).
 
 `|`, `&`, `-`, `⊻` and `~` combine selectors into another one. Anywhere else, a selector is the
 expression for the columns it selects, so that what is computed from it is computed for every one of
-them: `Selectors.numeric() * 2`, `sum(Selectors.numeric())`.
+them: `Selectors.numeric() * 2`, `Selectors.numeric() |> sum`.
 """
 struct Selector
     expr::Expr
@@ -194,8 +194,8 @@ _as_expr(x) = throw(
 
 """The expression of an argument that is a value, or the name of a column that has one for each row."""
 _column_or_value(x) = _value(x)
-_column_or_value(x::ColId) = _as_expr(x)
-_value(x) = convert(Expr, x)
+_column_or_value(x::ColId) = _as_expr(x)::Expr
+_value(x) = convert(Expr, x)::Expr
 
 _not_a_column(x) = "Use `lit` for a column of a single value"
 
@@ -218,6 +218,13 @@ _not_a_column(::Function) =
 _not_a_column(::Pair) =
     "Name a new column with `alias`, as in `col(\"a\") * 2 |> alias(\"double\")`, or with a keyword, as in " *
     "`with_columns(df; double = col(\"a\") * 2)`"
+
+# What `filter` takes for a condition. `Base` has a method for each kind of collection as the second argument, and other
+# packages for theirs, so ours are for these types and no others: they would be ambiguous. Those that aren't conditions
+# are here for the error of `_as_expr`.
+const _Condition = Union{ExprLike, Symbol, Number, Missing, Nothing, AbstractChar, Function, Type, Pair}
+const _STRINGS = (:AbstractString, :(Union{String, SubString{String}}))
+const _SEVERAL_CONDITIONS = (:Vector, :BitVector, :(SubArray{<:Any, 1}), :Series, :Tuple)
 
 """One argument's contribution to an expression list: an `AbstractVector` argument is flattened
 one level (so `sort(df, [:a, :b])` means the same as `sort(df, :a, :b)`, matching the `Vector`
@@ -373,23 +380,23 @@ lit(v, dtype) = lit(v; dtype)
     gen_impl_expr!(polars_expr_lower_bound, Expr::lower_bound, "A single-row column holding the smallest value `expr`'s dtype can represent.")
     gen_impl_expr!(polars_expr_upper_bound, Expr::upper_bound, "A single-row column holding the largest value `expr`'s dtype can represent.")
 
-    gen_impl_expr_binary!(polars_expr_eq, Expr::eq, "Elementwise equality between `a` and `b` -- the named-function form of `a .== b` (see [Named binary functions](@ref)). Comparing against `null` gives `null`, not `false` (three-valued logic).")
-    gen_impl_expr_binary!(polars_expr_gt, Expr::gt, "Elementwise `a > b` -- the named-function form of `a .> b`.")
-    gen_impl_expr_binary!(polars_expr_or, Expr::or, "Elementwise logical OR between two boolean expressions -- the named-function form of `a .| b`.")
+    gen_impl_expr_binary!(polars_expr_eq, Expr::eq, "Elementwise equality between `a` and `b` -- the named-function form of `a .== b` (see [Named binary functions](@ref)). Comparing against `null` gives `null`, not `false` (three-valued logic)."; curried = true)
+    gen_impl_expr_binary!(polars_expr_gt, Expr::gt, "Elementwise `a > b` -- the named-function form of `a .> b`."; curried = true)
+    gen_impl_expr_binary!(polars_expr_or, Expr::or, "Elementwise logical OR between two boolean expressions -- the named-function form of `a .| b`."; curried = true)
     gen_impl_expr_binary!(polars_expr_xor, Expr::xor, "Elementwise logical XOR between two boolean expressions -- the named-function form of `a .⊻ b`.")
-    gen_impl_expr_binary!(polars_expr_and, Expr::and, "Elementwise logical AND between two boolean expressions -- the named-function form of `a .& b`.")
+    gen_impl_expr_binary!(polars_expr_and, Expr::and, "Elementwise logical AND between two boolean expressions -- the named-function form of `a .& b`."; curried = true)
 
-    gen_impl_expr_binary!(polars_expr_pow, Expr::pow, "Elementwise `a ^ b` -- the named-function form of the `^` operator.")
-    gen_impl_expr_binary!(polars_expr_add, Expr::add, "Elementwise `a + b` -- the named-function form of the `+` operator.")
-    gen_impl_expr_binary!(polars_expr_sub, Expr::sub, "Elementwise `a - b` -- the named-function form of the `-` operator.")
-    gen_impl_expr_binary!(polars_expr_mul, Expr::mul, "Elementwise `a * b` -- the named-function form of the `*` operator.")
+    gen_impl_expr_binary!(polars_expr_pow, Expr::pow, "Elementwise `a ^ b` -- the named-function form of the `^` operator."; curried = true)
+    gen_impl_expr_binary!(polars_expr_add, Expr::add, "Elementwise `a + b` -- the named-function form of the `+` operator."; curried = true)
+    gen_impl_expr_binary!(polars_expr_sub, Expr::sub, "Elementwise `a - b` -- the named-function form of the `-` operator."; curried = true)
+    gen_impl_expr_binary!(polars_expr_mul, Expr::mul, "Elementwise `a * b` -- the named-function form of the `*` operator."; curried = true)
     # The divisions are in operators.jl.
 
     gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null, "Replaces every `null` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_null(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan, "Replaces every `NaN` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_nan(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_is_in, Expr::is_in, "Row-wise boolean flag: `true` where the value of `a` appears in `b`, a `Vector` or `Set` of values or a `List` expression.\n\n!!! note \"Has a curried form\"\n    `is_in(values)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
 
-    gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2, "Two-argument inverse tangent: `arctan2(y, x)` is the angle in radians between the positive x-axis and the point `(x, y)`, using both signs to pick the correct quadrant. Note the `y`-then-`x` argument order, matching upstream polars and C's `atan2`.")
+    gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2, "Two-argument inverse tangent: `arctan2(y, x)` is the angle in radians between the positive x-axis and the point `(x, y)`, using both signs to pick the correct quadrant. Note the `y`-then-`x` argument order, matching upstream polars and C's `atan2`."; curried = true)
     gen_impl_expr_binary!(polars_expr_dot, Expr::dot, "The dot product of two columns: the sum of their elementwise product, as a single row.")
 end
 
@@ -418,6 +425,8 @@ end
 for f in (:sub, :mul, :pow, :and, :or) # as their operators
     @eval $f(a::ExprLike, b::ColId) = $f(a, _as_expr(b))
 end
+# `dot` is a function of LinearAlgebra, so its piped form is only for our own types.
+dot(b::ExprLike) = Base.Fix2(dot, b)
 Base.xor(a::ExprLike, b::ColId) = xor(a, _as_expr(b))
 arctan2(a::Union{ColId, Real}, b::ExprLike) = arctan2(_column_or_value(a), b)
 arctan2(a::ColId, b::Union{ColId, Real}) = arctan2(_as_expr(a), _column_or_value(b))
@@ -784,12 +793,15 @@ If `lower_bound` is greater than `upper_bound`, the result is `false` everywhere
 can satisfy the condition.
 
 Note: a string is the name of a column. Use [`lit`](@ref) for the string itself:
-`is_between(col("name"), lit("a"), lit("f"))`.
+`col("name") |> is_between(lit("a"), lit("f"))`.
 """
 @wrap_expr_method is_between(
     expr::Expr, lower_bound::ColumnOrValue, upper_bound::ColumnOrValue; closed::OptionName = :both
 ) polars_expr_is_between curried = true
 is_between(expr::ExprLike, lower_bound, upper_bound, closed::OptionName) = is_between(expr, lower_bound, upper_bound; closed)
+# If `lower_bound` is an expression, this is a call with `closed` as the upper bound.
+is_between(lower_bound::Union{Real, ColId, Dates.TimeType, Dates.Period}, upper_bound, closed::OptionName) =
+    is_between(lower_bound, upper_bound; closed)
 
 export is_between
 
@@ -958,7 +970,7 @@ expressions or names of columns, rows with the same value by the second, and so 
 - `multithreaded`: whether to sort with several threads.
 
 ```julia
-select(df, gather(col("name"), arg_sort_by("age", "name"; rev = [true, false])))
+select(df, col("name") |> gather(arg_sort_by("age", "name"; rev = [true, false])))
 ```
 """
 function arg_sort_by(exprs...; rev = false, descending = rev, nulls_last = false, maintain_order::Bool = false, multithreaded::Bool = true)
@@ -1081,36 +1093,35 @@ export gather
 
 @wrap_expr_method gather_every(expr::Expr, n::Integer; offset::Integer = 0) polars_expr_gather_every "Take every `n`th value. `offset` is the starting index, 0-based." curried = true
 gather_every(expr::ExprLike, n::Integer, offset::Integer) = gather_every(expr, n; offset)
+gather_every(n::Integer, offset::Integer) = gather_every(n; offset)
 
 export gather_every
 
 """
-    filter(expr::Polars.Expr, predicate)::Polars.Expr
+    filter(expr::Polars.Expr, predicates...)::Polars.Expr
     expr |> filter(predicate)
 
-Filters `expr`'s own values by `predicate`, both evaluated in the same context -- typically inside
-[`agg`](@ref)/[`over`](@ref), e.g. `filter(col("x"), col("x") > 0) |> sum`. `predicate`
-accepts anything `_as_expr` does (an `Expr`, a [`Selector`](@ref), or a column-name
-`String`/`Symbol`). In the piped form it is an `Expr` or a `Selector`:
-`col("x") |> filter(col("x") > 0) |> sum`.
+Filters `expr`'s own values by `predicates`, evaluated in the same context, and keeps those for which all of
+them are `true` -- typically inside [`agg`](@ref)/[`over`](@ref), e.g. `col("x") |> filter(col("x") > 0) |> sum`.
+Each predicate is an `Expr`, a [`Selector`](@ref) or the name of a column. They can also be a vector or a tuple.
+
+Note: with `|>`, there is a single predicate, which can't be the name of a column, or a vector of them. Write
+`filter(a & b)` or `filter([a, b])` for several. What comes first in `filter(a, b)` is what to filter.
 
 Distinct from `filter` on a `LazyFrame`/`DataFrame`, which filters a whole frame's rows -- this
 filters one expression's values without touching the rest of the row.
 """
-function Base.filter(expr::ExprLike, predicate)
-    predicate = _as_expr(predicate)
-    return Expr(API.polars_expr_filter(expr, predicate))
+Base.filter(expr::ExprLike, predicate::_Condition) = Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
+for T in _STRINGS
+    @eval Base.filter(expr::ExprLike, predicate::$T) = filter(expr, col(predicate))
 end
-# A separate, more specific method for `String`/`SubString{String}` predicates: without it,
-# `filter(expr::Expr, ::String)` is ambiguous with `Base.filter(f, s::Union{SubString{String},
-# String})` (character-filtering a string) -- both match equally well, since the generic method
-# above accepts `predicate::Any`. Mirrors `Base.filter(df::LazyFrame,
-# ::Union{SubString{String},String})` in src/select.jl, same reasoning.
-Base.filter(expr::ExprLike, predicate::Union{SubString{String}, String}) =
-    Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
+for T in _SEVERAL_CONDITIONS
+    @eval Base.filter(expr::ExprLike, predicates::$T) = filter(expr, _all_of(predicates))
+end
+Base.filter(expr::ExprLike, first, second, rest...) = filter(expr, Any[first, second, rest...])
 # In a pipe, `filter(predicate)` is given what to filter, an expression or a frame. The `filter(f)` of Base
 # would pass it as the second argument: the values of the predicate, filtered by the column.
-Base.filter(predicate::ExprLike) = x -> filter(x, predicate)
+Base.filter(predicate::Union{ExprLike, AbstractVector{<:ExprLike}, Tuple{ExprLike, Vararg{ExprLike}}}) = x -> filter(x, predicate)
 
 """
     is_sorted(expr::Polars.Expr; rev::Union{Nothing,Bool}=false,
@@ -1158,7 +1169,7 @@ from `head` on a `LazyFrame`/`DataFrame`, which takes the first `n` whole rows.
 Returns the last `n` values of `expr`'s result (default: polars' own default of 10). Distinct from
 `tail` on a `LazyFrame`/`DataFrame`, which takes the last `n` whole rows.
 """
-@wrap_expr_method Base.tail(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_tail
+@wrap_expr_method tail(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_tail curried = true
 
 """
     limit(expr::Polars.Expr, n::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -1239,6 +1250,7 @@ Fills `null`s by interpolating between the surrounding non-null values, using `m
 """
 @wrap_expr_method interpolate(expr::Expr; method::OptionName = :linear) polars_expr_interpolate curried = true
 interpolate(expr::ExprLike, method::OptionName) = interpolate(expr; method)
+interpolate(method::OptionName) = interpolate(; method)
 
 """
     interpolate_by(expr::Polars.Expr, by)::Polars.Expr
@@ -1296,7 +1308,8 @@ Base.reinterpret(expr::ExprLike, type::Type) = Expr(API.polars_expr_reinterpret(
 Base.reinterpret(type::Type, expr::ExprLike) = reinterpret(expr, type)
 function Base.reinterpret(expr::ExprLike; signed::Union{Nothing, Bool} = nothing, dtype::Union{Nothing, Type} = nothing)
     (signed === nothing) == (dtype === nothing) && throw(ArgumentError("`reinterpret` needs either `signed` or a type"))
-    return dtype === nothing ? Expr(API.polars_expr_reinterpret(expr, signed, C_NULL)) : reinterpret(expr, dtype)
+    dtype === nothing || return reinterpret(expr, dtype)
+    return Expr(API.polars_expr_reinterpret(expr, signed::Bool, C_NULL))
 end
 
 """
@@ -1310,7 +1323,7 @@ Note: this can be really slow, as it can have `O(n^2)` complexity. Don't use it 
 of its own, such as [`cum_sum`](@ref).
 
 ```julia
-select(df, col("x") |> cumulative_eval(first(element()) - last(element())^2))
+select(df, col("x") |> cumulative_eval((element() |> first) - (element() |> last)^2))
 ```
 """
 @wrap_expr_method cumulative_eval(expr::Expr, evaluation::Expr; min_samples::Integer = 1) polars_expr_cumulative_eval curried = true

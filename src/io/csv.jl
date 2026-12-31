@@ -177,25 +177,23 @@ function scan_csv(
                 "write `[\"a\" => Int64, \"b\" => String]`. For the types of some columns by name, use `schema_overrides`"
         )
     )
-    schema = something(_schema_frame(schema, "schema"), C_NULL)
+    types = something(_schema_frame(schema, "schema"), C_NULL)
     new_names = new_columns === nothing || isempty(new_columns) ? _NO_NAMES : _names(new_columns)
-    infer_schema || (infer_schema_length = 0)
-    if null_value !== nothing
-        null_values === nothing || throw(ArgumentError("`null_value` is another name for `null_values`: give only one of them"))
-        null_values = null_value
-    end
-    null_value, null_values... = _null_values(null_values)
+    rows_to_infer = Nullable(_rows_to_infer(infer_schema ? infer_schema_length : 0))
+    null_value === nothing || null_values === nothing ||
+        throw(ArgumentError("`null_value` is another name for `null_values`: give only one of them"))
+    null_for_all, nulls... = _null_values(something(null_value, Some(null_values)))
     _check_source(source, storage_options)
-    encoding = _encoding(encoding)
-    encoding isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
+    utf8 = _encoding(encoding)
+    utf8 isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
     out = _with_cloud_options(storage_options) do cloud_options
         polars_lazy_frame_scan_csv_with_format(
             _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
-            _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_value)..., missing_is_null,
-            truncate_ragged_lines, try_parse_dates, Nullable(_rows_to_infer(infer_schema_length)), ignore_errors, low_memory,
-            rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns, overrides, new_names..., encoding,
-            skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, null_values..., schema, cloud_options,
+            _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_for_all)..., missing_is_null,
+            truncate_ragged_lines, try_parse_dates, rows_to_infer, ignore_errors, low_memory,
+            rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns, overrides, new_names..., utf8,
+            skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, nulls..., types, cloud_options,
         )
     end
     return LazyFrame(out)
@@ -244,7 +242,7 @@ end
               datetime_format::Union{Nothing,AbstractString}=nothing,
               float_precision::Union{Nothing,Integer}=nothing,
               decimal_comma::Bool=false)
-    write_csv(path::String, df::DataFrame; kwargs...)
+    write_csv(path::AbstractString, df::DataFrame; kwargs...)
 
 Writes a dataframe to a CSV file, or to an `IO`. The frame can also come first, as in `write_csv(df, path)`.
 
@@ -259,7 +257,7 @@ Writes a dataframe to a CSV file, or to an `IO`. The frame can also come first, 
 - `float_precision`: number of digits after the decimal point for floats.
 - `decimal_comma`: use a comma as the decimal separator instead of a period.
 
-For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.csv"`) is
+For the `path::AbstractString` method, a path containing `"://"` (e.g. `"s3://bucket/out.csv"`) is
 rejected with an error pointing at [`sink_csv`](@ref) instead of silently writing a local file.
 
 !!! note
@@ -290,17 +288,17 @@ function write_csv(
         )
     end
 end
-function write_csv(p::String, df::DataFrame; kwargs...)
+function write_csv(p::AbstractString, df::DataFrame; kwargs...)
     _check_local(p, "write_csv", "; use sink_csv for cloud URIs")
     return _overwriting(p -> open(io -> write_csv(io, df; kwargs...), p, "w"), p)
 end
 write_csv(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_csv(target, df; options...) # as in Python
 
 """
-    sink_csv(lf::LazyFrame, path::String; kwargs..., compression::Symbol=:uncompressed,
+    sink_csv(lf::LazyFrame, path::AbstractString; kwargs..., compression::Symbol=:uncompressed,
              compression_level::Union{Nothing,Integer}=nothing, mkdir::Bool=false,
              maintain_order::Bool=true)
-    sink_csv(df::DataFrame, path::String; kwargs...)
+    sink_csv(df::DataFrame, path::AbstractString; kwargs...)
 
 Executes the query and writes the result directly to a CSV file via the streaming engine, without
 materializing the full result in memory.
@@ -318,9 +316,9 @@ Accepts the same formatting keywords as [`write_csv`](@ref), plus:
 Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
 also be one that the query reads.
 """
-sink_csv(df::DataFrame, path::String; kwargs...) = sink_csv(lazy(df), path; kwargs...)
+sink_csv(df::DataFrame, path::AbstractString; kwargs...) = sink_csv(lazy(df), path; kwargs...)
 function sink_csv(
-        lf::LazyFrame, path::String;
+        lf::LazyFrame, path::AbstractString;
         include_header::Bool = true,
         include_bom::Bool = false,
         separator::CharLike = ',',

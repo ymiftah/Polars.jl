@@ -250,6 +250,9 @@ end
     end
     @testset "arguments" begin
         @test contains(error_text(() -> innerjoin(df, df)), "`innerjoin(a, b, \"key\")`")
+        for f in (() -> innerjoin(df, lazy(df), "a"), () -> leftjoin(lazy(df), df; on = "a"), () -> join_asof(df, lazy(df); on = "a"), () -> update(df, lazy(df), "a"))
+            @test contains(error_text(f), "`lazy(df)` makes a `LazyFrame`")
+        end
         @test contains(error_text(() -> join(df, df; on = "a", how = "left")), "`leftjoin`")
         @test contains(error_text(() -> rolling_mean(a, 2; min_periods = 1)), "`min_samples`")
         @test contains(error_text(() -> std(a; corrected = false)), "`ddof`")
@@ -289,7 +292,24 @@ end
         @test contains(error_text(() -> Lists.eval(a, element())), "Lists.apply(")
         @test contains(error_text(() -> Strings.contains(a, r"x")), "a pattern is a string")
         @test contains(error_text(() -> business_day_count(a, a; week_mask = "1111100")), "vector of 7 `Bool`s")
+        for x in (df, lazy(df)) # a vector that is none of `Array`, `BitArray` and `SubArray`
+            @test contains(error_text(() -> filter(x, reinterpret(Bool, UInt8[1, 0]))), "`filter(df, lit(mask))`")
+        end
+        # what has no piped form
+        for f in (() -> a |> round(2), () -> a |> trunc(2), () -> col("b") |> coalesce("x"))
+            @test contains(error_text(f), "write `round(expr, 2)`")
+        end
+        @test contains(error_text(() -> a |> coalesce("x")), "this is the value `\"x\"`")
+        for (f, instead) in (
+                (() -> a |> get(0)) => "get(expr, 0)", (() -> a |> quantile(0.5; method = :linear)) => "quantile(expr, 0.5; method = ...)",
+                (() -> a |> std(; ddof = 0)) => "std(expr; ddof = ...)", (() -> a |> replace("a", "b")) => "replace(expr, \"a\", \"b\")",
+                (() -> a |> dot("b")) => "dot(expr, \"b\")", (() -> a |> spearman_rank_corr("b")) => "spearman_rank_corr(expr, \"b\")",
+                (() -> a |> get(collect(0:0.01:1))) => "get(expr, ...)", (() -> a |> sum()) => "expr |> sum", (() -> a |> is_null()) => "expr |> is_null",
+            )
+            @test contains(error_text(f), "For an expression, write `$instead`")
+        end
         # no hint for what has nothing to do with polars
+        @test !contains(error_text(() -> sort(1)), "expression") && !contains(error_text(() -> 2(3)), "expr") && !contains(error_text(() -> std(; nope = 1)), "expr")
         @test !contains(error_text(() -> length(nothing)), "polars") && !contains(error_text(() -> sort([1]; by2 = 1)), "Polars")
     end
     # what is accepted now

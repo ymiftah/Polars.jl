@@ -21,7 +21,7 @@ Everything that is a method in Python is a function here, and a chain of methods
 
 | Python | Julia |
 |---|---|
-| `pl.col("qty").sum().alias("total")` | `col("qty") \|> sum \|> alias("total")`, or `alias(sum(col("qty")), "total")` |
+| `pl.col("qty").sum().alias("total")` | `col("qty") \|> sum \|> alias("total")` |
 | `df.filter(pl.col("qty") > 1)`, `df.remove(pl.col("qty") > 1)` | `filter(df, col("qty") > 1)`, `remove(df, col("qty") > 1)` |
 | `df.filter(store="north")` | `filter(df, col("store") == "north")` |
 | `df.group_by("store").agg(pl.len())` | `agg(group_by(df, "store"), len())` |
@@ -52,45 +52,45 @@ A pipeline of frames is written with `@chain` of [Chain.jl](https://github.com/j
 end
 ```
 
-The piped form `expr |> f(arguments...)` exists where the arguments can't be mistaken for a call of Julia's own function: `col("qty") |> fill_null(0)`, `col("store") |> Strings.contains("o")`, `col("qty") |> cast(Float64)`. Where they can, as in `round(1)` or `quantile(0.5)`, write `round(col("price"), 1)` or `col("price") |> x -> round(x, 1)`.
+The piped form `expr |> f(arguments...)` exists where the arguments can't be mistaken for a call of Julia's own function: `col("qty") |> fill_null(0)`, `col("store") |> Strings.contains("o")`, `col("qty") |> cast(Float64)`. Where they can, as in `round(1)` or `quantile(0.5)`, there is only the call with the expression as an argument: `round(col("price"), 1)`, or `col("price") |> x -> round(x, 1)`.
 
-What comes first in a call is the column if it is an expression: `shift(col("qty"))` shifts `qty` by 1, as `.shift()` does. So with `|>`, the first argument can't be an expression. Give the name of a column, or write the call in full: `shift(col("qty"), col("n"))`.
+A few functions, such as `shift`, can't be given an expression after a `|>`, since `shift(col("n"))` is the column `n`, shifted by 1. Write that call in full: `shift(col("qty"), col("n") |> first)`.
 
-Options can be written with their name in Python, also where Julia has another one: `sort(df, "qty"; descending = true)` is `sort(df, "qty"; rev = true)`, and `innerjoin(df, other; on = "store")` is `innerjoin(df, other, "store")`. The value of an option can be a string, as in Python, or a `Symbol`: `fill_null(expr; strategy = "forward")` is `fill_null(expr; strategy = :forward)`. An error for a method, such as `col("qty").sum()`, says how it is written here.
+Options can be written with their name in Python, also where Julia has another one: `sort(df, "qty"; descending = true)` is `sort(df, "qty"; rev = true)`, and `innerjoin(df, other; on = "store")` is `innerjoin(df, other, "store")`. The value of an option can be a string, as in Python, or a `Symbol`: `fill_null(; strategy = "forward")` is `fill_null(; strategy = :forward)`. An error for a method, such as `col("qty").sum()`, says how it is written here.
 
 ## Names that differ
 
-The namespaces of expressions are modules, and `polars.selectors` is `Selectors`:
+The namespaces of expressions are modules, and `polars.selectors` is `Selectors`. In these tables, `|> f(x)` comes after an expression, as `.f(x)` does in Python:
 
 | Python | Julia |
 |---|---|
-| `.str.contains(...)`, `.str.len_chars()` | `Strings.contains(expr, ...)`, `Strings.len_chars(expr)` |
-| `.str.to_uppercase()`, `.str.to_lowercase()` | `Strings.uppercase(expr)`, `Strings.lowercase(expr)` |
-| `.dt.year()`, `.dt.truncate("1mo")` | `Dt.year(expr)`, `Dt.truncate(expr, "1mo")` |
-| `.list.len()`, `.list.get(0)` | `Lists.lengths(expr)`, `Lists.get(expr, 0)` |
-| `.arr.len()`, `.arr.get(0)`, `.arr.to_list()` | `Arrays.lengths(expr)`, `Arrays.get(expr, 0)`, `Arrays.to_list(expr)` |
-| `.cat.get_categories()`, `.cat.len_chars()` | `Categoricals.get_categories(expr)`, `Categoricals.len_chars(expr)` |
-| `.list.eval(...)`, `.arr.eval(...)` | `Lists.apply(expr, ...)`, `Arrays.apply(expr, ...)` |
-| `.struct.field("x")` | `Structs.field_by_name(expr, "x")` |
-| `.name.suffix("_x")`, `.name.keep()`, `.name.to_uppercase()` | `suffix(expr, "_x")`, `keep_name(expr)`, `to_uppercase(expr)` |
+| `.str.contains(...)`, `.str.len_chars()` | `\|> Strings.contains(...)`, `\|> Strings.len_chars` |
+| `.str.to_uppercase()`, `.str.to_lowercase()` | `\|> Strings.uppercase`, `\|> Strings.lowercase` |
+| `.dt.year()`, `.dt.truncate("1mo")` | `\|> Dt.year`, `\|> Dt.truncate("1mo")` |
+| `.list.len()`, `.list.get(0)` | `\|> Lists.lengths`, `\|> Lists.get(0)` |
+| `.arr.len()`, `.arr.get(0)`, `.arr.to_list()` | `\|> Arrays.lengths`, `\|> Arrays.get(0)`, `\|> Arrays.to_list` |
+| `.cat.get_categories()`, `.cat.len_chars()` | `\|> Categoricals.get_categories`, `\|> Categoricals.len_chars` |
+| `.list.eval(...)`, `.arr.eval(...)` | `\|> Lists.apply(...)`, `\|> Arrays.apply(...)` |
+| `.struct.field("x")` | `\|> Structs.field_by_name("x")` |
+| `.name.suffix("_x")`, `.name.keep()`, `.name.to_uppercase()` | `\|> suffix("_x")`, `\|> keep_name`, `\|> to_uppercase` |
 | `cs.numeric()`, `cs.by_name("a")`, `cs.first()` | `Selectors.numeric()`, `Selectors.by_name("a")`, `Selectors.first()` |
 
 !!! warning "`to_uppercase` changes the name of the column"
-    `to_uppercase(expr)` and `to_lowercase(expr)` are Python's `.name.to_uppercase()` and `.name.to_lowercase()`. For the values, use `Strings.uppercase` and `Strings.lowercase`.
+    `expr |> to_uppercase` and `expr |> to_lowercase` are Python's `.name.to_uppercase()` and `.name.to_lowercase()`. For the values, use `Strings.uppercase` and `Strings.lowercase`.
 
 Functions that Julia already has keep Julia's name and its meaning:
 
 | Python | Julia |
 |---|---|
-| `.product()` | `prod(expr)` |
+| `.product()` | `\|> prod` |
 | `df.height`, `df.shape`, `df.columns`, `df.is_empty()` | `size(df, 1)`, `size(df)`, `names(df)`, `isempty(df)` |
 | `df.schema`, `lf.collect_schema()` | `Polars.schema(df)`, `collect_schema(lf)` |
 | `a // b`, `a % b` | `fld(a, b)`, `mod(a, b)` |
 | `a ** b` | `a ^ b` |
 | `~a`, `a & b`, `a \| b` | `!a` or `~a`, `a & b`, `a \| b` |
 | `.truncate(2)`, `.log(10)` | `trunc(expr, 2)`, `log(10, expr)` |
-| `.is_nan()`, `.is_null()` | `is_nan(expr)`, `is_null(expr)` |
-| `.cast(pl.Int64)`, `pl.String`, `pl.Date`, `pl.Datetime` | `cast(expr, Int64)`, `String`, `Date`, `DateTime` |
+| `.is_nan()`, `.is_null()` | `\|> is_nan`, `\|> is_null` |
+| `.cast(pl.Int64)`, `pl.String`, `pl.Date`, `pl.Datetime` | `\|> cast(Int64)`, `String`, `Date`, `DateTime` |
 | `df.join(other, on="k", how="left")` | `leftjoin(df, other, "k")`, and `innerjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin`, `crossjoin` |
 | `df.update(other, on="k")`, `df.merge_sorted(other, key="k")` | `update(df, other, "k")`, `merge_sorted(df, other, "k")` |
 | `pl.fold(acc, f, exprs)` | `fold(f, acc, exprs)` |
@@ -99,7 +99,7 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `df.pivot("k", index="id", values="v")` | `pivot(df, "k"; index = "id", values = "v")` |
 | `df.write_csv(path)` | `write_csv(df, path)`, or `write_csv(path, df)` |
 | `df.fill_null(strategy="forward")` | `fill_null(df; strategy = "forward")` |
-| `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `explode(col("a"))` |
+| `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `col("a") \|> explode` |
 | `df.unique(subset=["a"])` | `unique(df, "a")`, or `unique(df; subset = ["a"])` |
 | `df.rename({"a": "x"})` | `rename(df, "a" => "x")` |
 | `pl.all()`, `pl.exclude("a")` | `col("*")` or `Selectors.all()`, `exclude("a")` |
@@ -130,18 +130,18 @@ select(
 
 ## A string is the name of a column, or a value
 
-A string is a column in the same places as in Python: in `select`, `group_by`, `sort` and `over`, in place of a number (`Lists.get(expr, "index")`, `clip(expr, "low", "high")`, `is_between`, `datetime("year", "month", "day")`), as the values of `when`, and next to `-`, `*`, `/`, `^`, `&` and `|`. It is a value next to `+` and in a comparison, and where text makes sense: `col("store") == "north"`, `fill_null(expr, "none")`, `Strings.starts_with(expr, "n")`. For the text where a column is expected, write `lit("text")`. Two cases differ:
+A string is a column in the same places as in Python: in `select`, `group_by`, `sort` and `over`, in place of a number (`Lists.get("index")`, `clip("low", "high")`, `is_between`, `datetime("year", "month", "day")`), as the values of `when`, and next to `-`, `*`, `/`, `^`, `&` and `|`. It is a value next to `+` and in a comparison, and where text makes sense: `col("store") == "north"`, `fill_null("none")`, `Strings.starts_with("n")`. For the text where a column is expected, write `lit("text")`. Two cases differ:
 
 | | Python | Julia |
 |---|---|---|
-| a function with the name of a column | `pl.sum("qty")`, `pl.max("qty")`, `pl.coalesce("a", "b")` | `sum(col("qty"))`, `max(col("qty"))`, `coalesce(col("a"), "b")` |
+| a function with the name of a column | `pl.sum("qty")`, `pl.max("qty")`, `pl.coalesce("a", "b")` | `col("qty") \|> sum`, `col("qty") \|> max`, `coalesce(col("a"), "b")` |
 | a list or vector as a value | `pl.lit([1, 2])` is one list | `lit([1, 2])` is a column with the values 1 and 2 |
 
 !!! warning "`min(\"a\", \"b\")`, `first(\"a\")` and `coalesce(\"a\", \"b\")` are calls of Julia's functions"
     Functions such as `sum`, `min`, `max`, `first`, `coalesce`, `count` and `mean` are those of Julia, with methods for expressions. Given only strings, they do what Julia does with text: `min("a", "b")` and `coalesce("a", "b")` are `"a"`, so `select(df, coalesce("a", "b"))` selects the column `a`. Always give them a `col`.
 
 ```@example python
-select(df, when(col("qty") > 1, lit("many"), "store") |> alias("label"), sum(col("qty")) |> alias("total"))
+select(df, when(col("qty") > 1, lit("many"), "store") |> alias("label"), col("qty") |> sum |> alias("total"))
 ```
 
 ## `missing`, not `None`
@@ -149,14 +149,14 @@ select(df, when(col("qty") > 1, lit("many"), "store") |> alias("label"), sum(col
 A null is `missing`, and a column with nulls is read as a `Vector{Union{Missing, T}}`. `nothing` is not accepted as a value. `NaN` is a floating-point value and not a null, as in Python.
 
 !!! warning "`sum` of a `Series` ignores nulls, `sum` of a `Vector` doesn't"
-    `sum`, `mean`, `maximum`, `std`, `quantile` and the like ignore nulls as in Python, for an expression and for a `Series`: both `select(df, sum(col("qty")))` and `sum(df["qty"])` are 6. A `Vector` follows the rule of Julia: `sum(collect(df["qty"]))` is `missing`, and `sum(skipmissing(collect(df["qty"])))` is 6. That rule also holds for a `Series` where you give a function first, as in `sum(abs, df["qty"])`, so that `count(ismissing, df["qty"])` works.
+    `sum`, `mean`, `maximum`, `std`, `quantile` and the like ignore nulls as in Python, for an expression and for a `Series`: both `select(df, col("qty") |> sum)` and `sum(df["qty"])` are 6. A `Vector` follows the rule of Julia: `sum(collect(df["qty"]))` is `missing`, and `sum(skipmissing(collect(df["qty"])))` is 6. That rule also holds for a `Series` where you give a function first, as in `sum(abs, df["qty"])`, so that `count(ismissing, df["qty"])` works.
 
 | Python | Julia |
 |---|---|
 | `None` | `missing` |
-| `pl.col("a").is_null()` | `col("a") \|> is_null`. `ismissing(col("a"))` is `false`, as an expression is not `missing` |
+| `pl.col("a").is_null()` | `col("a") \|> is_null`. `col("a") \|> ismissing` is `false`, as an expression is not `missing` |
 | `pl.col("a") == None` (always null) | `col("a") == missing` (always null) |
-| `pl.col("a").eq_missing(pl.col("b"))` | `eq_missing(col("a"), col("b"))`, where two nulls are equal |
+| `pl.col("a").eq_missing(pl.col("b"))` | `col("a") \|> eq_missing(col("b"))`, where two nulls are equal |
 | `pl.col("a").is_in([1, 2])` | `col("a") \|> is_in([1, 2])`. `col("a") in [1, 2]` is an error |
 
 ```@example python
@@ -178,10 +178,10 @@ Conditions are combined with `&` and `|`, which bind more tightly than compariso
 | the last column | `pl.nth(-1)` | `nth(-1)` |
 | part of a frame | `df.slice(1, 2)` | `slice(df, 1, 2)`: from 0 |
 | the row index | `df.with_row_index()` starts at 0 | `with_row_index(df, "index")` starts at 0 |
-| an element of a column | `.get(0)`, `.gather([0, 1])` | `get(expr, 0)`, `gather(expr, [0, 1])`: from 0 |
-| an element of a list | `.list.get(0)`, `.list.slice(1, 2)` | `Lists.get(expr, 0)`, `Lists.slice(expr, 1, 2)`: from 0 |
-| part of a string | `.str.slice(1, 2)` | `Strings.slice(expr, 1, 2)`: from 0 |
-| a field of a struct | `.struct[0]` | `Structs.field_by_index(expr, 0)`: from 0 |
+| an element of a column | `.get(0)`, `.gather([0, 1])` | `get(expr, 0)`, `\|> gather([0, 1])`: from 0 |
+| an element of a list | `.list.get(0)`, `.list.slice(1, 2)` | `\|> Lists.get(0)`, `\|> Lists.slice(1, 2)`: from 0 |
+| part of a string | `.str.slice(1, 2)` | `\|> Strings.slice(1, 2)`: from 0 |
+| a field of a struct | `.struct[0]` | `\|> Structs.field_by_index(0)`: from 0 |
 | a range of integers | `pl.int_range(0, 3)` is 0, 1, 2 | `int_range(0, 3)` is 0, 1, 2 |
 | positions as results | `arg_sort`, `arg_min`, `arg_max`, `.str.find`, `rle_id` | the same numbers, from 0 |
 | the day of the week, the month | 1 is Monday, 1 is January | the same |
@@ -202,11 +202,11 @@ select(
 So the result of `arg_sort` can be passed to `gather`, but in brackets it needs a 1 added. Polars returns positions as unsigned integers, and these are an error in brackets, so that they aren't taken for ones that count from 1:
 
 ```@example python
-i = select(df, arg_max(col("price")))[1, 1]
+i = select(df, col("price") |> arg_max)[1, 1]
 i, df[Int(i) + 1, :]
 ```
 
-An expression has no brackets, as in Python: write `get(expr, 0)` or `gather(expr, [0, 2])`.
+An expression has no brackets, as in Python: write `get(expr, 0)` or `expr |> gather([0, 2])`.
 
 ## Defaults that differ
 

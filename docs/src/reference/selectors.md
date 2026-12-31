@@ -108,7 +108,7 @@ select(df, ~Selectors.numeric())
     Use `xor(a, b)` or `a ⊻ b` for symmetric difference; `^` is reserved for exponentiation in Julia.
 
 !!! warning "Combining `Selector` and `Expr`"
-    `|`, `&`, and `xor` of a `Selector` and an `Expr` raise an `ArgumentError`, because `Selectors.numeric() | col("x")` could mean a set of columns or a logical "or" of their values. Write `Selectors.numeric() | Selectors.by_name("x")` for the first, and `Selectors.as_expr(Selectors.boolean()) | col("x")` for the second.
+    `|`, `&`, and `xor` of a `Selector` and an `Expr` raise an `ArgumentError`, because `Selectors.numeric() | col("x")` could mean a set of columns or a logical "or" of their values. Write `Selectors.numeric() | Selectors.by_name("x")` for the first, and `(Selectors.boolean() |> Selectors.as_expr) | col("x")` for the second.
 
 ## Computing with selected columns
 
@@ -119,11 +119,11 @@ select(df, Selectors.numeric() * 2)
 ```
 
 ```@example selectors
-select(df, (Selectors.numeric() - mean(Selectors.numeric())) / std(Selectors.numeric()))
+select(df, (Selectors.numeric() - (Selectors.numeric() |> mean)) / (Selectors.numeric() |> std))
 ```
 
 `|`, `&`, `-`, `xor`, and `~` between selectors always return another selector. Call `Selectors.as_expr` to apply them to the values instead:
 
 ```@example selectors
-select(df, ~Selectors.as_expr(Selectors.boolean()))
+select(df, ~(Selectors.boolean() |> Selectors.as_expr))
 ```

@@ -127,9 +127,13 @@ end
 
 # py-polars: functions/as_datatype/test_time.py::test_time
 @testset "time constructor" begin
-    r = select(_one(), time(9, 30))
+    r = select(_one(), Polars.time(9, 30))
     @test names(r) == ["time"]
     @test r[:time] == [Time(9, 30)]
+    # `time` itself is Julia's, and ours only with an expression, in any place.
+    @test time() isa Float64
+    @test _col1(time(lit(9), 30)) == _col1(time(9, lit(30))) == _col1(time(9, 30, lit(0))) == _col1(time(9, 30, 0, lit(0))) == [Time(9, 30)]
+    @test_throws "write `Polars.time(9, 30)`" time(9, 30)
 
     df = DataFrame((; hour = [7, 14, 21], min = [10, 20, 30], sec = [15, 30, 45], micro = [123456, 555555, 987654]))
     t = time(col("hour"), col("min"), col("sec"), col("micro"))

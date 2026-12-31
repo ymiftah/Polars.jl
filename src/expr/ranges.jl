@@ -1,4 +1,4 @@
-# Component-wise temporal constructors: `datetime`/`duration`/`date`/`Base.time`/`from_epoch`.
+# Component-wise temporal constructors: `datetime`/`duration`/`date`/`time`/`from_epoch`.
 # Sequence-generating range functions: `int_range`/`int_ranges`/`date_range`/`datetime_range`/
 # `time_range`, those with a range in each row (`date_ranges`, ...), and `linear_space`/`linear_spaces`.
 
@@ -83,19 +83,28 @@ export date
 const _TimeComponent = Union{ExprLike, ColId, Real}
 
 """
-    Base.time(hour, minute=0, second=0, microsecond=0)::Polars.Expr
+    time(hour, minute=0, second=0, microsecond=0)::Polars.Expr
+    Polars.time(hour, minute=0, second=0, microsecond=0)::Polars.Expr
 
 Constructs a `Dates.Time` column from its components, each of which is a number, an expression or the name of a
-column. Without arguments, `time()` is that of Julia, which returns the time of the clock.
+column.
 
 Note: the output column is named `"time"`, not after the first argument.
+
+Note: `time` is a function of Julia, the time of the clock. It takes components if one of them is an expression, as in
+`time(col("h"), 30)`. Without any, write `Polars.time("h", 30)`, or `lit(Time(9, 30))` for a single time.
 """
-Base.time(
+time(
     hour::_TimeComponent, minute::_TimeComponent = 0,
     second::_TimeComponent = 0, microsecond::_TimeComponent = 0,
 ) = alias(Dt.time(datetime(1970, 1, 1; hour, minute, second, microsecond)), "time")
 
-export time
+# One method for each place that the first expression can have, as the others would take calls that have nothing to do with us.
+const _NoExpr = Union{ColId, Real}
+Base.time(hour::ExprLike, others::_TimeComponent...) = time(hour, others...)
+Base.time(hour::_NoExpr, minute::ExprLike, others::_TimeComponent...) = time(hour, minute, others...)
+Base.time(hour::_NoExpr, minute::_NoExpr, second::ExprLike, others::_TimeComponent...) = time(hour, minute, second, others...)
+Base.time(hour::_NoExpr, minute::_NoExpr, second::_NoExpr, microsecond::ExprLike) = time(hour, minute, second, microsecond)
 
 """
     from_epoch(column, time_unit::Symbol=:s)::Polars.Expr

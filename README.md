@@ -3,6 +3,7 @@
 [![](https://img.shields.io/badge/docs-dev-blue.svg)](https://ymiftah.github.io/Polars.jl/dev/)
 [![codecov](https://codecov.io/gh/ymiftah/Polars.jl/graph/badge.svg)](https://codecov.io/gh/ymiftah/Polars.jl)
 [![Aqua QA](https://juliatesting.github.io/Aqua.jl/dev/assets/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
+[![tested with JET.jl](https://img.shields.io/badge/%F0%9F%9B%A9%EF%B8%8F_tested_with-JET.jl-233f9a)](https://github.com/aviatesk/JET.jl)
 
 Polars.jl is a Julia wrapper around [Polars](https://github.com/pola-rs/polars), the multithreaded DataFrame library written in Rust.
 

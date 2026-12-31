@@ -209,7 +209,7 @@ Polars.Strings.join
 ```@example strings
 select(
     DataFrame((; s = ["a", "b", "c"])),
-    Strings.join(col("s"), "-") |> alias("joined"),
+    col("s") |> Strings.join("-") |> alias("joined"),
 )
 ```
 

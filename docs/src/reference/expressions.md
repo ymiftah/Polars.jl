@@ -166,7 +166,7 @@ xor
 and
 ```
 
-The bits of integers, for each value or over all of them. The functions of a single number that `Base` has work for expressions too, such as `count_ones(col("x"))`:
+The bits of integers, for each value or over all of them. The functions of a single number that `Base` has work for expressions too, such as `col("x") |> count_ones`:
 
 ```@docs
 bitwise_count_ones
@@ -339,9 +339,9 @@ select(
 ```@example expressions
 select(
     df_math,
-    pow(col("x"), lit(2.0)) |> alias("squared"),
-    log(lit(2.0), col("x") |> abs) |> alias("log2"),
-    rem(col("x"), lit(3.0)) |> alias("rem3"),
+    (col("x") ^ 2) |> alias("squared"),
+    log(2, col("x") |> abs) |> alias("log2"),
+    (col("x") % 3) |> alias("rem3"),
 )
 ```
 
@@ -413,7 +413,7 @@ select(
 df_rep = DataFrame((; x = ["a", "b", "c", "d"]))
 select(
     df_rep,
-    replace(col("x"), lit(["a", "c"]), lit(["A", "C"])) |> alias("replaced"),
+    replace(col("x"), "a" => "A", "c" => "C") |> alias("replaced"),
     col("x") |> replace_strict("a", "A"; default = "?") |> alias("strict"),
 )
 ```
@@ -550,8 +550,8 @@ select(df_sample, col("x") |> sample_n(3; seed = 42))
 df_gather = DataFrame((; x = [10, 20, 30, 40]))
 select(
     df_gather,
-    gather(col("x"), lit([0, -1])) |> alias("first_last"),
-    gather_every(col("x"), 2) |> alias("every_other"),
+    col("x") |> gather([0, -1]) |> alias("first_last"),
+    col("x") |> gather_every(2) |> alias("every_other"),
 )
 ```
 
@@ -691,6 +691,7 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `alias`, `prefix`, `suffix`, `prefix_fields`, `suffix_fields` | `alias(name)`, `prefix(p)`, `suffix(s)`, `prefix_fields(p)`, `suffix_fields(s)` |
 | `cast`, `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, `cast_enum` | `cast(dtype; kwargs...)`, `cast_datetime(; time_unit, time_zone, strict)`, `cast_duration(; time_unit, strict)`, `cast_decimal(p, s; strict)`, `cast_categorical(; strict)`, `cast_enum(categories; strict)` |
 | `eq_missing`, `ne_missing` | `eq_missing(other)`, `ne_missing(other)` |
+| `eq`, `gt`, `and`, `or`, `add`, `sub`, `mul`, `pow`, `arctan2`, `dot` | `eq(other)`, `gt(other)`, `pow(exponent)`, ..., `dot(other)` (an expression only) |
 | `is_in(expr, values)` | `is_in(values)` (vectors/sets are auto-wrapped) |
 | `fill_null(expr, value)` / `fill_null(expr; strategy, limit)` | `fill_null(value)` / `fill_null(; strategy, limit)` |
 | `forward_fill`, `backward_fill`, `fill_nan` | `forward_fill(; limit)`, `backward_fill(; limit)`, `fill_nan(value)` |
@@ -698,12 +699,12 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `clip`, `clip_min`, `clip_max` | `clip(min, max)`, `clip_min(min)`, `clip_max(max)` |
 | `replace_strict` | `replace_strict(old, new; default)` |
 | `is_between`, `is_close` | `is_between(lower, upper; closed)`, `is_close(other; abs_tol, rel_tol, nans_equal)` |
-| `head`, `limit`, `slice`, `gather`, `gather_every` | `head(n)`, `limit(n)`, `slice(offset, length)`, `gather(idx)`, `gather_every(n; offset)` |
+| `head`, `tail`, `limit`, `slice`, `gather`, `gather_every` | `head(n)`, `tail(n)`, `limit(n)`, `slice(offset, length)`, `gather(idx)`, `gather_every(n; offset)` |
 | `extend_constant`, `shift_and_fill` | `extend_constant(value, n)`, `shift_and_fill(n, fill_value)` |
 | `flatten`, `explode`, `Polars.item` | `flatten(; empty_as_null, keep_nulls)`, `explode(; ...)`, `Polars.item(; allow_empty)` |
 | `is_sorted`, `round_sig_figs` | `is_sorted(; rev, nulls_last)`, `round_sig_figs(digits)` |
 | `top_k`, `bottom_k`, `top_k_by`, `bottom_k_by` | `top_k(k)`, `bottom_k(k)`, `top_k_by(k, by...; rev)`, `bottom_k_by(k, by...; rev)` |
-| `sample_n`, `sample_frac`, `Polars.sample` | `sample_n(n; ...)`, `sample_frac(frac; ...)`, `Polars.sample(; n, fraction, ...)` |
+| `sample_n`, `sample_frac`, `Polars.sample` | `sample_n(n; ...)`, `sample_frac(frac; ...)`, `Polars.sample(n; ...)`, `Polars.sample(; n, fraction, ...)` |
 | `rolling_mean_by`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile` | `rolling_mean_by(by, window_size; ...)`, `rolling_quantile_by(by, window_size, q; ...)`, ... |
 | `rolling(expr, index_column; period, ...)` | `rolling(index_column; period, ...)` (a column name only) |
 | `index_of`, `search_sorted`, `repeat_by` | `index_of(element)`, `search_sorted(element; ...)`, `repeat_by(by)` (a number or a column name) |
@@ -715,7 +716,7 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `skew`, `Polars.kurtosis`, `entropy` | `skew(; bias)`, `Polars.kurtosis(; fisher, bias)`, `entropy(; base, normalize)` |
 | `over(expr, partition_by...; ...)` | `over(partition_by...; ...)` (column names / vectors of names only) |
 | `sort_by(expr, by...; ...)` | `sort_by(by...; ...)` (column names / vectors of names only) |
-| `arg_sort`, `rank`, `value_counts` | `arg_sort(; ...)`, `rank(; ...)`, `value_counts(; ...)` |
+| `arg_sort`, `rank`, `value_counts` | `arg_sort(; ...)`, `rank(method; ...)`, `value_counts(; ...)` |
 | `cum_sum`, `cum_prod`, `cum_min`, `cum_max`, `cum_count` | `cum_sum(; reverse)`, ... |
 | `max_by`, `min_by`, `cumulative_eval` | `max_by(by)`, `min_by(by)` (a column name), `cumulative_eval(evaluation; min_samples)` |
 | `map_batches`, `map_elements` | `map_batches(f; ...)`, `map_elements(f; ...)` |
@@ -740,7 +741,7 @@ select(
 
 !!! note "Exceptions to currying"
     - **`over` and `sort_by`** only accept column names (`String`, `Symbol`, or vectors of them) in their curried form to avoid ambiguity with the leading `expr` argument. For expression-valued keys, call `over(expr, key_expr)` or `sort_by(expr, key_expr)` directly.
-    - **Functions of `Base`, `Statistics`, `Random` and `LinearAlgebra`** (`log`, `rem`, `replace`, `diff`, `round`, `trunc`, `quantile`, `std`, `var`, `Polars.tail`, `shuffle`, `Polars.dot`) do not define curried multi-argument or keyword forms to avoid type piracy (unary `col("x") |> std`, `col("x") |> var`, `col("x") |> round`, and `col("x") |> diff` still work with default arguments). Call them directly or with an anonymous function (`x -> std(x; ddof = 2)`).
+    - **Functions of `Base`, `Statistics` and `Random`** (`log`, `rem`, `mod`, `fld`, `replace`, `diff`, `round`, `trunc`, `get`, `quantile`, `std`, `var`, `sort`, `unique`, `shuffle` and others) have no curried form with arguments or options, as that would be type piracy: `round(2)` is a number already. Without any, `col("x") |> std` and `col("x") |> round` work. Otherwise, call them directly, `round(col("x"), 2)`, or with an anonymous function, `col("x") |> x -> std(x; ddof = 2)`.
 
 ## Multi-value literals
 

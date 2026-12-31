@@ -159,7 +159,7 @@ function _wirecolumn(v::AbstractVector)
     end
     T = eltype(v)
     nonmissingtype(T) <: Enum && isconcretetype(nonmissingtype(T)) &&
-        return select(DataFrame((; a = _wirecolumn(Union{Missing, String}[_wirevalue(Union{Missing, String}, x) for x in v]))), cast_enum(col("a"), nonmissingtype(T)))[1]
+        return _select_column(Series("a", Union{Missing, String}[_wirevalue(Union{Missing, String}, x) for x in v]), cast_enum(nth(0), nonmissingtype(T)))
     W = _wiretype(T)
     if W === Any
         W = _wiretypeof_all(v)
@@ -193,7 +193,7 @@ function _wide_column(v::AbstractVector)
             low = Union{Missing, UInt64}[x === missing ? missing : x % UInt64 for x in v],
         )
     )
-    return select(halves, cast(col("high"), T) * lit(T(2)^64) + cast(col("low"), T))[1]
+    return _select_column(halves, cast(col("high"), T) * lit(T(2)^64) + cast(col("low"), T))
 end
 
 """
@@ -225,10 +225,10 @@ function _wirecolumn_of_any(v::AbstractVector)
     kinds = unique(typeof(x) for x in v if x !== missing)
     length(kinds) > 1 || return _wirecolumn(v)
     parts = map(kinds) do T
-        select(DataFrame((; a = [x isa T ? x : missing for x in v])), cast(col("a"), String))[1]
+        _select_column(Series("a", [x isa T ? x : missing for x in v]), cast(nth(0), String))
     end
     df = DataFrame(["$i" => part for (i, part) in enumerate(parts)])
-    return select(df, coalesce(col.(names(df))...))[1]
+    return _select_column(df, coalesce(col.(names(df))...)::Expr)
 end
 _wirecolumn(v::AbstractVector, strict::Bool) = strict ? _wirecolumn(v) : _wirecolumn_of_any(v)
 
@@ -307,9 +307,9 @@ function _wiretypeof_records(records)
     names = _field_names(records)
     types = map(names) do name
         values = Any[_field(record, name) for record in records if record !== missing]
-        W = _wiretypeof_all(values)
+        T = _wiretypeof_all(values)
         # As Python does it for records, though not for the values of a column.
-        W === Any && all(x -> x isa Union{Missing, Real, AbstractString, Symbol, Char}, values) ? Union{Missing, String} : W
+        T === Any && all(x -> x isa Union{Missing, Real, AbstractString, Symbol, Char}, values) ? Union{Missing, String} : T
     end
     any(==(Any), types) && return Any
     W = NamedTuple{Tuple(names), Tuple{types...}}

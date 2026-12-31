@@ -29,7 +29,12 @@ for (handle, T) in (
         :polars_expr_t => "Polars.Expr", :polars_dataframe_t => "DataFrame", :polars_lazy_frame_t => "LazyFrame",
         :polars_lazy_group_by_t => "LazyGroupBy", :polars_series_t => "Series", :polars_value_t => "Polars.Value",
     )
-    for V in (:Array, :Memory, :AbstractArray, :AbstractString, :(Base.RefValue)) # one by one, or it is ambiguous with Base
+    for V in (
+            :Array, :GenericMemory, :AbstractArray, :AbstractString, :(Base.RefValue),
+            # `Base` and LinearAlgebra have methods for these. Without ours, the call would be ambiguous.
+            :(Base.CodeUnits{$handle}), :(Base.ReinterpretArray{$handle}), :(Base.ReshapedArray{$handle}), :(PermutedDimsArray{$handle}),
+            :(LinearAlgebra.Adjoint{<:Real, <:AbstractVecOrMat}), :(LinearAlgebra.Transpose{<:Any, <:AbstractVecOrMat}),
+        )
         @eval Base.cconvert(::Type{Ptr{$handle}}, x::$V) = _throw_no_handle(x, $T)
     end
 end

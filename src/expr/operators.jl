@@ -64,6 +64,10 @@ for (op, dsl, operand, turned) in (
     end
 end
 
+# `Base` compares what a `WeakRef` refers to, for its own purposes: that isn't a condition.
+Base.:(==)(a::WeakRef, b::ExprLike) = a.value === b
+Base.:(==)(a::ExprLike, b::WeakRef) = a === b.value
+
 # Months and years have no fixed length, so they can't be a `Duration` value: polars moves the dates by them.
 const _CalendarPeriod = Union{Dates.Month, Dates.Quarter, Dates.Year, Dates.CompoundPeriod}
 Base.:+(a::ExprLike, p::_CalendarPeriod) = _move(a, p)
