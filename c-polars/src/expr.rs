@@ -21,10 +21,7 @@ use polars_plan::prelude::{FunctionOptions, Literal};
 use polars_plan::utils::expr_output_name;
 
 use crate::{
-    ffi_util::{
-        read_bool_mask, read_exprs, read_f64_array, read_i64_array, read_names, read_opt_str,
-        read_str, selector_by_name, IOCallback, UserIOCallback,
-    },
+    ffi_util::*,
     guard_error, polars_error_t,
     types::*,
     value::{polars_closed_window_t, polars_time_unit_t, polars_value_type_t},
@@ -289,8 +286,7 @@ try_expr_fn!(
         tz_len: usize,
     ) => {
         let unit = unit.to_time_unit()?;
-        let tz = read_opt_str(tz, tz_len)?;
-        let time_zone = TimeZone::opt_try_new(tz)?;
+        let time_zone = read_time_zone(tz, tz_len)?;
         let dtype = DataType::Datetime(unit, time_zone);
         cast(expr, dtype)
     }
@@ -315,8 +311,7 @@ try_expr_fn!(
         tz_len: usize,
     ) => {
         let unit = unit.to_time_unit()?;
-        let tz = read_opt_str(tz, tz_len)?;
-        expr.strict_cast(DataType::Datetime(unit, TimeZone::opt_try_new(tz)?))
+        expr.strict_cast(DataType::Datetime(unit, read_time_zone(tz, tz_len)?))
     }
 );
 
@@ -373,8 +368,7 @@ try_expr_fn!(
         ambiguous_len: usize,
     ) => {
         let time_unit = time_unit.to_time_unit()?;
-        let tz = read_opt_str(tz, tz_len)?;
-        let time_zone = TimeZone::opt_try_new(tz)?;
+        let time_zone = read_time_zone(tz, tz_len)?;
         let ambiguous = read_str(ambiguous, ambiguous_len)?;
         let args = DatetimeArgs {
             year,
@@ -442,8 +436,7 @@ try_expr_fn!(
         interval_len: usize,
         closed_window: polars_closed_window_t,
     ) => {
-        let interval_str = read_str(interval, interval_len)?;
-        let interval = Duration::try_parse(interval_str)?;
+        let interval = read_duration(interval, interval_len)?;
         date_range(
             Some(start),
             Some(end),
@@ -468,11 +461,9 @@ try_expr_fn!(
         tz: *const u8,
         tz_len: usize,
     ) => {
-        let interval_str = read_str(interval, interval_len)?;
-        let interval = Duration::try_parse(interval_str)?;
+        let interval = read_duration(interval, interval_len)?;
         let unit = time_unit.to_time_unit()?;
-        let tz = read_opt_str(tz, tz_len)?;
-        let time_zone = TimeZone::opt_try_new(tz)?;
+        let time_zone = read_time_zone(tz, tz_len)?;
         datetime_range(
             Some(start),
             Some(end),
@@ -496,8 +487,7 @@ try_expr_fn!(
         interval_len: usize,
         closed_window: polars_closed_window_t,
     ) => {
-        let interval_str = read_str(interval, interval_len)?;
-        let interval = Duration::try_parse(interval_str)?;
+        let interval = read_duration(interval, interval_len)?;
         time_range(start, end, interval, closed_window.to_closed_window())
     }
 );
@@ -864,13 +854,8 @@ expr_fn!(
         nulls_last: *const bool,
         maintain_order: bool,
     ) => {
-        let options = SortMultipleOptions {
-            descending: read_bool_mask(descending, n_by),
-            nulls_last: read_bool_mask(nulls_last, n_by),
-            maintain_order,
-            multithreaded: true,
-            limit: None,
-        };
+        let (descending, nulls_last) = (read_bool_mask(descending, n_by), read_bool_mask(nulls_last, n_by));
+        let options = sort_options(descending, nulls_last, maintain_order);
         expr.sort_by(read_exprs(by, n_by), options)
     }
 );
@@ -1142,8 +1127,7 @@ expr_fn!(
 expr_fn!(
     /// Infallible -- `Expr::reshape` only builds a plan node.
     polars_expr_reshape(expr: Expr, dims: *const i64, n_dims: usize) => {
-        let dims = std::slice::from_raw_parts(dims, n_dims);
-        expr.reshape(dims)
+        expr.reshape(&read_i64_array(dims, n_dims))
     }
 );
 
@@ -1720,8 +1704,7 @@ try_expr_fn!(
             cache: true,
         };
         let time_unit = time_unit.to_time_unit()?;
-        let tz = read_opt_str(tz, tz_len)?;
-        let time_zone = TimeZone::opt_try_new(tz)?;
+        let time_zone = read_time_zone(tz, tz_len)?;
         expr.str().to_datetime(Some(time_unit), time_zone, options, ambiguous)
     }
 );
@@ -1796,8 +1779,7 @@ try_expr_fn!(
         ambiguous: Expr,
         non_existent: polars_non_existent_t,
     ) => {
-        let tz = read_opt_str(tz, tz_len)?;
-        let time_zone = TimeZone::opt_try_new(tz)?;
+        let time_zone = read_time_zone(tz, tz_len)?;
         expr.dt()
             .replace_time_zone(time_zone, ambiguous, non_existent.to_non_existent())
     }
@@ -2217,7 +2199,7 @@ try_expr_fn!(
 try_expr_fn!(
     /// The columns with the dtype of any of these series, whose values aren't read.
     polars_expr_selector_dtypes_of(series: *const *mut polars_series_t, n: usize) => {
-        let columns = crate::ffi_util::read_series(series, n);
+        let columns = read_series(series, n);
         let dtypes: Vec<DataType> = columns.iter().map(|column| column.dtype().clone()).collect();
         Expr::Selector(Selector::ByDType(DataTypeSelector::AnyOf(dtypes.into())))
     }
@@ -2251,7 +2233,7 @@ try_expr_fn!(
         n_zones: usize,
         naive: bool,
     ) => {
-        let zones = crate::ffi_util::read_names(zones, zone_lens, n_zones)?;
+        let zones = read_names(zones, zone_lens, n_zones)?;
         let any = zones.iter().any(|zone| zone == "*");
         let named = zones
             .into_iter()
@@ -2338,7 +2320,7 @@ unsafe fn read_rolling_by_options(
     fn_params: Option<RollingFnParams>,
 ) -> Result<RollingOptionsDynamicWindow, Failed> {
     Ok(RollingOptionsDynamicWindow {
-        window_size: Duration::try_parse(read_str(window_size, window_size_len)?)?,
+        window_size: read_duration(window_size, window_size_len)?,
         min_periods,
         closed_window: closed.to_closed_window(),
         fn_params,
@@ -2417,8 +2399,8 @@ try_expr_fn!(
         offset_len: usize,
         closed: polars_closed_window_t,
     ) => {
-        let period = Duration::try_parse(read_str(period, period_len)?)?;
-        let offset = Duration::try_parse(read_str(offset, offset_len)?)?;
+        let period = read_duration(period, period_len)?;
+        let offset = read_duration(offset, offset_len)?;
         expr.rolling(index_column, period, offset, closed.to_closed_window())
     }
 );
@@ -2776,8 +2758,8 @@ try_expr_fn!(
 /// The options of `rolling_corr` and `rolling_cov`.
 fn read_rolling_cov_options(window_size: usize, min_periods: usize, ddof: u8) -> RollingCovOptions {
     RollingCovOptions {
-        window_size: window_size.min(IdxSize::MAX as usize) as IdxSize,
-        min_periods: min_periods.min(IdxSize::MAX as usize) as IdxSize,
+        window_size: row_count(window_size),
+        min_periods: row_count(min_periods),
         ddof,
     }
 }
@@ -2915,7 +2897,7 @@ macro_rules! gen_ewm_by {
             half_life: *const u8,
             half_life_len: usize,
         ) => {
-            let half_life = Duration::try_parse(read_str(half_life, half_life_len)?)?;
+            let half_life = read_duration(half_life, half_life_len)?;
             expr.$f(by, half_life)
         });
     };
@@ -2952,7 +2934,7 @@ try_expr_fn!(
         interval_len: usize,
         closed: polars_closed_window_t,
     ) => {
-        let interval = Duration::try_parse(read_str(interval, interval_len)?)?;
+        let interval = read_duration(interval, interval_len)?;
         date_ranges(Some(start), Some(end), Some(interval), None, closed.to_closed_window())?
     }
 );
@@ -2978,11 +2960,11 @@ macro_rules! gen_datetime_range {
                 $f(
                     Some(start),
                     Some(end),
-                    Some(Duration::try_parse(read_str(interval, interval_len)?)?),
+                    Some(read_duration(interval, interval_len)?),
                     None,
                     closed.to_closed_window(),
                     unit,
-                    TimeZone::opt_try_new(read_opt_str(tz, tz_len)?)?,
+                    read_time_zone(tz, tz_len)?,
                 )?
             }
         );
@@ -3009,7 +2991,7 @@ try_expr_fn!(
         interval_len: usize,
         closed: polars_closed_window_t,
     ) => {
-        let interval = Duration::try_parse(read_str(interval, interval_len)?)?;
+        let interval = read_duration(interval, interval_len)?;
         time_ranges(start, end, interval, closed.to_closed_window())
     }
 );

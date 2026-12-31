@@ -2806,6 +2806,9 @@ const struct polars_expr_t *polars_expr_xor(const struct polars_expr_t *a,
  */
 void polars_interrupt_queries(void);
 
+/**
+ * The `k` rows with the smallest values of `exprs`, see [`polars_lazy_frame_top_k`].
+ */
 void polars_lazy_frame_bottom_k(struct polars_lazy_frame_t *df,
                                 uintptr_t k,
                                 const struct polars_expr_t *const *exprs,
@@ -3443,6 +3446,10 @@ void polars_lazy_frame_sum(struct polars_lazy_frame_t *df);
 
 void polars_lazy_frame_tail(struct polars_lazy_frame_t *df, uintptr_t n);
 
+/**
+ * The `k` rows with the largest values of `exprs`. polars puts nulls last here, whatever the
+ * options say.
+ */
 void polars_lazy_frame_top_k(struct polars_lazy_frame_t *df,
                              uintptr_t k,
                              const struct polars_expr_t *const *exprs,

@@ -99,9 +99,7 @@ pub unsafe extern "C" fn polars_dataframe_new_from_series(
     out: *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        // `slice::from_raw_parts` requires a non-null aligned pointer even for len 0, and callers may
-        // legitimately pass a null/dangling pointer for an empty list -- so short-circuit here (see
-        // `ffi_util::read_names` for the same convention).
+        // As in `read_names`, the pointer may be null for an empty list.
         let series: Vec<Column> = if nseries == 0 {
             Vec::new()
         } else {
@@ -190,8 +188,8 @@ pub unsafe extern "C" fn polars_dataframe_write_csv(
 }
 
 /// Reads a JSON file, which is one array of objects at the top level, from `path`, or if that is null, from the
-/// `datalen` bytes in memory at `data`. There is no scan of such a file in polars. `infer_schema_length` is how many of the first objects give the schema, null for
-/// all of them. `schema` and `schema_overrides` are frames whose columns have the names and types to
+/// `datalen` bytes in memory at `data`. There is no scan of such a file in polars. `infer_schema_length` is how
+/// many of the first objects give the schema, null for all of them. `schema` and `schema_overrides` are frames whose columns have the names and types to
 /// read the file as, or null: the first for all of its columns, the second for some of them. Their
 /// rows don't matter.
 #[no_mangle]
@@ -206,16 +204,9 @@ pub unsafe extern "C" fn polars_dataframe_read_json_with_options(
     out: *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let infer_schema_len = match infer_schema_length.as_ref().copied() {
-            Some(n) => Some(NonZeroUsize::new(n).ok_or_else(|| {
-                PolarsError::InvalidOperation("infer_schema_length must be positive".into())
-            })?),
-            None => None,
-        };
-        let schema = schema.as_ref().map(|df| df.inner.schema().clone());
-        let schema_overrides = schema_overrides
-            .as_ref()
-            .map(|df| df.inner.schema().clone());
+        let infer_schema_len = read_rows_to_infer(infer_schema_length)?;
+        let schema = read_schema(schema);
+        let schema_overrides = read_schema(schema_overrides);
         let df = if path.is_null() {
             let bytes: &[u8] = if data.is_null() {
                 &[]
@@ -366,8 +357,7 @@ pub unsafe extern "C" fn polars_dataframe_upsample(
     guard_error(|| {
         let by = read_names(by_names, by_lens, n_by)?;
         let time_column = read_str(time_column, time_column_len)?;
-        let every_str = read_str(every, every_len)?;
-        let every = Duration::try_parse(every_str)?;
+        let every = read_duration(every, every_len)?;
 
         let result = if stable {
             (*df).inner.upsample_stable(by, time_column, every)
@@ -538,13 +528,8 @@ lazy_frame_fn!(
         nulls_last: *const bool,
         maintain_order: bool,
     ) => {
-        let options = SortMultipleOptions {
-            descending: read_bool_mask(descending, nexprs),
-            nulls_last: read_bool_mask(nulls_last, nexprs),
-            maintain_order,
-            multithreaded: true,
-            limit: None,
-        };
+        let (descending, nulls_last) = (read_bool_mask(descending, nexprs), read_bool_mask(nulls_last, nexprs));
+        let options = sort_options(descending, nulls_last, maintain_order);
         df.sort_by_exprs(read_exprs(exprs, nexprs), options)
     }
 );
@@ -663,96 +648,61 @@ pub unsafe extern "C" fn polars_lazy_frame_cast_all(
     })
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_slice(
-    df: *mut polars_lazy_frame_t,
-    offset: i64,
-    len: usize,
-) {
+lazy_frame_fn!(polars_lazy_frame_slice(df, offset: i64, len: usize) => {
+    let dropped = offset.min(0).unsigned_abs().saturating_sub(len as u64).min(i64::MAX as u64) as i64;
     if offset == 0 {
-        return polars_lazy_frame_head(df, len);
-    }
-    let df = &mut (*df).inner;
-    // See the `mem::take` comment on `polars_lazy_frame_sort` above.
-    let frame = std::mem::take(df);
-    let dropped = offset
-        .min(0)
-        .unsigned_abs()
-        .saturating_sub(len as u64)
-        .min(i64::MAX as u64) as i64;
-    *df = if dropped == 0 || len == 0 {
-        frame.slice(offset, len.min(IdxSize::MAX as usize) as IdxSize)
+        first_rows(df, len)
+    } else if dropped == 0 || len == 0 {
+        df.slice(offset, row_count(len))
     } else {
         // A slice that both begins and ends at a distance from the end. The streaming engine of
         // polars 0.55, and with it every sink, may add rows after it. Only the start is safe there,
         // so take everything from it on, then drop the last rows.
         let height = polars::prelude::len().cast(DataType::Int64);
         let row = int_range(lit(0i64), height.clone(), 1, DataType::Int64);
-        frame
-            .slice(offset, IdxSize::MAX)
-            .filter(row.lt(height - lit(dropped)))
-    };
+        df.slice(offset, IdxSize::MAX).filter(row.lt(height - lit(dropped)))
+    }
+});
+
+lazy_frame_fn!(polars_lazy_frame_head(df, n: usize) => first_rows(df, n));
+
+fn first_rows(df: LazyFrame, n: usize) -> LazyFrame {
+    // No frame has more rows. After a sort, the streaming engine would allocate room for all `n`.
+    if n >= IdxSize::MAX as usize {
+        return df;
+    }
+    df.limit(row_count(n))
 }
 
-/// `top_k`/`bottom_k` share this shape with `polars_lazy_frame_sort`, plus the row-count `k` --
-/// both are `sort_by_exprs` + `slice(0, k)` under the hood
-/// (`polars-lazy-0.54.4/src/frame/mod.rs`), so the sort options mean the same thing here as they
-/// do there, with one exception: upstream's own `top_k`/`bottom_k` unconditionally call
-/// `.with_nulls_last(true)` on the options we pass, overriding whatever `nulls_last` we'd thread
-/// through -- so there is no such parameter here (mirroring upstream's own public API, which
-/// doesn't expose one for `top_k`/`bottom_k` either); `maintain_order` is untouched by that override and
-/// is real.
-unsafe fn top_or_bottom_k(
-    df: *mut polars_lazy_frame_t,
-    k: usize,
-    exprs: *const *const polars_expr_t,
-    nexprs: usize,
-    descending: *const bool,
-    maintain_order: bool,
-    bottom: bool,
-) {
-    let exprs = read_exprs(exprs, nexprs);
-    let descending = read_bool_mask(descending, nexprs);
-    let k = k.min(IdxSize::MAX as usize) as IdxSize;
-    let options = SortMultipleOptions {
-        descending,
-        nulls_last: std::iter::repeat_n(false, nexprs).collect(),
-        maintain_order,
-        multithreaded: true,
-        limit: None,
-    };
-    let df = &mut (*df).inner;
-    // See the `mem::take` comment on `polars_lazy_frame_sort` above.
-    *df = if bottom {
-        std::mem::take(df).bottom_k(k, &exprs, options)
-    } else {
-        std::mem::take(df).top_k(k, &exprs, options)
-    };
-}
+lazy_frame_fn!(
+    /// The `k` rows with the largest values of `exprs`. polars puts nulls last here, whatever the options say.
+    polars_lazy_frame_top_k(
+        df,
+        k: usize,
+        exprs: *const *const polars_expr_t,
+        nexprs: usize,
+        descending: *const bool,
+        maintain_order: bool,
+    ) => {
+        let options = sort_options(read_bool_mask(descending, nexprs), vec![true; nexprs], maintain_order);
+        df.top_k(row_count(k), read_exprs(exprs, nexprs), options)
+    }
+);
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_top_k(
-    df: *mut polars_lazy_frame_t,
-    k: usize,
-    exprs: *const *const polars_expr_t,
-    nexprs: usize,
-    descending: *const bool,
-    maintain_order: bool,
-) {
-    top_or_bottom_k(df, k, exprs, nexprs, descending, maintain_order, false);
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_bottom_k(
-    df: *mut polars_lazy_frame_t,
-    k: usize,
-    exprs: *const *const polars_expr_t,
-    nexprs: usize,
-    descending: *const bool,
-    maintain_order: bool,
-) {
-    top_or_bottom_k(df, k, exprs, nexprs, descending, maintain_order, true);
-}
+lazy_frame_fn!(
+    /// The `k` rows with the smallest values of `exprs`, see [`polars_lazy_frame_top_k`].
+    polars_lazy_frame_bottom_k(
+        df,
+        k: usize,
+        exprs: *const *const polars_expr_t,
+        nexprs: usize,
+        descending: *const bool,
+        maintain_order: bool,
+    ) => {
+        let options = sort_options(read_bool_mask(descending, nexprs), vec![true; nexprs], maintain_order);
+        df.bottom_k(row_count(k), read_exprs(exprs, nexprs), options)
+    }
+);
 
 lazy_frame_fn!(
     /// Whole-frame reductions -- `LazyFrame::sum`/`mean`/`min`/`max`/`median`/`std`/`var`/`quantile`
@@ -909,18 +859,14 @@ pub unsafe extern "C" fn polars_lazy_frame_group_by_dynamic(
     guard_error(|| {
         let group_by = read_exprs(group_by_exprs, n_group_by);
 
-        let every_str = read_str(every, every_len)?;
-        // A zero-length `period` deliberately defaults to `every` (a window as wide as its step).
-        let period_str = if period_len == 0 {
-            every_str
+        let every = read_duration(every, every_len)?;
+        // Without a `period`, windows are as wide as their step.
+        let period = if period_len == 0 {
+            every
         } else {
-            read_str(period, period_len)?
+            read_duration(period, period_len)?
         };
-        let offset_str = read_str(offset, offset_len)?;
-
-        let every = Duration::try_parse(every_str)?;
-        let period = Duration::try_parse(period_str)?;
-        let offset = Duration::try_parse(offset_str)?;
+        let offset = read_duration(offset, offset_len)?;
 
         let index_col_name = expr_output_name(&(*index_expr).inner)?;
 
@@ -961,11 +907,8 @@ pub unsafe extern "C" fn polars_lazy_frame_rolling(
     guard_error(|| {
         let group_by = read_exprs(group_by_exprs, n_group_by);
 
-        let period_str = read_str(period, period_len)?;
-        let offset_str = read_str(offset, offset_len)?;
-
-        let period = Duration::try_parse(period_str)?;
-        let offset = Duration::try_parse(offset_str)?;
+        let period = read_duration(period, period_len)?;
+        let offset = read_duration(offset, offset_len)?;
 
         let index_col_name = expr_output_name(&(*index_expr).inner)?;
 
@@ -1388,19 +1331,8 @@ pub unsafe extern "C" fn polars_lazy_frame_pivot(
     })
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_head(df: *mut polars_lazy_frame_t, n: usize) {
-    // No frame has more rows. After a sort, the streaming engine would allocate room for all `n`.
-    if n >= IdxSize::MAX as usize {
-        return;
-    }
-    let df = &mut (*df).inner;
-    // See the `mem::take` comment on `polars_lazy_frame_sort` above.
-    *df = std::mem::take(df).limit(n as IdxSize);
-}
-
 lazy_frame_fn!(polars_lazy_frame_tail(df, n: usize) => {
-    df.tail(n.min(IdxSize::MAX as usize) as IdxSize)
+    df.tail(row_count(n))
 });
 
 #[no_mangle]

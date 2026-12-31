@@ -3312,6 +3312,11 @@ function polars_interrupt_queries()
     return @ccall gc_safe = true libpolars.polars_interrupt_queries()::Cvoid
 end
 
+"""
+    polars_lazy_frame_bottom_k(df, k, exprs, nexprs, descending, maintain_order)
+
+The `k` rows with the smallest values of `exprs`, see [[`polars_lazy_frame_top_k`](@ref)].
+"""
 function polars_lazy_frame_bottom_k(df, k, exprs, nexprs, descending, maintain_order)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_bottom_k(df::Ptr{polars_lazy_frame_t}, k::Csize_t, exprs::Ptr{Ptr{polars_expr_t}}, nexprs::Csize_t, descending::Ptr{Bool}, maintain_order::Bool)::Cvoid
 end
@@ -3720,6 +3725,11 @@ function polars_lazy_frame_tail(df, n)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_tail(df::Ptr{polars_lazy_frame_t}, n::Csize_t)::Cvoid
 end
 
+"""
+    polars_lazy_frame_top_k(df, k, exprs, nexprs, descending, maintain_order)
+
+The `k` rows with the largest values of `exprs`. polars puts nulls last here, whatever the options say.
+"""
 function polars_lazy_frame_top_k(df, k, exprs, nexprs, descending, maintain_order)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_top_k(df::Ptr{polars_lazy_frame_t}, k::Csize_t, exprs::Ptr{Ptr{polars_expr_t}}, nexprs::Csize_t, descending::Ptr{Bool}, maintain_order::Bool)::Cvoid
 end

@@ -237,7 +237,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_set_hive_types(
             return Err("not a scan of files".into());
         };
         let options = &mut unified_scan_args.hive_options;
-        options.schema = schema.as_ref().map(|df| df.inner.schema().clone());
+        options.schema = read_schema(schema);
         options.try_parse_dates = try_parse_dates;
         *cached_ir = Default::default();
         *out = make_lazy_frame(lf);
@@ -439,7 +439,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
             .with_eol_char(eol_char)
             .with_decimal_comma(decimal_comma)
             .with_raise_if_empty(raise_if_empty)
-            .with_schema(schema.as_ref().map(|df| df.inner.schema().clone()))
+            .with_schema(read_schema(schema))
             .with_skip_rows_after_header(skip_rows_after_header)
             .with_null_values(null_values)
             .with_missing_is_null(missing_is_null)
@@ -457,11 +457,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
             } else {
                 MissingColumnsPolicy::Raise
             }))
-            .with_dtype_overwrite(
-                schema_overrides
-                    .as_ref()
-                    .map(|df| df.inner.schema().clone()),
-            )
+            .with_dtype_overwrite(read_schema(schema_overrides))
             .with_encoding(encoding.to_csv_encoding())
             .with_cloud_options(cloud_options);
         if !new_columns.is_null() {
@@ -600,12 +596,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_ndjson_with_options(
         let include_file_paths = read_opt_str(include_file_paths, include_file_paths_len)?;
         let (sources, cloud_options) =
             read_sources(paths, path_lens, n_paths, data, datalen, cloud_options)?;
-        let infer_schema_length = match infer_schema_length.as_ref().copied() {
-            Some(n) => Some(NonZeroUsize::new(n).ok_or_else(|| {
-                PolarsError::InvalidOperation("infer_schema_length must be positive".into())
-            })?),
-            None => None,
-        };
+        let infer_schema_length = read_rows_to_infer(infer_schema_length)?;
 
         let reader = LazyJsonLineReader::new_with_sources(sources)
             .with_n_rows(n_rows.as_ref().copied())
@@ -618,12 +609,8 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_ndjson_with_options(
             .low_memory(low_memory)
             .with_rechunk(rechunk)
             .with_include_file_paths(include_file_paths)
-            .with_schema(schema.as_ref().map(|df| df.inner.schema().clone()))
-            .with_schema_overwrite(
-                schema_overrides
-                    .as_ref()
-                    .map(|df| df.inner.schema().clone()),
-            )
+            .with_schema(read_schema(schema))
+            .with_schema_overwrite(read_schema(schema_overrides))
             .with_cloud_options(cloud_options);
 
         let lf = reader.finish()?;
