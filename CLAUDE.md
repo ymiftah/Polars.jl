@@ -141,6 +141,7 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 - Each test job builds its own library, so a green one doesn't show that `main` works for users. The `artifact`
   job does, with `smoke.jl` and the released library.
 - Lint runs `pre-commit` (runic, rustfmt) and checks that the generated files are up to date.
+- JET has its own job and environment, `test/jet/`, with a fixed version of Julia and of JET.
 - Never skip a test to get a green run. `@test_broken` is for a bug of polars, with a comment that names it.
 - A new library has two steps, and users of `main` lack its functions in between, so keep that short: merge the
   new version in `c-polars/Cargo.toml` and run **Release libpolars** from `main`; then merge its

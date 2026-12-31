@@ -1,0 +1,10 @@
+[deps]
+JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
+Polars = "111185ca-2e06-4adb-a8ea-1bf81c70356f"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+Polars = {path = "../.."}
+
+[compat]
+JET = "=0.13.7"

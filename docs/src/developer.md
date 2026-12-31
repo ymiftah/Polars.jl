@@ -228,13 +228,18 @@ once says little: run a new function in a Julia session with all of these first.
 release. `cargo test` in `c-polars` checks the memory safety of the C functions.
 
 `test/aqua.jl` checks with Aqua.jl that no call is ambiguous and that no method takes only types of others, without
-exceptions. [JET.jl](https://github.com/aviatesk/JET.jl) isn't part of the tests, as its results change with each
-version of Julia. It finds nothing in our code, which can be checked with
+exceptions.
 
-```julia
-using JET, Polars
-report_package(Polars; target_modules = (Polars,))
+[JET.jl](https://github.com/aviatesk/JET.jl) looks for errors that the types already show, such as a call without a
+method. Its results change with the version of Julia and of JET, so it isn't part of `Pkg.test()`. The `jet` job of
+`Tests.yml` runs it with a fixed one of both, and fails on any report in our code. To run it:
+
+```bash
+julia +1.13 --project=test/jet -e 'import Pkg; Pkg.instantiate()'
+julia +1.13 --project=test/jet test/jet/jet.jl
 ```
+
+For another version, change it in `Tests.yml` and in `test/jet/Project.toml`.
 
 A report usually means that Julia can't tell the type of a value. The common causes are a variable that is assigned
 twice and used in a closure, and an indexed or stored value of type `Any`: use a second name, or say the type, as in
