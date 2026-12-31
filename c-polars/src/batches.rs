@@ -1,6 +1,6 @@
 //! The result of a query in parts, one after the other, while the query is still running.
 //!
-//! The query runs on a thread of its own, as every query with Julia functions has to (see `udf.rs`). It
+//! The query runs on a thread of its own, as every query with Julia functions has to (see `query.rs`). It
 //! waits before it makes more of its result than one batch ahead. Whoever reads the batches may stop
 //! reading at any time. Then the query has to end too, or its threads would wait forever.
 use std::ffi::c_void;
@@ -12,8 +12,8 @@ use polars::prelude::*;
 
 use crate::{
     guard_error, polars_error_t,
+    query::{start_batches, CollectNotify, INTERRUPTED},
     types::*,
-    udf::{start_batches, CollectNotify, INTERRUPTED},
     Failed,
 };
 

@@ -98,7 +98,7 @@ middle of a call that uses it, unless something keeps it alive: `@ccall` does th
 passed, but a raw pointer to one needs a `GC.@preserve` around the whole call.
 
 While a function given to `map_batches` is alive, `collect` runs the query on another thread and waits
-for it as a Julia task (`src/lazyframe.jl`, `c-polars/src/udf.rs`). polars calls the function on its own
+for it as a Julia task (`src/lazyframe.jl`, `c-polars/src/query.rs`). polars calls the function on its own
 threads, and it hangs if it prints, sleeps or waits for a lock while Julia's main thread is inside a call
 into Rust, since only that thread runs the event loop. So don't add another way to run a query that
 skips this. A query that a function runs itself, on a thread of polars', is the exception: it makes the
@@ -118,7 +118,7 @@ such waiting, and to Julia an iterator is a few bytes, so `collect_batches` coll
 
 polars also calls the function to find the schema, if there is no `return_type`. Upstream's
 `collect_schema` holds a lock meanwhile that all clones of a frame share, so it could block the thread
-that the function needs. Call it on `with_own_lock(...)` (`c-polars/src/dataframe.rs`).
+that the function needs. Call it on `with_own_lock(...)` (`c-polars/src/lazyframe.rs`).
 
 Julia never ends precompiling a package if a thread that it didn't start has run Julia code and lives on.
 That is why `map_batches` passes no callback then, and its queries fail. `collect_batches` collects the whole result at

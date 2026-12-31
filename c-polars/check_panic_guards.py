@@ -22,7 +22,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parent / "src"
 # All sources, except for the tests, whose C functions are callbacks.
-FILES = sorted(path.relative_to(SRC) for path in SRC.rglob("*.rs") if path.stem != "tests")
+FILES = sorted(path.relative_to(SRC) for path in SRC.rglob("*.rs") if "tests" not in path.parts)
 
 # Matches both plain definitions and the ones inside `macro_rules!` bodies, whose name is a
 # metavariable (`fn $n(`) rather than an identifier -- those expand into real entry points too, and

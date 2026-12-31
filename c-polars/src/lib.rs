@@ -43,7 +43,7 @@
 //!
 //! Individual arguments *may* be nullable where a function's own doc says so -- optional scalars
 //! (`sample_n`'s `seed`, `fill_null_with_strategy`'s `limit`, every `*const usize`/`*const i32`
-//! knob in `io.rs`), optional handles (`replace_strict`'s `default`, `over`'s `order_by`,
+//! knob in `io/`), optional handles (`replace_strict`'s `default`, `over`'s `order_by`,
 //! `cloud_options`), and optional strings (null pointer; see
 //! `ffi_util::read_opt_str`). That set is large and grows with the API, so each function documents
 //! its own rather than this list trying to stay exhaustive: if a pointer's own doc does not call it
@@ -184,10 +184,13 @@ mod batches;
 mod dataframe;
 mod expr;
 mod ffi_util;
+mod group_by;
 mod io;
+mod join;
+mod lazyframe;
 mod memory;
+mod query;
 mod series;
-mod sink_file;
 mod types;
 mod udf;
 mod value;
@@ -283,8 +286,8 @@ pub(crate) fn guard_error(f: impl FnOnce() -> Result<(), Failed>) -> *const pola
                 .map(|s| s.to_string())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown cause".to_string());
-            if udf::is_interruption(&msg) {
-                return make_error(udf::INTERRUPTED);
+            if query::is_interruption(&msg) {
+                return make_error(query::INTERRUPTED);
             }
             make_error(format!("internal panic in polars: {msg}"))
         }

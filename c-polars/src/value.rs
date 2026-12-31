@@ -3,7 +3,10 @@ use std::io::Write;
 
 use polars::prelude::*;
 
-use crate::{ffi_util::*, guard_error, polars_error_t, series::make_series, types::*};
+use crate::ffi_util::*;
+use crate::series::make_series;
+use crate::types::*;
+use crate::{guard_error, polars_error_t};
 
 #[repr(C)]
 #[derive(Debug)]
@@ -112,63 +115,6 @@ impl polars_value_type_t {
                 ))
             }
         })
-    }
-}
-
-#[repr(C)]
-pub enum polars_time_unit_t {
-    PolarsTimeUnitNanosecond,
-    PolarsTimeUnitMicrosecond,
-    PolarsTimeUnitMillisecond,
-    PolarsTimeUnitInvalid,
-}
-
-impl polars_time_unit_t {
-    /// `PolarsTimeUnitInvalid` is a *return* sentinel (`polars_value_time_unit` yields it for
-    /// non-temporal values); it is not a valid *input*, so reject it rather than silently coercing
-    /// it to microseconds.
-    pub fn to_time_unit(&self) -> PolarsResult<TimeUnit> {
-        Ok(match self {
-            polars_time_unit_t::PolarsTimeUnitNanosecond => TimeUnit::Nanoseconds,
-            polars_time_unit_t::PolarsTimeUnitMicrosecond => TimeUnit::Microseconds,
-            polars_time_unit_t::PolarsTimeUnitMillisecond => TimeUnit::Milliseconds,
-            polars_time_unit_t::PolarsTimeUnitInvalid => {
-                return Err(PolarsError::InvalidOperation(
-                    "invalid time unit".to_string().into(),
-                ))
-            }
-        })
-    }
-}
-
-c_enum! {
-    pub enum polars_closed_window_t => ClosedWindow, pub fn to_closed_window {
-        PolarsClosedWindowLeft => Left,
-        PolarsClosedWindowRight => Right,
-        PolarsClosedWindowBoth => Both,
-        PolarsClosedWindowNone => None,
-    }
-}
-
-c_enum! {
-    pub enum polars_label_t => Label, pub fn to_label {
-        PolarsLabelLeft => Left,
-        PolarsLabelRight => Right,
-        PolarsLabelDataPoint => DataPoint,
-    }
-}
-
-c_enum! {
-    pub enum polars_start_by_t => StartBy, pub fn to_start_by {
-        PolarsStartByWindowBound => WindowBound,
-        PolarsStartByDataPoint => DataPoint,
-        PolarsStartByMonday => Monday,
-        PolarsStartByTuesday => Tuesday,
-        PolarsStartByWednesday => Wednesday,
-        PolarsStartByThursday => Thursday,
-        PolarsStartByFriday => Friday,
-        PolarsStartBySaturday => Saturday,
-        PolarsStartBySunday => Sunday,
     }
 }
 

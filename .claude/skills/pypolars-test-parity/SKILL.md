@@ -16,7 +16,7 @@ For those, the upstream input data IS the test — copy it verbatim, don't inven
 `test_rle`'s input is `[1, 1, 2, 1, None, 1, 3, 3]`: the value `1` appears on **both sides of a
 null** specifically to prove a null breaks a run instead of merging it. A hand-written
 `[1, 1, 2, 2, 3]` passes against a broken implementation that merges runs across nulls — and ours
-could be broken like that, as `rle` in `c-polars/src/expr.rs` is a workaround of our own. Our
+could be broken like that, as `rle` in `c-polars/src/expr/mod.rs` is a workaround of our own. Our
 first-draft tests are consistently happy-path only (clean finite in-domain values); upstream
 deliberately drives null / NaN / domain-edge / empty / wrong-dtype cases. What counts is how much one
 case can detect, not how many cases there are.

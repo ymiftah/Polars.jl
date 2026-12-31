@@ -3,7 +3,7 @@ use polars_core::frame::PivotColumnNaming;
 use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
 use polars_utils::compression::ZstdLevel;
 
-use crate::sink_file::SinkState;
+use crate::io::sink_file::SinkState;
 
 /// Pins the memory layout of the two Arrow C Data Interface structs that cross this boundary.
 ///
@@ -441,5 +441,73 @@ impl polars_cast_columns_policy_t {
                 ExtraColumnsPolicy::Ignore
             },
         }
+    }
+}
+
+c_enum! {
+    pub enum polars_quantile_method_t => polars_compute::rolling::QuantileMethod, pub(crate) fn to_quantile_method {
+        PolarsQuantileMethodNearest => Nearest,
+        PolarsQuantileMethodLower => Lower,
+        PolarsQuantileMethodHigher => Higher,
+        PolarsQuantileMethodMidpoint => Midpoint,
+        PolarsQuantileMethodLinear => Linear,
+        PolarsQuantileMethodEquiprobable => Equiprobable,
+    }
+}
+
+#[repr(C)]
+pub enum polars_time_unit_t {
+    PolarsTimeUnitNanosecond,
+    PolarsTimeUnitMicrosecond,
+    PolarsTimeUnitMillisecond,
+    PolarsTimeUnitInvalid,
+}
+
+impl polars_time_unit_t {
+    /// `PolarsTimeUnitInvalid` is a *return* sentinel (`polars_value_time_unit` yields it for
+    /// non-temporal values); it is not a valid *input*, so reject it rather than silently coercing
+    /// it to microseconds.
+    pub fn to_time_unit(&self) -> PolarsResult<TimeUnit> {
+        Ok(match self {
+            polars_time_unit_t::PolarsTimeUnitNanosecond => TimeUnit::Nanoseconds,
+            polars_time_unit_t::PolarsTimeUnitMicrosecond => TimeUnit::Microseconds,
+            polars_time_unit_t::PolarsTimeUnitMillisecond => TimeUnit::Milliseconds,
+            polars_time_unit_t::PolarsTimeUnitInvalid => {
+                return Err(PolarsError::InvalidOperation(
+                    "invalid time unit".to_string().into(),
+                ))
+            }
+        })
+    }
+}
+
+c_enum! {
+    pub enum polars_closed_window_t => ClosedWindow, pub fn to_closed_window {
+        PolarsClosedWindowLeft => Left,
+        PolarsClosedWindowRight => Right,
+        PolarsClosedWindowBoth => Both,
+        PolarsClosedWindowNone => None,
+    }
+}
+
+c_enum! {
+    pub enum polars_label_t => Label, pub fn to_label {
+        PolarsLabelLeft => Left,
+        PolarsLabelRight => Right,
+        PolarsLabelDataPoint => DataPoint,
+    }
+}
+
+c_enum! {
+    pub enum polars_start_by_t => StartBy, pub fn to_start_by {
+        PolarsStartByWindowBound => WindowBound,
+        PolarsStartByDataPoint => DataPoint,
+        PolarsStartByMonday => Monday,
+        PolarsStartByTuesday => Tuesday,
+        PolarsStartByWednesday => Wednesday,
+        PolarsStartByThursday => Thursday,
+        PolarsStartByFriday => Friday,
+        PolarsStartBySaturday => Saturday,
+        PolarsStartBySunday => Sunday,
     }
 }
