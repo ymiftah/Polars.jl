@@ -142,9 +142,9 @@ end
             @test (stable ? b : sort(b)) == rows
         end
     end
-    # stable is the default; without it, this frame comes out in another order
+    # without `stable`, this frame comes out in another order
     tied = DataFrame((; a = fill(1, 30), b = 1:30))
-    for f in (top_k, bottom_k), out in (f(tied, 29, "a"), collect(f(lazy(tied), 29, "a")))
+    for f in (top_k, bottom_k), out in (f(tied, 29, "a"; stable = true), collect(f(lazy(tied), 29, "a"; stable = true)))
         @test collect(out["b"]) == 1:29
     end
     values = DataFrame((; x = [3, missing, 1, 2]))

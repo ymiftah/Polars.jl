@@ -16,7 +16,7 @@ A `LazyFrame` is run once, for all statistics.
 
 Note: a length of time is written as polars does it, such as `1d 12h`, and not as Python's `1 day, 12:00:00`.
 """
-function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation::Symbol = :nearest)
+function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation::OptionName = :nearest)
     schema = collect_schema(lf)
     columns, types = String[String(name) for name in schema.names], schema.types
     isempty(columns) && throw(ArgumentError("cannot describe a frame that has no columns"))
@@ -33,6 +33,7 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
         is_number, is_time = T <: Real && T !== Bool, T <: Dates.AbstractTime
         (is_number || is_time) && length(percentiles) > 1 && push!(sorted, sort(c)) # so that each is found at once
         as = is_time ? (e -> _time_text(e, T)) : name in text ? identity : (e -> cast(e, Float64))
+        ordered = T === Date ? cast(c, DateTime) : c # polars 0.55 panics for the quantile of dates that are all null
         none = lit(missing; dtype = is_time || name in text ? String : Float64)
         has_extremes = is_number || is_time || T === Bool || name in text
         append!(
@@ -42,7 +43,7 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
                 is_time ? _time_text(mean(c), T === Date ? DateTime : T) : is_number || T === Bool ? as(mean(c)) : none,
                 is_number ? as(std(c)) : none,
                 has_extremes ? as(minimum(c)) : none,
-                (is_number || is_time ? as(quantile(c, p; method = interpolation)) : none for p in percentiles)...,
+                (is_number || is_time ? as(quantile(ordered, p; method = interpolation)) : none for p in percentiles)...,
                 has_extremes ? as(maximum(c)) : none,
             )
         )

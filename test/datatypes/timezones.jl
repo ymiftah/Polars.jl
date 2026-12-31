@@ -82,3 +82,27 @@ end
     @test collect(t[:t]) == expected
     @test [t[:t][i] for i in 1:2] == expected
 end
+
+@testset "ZonedDateTimes in lists and structs, and of several zones" begin
+    paris, tokyo = ZonedDateTime(2024, 1, 1, 12, tz"Europe/Paris"), ZonedDateTime(2024, 1, 1, 12, tz"Asia/Tokyo")
+    zone(df) = unique(select(df, Selectors.datetime("us", "Europe/Paris")) |> names)
+    # A column is in microseconds and in the zone of its first value, wherever the values are.
+    df = DataFrame((; a = [paris, tokyo, missing]))
+    @test zone(df) == ["a"]
+    @test isequal(collect(df["a"]), [paris, astimezone(tokyo, tz"Europe/Paris"), missing])
+    lists = DataFrame((; a = [[paris], [tokyo], missing, [missing], []]))
+    @test zone(explode(lists, "a")) == ["a"]
+    @test isequal(collect(lists["a"]), [[paris], [tokyo], missing, [missing], []])
+    @test isequal(collect(DataFrame((; a = [[missing], [tokyo, paris]]))["a"])[2], [tokyo, paris])
+    records = DataFrame((; a = [(; t = paris, n = 1), (; t = missing, n = 2)]))
+    @test zone(unnest(records, "a")) == ["t"]
+    @test zone(unnest(DataFrame((; a = [Dict("t" => paris)])), "a")) == ["t"]
+    @test zone(DataFrame([(; t = paris), (; t = tokyo)])) == ["t"]
+    # and so they can be combined with those of a plain column
+    listed = select(df, implode(col("a")))
+    @test size(concat([listed, lists])) == (6, 1)
+    # without a value, in UTC
+    for empty in (ZonedDateTime[], Union{Missing, ZonedDateTime}[missing])
+        @test names(select(DataFrame((; a = empty)), Selectors.datetime("us", "UTC"))) == ["a"]
+    end
+end

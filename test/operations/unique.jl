@@ -50,7 +50,7 @@ end
 
 # py-polars: operations/unique/test_unique.py::test_unique_i128_24231, ::test_unique_keep_none_24260
 @testset "unique rows: Int128, and keep = :none" begin
-    # Int128 values have no Julia constructor path, the CSV reader infers the dtype
+    # the CSV reader infers the dtype
     path = joinpath(mktempdir(), "i128.csv")
     write(
         path, """

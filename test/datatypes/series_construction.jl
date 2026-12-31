@@ -104,17 +104,42 @@ end
 @testset "constructors: integers beyond 64 bits" begin
     # py-polars: constructors/test_any_value_fallbacks.py::test_fallback_without_dtype_large_int
     @test_throws ArgumentError Series("", Any[1, big(2)^128, missing])
-    # 128-bit integers cannot be made from Julia values (docs/src/limitations.md)
     # py-polars: constructors/test_any_value_fallbacks.py::test_fallback_with_dtype_large_int, ::test_i128_overflow_to_null_26659
-    @test_throws PolarsError Series("", Union{Missing, Int128}[1, missing])
-    @test_throws PolarsError DataFrame((; a = [typemin(Int128)]))
+    for T in (Int128, UInt128)
+        values = [T(0), T(1), T(typemax(UInt64)), T(typemax(UInt64)) + 1, typemax(T) - 1, typemax(T)]
+        T === Int128 && append!(values, [-values[2:end]; -T(2)^64 - 1; typemin(T)])
+        for v in (values, [values; missing], T[], Union{Missing, T}[missing])
+            s = Series("a", v)
+            @test eltype(s) == eltype(v) || eltype(s) == Union{Missing, T}
+            @test isequal(collect(s), v)
+        end
+        # literals, casts and types
+        df = DataFrame((; a = values, n = eachindex(values)))
+        for x in values
+            @test only(select(DataFrame((; n = [1])), lit(x))[1]) === x
+            @test collect(filter(df, col("a") == x)["a"]) == [x]
+        end
+        @test eltype(select(df, cast(col("n"), T))["n"]) == T && eltype(Series("a", Any[T(1), 2])) == T
+        @test nonmissingtype(eltype(DataFrame(; schema = ["a" => T])["a"])) == T
+        @test names(select(df, Selectors.by_dtype(T))) == ["a"]
+        @test nonmissingtype(eltype(read_csv(IOBuffer("a\n1\n"); schema_overrides = Dict("a" => T))["a"])) == T
+        # py-polars writes `is_in` of these too
+        @test collect(filter(df, is_in(col("a"), values[1:2]))["n"]) == [1, 2]
+        @test_throws PolarsError select(DataFrame((; s = ["x"])), cast(col("s"), T))
+        @test ismissing(only(select(DataFrame((; s = ["x"])), cast(col("s"), T; strict = false))[1]))
+        @test_throws "only a column of its own" DataFrame((; a = [[T(1)]]))
+        @test_throws "only a column of its own" DataFrame((; a = [(; x = T(1))]))
+    end
+    @test_throws PolarsError select(DataFrame((; a = [-1])), cast(col("a"), UInt128))
+    # A number that you just write can be one.
+    @test collect(filter(DataFrame((; a = [1, 2])), col("a") < 1267650600228229401496703205376)["a"]) == [1, 2]
     # py-polars: constructors/test_constructors.py::test_from_dicts_infer_integer_types
     df = DataFrame(
         [(a = Int64(2)^7 - 1, b = Int64(2)^15 - 1, c = Int64(2)^31 - 1, d = typemax(Int64))]
     )
     @test all(n -> eltype(df[n]) == Int64, names(df))
-    @test_throws PolarsError DataFrame([(e = typemax(Int128),)])
-    @test_throws PolarsError DataFrame([(f = typemax(UInt128),)])
+    df = DataFrame([(e = typemax(Int128), f = typemax(UInt128))])
+    @test (only(df["e"]), only(df["f"])) == (typemax(Int128), typemax(UInt128))
     @test_throws ArgumentError DataFrame([(too_big = big(2)^128,)])
 end
 

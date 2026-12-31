@@ -41,7 +41,7 @@ function _overwriting(write::F, path::String) where {F}
     end
     target = realpath(target) # replace what a symbolic link points to, not the link
     dir = iswritable(dirname(target)) ? dirname(target) : tempdir()
-    new = tempname(dir; cleanup = false)
+    new = tempname(dir) # which Julia removes at its end, if Ctrl-C ends the script here
     try
         write(new)
         chmod(new, filemode(target) & 0o777)
@@ -73,7 +73,7 @@ function _overwriting_directory(write::F, path::String) where {F}
         write(path)
         return nothing
     end
-    new = mktempdir(iswritable(parent) ? parent : tempdir(); cleanup = false)
+    new = mktempdir(iswritable(parent) ? parent : tempdir())
     try
         write(new)
         for (dir, _, files) in walkdir(new), file in files

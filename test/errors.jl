@@ -281,6 +281,14 @@ end
         @test contains(error_text(() -> first(df, 2)), "head(df, n)")
         @test contains(error_text(() -> [row for row in df]), "Tables.rows(df)")
         @test contains(error_text(() -> read_csv("a,b\n1,2\n")), "IOBuffer(text)")
+        using_dates = [year => "Dt.year", month => "Dt.month", week => "Dt.week", day => "Dt.day", dayofweek => "Dt.weekday"]
+        for (f, instead) in [using_dates; cumsum => "cum_sum"; (x -> lpad(x, 3)) => "Strings.pad_start"; (x -> rpad(x, 3, "-")) => "Strings.pad_end"]
+            @test contains(error_text(() -> f(a)), "`$instead(expr")
+        end
+        @test contains(error_text(() -> df["a"].mean()), "`mean(series, ...)`")
+        @test contains(error_text(() -> Lists.eval(a, element())), "Lists.apply(")
+        @test contains(error_text(() -> Strings.contains(a, r"x")), "a pattern is a string")
+        @test contains(error_text(() -> business_day_count(a, a; week_mask = "1111100")), "vector of 7 `Bool`s")
         # no hint for what has nothing to do with polars
         @test !contains(error_text(() -> length(nothing)), "polars") && !contains(error_text(() -> sort([1]; by2 = 1)), "Polars")
     end

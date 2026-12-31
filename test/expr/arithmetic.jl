@@ -393,7 +393,7 @@ end
 
 # py-polars: operations/arithmetic/test_arithmetic.py::test_arithmetic_i128, ::test_arithmetic_i128_nonint
 @testset "arithmetic with an Int128 column" begin
-    # there is no cast to Int128, but integers too large for Int64 are read as such
+    # integers too large for Int64 are read as such
     path = joinpath(mktempdir(), "a.csv")
     write(path, "a\n" * "170141183460469231731687303715884105727\n"^3)
     zeros128 = select(read_csv(path), alias(col("a") - col("a"), "z"))

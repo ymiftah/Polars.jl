@@ -1,10 +1,10 @@
 function _join(
         a::LazyFrame, b::LazyFrame, exprs_a::Vector, exprs_b::Vector, how;
         suffix::Union{Nothing, AbstractString} = nothing,
-        coalesce::Union{Symbol, Bool} = :join_specific,
-        validate::Symbol = :many_to_many,
+        coalesce::Union{OptionName, Bool} = :join_specific,
+        validate::OptionName = :many_to_many,
         nulls_equal::Bool = false,
-        maintain_order::Symbol = :none
+        maintain_order::OptionName = :none
     )
     # No `slice` keyword: `JoinArgs.slice` panics unconditionally in this polars version
     # ("impl error: slice is not handled", verified live against both the in-memory and
@@ -101,7 +101,7 @@ selects which side's row order to preserve -- `:none` (default), `:left`, `:righ
 crossjoin(a::DataFrame, b::DataFrame; kwargs...) = crossjoin(lazy(a), lazy(b); kwargs...) |> collect
 crossjoin(
     a::LazyFrame, b::LazyFrame; suffix::Union{Nothing, AbstractString} = nothing,
-    maintain_order::Symbol = :none
+    maintain_order::OptionName = :none
 ) = _join(a, b, Expr[], Expr[], API.PolarsJoinTypeCross; suffix, maintain_order)
 
 """
@@ -181,14 +181,14 @@ function join_asof(
         by::Union{ColId, Vector{<:ColId}} = String[],
         by_left::Union{ColId, Vector{<:ColId}} = String[],
         by_right::Union{ColId, Vector{<:ColId}} = String[],
-        strategy::Symbol = :backward,
+        strategy::OptionName = :backward,
         tolerance::Union{Nothing, Real, DurationLike} = nothing,
         allow_eq::Bool = true,
         allow_exact_matches::Bool = allow_eq,
         check_sortedness::Bool = true,
         suffix::Union{Nothing, AbstractString} = nothing,
         nulls_equal::Bool = false,
-        maintain_order::Symbol = :none
+        maintain_order::OptionName = :none
     )
     by, by_left, by_right = _name_vector(by), _name_vector(by_left), _name_vector(by_right)
     if !isempty(by)
@@ -271,8 +271,9 @@ function update(a::LazyFrame, b::LazyFrame; kwargs...)
 end
 function update(
         a::LazyFrame, b::LazyFrame, on_a::Union{ColId, Vector{<:ColId}}, on_b::Union{ColId, Vector{<:ColId}};
-        how::Symbol = :left, include_nulls::Bool = false, maintain_order::Symbol = :left
+        how::OptionName = :left, include_nulls::Bool = false, maintain_order::OptionName = :left
     )
+    how = Symbol(how)
     join = get((left = leftjoin, inner = innerjoin, full = outerjoin), how, nothing)
     join === nothing && throw(ArgumentError("update: `how` must be :left, :inner or :full, got :$how"))
     on_a, on_b = String.(_name_vector(on_a)), String.(_name_vector(on_b))

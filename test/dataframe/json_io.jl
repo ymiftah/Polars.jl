@@ -198,3 +198,7 @@ end
     df = read_json(json_file("[" * join(rows, ",") * "]"); schema_overrides = Dict("c" => Int64))
     @test isequal(collect(df[:c]), [missing, 1, 0])
 end
+
+@testset "read_json of a directory" begin
+    @test_throws "is a directory" read_json(mktempdir())
+end

@@ -1,6 +1,6 @@
 """
-    sort(df::LazyFrame, exprs...; rev=false, nulls_last=false, stable=true)::LazyFrame
-    sort(df::DataFrame, exprs...; rev=false, nulls_last=false, stable=true)::DataFrame
+    sort(df::LazyFrame, exprs...; rev=false, nulls_last=false, stable=false)::LazyFrame
+    sort(df::DataFrame, exprs...; rev=false, nulls_last=false, stable=false)::DataFrame
 
 Add a sort operation to the logical plan. Sorts `df` by the provided list of expressions, which
 are turned into concrete columns before sorting.
@@ -8,12 +8,15 @@ are turned into concrete columns before sorting.
  - The `rev` keyword parameter can be used to sort in reverse (descending) order. It
 can also be provided as an array of booleans of the same size as the provided expressions.
  - The `stable` keyword argument ensures that rows with equal values from the provided expression
-are still in the same order after sorting the dataframe.
+are still in the same order after sorting the dataframe. That takes longer, and more memory where only the first rows
+are needed, as in `head(sort(lf, "a"), 10)`.
  - The `nulls_last` keyword argument indicates whether the null values in the dataframe should be
 placed last or first in the resulting sorted dataframe. They come first by default, also with `rev`.
 It can also be an array of booleans, one for each of the expressions.
 
 Python's names `descending` for `rev` and `maintain_order` for `stable` work too.
+
+Note: as in Python, rows with equal values come in any order by default, unlike with the `sort` of Julia.
 
 `exprs` may also be given as a single vector -- `sort(df, [:a, :b])` is the same as
 `sort(df, :a, :b)`.
@@ -58,7 +61,7 @@ julia> sort(df, col("letters"); rev=true)
 """
 Base.sort(df::DataFrame, exprs...; options...) = sort(lazy(df), exprs...; options...) |> _collect_eager(df)
 Base.sort(
-    df::LazyFrame, exprs...; by = exprs, rev = false, descending = rev, stable::Bool = true, maintain_order::Bool = stable,
+    df::LazyFrame, exprs...; by = exprs, rev = false, descending = rev, stable::Bool = false, maintain_order::Bool = stable,
     nulls_last = false
 ) = _sort!(clone(df), by isa Tuple ? Any[by...] : Any[by], descending, maintain_order, nulls_last)
 
@@ -94,8 +97,8 @@ function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
 end
 
 """
-    top_k(df::LazyFrame, k::Integer, exprs...; rev=false, stable=true)::LazyFrame
-    top_k(df::DataFrame, k::Integer, exprs...; rev=false, stable=true)::DataFrame
+    top_k(df::LazyFrame, k::Integer, exprs...; rev=false, stable=false)::LazyFrame
+    top_k(df::DataFrame, k::Integer, exprs...; rev=false, stable=false)::DataFrame
 
 Returns the `k` rows of `df` with the largest values of `exprs` (not necessarily sorted within
 those `k` -- combine with [`Base.sort`](@ref) if order matters). The frame-level counterpart to the
@@ -109,18 +112,18 @@ ignores.
 `top_k(df, k, :a, :b)`. Python's keywords `by` and `reverse`, for `rev`, work too.
 """
 top_k(df::DataFrame, k::Integer, exprs...; options...) = top_k(lazy(df), k, exprs...; options...) |> _collect_eager(df)
-top_k(df::LazyFrame, k::Integer, exprs...; by = exprs, rev = false, reverse = rev, stable = true) =
+top_k(df::LazyFrame, k::Integer, exprs...; by = exprs, rev = false, reverse = rev, stable::Bool = false) =
     _top_or_bottom_k!(clone(df), k, by === exprs ? Any[exprs...] : Any[by], reverse, stable, false)
 
 """
-    bottom_k(df::LazyFrame, k::Integer, exprs...; rev=false, stable=true)::LazyFrame
-    bottom_k(df::DataFrame, k::Integer, exprs...; rev=false, stable=true)::DataFrame
+    bottom_k(df::LazyFrame, k::Integer, exprs...; rev=false, stable=false)::LazyFrame
+    bottom_k(df::DataFrame, k::Integer, exprs...; rev=false, stable=false)::DataFrame
 
 The complement of [`top_k`](@ref): returns the `k` rows of `df` with the smallest values of
 `exprs`. See [`top_k`](@ref) for the parameters.
 """
 bottom_k(df::DataFrame, k::Integer, exprs...; options...) = bottom_k(lazy(df), k, exprs...; options...) |> _collect_eager(df)
-bottom_k(df::LazyFrame, k::Integer, exprs...; by = exprs, rev = false, reverse = rev, stable = true) =
+bottom_k(df::LazyFrame, k::Integer, exprs...; by = exprs, rev = false, reverse = rev, stable::Bool = false) =
     _top_or_bottom_k!(clone(df), k, by === exprs ? Any[exprs...] : Any[by], reverse, stable, true)
 
 function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable, bottom::Bool)

@@ -189,7 +189,7 @@ end
     @test isequal(collect(column("f", Int64; ignore_errors = true)), [missing, 2])
     # types that can't be read from a CSV file, or aren't one column type
     @test_throws PolarsError column("i", Vector{Int64})
-    for T in (Any, Real, Int128)
+    for T in (Any, Real, Rational)
         err = try
             column("i", T)
         catch err

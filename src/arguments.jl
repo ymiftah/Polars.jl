@@ -162,6 +162,12 @@ end
 Base.cconvert(::Type{Ptr{T}}, ::Nullable{Nothing}) where {T} = Ptr{T}(C_NULL)
 Base.cconvert(::Type{Ptr{T}}, x::Nullable) where {T} = Ref{T}(x.value)
 
+"""An option that is one of several names, such as `:left`, or `"left"` as in Python."""
+const OptionName = Union{Symbol, AbstractString}
+
+"""A single character, or a string of one, as in Python."""
+const CharLike = Union{AbstractChar, AbstractString}
+
 """
     _enum_lookup(sym::Symbol, label::AbstractString, mapping::Pair{Symbol}...)
 
@@ -176,8 +182,15 @@ function _enum_lookup(sym::Symbol, label::AbstractString, mapping::Pair{Symbol}.
     error("unknown $label $sym, expected one of ($valid)")
 end
 
-# The `Symbol`s that stand for the values of a C enum. With these methods, a `Symbol` can be passed to
+"""`sym`, or the name that we have for it if it is one of those that differ in Python."""
+_our_name(sym::Symbol, names::Pair{Symbol, Symbol}...) = something((ours for (python, ours) in names if python === sym)..., Some(sym))
+
+# The `Symbol`s that stand for the values of a C enum. With these methods, a `Symbol` or a string can be passed to
 # any binding that takes the enum.
+for name in names(API; all = true)
+    T = isdefined(API, name) ? getglobal(API, name) : nothing
+    T isa Type && T <: API.CEnum.Cenum && @eval Base.cconvert(::Type{$T}, name::AbstractString) = Base.cconvert($T, Symbol(name))
+end
 Base.cconvert(::Type{polars_asof_strategy_t}, strategy::Symbol) = _enum_lookup(
     strategy, "asof strategy",
     :backward => API.PolarsAsofStrategyBackward,
@@ -219,7 +232,7 @@ Base.cconvert(::Type{polars_csv_encoding_t}, encoding::Symbol) = _enum_lookup(
     :utf8_lossy => API.PolarsCsvEncodingUtf8Lossy,
 )
 Base.cconvert(::Type{polars_engine_t}, engine::Symbol) = _enum_lookup(
-    engine, "engine",
+    _our_name(engine, :auto => :default, Symbol("in-memory") => :in_memory), "engine",
     :default => API.PolarsEngineAuto,
     :in_memory => API.PolarsEngineInMemory,
     :streaming => API.PolarsEngineStreaming,
@@ -252,14 +265,17 @@ Base.cconvert(::Type{polars_join_coalesce_t}, coalesce::Symbol) = _enum_lookup(
     :keep_columns => API.PolarsJoinCoalesceKeepColumns,
 )
 Base.cconvert(::Type{polars_join_validation_t}, validate::Symbol) = _enum_lookup(
-    validate, "validate",
+    _our_name(
+        validate, Symbol("m:m") => :many_to_many, Symbol("m:1") => :many_to_one, Symbol("1:m") => :one_to_many,
+        Symbol("1:1") => :one_to_one,
+    ), "validate",
     :many_to_many => API.PolarsJoinValidationManyToMany,
     :many_to_one => API.PolarsJoinValidationManyToOne,
     :one_to_many => API.PolarsJoinValidationOneToMany,
     :one_to_one => API.PolarsJoinValidationOneToOne,
 )
 Base.cconvert(::Type{polars_label_t}, label::Symbol) = _enum_lookup(
-    label, "label",
+    _our_name(label, :datapoint => :data_point), "label",
     :left => API.PolarsLabelLeft,
     :right => API.PolarsLabelRight,
     :data_point => API.PolarsLabelDataPoint,
@@ -283,7 +299,7 @@ Base.cconvert(::Type{polars_null_behavior_t}, null_behavior::Symbol) = _enum_loo
     :drop => API.PolarsNullBehaviorDrop,
 )
 Base.cconvert(::Type{polars_parquet_compression_t}, compression::Symbol) = _enum_lookup(
-    compression === :lz4 ? :lz4_raw : compression, "compression", # Python has the first name only
+    _our_name(compression, :lz4 => :lz4_raw), "compression",
     :uncompressed => API.PolarsParquetCompressionUncompressed,
     :snappy => API.PolarsParquetCompressionSnappy,
     :gzip => API.PolarsParquetCompressionGzip,
@@ -354,7 +370,7 @@ Base.cconvert(::Type{polars_search_sorted_side_t}, side::Symbol) = _enum_lookup(
     :right => API.PolarsSearchSortedSideRight,
 )
 Base.cconvert(::Type{polars_start_by_t}, start_by::Symbol) = _enum_lookup(
-    start_by, "start_by",
+    _our_name(start_by, :window => :window_bound, :datapoint => :data_point), "start_by",
     :window_bound => API.PolarsStartByWindowBound,
     :data_point => API.PolarsStartByDataPoint,
     :monday => API.PolarsStartByMonday,

@@ -82,7 +82,7 @@ away. After an exception such as Ctrl-C, reading on is an error.
 ```julia
 total = 0
 for df in collect_batches(scan_parquet("sales/*.parquet"); chunk_size = 100_000)
-    total += sum(df.amount)
+    total += sum(df["amount"])
 end
 ```
 
@@ -91,10 +91,10 @@ See also [`sink_batches`](@ref), and [`sink_parquet`](@ref) and others to write 
 collect_batches(lf::LazyFrame; lazy::Bool = false, options...) = _collect_batches(lf, lazy; options...)
 
 function _collect_batches(
-        lf, later; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::Symbol = :default
+        lf, later; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::OptionName = :default
     )
     chunk_size === nothing || chunk_size > 0 || throw(ArgumentError("`chunk_size` must be at least 1, got $chunk_size"))
-    engine === :default && (engine = :streaming)
+    Symbol(engine) in (:default, :auto) && (engine = :streaming)
     start = if ccall(:jl_generating_output, Cint, ()) == 1
         # Precompiling a package never ends once a thread that Julia didn't start has run Julia code. The query's would,
         # to free the columns that are Julia's.
@@ -129,7 +129,7 @@ end
 function _stop_reading(batches::Batches)
     ptr = batches.ptr
     batches.ptr = C_NULL
-    KILLED[] && return nothing
+    ENDING[] && return nothing
     polars_batches_destroy(ptr)
     # A task that waits, if another one called `finalize`. It then finds that there is nothing to read.
     news = batches.news
@@ -233,7 +233,7 @@ end
 Note: `f` runs in the task that calls `sink_batches`, one batch after the other.
 """
 function sink_batches(
-        f, lf::LazyFrame; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::Symbol = :default
+        f, lf::LazyFrame; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::OptionName = :default
     )
     batches = collect_batches(lf; chunk_size, maintain_order, engine)
     try

@@ -7,7 +7,7 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **No `hive_partitioning` for CSV scans:** unlike `scan_parquet` and `scan_ipc`, CSV scanning always disables Hive partitioning (an upstream Polars limitation).
 - **`allow_missing_columns` vs. `allow_extra_columns`:** `allow_missing_columns` handles files missing columns present in the first scanned file's schema, not files with extra columns. `scan_parquet` also accepts `allow_extra_columns` to drop extra columns silently; `scan_csv` and `scan_ipc` do not.
 - **`Decimal` results can be `missing` for lack of digits:** the sum of a `Decimal(3, 2)` and a `Decimal(3, 1)` column is computed with 3 digits, and is `missing` where it needs more. Cast narrow columns, which come from a file or `cast_decimal`, first (e.g. `col("x") |> cast(Decimal{38, 2})`). Columns and literals made from Julia decimals always have 38 digits.
-- **`Int128` / `UInt128` columns are read-only:** they can be read from files (e.g. CSV or JSON) into Julia, but cannot yet be constructed from Julia vectors.
+- **`Int128` / `UInt128` values in lists and structs:** a column of these can be made from a Julia vector, but a list or a struct can't contain them.
 - **Parquet statistics bug in external Polars 0.55 files:** filtering a scan of a Parquet file written by another tool using Polars 0.55 can drop rows when a column has many nulls in large row groups (≳ 200,000 rows) or small data pages. Read such files with `scan_parquet(path; use_statistics = false)`. Files written by `write_parquet` and `sink_parquet` in Polars.jl ≥ 0.9.1 avoid this issue.
 - **Case-insensitive filesystems with [`PartitionByKey`](@ref):** on macOS and Windows, a `sink_*` function with `PartitionByKey` raises an error if two key values differ only in case (e.g. `"a"` and `"A"`). Normalize keys first, e.g. `col("k") |> Strings.lowercase |> alias("k_lower")`.
 - **A single quote character in a CSV field:** a field like `5" nail`, with a `"` that isn't doubled, makes reading fail with "CSV malformed", as it does in Python. If quotes mean nothing in the file, read it with `quote_char = nothing`.
@@ -22,7 +22,7 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **Joining on mismatched `Datetime` time units:** comparisons between `Datetime`s of different units align the units automatically, but joins (`innerjoin`, etc.) require identical `time_unit`s on both keys and raise a `PolarsError` otherwise. Cast one side first (e.g. `col("ts") |> cast(DateTime; time_unit = :us)`).
 - **Comparing across time zones:** comparing a column with a `ZonedDateTime` of another time zone raises an error. Convert the value with `astimezone`, or the column with `Dt.convert_time_zone`.
 - **Time zones with DST past 2037:** reading time-zone-aware datetimes with DST rules beyond 2037 into Julia raises `UnhandledTimeError` from TimeZones.jl. Convert to UTC with `col("ts") |> Dt.convert_time_zone("UTC")` or strip the time zone with `col("ts") |> Dt.replace_time_zone(nothing)` first.
-- **Mixed temporal units:** operations combining two `Datetime` or `Duration` columns of different units run at the coarser unit (e.g. `Nanosecond(1500)` equals `Microsecond(1)`). Combining a column with a scalar literal never rounds the column, but may round the literal if the column is coarser.
+- **Mixed temporal units:** operations combining two `Datetime` or `Duration` columns of different units run at the coarser unit (e.g. `Nanosecond(1500)` equals `Microsecond(1)`), as in Python. So do those with a single value, and a `DateTime` and all periods but `Nanosecond` have microseconds: a column in nanoseconds plus `Day(1)` is rounded to microseconds. Add `Nanosecond(Day(1))` to keep all digits.
 
 ## Expression and query limitations
 
@@ -37,6 +37,7 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **`Lists.contains` and `is_in` on nested lists/structs with null lists:** raises an error if an entire list entry is `missing`. Filter out missing rows first.
 - **No `slice` keyword on joins:** upstream Polars panics on `JoinArgs.slice` in this version; apply `head`, `tail`, or `slice` after the join instead.
 - **`select` after `crossjoin` + `filter` on suffixed columns:** filtering on a suffixed column from a `crossjoin` and dropping that column in an immediately following `select` can raise a "not found" error. Keep the filtered column in `select` or `collect` before selecting.
+- **`arg_sort_by` with several columns in groups:** in `agg` and `over`, the positions are wrong, or `gather` fails with them, in Python too. For the order by several columns, combine these in a struct: `arg_sort_by(as_struct("a", "b"))`.
 - **No `rolling_rank_by`:** upstream Polars gives wrong ranks if rows share a time and one of them is null, or if the time column isn't sorted. For a window of a number of rows, use [`rolling_rank`](@ref). For one of a length of time, use [`rank`](@ref) with [`rolling`](@ref) of an expression: `rank(col("x"); method = :average) |> last |> rolling("t"; period = "2d")`, on a sorted column without equal times.
 - **`cumulative_eval` with `min_samples = 0`:** the result has one row less than the column, in Python too. Use 1, the default.
 - **`Polars.Meta.is_literal` on temporal literals:** returns `false` for `lit(Date(...))`, `lit(Time(...))`, `lit(DateTime(...))`, and `lit(::Period)` because they are represented as casts over integer literals. Query results and optimization are unaffected.
@@ -108,7 +109,7 @@ Load one of the two with `import`, as in `using Polars; import DataFrames`, and 
 ## Performance notes
 
 - Prefer building multi-step queries on `LazyFrame` rather than chaining eager `DataFrame` calls so the query optimizer can see and fuse the full plan.
-- Streaming `top_k` and `bottom_k` retain memory proportional to input size unless `stable = false` is passed.
+- `sort`, `top_k` and `bottom_k` with `stable = true` keep the whole input in memory, also where only the first rows are needed, as in `head(sort(lf, "a"; stable = true), 10)`.
 
 ## Concurrency and memory
 

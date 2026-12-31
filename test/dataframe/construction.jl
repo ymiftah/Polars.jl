@@ -84,7 +84,7 @@ end
 @testset "an unmappable column type raises a catchable error" begin
     # No Arrow type at all, one polars has no dtype for, and two types in one column.
     @test_throws ArgumentError DataFrame((; x = [big(1)]))
-    @test_throws PolarsError DataFrame((; x = [v"1.0"]))
+    @test_throws ArgumentError DataFrame((; x = [v"1.0"]))
     @test_throws ArgumentError DataFrame((; x = Any[1, "two"]))
     # As in Python, a column of no values, or a list of them, has nulls, since there is no type to tell.
     @test eltype(DataFrame((; x = Any[]))["x"]) == Missing
@@ -469,4 +469,40 @@ end
     @test_throws ArgumentError text([1, sin])
     # Without another option, it is a column.
     @test names(DataFrame(; a = [1, 2], strict = false)) == ["a", "strict"]
+end
+
+@testset "a vector of pairs whose type doesn't say what they are" begin
+    expected = DataFrame((; a = [1, 2], b = ["x", missing]))
+    @test isequal(DataFrame(["a" => [1, 2], "b" => ["x", missing]]), expected)
+    @test isequal(DataFrame(Pair{String}["a" => [1, 2], "b" => ["x", missing]]), expected)
+    @test isequal(DataFrame(Any["a" => [1, 2], :b => ["x", missing]]), expected)
+    @test isequal(DataFrame([name => collect(expected[name]) for name in names(expected)]), expected)
+    @test isequal(DataFrame(Pair[name => expected[name] for name in names(expected)]), expected)
+    @test names(DataFrame(Pair{String}["a" => [1], "b" => [2]]; schema = ["x", "y"])) == ["x", "y"]
+    # rows, for Tables.jl
+    @test names(DataFrame(Pair{String}["a" => 1, "b" => 2.5])) == ["first", "second"]
+    @test DataFrame(Any[(; a = 1), (; a = 2)]) == DataFrame((; a = [1, 2]))
+end
+
+@testset "strict = false: lists without a common type" begin
+    df = DataFrame((; a = [[1], ["x"]]); strict = false)
+    @test collect(df["a"]) == [["1"], ["x"]]
+    df = DataFrame((; a = [[1, missing], missing, ["x", 2.5], []]); strict = false)
+    @test isequal(collect(df["a"]), [["1", missing], missing, ["x", "2.5"], []])
+    @test_throws ArgumentError DataFrame((; a = [[1], ["x"]]))
+end
+
+@testset "frames with 0.0 and -0.0 are equal" begin
+    for (a, b) in ([0.0, 1.0] => [-0.0, 1.0], [0.0, missing] => [-0.0, missing], [[0.0]] => [[-0.0]], [(; x = 0.0)] => [(; x = -0.0)])
+        @test DataFrame((; a)) == DataFrame((; a = b)) && hash(DataFrame((; a))) == hash(DataFrame((; a = b)))
+    end
+    @test DataFrame((; a = [NaN, missing])) == DataFrame((; a = [NaN, missing]))
+    @test DataFrame((; a = [[1.0]])) != DataFrame((; a = [[1.0, 2.0]])) && DataFrame((; a = [0.0])) != DataFrame((; a = [missing]))
+end
+
+@testset "values that Arrow.jl would send as an extension type" begin
+    for value in (Base.UUID(1), v"1.2", [v"1.2"], (; a = Base.UUID(1)), Dict(1 => v"1.2"))
+        @test_throws "convert it to a type that polars has first" DataFrame((; a = [value, value]))
+        @test_throws "convert it to a type that polars has first" DataFrame((; a = Any[value, missing]))
+    end
 end

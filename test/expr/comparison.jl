@@ -235,3 +235,17 @@ end
     df = DataFrame((; a = [0, 1, missing], b = [true, false, true]))
     @test result(df, ne_missing(col("a"), 0) | col("b")) == [true, true, true]
 end
+
+@testset "a comparison with the value on the left" begin
+    df = DataFrame((; x = [1, 2, missing], s = ["a", "b", "c"]))
+    x = col("x")
+    for f in (<, <=, >, >=, ==, !=)
+        out = select(df, f(2, x))
+        @test names(out) == ["x"] # that of the column, as in Python
+        @test isequal(collect(out["x"]), [f(2, 1), f(2, 2), missing])
+        @test names(select(df, f("b", col("s")))) == ["s"] && collect(select(df, f("b", col("s")))["s"]) == f.("b", ["a", "b", "c"])
+        @test isequal(collect(select(df, f(missing, x))["x"]), [missing, missing, missing])
+        # of two expressions, it is that of the first
+        @test names(select(df, f(lit(2), x))) == ["literal"]
+    end
+end

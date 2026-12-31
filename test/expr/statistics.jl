@@ -263,3 +263,12 @@ end
     @test_throws PolarsError select(DataFrame((; s = ["a"])), hist(col("s"); bin_count = 2))
     @test_throws InexactError hist(a; bin_count = -1)
 end
+
+@testset "rank of a Series" begin # and not the rank of a matrix, for which there is a function in LinearAlgebra
+    df = DataFrame((; x = [3, 1, missing, 1]))
+    for options in ((;), (; method = :dense), (; method = "ordinal", rev = true))
+        @test isequal(rank(df["x"]; options...), select(df, rank(col("x"); options...))["x"])
+    end
+    @test isequal(collect(rank(df["x"])), [3.0, 1.5, missing, 1.5])
+    @test with_columns(df; r = rank(df["x"]))["r"] |> skipmissing |> collect == [3.0, 1.5, 1.5]
+end

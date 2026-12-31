@@ -11,11 +11,13 @@ _counts(r, name, count = :count) = [(v[Symbol(name)], v[count]) for v in r[Symbo
     @test sort(_counts(r, "a")) == [(1, 1), (2, 2), (3, 1)]
     @test nonmissingtype(fieldtype(nonmissingtype(eltype(r[:a])), :count)) == UInt32
 
-    # python names the column "proportion" by itself when normalizing, here it stays "count"
     df = DataFrame((; a = [12, 3345, 12, 3, 4, 4, 1, 12]))
-    r = select(df, value_counts(col("a"); normalize = true, sort = true, name = "proportion"))
+    r = select(df, value_counts(col("a"); normalize = true, sort = true))
     pairs = _counts(r, "a", :proportion)
     @test pairs == [(12, 0.375), (4, 0.25), (3345, 0.125), (3, 0.125), (1, 0.125)]
+
+    @test names(value_counts(df["a"]; normalize = true)) == ["a", "proportion"]
+    @test names(unnest(select(df, col("a") |> value_counts(name = :n, normalize = true)), "a")) == ["a", "n"]
 
     df = DataFrame((; id = ["a", "b", "b", "c", "c", "c", "d", "d"]))
     r = select(df, value_counts(col("id"); sort = true))

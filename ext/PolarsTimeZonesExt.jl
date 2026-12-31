@@ -17,20 +17,26 @@ function _zone_name(zone)
     return istimezone(name, TimeZones.Class(:STANDARD) | TimeZones.Class(:LEGACY)) ? name : "UTC"
 end
 
-# Same reason as `Polars.WireDateTime`: Arrow.jl would send milliseconds. The zone is part of the
-# element type here, so this covers a column of `ZonedDateTime`s but not ones nested in a list or
-# struct, which keep Arrow.jl's milliseconds.
+# Same reason as `Polars.WireDateTime`: Arrow.jl would send milliseconds. The zone is part of the type of a column, but
+# not of that of a `ZonedDateTime`. As in Python, a column is in the zone of its first value, and in UTC without one.
+const WireZonedDateTime = Durations.ZonedTimestamp{Dates.Microsecond}
+_wirezoned(x::ZonedDateTime) = Durations.ZonedTimestamp{Dates.Microsecond, Symbol(_zone_name(timezone(x)))}
+Polars._wirenonmissing(::Type{W}, x::ZonedDateTime) where {W <: WireZonedDateTime} =
+    W(Polars.WireDateTime(DateTime(x, UTC)), Dates.UTC)
+
 function Polars._wirecolumn(v::AbstractVector{T}) where {T <: Union{Missing, ZonedDateTime}}
     # One read per element, since `v` may be a `Series`.
     values = collect(v)
-    zones = unique(_zone_name(timezone(x)) for x in values if x !== missing)
-    # Nothing to name the column's zone after, or several: Arrow.jl picks UTC, or raises.
-    length(zones) == 1 || return values
-    W = Durations.ZonedTimestamp{Dates.Microsecond, Symbol(only(zones))}
-    utc(x) = W(Polars.WireDateTime(DateTime(x, UTC)), Dates.UTC)
-    return Missing <: T ?
-        Union{Missing, W}[x === missing ? missing : utc(x) for x in values] : W[utc(x) for x in values]
+    T === Missing && return values
+    i = findfirst(!ismissing, values)
+    W = i === nothing ? Durations.ZonedTimestamp{Dates.Microsecond, :UTC} : _wirezoned(values[i])
+    Missing <: T && (W = Union{Missing, W})
+    return W[Polars._wirevalue(W, x) for x in values]
 end
+# In lists and structs.
+Polars._wiretype(::Type{ZonedDateTime}, ::Tuple) = Any
+Polars._wiretypeof(x::ZonedDateTime) = _wirezoned(x)
+Polars._commontype(::Type{A}, ::Type{B}) where {A <: WireZonedDateTime, B <: WireZonedDateTime} = A === Union{} ? B : A
 
 # The instant, as for a `DateTime`, in the zone of `z`.
 Base.convert(::Type{Polars.Expr}, z::ZonedDateTime) = Polars.cast_datetime(

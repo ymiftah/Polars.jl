@@ -1,5 +1,5 @@
 module Arrays
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _column_or_value, _names, cast
+    using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _column_or_value, _names, cast
 
     @wrap_simple_ops begin
         gen_impl_expr_arr!(polars_expr_arr_max, ArrayNameSpace::max, "Compute the maximum of the items in every subarray.")
@@ -24,7 +24,16 @@ module Arrays
     @wrap_expr_method last(expr::Expr) polars_expr_arr_last "Last item of every subarray."
     @wrap_expr_method reverse(expr::Expr) polars_expr_arr_reverse "Reverse the items of every subarray."
 
-    @wrap_expr_method unique(expr::Expr) polars_expr_arr_unique "The unique items of every subarray, as a list, in any order. See [`unique_stable`](@ref Polars.Arrays.unique_stable) to keep the order of their first occurrences."
+    """
+        unique(expr::Polars.Expr; maintain_order::Bool=false)::Polars.Expr
+        unique(; maintain_order::Bool=false)::Base.Callable
+
+    The unique items of every subarray, as a list, in any order. With `maintain_order`, they are in the order of their
+    first occurrences, as with [`unique_stable`](@ref Polars.Arrays.unique_stable), which takes longer.
+    """
+    unique(expr::ExprLike; maintain_order::Bool = false) =
+        maintain_order ? unique_stable(expr) : Expr(API.polars_expr_arr_unique(expr))
+    @curry unique(; maintain_order::Bool = false)
     @wrap_expr_method unique_stable(expr::Expr) polars_expr_arr_unique_stable "Like [`unique`](@ref Polars.Arrays.unique), in the order of the first occurrences, which takes longer."
     @wrap_expr_method n_unique(expr::Expr) polars_expr_arr_n_unique "The number of unique items in every subarray."
     export unique_stable

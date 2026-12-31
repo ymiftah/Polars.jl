@@ -50,9 +50,9 @@ the given interpolation `method`: one of `:nearest` (default), `:lower`, `:highe
 !!! note
     No curried (`|>`) form -- use `x -> quantile(x, 0.5)` instead.
 """
-Statistics.quantile(expr::ExprLike, q; method::Symbol = :nearest) =
+Statistics.quantile(expr::ExprLike, q; method::OptionName = :nearest) =
     Expr(API.polars_expr_quantile(expr, _quantile_expr(q), method))
-Statistics.quantile(expr::ExprLike, q, method::Symbol) = quantile(expr, q; method)
+Statistics.quantile(expr::ExprLike, q, method::OptionName) = quantile(expr, q; method)
 
 export mean, median, std, var, quantile
 
@@ -113,19 +113,24 @@ export top_k
 export bottom_k
 
 """
-    value_counts(expr::Polars.Expr; sort::Bool=false, parallel::Bool=false, name::AbstractString="count",
+    value_counts(expr::Polars.Expr; sort::Bool=false, parallel::Bool=false, name=nothing,
                  normalize::Bool=false)::Polars.Expr
     value_counts(series::Series; kwargs...)::DataFrame
 
 Counts the occurrences of each unique value in `expr`, returning a `Struct` column mapping value
-to count (field `name`, default `"count"`). If `sort` is `true`, results are sorted by count
-descending. If `normalize` is `true`, counts become fractions of the total instead. For a `Series`, the values and
-their counts are the columns of a `DataFrame`.
+to count (field `name`, by default `"count"`, or `"proportion"` with `normalize`). If `sort` is `true`, results are
+sorted by count descending. If `normalize` is `true`, counts become fractions of the total instead. For a `Series`, the
+values and their counts are the columns of a `DataFrame`.
 """
-@wrap_expr_method value_counts(
-    expr::Expr; sort::Bool = false, parallel::Bool = false, name::AbstractString = "count",
-    normalize::Bool = false
-) polars_expr_value_counts curried = true
+function value_counts(
+        expr::ExprLike; sort::Bool = false, parallel::Bool = false, name::Union{Nothing, ColId} = nothing, normalize::Bool = false
+    )
+    name = String(something(name, normalize ? "proportion" : "count"))
+    return Expr(API.polars_expr_value_counts(expr, sort, parallel, _str(name)..., normalize))
+end
+@curry value_counts(;
+    sort::Bool = false, parallel::Bool = false, name::Union{Nothing, ColId} = nothing, normalize::Bool = false
+)
 value_counts(series::Series; options...) =
     unnest(select(DataFrame([series]), alias(value_counts(col("*"); options...), "counts")), "counts")
 
@@ -341,7 +346,7 @@ resolved -- one of `:nearest` (default), `:lower`, `:higher`, `:midpoint`, `:lin
 """
 function rolling_quantile(
         expr::ExprLike, window_size::Integer, quantile::Real;
-        min_samples::Integer = window_size, center::Bool = false, method::Symbol = :nearest
+        min_samples::Integer = window_size, center::Bool = false, method::OptionName = :nearest
     )
     0 <= quantile <= 1 || throw(ArgumentError("quantile should be between 0.0 and 1.0, got $quantile"))
     return Expr(API.polars_expr_rolling_quantile(expr, window_size, min_samples, center, quantile, method))
@@ -349,7 +354,7 @@ end
 
 @curry rolling_quantile(
     window_size::Integer, quantile::Real; min_samples::Integer = window_size, center::Bool = false,
-    method::Symbol = :nearest,
+    method::OptionName = :nearest,
 )
 
 """
@@ -364,14 +369,14 @@ meaning of `window_size`, `min_samples`, and `center`.
 - `seed`: an integer with which `:random` gives the same ranks each time.
 """
 function rolling_rank(
-        expr::ExprLike, window_size::Integer, how::Symbol = :average; method::Symbol = how,
+        expr::ExprLike, window_size::Integer, how::OptionName = :average; method::OptionName = how,
         seed::Union{Nothing, Integer} = nothing, min_samples::Integer = window_size, center::Bool = false
     )
     return Expr(API.polars_expr_rolling_rank(expr, window_size, min_samples, center, method, Nullable(seed)))
 end
 
 @curry rolling_rank(
-    window_size::Integer, how::Symbol = :average; method::Symbol = how,
+    window_size::Integer, how::OptionName = :average; method::OptionName = how,
     seed::Union{Nothing, Integer} = nothing, min_samples::Integer = window_size, center::Bool = false,
 )
 
@@ -445,7 +450,7 @@ export rolling_mean, rolling_sum, rolling_min, rolling_max, rolling_std, rolling
     rolling_median, rolling_quantile, rolling_rank, rolling_skew, rolling_kurtosis, rolling_corr, rolling_cov
 
 """The arguments of the C function of a window over the values of `by`, after its `expr`."""
-_rolling_by(by, window_size::DurationLike, min_samples::Integer, closed::Symbol) =
+_rolling_by(by, window_size::DurationLike, min_samples::Integer, closed::OptionName) =
     (_as_expr(by), _str(_duration_string(window_size))..., min_samples, closed)
 
 """
@@ -474,10 +479,10 @@ has a result as soon as its window has one value. A row whose window has none is
 with_columns(df, col("x") |> rolling_mean_by("date", Day(2); closed = :both) |> alias("mean"))
 ```
 """
-rolling_mean_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+rolling_mean_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right) =
     Expr(API.polars_expr_rolling_mean_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
 
-@curry rolling_mean_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+@curry rolling_mean_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right)
 
 """
     rolling_sum_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
@@ -486,10 +491,10 @@ rolling_mean_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Inte
 Apply a rolling sum based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
 `window_size`, `min_samples`, and `closed`.
 """
-rolling_sum_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+rolling_sum_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right) =
     Expr(API.polars_expr_rolling_sum_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
 
-@curry rolling_sum_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+@curry rolling_sum_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right)
 
 """
     rolling_min_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
@@ -498,10 +503,10 @@ rolling_sum_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integ
 Apply a rolling minimum based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
 `window_size`, `min_samples`, and `closed`.
 """
-rolling_min_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+rolling_min_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right) =
     Expr(API.polars_expr_rolling_min_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
 
-@curry rolling_min_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+@curry rolling_min_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right)
 
 """
     rolling_max_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
@@ -510,10 +515,10 @@ rolling_min_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integ
 Apply a rolling maximum based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
 `window_size`, `min_samples`, and `closed`.
 """
-rolling_max_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+rolling_max_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right) =
     Expr(API.polars_expr_rolling_max_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
 
-@curry rolling_max_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+@curry rolling_max_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right)
 
 """
     rolling_median_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
@@ -522,10 +527,10 @@ rolling_max_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integ
 Apply a rolling median based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
 `window_size`, `min_samples`, and `closed`.
 """
-rolling_median_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right) =
+rolling_median_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right) =
     Expr(API.polars_expr_rolling_median_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
 
-@curry rolling_median_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right)
+@curry rolling_median_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right)
 
 """
     rolling_std_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
@@ -537,11 +542,11 @@ for a window of `N` values is `N - ddof`.
 """
 rolling_std_by(
     expr::ExprLike, by, window_size::DurationLike;
-    min_samples::Integer = 1, closed::Symbol = :right, ddof::Integer = 1
+    min_samples::Integer = 1, closed::OptionName = :right, ddof::Integer = 1
 ) = Expr(API.polars_expr_rolling_std_by(expr, _rolling_by(by, window_size, min_samples, closed)..., ddof))
 
 @curry rolling_std_by(
-    by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right, ddof::Integer = 1,
+    by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right, ddof::Integer = 1,
 )
 
 """
@@ -554,11 +559,11 @@ for a window of `N` values is `N - ddof`.
 """
 rolling_var_by(
     expr::ExprLike, by, window_size::DurationLike;
-    min_samples::Integer = 1, closed::Symbol = :right, ddof::Integer = 1
+    min_samples::Integer = 1, closed::OptionName = :right, ddof::Integer = 1
 ) = Expr(API.polars_expr_rolling_var_by(expr, _rolling_by(by, window_size, min_samples, closed)..., ddof))
 
 @curry rolling_var_by(
-    by, window_size::DurationLike; min_samples::Integer = 1, closed::Symbol = :right, ddof::Integer = 1,
+    by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right, ddof::Integer = 1,
 )
 
 """
@@ -570,7 +575,7 @@ Apply a rolling quantile based on another column. See [`rolling_mean_by`](@ref) 
 """
 function rolling_quantile_by(
         expr::ExprLike, by, window_size::DurationLike, quantile::Real;
-        min_samples::Integer = 1, closed::Symbol = :right, method::Symbol = :nearest
+        min_samples::Integer = 1, closed::OptionName = :right, method::OptionName = :nearest
     )
     0 <= quantile <= 1 || throw(ArgumentError("quantile should be between 0.0 and 1.0, got $quantile"))
     options = _rolling_by(by, window_size, min_samples, closed)
@@ -579,7 +584,7 @@ end
 
 @curry rolling_quantile_by(
     by, window_size::DurationLike, quantile::Real;
-    min_samples::Integer = 1, closed::Symbol = :right, method::Symbol = :nearest,
+    min_samples::Integer = 1, closed::OptionName = :right, method::OptionName = :nearest,
 )
 
 export rolling_mean_by, rolling_sum_by, rolling_min_by, rolling_max_by, rolling_median_by,
@@ -605,7 +610,7 @@ row of the frame.
 with_columns(df, col("x") |> sum |> rolling("date"; period = Day(2)) |> alias("sum"))
 ```
 """
-function rolling(expr::ExprLike, index_column; period::DurationLike, offset = nothing, closed::Symbol = :right)
+function rolling(expr::ExprLike, index_column; period::DurationLike, offset = nothing, closed::OptionName = :right)
     period = _duration_string(period)
     offset = offset !== nothing ? _duration_string(offset) :
         startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period"
@@ -645,19 +650,22 @@ rolling_quantile(quantile::Real; window_size::Integer, options...) =
 """
     rank(expr::Polars.Expr; method::Symbol=:average, descending::Bool=false, seed=nothing)::Polars.Expr
     rank(; method::Symbol=:average, descending::Bool=false, seed=nothing)::Base.Callable
+    rank(series::Series; kwargs...)::Series
 
 Assigns ranks to the values, dealing with ties according to `method`: one of `:average`
 (default), `:min`, `:max`, `:dense`, `:ordinal`. `:average` gives `Float64`s, the others integers.
 `descending` can also be called `rev`. `seed`, an integer, makes `:random` give the same ranks each time.
 """
 function rank(
-        expr::ExprLike; method::Symbol = :average, rev::Bool = false, descending::Bool = rev,
+        expr::ExprLike; method::OptionName = :average, rev::Bool = false, descending::Bool = rev,
         seed::Union{Nothing, Integer} = nothing
     )
-    method === :random && return Expr(API.polars_expr_rank_random(expr, descending, Nullable(seed)))
+    Symbol(method) === :random && return Expr(API.polars_expr_rank_random(expr, descending, Nullable(seed)))
     return Expr(API.polars_expr_rank(expr, method, descending))
 end
+rank(expr::ExprLike, method::OptionName; options...) = rank(expr; method, options...)
 rank(; options...) = expr -> rank(expr; options...)
+rank(series::Series; options...) = select(DataFrame([series]), rank(col("*"); options...))[1] # not that of LinearAlgebra, which is 1
 
 export rank
 

@@ -23,6 +23,18 @@ null after `finalize(x)`, and also in a handle restored from a package image (a 
     return ptr
 end
 
+# `ccall` turns any array into a pointer to its values, and a string into one to its text. The Rust side would take these
+# for a handle, and crash.
+for (handle, T) in (
+        :polars_expr_t => "Polars.Expr", :polars_dataframe_t => "DataFrame", :polars_lazy_frame_t => "LazyFrame",
+        :polars_lazy_group_by_t => "LazyGroupBy", :polars_series_t => "Series", :polars_value_t => "Polars.Value",
+    )
+    for V in (:Array, :Memory, :AbstractArray, :AbstractString, :(Base.RefValue)) # one by one, or it is ambiguous with Base
+        @eval Base.cconvert(::Type{Ptr{$handle}}, x::$V) = _throw_no_handle(x, $T)
+    end
+end
+@noinline _throw_no_handle(x, T) = throw(ArgumentError("expected a `$T`, not a value of type `$(typeof(x))`"))
+
 @noinline _throw_empty_handle(x) = error(
     "this $(nameof(typeof(x))) no longer holds any polars data: it was either finalized, or " *
         "restored from a precompiled package or by deserialization, neither of which can carry " *
@@ -30,9 +42,10 @@ end
         "module's `__init__` rather than as a module-level `const`."
 )
 
-# Whether a signal ends Julia, such as Ctrl-C in a script. Julia then runs the finalizers wherever its main thread was,
-# also inside of `free`. To free anything there can wait for a lock that this thread has itself, so nothing is freed.
-const KILLED = Threads.Atomic{Bool}(false)
+# Whether Julia is ending, so that nothing is freed any more. It then runs the finalizers of all objects, also of those
+# that other tasks go on using. And after a signal, such as Ctrl-C in a script, it runs them wherever its main thread was,
+# also inside of `free`, where freeing anything can wait for a lock that this thread has itself.
+const ENDING = Threads.Atomic{Bool}(false)
 
 """
     _own_handle!(destroy, x)
@@ -45,7 +58,7 @@ function _own_handle!(destroy, x)
     return finalizer(x) do x
         ptr = x.ptr
         x.ptr = C_NULL
-        KILLED[] || destroy(ptr)
+        ENDING[] || destroy(ptr)
     end
 end
 

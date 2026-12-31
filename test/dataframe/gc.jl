@@ -35,11 +35,12 @@ end
         InexactError => [typemax(DateTime)],
         ArgumentError => [big(1)],
         ArgumentError => [1, 2],
-        PolarsError => [v"1.0"],
+        # `DataFrame` checks the types, except in the form that it brings the columns into itself.
+        PolarsError => Union{Int, String}["a"],
     )
     for (E, bad) in failures
         ref = _shared_frame(1) do x
-            @test_throws E DataFrame((; x, bad))
+            @test_throws E DataFrame(E === PolarsError ? Polars.WireTable([:x, :bad], Any[x, bad]) : (; x, bad))
         end[2]
         @test _collected(ref)
     end

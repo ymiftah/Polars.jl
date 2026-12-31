@@ -1,5 +1,5 @@
 module Strings
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, ColId, Expr, ExprLike, _as_expr, _column_or_value, _str, implode,
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, CharLike, ColId, Expr, ExprLike, OptionName, _as_expr, _column_or_value, _str, implode,
         _plain_value_type_code
 
     @wrap_simple_ops begin
@@ -90,7 +90,6 @@ module Strings
 
     @wrap_expr_method slice(expr::Expr, offset::ColumnOrValue, length::ColumnOrValue = missing) polars_expr_str_slice "Extracts a substring starting at `offset` (0-indexed; negative indexes from the end) with the given `length`, or up to the end of the string without one.\n\nNote: with `|>`, `offset` can't be an expression. What comes first in `slice(col(\"n\"), 2)` is the column to slice." curried = true
 
-    const CharLike = Union{Char, AbstractString}
 
     """
         pad_start(expr::Polars.Expr, length, fill_char=' ')::Polars.Expr
@@ -114,7 +113,18 @@ module Strings
     pad_end(length::Union{Integer, ColId}; fill_char::CharLike = ' ') = expr -> pad_end(expr, length; fill_char)
     pad_end(length::Integer, fill_char::CharLike) = expr -> pad_end(expr, length; fill_char)
 
-    @wrap_expr_method replace(expr::Expr, pat::Expr, value::Expr; literal::Bool = false) polars_expr_str_replace "Replaces the first match of `pat` with `value`. If `literal` is `true`, `pat` is treated as a plain substring rather than a regex." curried = true
+    """
+        replace(expr::Polars.Expr, pat, value; literal::Bool=false, n::Integer=1)::Polars.Expr
+        replace(pat, value; literal::Bool=false, n::Integer=1)::Base.Callable
+
+    Replaces the first match of `pat` with `value`, or the first `n` matches. If `literal` is `true`, `pat` is treated as
+    a plain substring rather than a regex.
+    """
+    function replace(expr::ExprLike, pat, value; literal::Bool = false, n::Integer = 1)
+        n == 1 || return replace_n(expr, pat, value, n; literal)
+        return Expr(API.polars_expr_str_replace(expr, convert(Expr, pat), convert(Expr, value), literal))
+    end
+    @curry replace(pat, value; literal::Bool = false, n::Integer = 1)
 
     @wrap_expr_method replace_all(expr::Expr, pat::Expr, value::Expr; literal::Bool = false) polars_expr_str_replace_all "Replaces all matches of `pat` with `value`. If `literal` is `true`, `pat` is treated as a plain substring rather than a regex." curried = true
 
@@ -154,7 +164,7 @@ module Strings
       each row.
     """
     function to_datetime(
-            expr::ExprLike; format::Union{Nothing, AbstractString} = nothing, time_unit::Union{Nothing, Symbol} = nothing,
+            expr::ExprLike; format::Union{Nothing, AbstractString} = nothing, time_unit::Union{Nothing, OptionName} = nothing,
             time_zone::Union{Nothing, AbstractString} = nothing, strict::Bool = true, exact::Bool = true,
             ambiguous = "raise"
         )
@@ -308,7 +318,7 @@ module Strings
 
     Encodes the bytes of each string as text, with `encoding` `:hex` or `:base64`.
     """
-    @wrap_expr_method encode(expr::Expr, encoding::Symbol) polars_expr_str_encode curried = true
+    @wrap_expr_method encode(expr::Expr, encoding::OptionName) polars_expr_str_encode curried = true
 
     """
         decode(expr::Polars.Expr, encoding::Symbol; strict::Bool=true)::Polars.Expr
@@ -319,7 +329,7 @@ module Strings
     `strict`: if `true` (default), a string that can't be decoded raises an error. If `false`, it becomes
     `missing`.
     """
-    @wrap_expr_method decode(expr::Expr, encoding::Symbol; strict::Bool = true) polars_expr_str_decode curried = true
+    @wrap_expr_method decode(expr::Expr, encoding::OptionName; strict::Bool = true) polars_expr_str_decode curried = true
 
     """
         normalize(expr::Polars.Expr, form::Symbol=:NFC)::Polars.Expr
@@ -328,7 +338,7 @@ module Strings
     Julia's `Unicode` does. Strings that look the same, such as an `"é"` of one or of two characters, are
     equal afterwards.
     """
-    @wrap_expr_method normalize(expr::Expr, form::Symbol = :NFC) polars_expr_str_normalize curried = true
+    @wrap_expr_method normalize(expr::Expr, form::OptionName = :NFC) polars_expr_str_normalize curried = true
 
     # A list of all patterns in one value, which is what polars wants. It only still accepts a column of them.
     _patterns(patterns::AbstractVector{<:Union{Missing, AbstractString}}) =
@@ -394,7 +404,7 @@ module Strings
         to_integer(expr::Polars.Expr; base=10, dtype::Type{<:Integer}=Int64, strict::Bool=true)::Polars.Expr
 
     Parse string in base radix into decimal: `"ff"` in base 16 is 255. `base` is a number from 2 to 36, or
-    an expression with one for each row. The resulting dtype is `dtype`.
+    an expression or the name of a column with one for each row. The resulting dtype is `dtype`.
 
     `strict`: if `true` (default), a string that isn't such a number raises an error. If `false`, it
     becomes `missing`.
@@ -403,13 +413,13 @@ module Strings
         code = _plain_value_type_code(dtype)
         (code === nothing || dtype === Bool) &&
             throw(ArgumentError("to_integer: `dtype` must be an integer type such as `Int64`, got `$dtype`"))
-        return Expr(API.polars_expr_str_to_integer(expr, convert(Expr, base), code, strict))
+        return Expr(API.polars_expr_str_to_integer(expr, _column_or_value(base), code, strict))
     end
     @curry to_integer(; base = 10, dtype::Type{<:Integer} = Int64, strict::Bool = true)
 
     @wrap_expr_method to_decimal(expr::Expr; scale::Integer) polars_expr_str_to_decimal "Convert a String column into a Decimal column with 38 digits, `scale` of them after the decimal point. Further decimals are rounded, and a string that isn't a number becomes `missing`." curried = true
 
-    @wrap_expr_method extract_groups(expr::Expr, pat::AbstractString) polars_expr_str_extract_groups "Extracts every named capture group of the regex `pat` from the first match within each string of `expr`, into a `Struct` (see [Struct](@ref expr-struct)) with one field per named group. `pat` must be a plain string (not an `Expr`): the regex is compiled once, at plan time, to determine the output `Struct`'s field names."
+    @wrap_expr_method extract_groups(expr::Expr, pat::AbstractString) polars_expr_str_extract_groups "Extracts every named capture group of the regex `pat` from the first match within each string of `expr`, into a `Struct` (see [Struct](@ref expr-struct)) with one field per named group. `pat` must be a plain string (not an `Expr`): the regex is compiled once, at plan time, to determine the output `Struct`'s field names." curried = true
 
     # `encode`, `decode` and `normalize` aren't exported either, as other packages have functions of these names.
     # `contains`/`replace`/`join`/`reverse` are intentionally not exported -- they collide with

@@ -101,7 +101,7 @@ _documented(line, docstring, definition) =
 
 """The docstring of a method, which has its signature at the top."""
 _docstring(signature, type, description) = """
-    $(replace(string(signature), "Expr" => "Polars.Expr"))::$type
+    $(replace(string(signature), "Expr" => "Polars.Expr", "OptionName" => "Symbol"))::$type
 
 $description
 """

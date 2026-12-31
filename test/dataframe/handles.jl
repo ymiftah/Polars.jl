@@ -38,3 +38,15 @@
     finalize(dead_series)
     @test_throws "no longer holds any polars data" DataFrame([dead_series])
 end
+
+@testset "arrays and strings aren't handles" begin # a `ccall` would make a pointer of them, and polars crash
+    @test_throws MethodError Polars.dtype([1, 2])
+    @test_throws MethodError Polars.name([1, 2])
+    @test_throws MethodError Structs.rename_fields([col("a"), col("b")], ["x", "y"])
+    for value in ([1, 2], ["a"], 1:2, "a", Ref(1), view([1, 2], 1:1), Memory{Int}(undef, 2))
+        @test_throws "expected a `Series`" Polars.API.polars_series_type(value)
+        @test_throws "expected a `Polars.Expr`" Polars.API.polars_expr_sum(value)
+        @test_throws "expected a `DataFrame`" Polars.API.polars_dataframe_schema(value)
+        @test_throws "expected a `LazyFrame`" Polars.API.polars_lazy_frame_clone(value)
+    end
+end

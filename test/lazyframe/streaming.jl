@@ -40,7 +40,7 @@ end
 
 # py-polars: streaming/test_streaming.py::test_i128_sum_reduction
 @testset "streaming: sum of an Int128 column" begin
-    # An Int128 column can't be made from Julia values (limitations.md): a CSV file with a number too
+    # The CSV reader makes an Int128 column of a file with a number too
     # large for an Int64 gives one.
     path = joinpath(mktempdir(), "i128.csv")
     write(path, "a\n1\n2\n3\n10000000000000000000\n")
@@ -68,8 +68,8 @@ end
     lf = lazy(DataFrame((; dummy = ["abc"])))
     path = joinpath(mktempdir(), "path")
     for value in ("abc", "")
-        @test_throws TypeError sink_csv(lf, path; separator = value)
-        @test_throws TypeError sink_csv(lf, path; quote_char = value)
+        @test_throws "single character" sink_csv(lf, path; separator = value)
+        @test_throws "single character" sink_csv(lf, path; quote_char = value)
     end
     @test_throws ArgumentError sink_csv(lf, path; separator = 'é')
     @test_throws ArgumentError sink_csv(lf, path; quote_char = 'é')

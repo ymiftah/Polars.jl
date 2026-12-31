@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.15.0
+
+### Breaking
+
+Where a call gave another result than the same one in Python, it now gives that of Python:
+
+- **`sort`, `top_k` and `bottom_k` of a frame no longer keep the order of rows that are equal in the columns to sort by.** That is as in Python, and needs less time and memory, above all if you only take the first rows of a sorted file. Write `sort(df, "a"; stable = true)` for the order that you had before.
+- **A comparison with the value on the left has the name of the column:** `2 < col("x")` is called `x` instead of `literal`. In `with_columns` it replaces the column `x`, so give it a name for a column of its own: `(2 < col("x")) |> alias("large")`.
+- **`value_counts(expr; normalize = true)` calls the values `proportion`** instead of `count`. Write `name = "count"` for the old name.
+- **`read_csv(path; columns = ["c", "a"])` gives the columns in the order of the file,** `a` and then `c`. For the order in which you name them, add a `select`. `read_parquet` and `read_ipc` still use that order, as in Python.
+- **A `ZonedDateTime` column is in the time zone of its first value,** instead of being an error if the values have several zones, and it is `UTC` without a value. `ZonedDateTime`s in lists and structs are in microseconds, like those of a plain column, instead of milliseconds. Combining the two was an error.
+
+### Added
+
+- **All options can be strings, as in Python:** `fill_null(df; strategy = "forward")`, `concat(frames; how = "vertical")`, `collect(lf; engine = "streaming")`, `read_csv(path; separator = ";")`. The values that only Python has work as well, such as `validate = "m:1"`, `engine = "in-memory"` and `label = "datapoint"`.
+- **`Int128` and `UInt128` columns** can be made from Julia vectors, and are types for `cast`, `lit`, `schema` and `schema_overrides`.
+- More calls can be written as in Python: `datetime(2024, 1, 31, 12, 30)`, `map_batches(expr, f)`, `map_elements(expr, f)`, `map_groups(groups, f)`, `Strings.replace(expr, "a", "b"; n = 2)`, `Lists.unique(expr; maintain_order = true)`, `Strings.to_integer(expr; base = "column")`, `Lists.to_struct(expr; fields, upper_bound)` and `Structs.with_fields(expr, a, b; c = d)`.
+- More functions have a piped form: `Lists.std`, `Lists.var`, `Lists.diff`, `Lists.to_struct`, `Dt.epoch` and `Strings.extract_groups`.
+- `DataFrame(data; strict = false)` also makes one column of lists whose values have no common type.
+
+### Fixed
+
+- **`rank` of a `Series` was always 1,** as it was the rank of a matrix. It now ranks the values.
+- **`DataFrame(["a" => [1, 2], "b" => ["x", "y"]])` with columns of different types was a frame with the columns `first` and `second`,** if Julia had not worked out the type of the pairs, as in `[name => collect(df[name]) for name in names(df)]`.
+- **Files with an Arrow extension type,** such as the periods and intervals of pandas, UUIDs, or the symbols that Arrow.jl writes, made reading fail, also if you left out the column. They are read as the type that they are stored as.
+- **Crashes of Julia:** when a script ended while other tasks were running queries, when a vector was given to a function for an expression or a `Series`, such as `Structs.rename_fields([col("a")], ["x"])`, and with a very large `infer_schema_length` or window of `rolling_rank`.
+- `max_by(expr, when(condition, 1, 0))` and `min_by` with such numbers failed.
+- `describe` failed for a column of dates that are all missing.
+- A sink to an existing file that Ctrl-C stopped left the unfinished file next to it.
+- Frames with `0.0` and `-0.0` are equal, as the values are.
+- Errors say what to use instead for `year(expr)`, `cumsum(expr)`, `lpad(expr, 5)` and the like, for `df["a"].mean()`, a `Regex` as a pattern, a column of values such as `UUID`s, and the path of a directory in `read_json`.
+
 ## 0.14.0
 
 ### Breaking

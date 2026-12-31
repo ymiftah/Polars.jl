@@ -76,6 +76,11 @@ end
 DataFrame(df::DataFrame; options...) = _with_schema(collect(lazy(df)), df; options...)
 # For Tables.jl, a vector of pairs is a table with the columns `first` and `second`.
 DataFrame(columns::AbstractVector{<:Pair{<:ColId, <:AbstractVector}}; options...) = DataFrame(columns...; options...)
+# The same, where the type of the vector doesn't say it, such as that of `["a" => [1], "b" => ["x"]]`.
+function DataFrame(columns::Union{Vector{<:Pair}, Vector{Any}}; options...)
+    !isempty(columns) && all(pair -> pair isa Pair{<:ColId, <:AbstractVector}, columns) && return DataFrame(columns...; options...)
+    return @invoke DataFrame(columns::Any; options...)
+end
 DataFrame(column::Pair{<:ColId}, columns::Pair{<:ColId}...; options...) =
     _with_schema(_from_columns((column, columns...); _strict(options)...), columns; options...)
 function DataFrame(; columns...)
@@ -541,13 +546,23 @@ function Base.:(==)(a::DataFrame, b::DataFrame)
     # default `===` fallback.
     na, nb = names(a), names(b)
     na == nb || return false
-    return all(isequal(collect(a[n]), collect(b[n])) for n in na)
+    return all(_same_values(collect(a[n]), collect(b[n])) for n in na)
 end
+# As `isequal`, but `0.0` and `-0.0` are the same, as in Python.
+_same_values(a, b) = isequal(a, b)
+_same_values(a::AbstractFloat, b::AbstractFloat) = a == b || isequal(a, b)
+_same_values(a::AbstractVector, b::AbstractVector) = axes(a) == axes(b) && all(splat(_same_values), zip(a, b))
+_same_values(a::NamedTuple, b::NamedTuple) = keys(a) == keys(b) && all(splat(_same_values), zip(a, b))
+# Without `-0.0`, which has another hash than `0.0`.
+_hashed(x) = x
+_hashed(x::AbstractFloat) = iszero(x) ? zero(x) : x
+_hashed(x::Union{AbstractVector, NamedTuple}) = map(_hashed, x)
+_hashed(x::AbstractVector{<:Union{Missing, Integer, AbstractString, Dates.AbstractTime}}) = x
 
 function Base.hash(df::DataFrame, h::UInt)
     h = hash(:Polars_DataFrame, h)
     for n in names(df)
-        h = hash(collect(df[n]), hash(n, h))
+        h = hash(_hashed(collect(df[n])), hash(n, h))
     end
     return h
 end

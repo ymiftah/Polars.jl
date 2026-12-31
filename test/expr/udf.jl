@@ -576,7 +576,7 @@ end
             # Nor is there anything freed: it may have been in the middle of that.
             foreach(finalize, [DataFrame((; x = 1:100_000)) for _ in 1:10])
             finalize(collect_batches(lazy(DataFrame((; x = 1:10)))))
-            quick && Polars.KILLED[] && print("done")
+            quick && Polars.ENDING[] && print("done")
             """,
     ]
     Sys.iswindows() && startswith(name, "Ctrl-C") && continue # which sends the signal as Unix does
@@ -591,7 +591,7 @@ end
 @testset "leaving Julia while a function runs" begin
     # Without waiting, that crashed about one time in four. The exit code was 0 even then, so look at
     # what it printed as well. Exit hooks run in reverse order, so this one is the last.
-    before = "atexit(() -> print(Polars.RUNNING_QUERIES[]))"
+    before = "atexit(() -> print(Polars.RUNNING_QUERIES[], \", \", Polars.ENDING[]))"
     script = """
     busy(s) = (for _ in 1:40; [rand(10) for _ in 1:200]; sleep(0.001); end; sum(collect(s)))
     @async run_with(busy; engine = :in_memory)
@@ -599,7 +599,8 @@ end
     print("left with ", Polars.RUNNING_QUERIES[], ", then ")
     """
     r = run_udf_script(script; before)
-    @test r.ok && r.out == "left with 1, then 0" && !occursin("signal", r.err)
+    # And from then on nothing is freed, since other tasks may be using it: that crashed one time in ten.
+    @test r.ok && r.out == "left with 1, then 0, true" && !occursin("signal", r.err)
 
     # A query whose batches nobody reads to the end, with a function or without: neither goes on for 10 s.
     script = """

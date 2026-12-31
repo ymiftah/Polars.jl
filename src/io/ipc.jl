@@ -95,7 +95,7 @@ rejected with an error pointing at [`sink_ipc`](@ref) instead of silently writin
 """
 function write_ipc(
         io::IO, df::DataFrame;
-        compression::Symbol = :uncompressed,
+        compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing
     )
@@ -112,7 +112,7 @@ function write_ipc(
 end
 function write_ipc(
         p::String, df::DataFrame;
-        compression::Symbol = :uncompressed,
+        compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing
     )
@@ -152,7 +152,7 @@ also be one that the query reads.
 sink_ipc(df::DataFrame, path::String; kwargs...) = sink_ipc(lazy(df), path; kwargs...)
 function sink_ipc(
         lf::LazyFrame, path::String;
-        compression::Symbol = :uncompressed,
+        compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing,
         mkdir::Bool = false,
@@ -183,7 +183,7 @@ always created.
 sink_ipc(df::DataFrame, target::PartitionByKey; kwargs...) = sink_ipc(lazy(df), target; kwargs...)
 function sink_ipc(
         lf::LazyFrame, target::PartitionByKey;
-        compression::Symbol = :uncompressed,
+        compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing,
         maintain_order::Bool = true,

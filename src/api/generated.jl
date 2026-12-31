@@ -1105,6 +1105,15 @@ function polars_expr_literal_f64(value)
 end
 
 """
+    polars_expr_literal_128_bits(high, low, signed_)
+
+An `Int128`, or a `UInt128` if it isn't `signed`, from its upper and lower half.
+"""
+function polars_expr_literal_128_bits(high, low, signed_)
+    return @ccall gc_safe = true libpolars.polars_expr_literal_128_bits(high::UInt64, low::UInt64, signed_::Bool)::Ptr{polars_expr_t}
+end
+
+"""
     polars_expr_literal_untyped_int(value)
 
 An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the integer or float column it is combined with, or a wider one if it doesn't fit in there.
@@ -1472,6 +1481,15 @@ Targeted cast to `Decimal(precision, scale)` (`dtype-decimal` is already enabled
 """
 function polars_expr_cast_decimal(expr, precision, scale)
     return @ccall gc_safe = true libpolars.polars_expr_cast_decimal(expr::Ptr{polars_expr_t}, precision::Csize_t, scale::Csize_t)::Ptr{polars_expr_t}
+end
+
+"""
+    polars_expr_cast_128_bits(expr, signed_, strict)
+
+Cast to `Int128`, or to `UInt128` if it isn't `signed`, which [`polars_value_type_t`](@ref) doesn't have.
+"""
+function polars_expr_cast_128_bits(expr, signed_, strict)
+    return @ccall gc_safe = true libpolars.polars_expr_cast_128_bits(expr::Ptr{polars_expr_t}, signed_::Bool, strict::Bool)::Ptr{polars_expr_t}
 end
 
 """

@@ -1,5 +1,5 @@
 module Structs
-    using ..Polars: @wrap_expr_method, API, ColId, Expr, ExprLike, _names
+    using ..Polars: @wrap_expr_method, API, ColId, Expr, ExprLike, _named_exprs, _names
 
     """
         field_by_name(expr::Polars.Expr, name::String)::Polars.Expr
@@ -25,21 +25,24 @@ module Structs
 
     Renames the fields of the struct series with the provided new names.
     """
-    rename_fields(expr, new_names) =
+    rename_fields(expr::ExprLike, new_names) =
         Expr(API.polars_expr_struct_rename_fields(expr, _names(convert(Vector{ColId}, new_names))...))
     rename_fields(new_names) = Base.Fix2(rename_fields, new_names)
 
     """
-        with_fields(expr::Polars.Expr, fields::Polars.Expr...)::Polars.Expr
+        with_fields(expr::Polars.Expr, fields::Polars.Expr...; named_fields...)::Polars.Expr
 
     Adds or overwrites fields of the struct in `expr` with each (aliased) expression in `fields`
     (referencing existing fields via `field_by_name`/`field_by_index` on the struct itself), leaving
     any other fields untouched. If an entry's alias matches an existing field name, that field is
     overwritten in place (count/order unchanged); an alias with no matching field is appended as a
     new field instead.
+
+    A keyword gives its name to a field: `with_fields(x; double = field_by_name(x, "a") * 2)`.
     """
-    function with_fields(expr::ExprLike, fields::ExprLike...)
-        return Expr(API.polars_expr_struct_with_fields(expr, collect(Expr, fields), length(fields)))
+    function with_fields(expr::ExprLike, fields::ExprLike...; named_fields...)
+        fields = Expr[fields..., _named_exprs(named_fields)...]
+        return Expr(API.polars_expr_struct_with_fields(expr, fields, length(fields)))
     end
 
     """

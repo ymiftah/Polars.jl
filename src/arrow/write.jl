@@ -50,6 +50,9 @@ function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     T <: Union{Month, Dates.Quarter, Year} &&
         throw(ArgumentError("a `$T` can't be a value of a column, as months and years differ in length. `Dt.offset_by` adds them to dates"))
     T <: AbstractSet && throw(ArgumentError("a `$T` can't be a value of a column: `collect` it for a list"))
+    isconcretetype(T) && !(T <: Union{Nothing, Tuple}) && ArrowTypes.arrowname(T) !== Symbol() && throw( # an extension type, unknown to polars
+        ArgumentError("a `$T` can't be a value of a column: convert it to a type that polars has first, for example with `string`")
+    )
     T <: Union{Expr, Selector, DataFrame, LazyFrame, Function, Type} && T !== Union{} &&
         throw(ArgumentError("a `$T` can't be a value of a column or a literal"))
     isconcretetype(T) || return Any
@@ -167,17 +170,58 @@ function _wirecolumn(v::AbstractVector)
                     (any(_has_nothing, v) ? ". Use `missing` for a null, as in `replace(v, nothing => missing)`" : "")
             )
         )
-        W = _nulls_if_empty(W)
-        return W[_wirevalue(W, x) for x in v]
+        W = _check_wiretype(_nulls_if_empty(W))
+        values = W[_wirevalue(W, x) for x in v]
+        return _is_wide(W) ? _wide_column(values) : values
     end
+    _is_wide(W) && return _wide_column(v)
+    _check_wiretype(W)
     W === T || return W[_wirevalue(W, x) for x in v]
     nonmissingtype(T) === Nothing && !isempty(v) && throw(ArgumentError("use `missing` for a null, and not `nothing`"))
     return isbitstype(T) && _borrows_memory(v) ? copy(v) : v
 end
 
+_is_wide(::Type{T}) where {T} = nonmissingtype(T) in (Int128, UInt128)
+
+"""A column of 128-bit integers, which Arrow doesn't have, from its upper and lower halves."""
+function _wide_column(v::AbstractVector)
+    T = nonmissingtype(eltype(v))
+    H = T === Int128 ? Int64 : UInt64
+    halves = DataFrame(
+        (;
+            high = Union{Missing, H}[x === missing ? missing : (x >> 64) % H for x in v],
+            low = Union{Missing, UInt64}[x === missing ? missing : x % UInt64 for x in v],
+        )
+    )
+    return select(halves, cast(col("high"), T) * lit(T(2)^64) + cast(col("low"), T))[1]
+end
+
+"""
+    _check_wiretype(W::Type)::Type
+
+`W`, the type of the values in a column, or an error if there is one in it that Arrow.jl sends as an extension type,
+such as a `UUID`: polars would take its bytes for the value. 128-bit integers can only be a column of their own.
+"""
+_check_wiretype(::Type{W}) where {W} = (_check_values(nonmissingtype(W)); W)
+_check_values(::Type{W}) where {W} = nothing
+_check_values(::Type{Union{}}) = nothing
+_check_values(::Type{W}) where {W <: AbstractVector} = isconcretetype(W) && _check_value(nonmissingtype(eltype(W)))
+_check_values(::Type{W}) where {W <: NamedTuple} = isconcretetype(W) && foreach(F -> _check_value(nonmissingtype(F)), fieldtypes(W))
+_check_value(::Type{Union{}}) = nothing
+function _check_value(::Type{W}) where {W}
+    _is_wide(W) &&
+        throw(ArgumentError("a list or a struct can't have `$W` values, only a column of its own: convert them first, for example to `Int64` or `Float64`"))
+    return _check_values(W)
+end
+
 """As `_wirecolumn`, but values without a common type become text, as polars writes them, instead of an error."""
 function _wirecolumn_of_any(v::AbstractVector)
     _wiretype(eltype(v)) === Any && _wiretypeof_all(v) === Any || return _wirecolumn(v)
+    if all(x -> x === missing || x isa AbstractVector, v)
+        values = collect(_wirecolumn_of_any(Any[value for x in v if x !== missing for value in x]))
+        ends = cumsum(x === missing ? 0 : length(x) for x in v)
+        return _wirecolumn([x === missing ? missing : values[(stop - length(x) + 1):stop] for (x, stop) in zip(v, ends)])
+    end
     kinds = unique(typeof(x) for x in v if x !== missing)
     length(kinds) > 1 || return _wirecolumn(v)
     parts = map(kinds) do T
