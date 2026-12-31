@@ -367,7 +367,7 @@ def main() -> int:
     cfg_gated: set[str] = set()
     rust_abi_exports: list[str] = []
 
-    for path in sorted(SRC.glob("*.rs")):
+    for path in sorted(SRC.rglob("*.rs")):
         text = path.read_text()
         rust_symbols |= set(NO_MANGLE_FN.findall(text))
         rust_symbols |= set(MACRO_GENERATED_FN.findall(text))

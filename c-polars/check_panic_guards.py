@@ -21,8 +21,8 @@ import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent / "src"
-# `tests.rs` defines no entry points; `ffi_util.rs`/`types.rs` hold helpers, not `extern "C"` fns.
-FILES = ["lib.rs", "dataframe.rs", "expr.rs", "io.rs", "series.rs", "udf.rs", "value.rs"]
+# All sources, except for the tests, whose C functions are callbacks.
+FILES = sorted(path.relative_to(SRC) for path in SRC.rglob("*.rs") if path.stem != "tests")
 
 # Matches both plain definitions and the ones inside `macro_rules!` bodies, whose name is a
 # metavariable (`fn $n(`) rather than an identifier -- those expand into real entry points too, and
@@ -71,11 +71,7 @@ def main():
     total = 0
 
     for name in FILES:
-        path = SRC / name
-        if not path.exists():
-            print(f"error: {path} not found", file=sys.stderr)
-            return 2
-        lines = path.read_text().split("\n")
+        lines = (SRC / name).read_text().split("\n")
         for lineno, fn, sig, body in entry_points(lines):
             total += 1
             if not FALLIBLE_RET.search(sig):
