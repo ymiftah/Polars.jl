@@ -37,6 +37,8 @@ makedocs(;
             ],
             "IO" => "user-guide/io.md",
             "Coming from Python" => "user-guide/coming-from-python.md",
+            "Differences from Python" => "user-guide/differences-from-python.md",
+            "Coming from DataFrames.jl" => "user-guide/coming-from-dataframes.md",
         ],
         "Reference" => [
             "reference/index.md",

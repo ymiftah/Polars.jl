@@ -1,6 +1,6 @@
-# Coming from Python
+# Differences from Python
 
-Polars.jl wraps the same Rust library as Python Polars, so the concepts are the same: expressions, contexts, the lazy API. This page lists what is written differently, and the few places where the same call gives another result.
+Polars.jl wraps the same Rust library as Python Polars, so the concepts are the same: expressions, contexts, the lazy API. This page lists what is written differently, and the few places where the same call gives another result. [Coming from Python](@ref) shows whole queries in both languages.
 
 ```@setup python
 using Polars, Chain, Dates

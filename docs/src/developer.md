@@ -40,6 +40,9 @@ has been released keeps its arguments, and what is new gets a new function: call
 with other arguments crashes Julia, while a missing one is an error that names it. CI checks this with
 `python3 c-polars/check_header_drift.py --released`, and runs `test/smoke.jl` with the released library.
 
+A function that another one replaces is still needed until the release that contains the new one. After it, call
+only the new one, and delete the old one from `c-polars/`.
+
 To publish a release:
 
 1. Bump `version` in `c-polars/Cargo.toml` — the single source of truth for the artifact version,
@@ -197,15 +200,16 @@ internal `Base` binding. The product aggregation faces the same collision under 
 `product`, so it is instead exposed as `prod` — an exported `Base` name — and resolves unqualified
 like `sum`/`mean`.
 
-Most binary `Expr` functions have a curried form for pipe-based composition, but five —
-`log`, `rem`, `replace`, `diff`, `round` — deliberately don't. These are `Base`-qualified names,
+Functions with more than one argument have a curried form for pipe-based composition, but some —
+`log`, `rem`, `replace`, `diff`, `round`, `tail`, `quantile`, `std`, `var`, `shuffle`, `dot` — deliberately
+don't. These are names of `Base` or a standard library,
 and a curry useful for plain numeric literals would need an untyped argument (e.g. a hypothetical
 `log(2)` curry accepting a bare `Int`). Julia always prefers `Base`'s own concrete-type methods
 over a package addition, so this wouldn't raise a dispatch *ambiguity* error — but it would still
 be real type piracy, claiming argument combinations `Base` currently leaves undefined and silently
 changing global `Base` behavior outside this package's own types. A curry typed narrowly to `Expr`
 would avoid the piracy but would then only accept already-constructed `Expr`s, defeating the
-ergonomic point of currying — so these five stay in their full, non-curried form.
+ergonomic point of currying — so these stay in their full, non-curried form.
 
 `Polars.Meta` is never exported from `Polars`, unlike `Lists`/`Strings`/`Dt`/`Structs`/`Selectors`
 — always reached fully qualified as `Polars.Meta.output_name(...)` etc. `Base.Meta` is itself an

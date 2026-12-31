@@ -18,13 +18,14 @@ path and get the eager one free. The Rust side does the minimum: unwrap, call po
 | `api/generated.jl` | the bindings. **Generated: never edit** |
 | `handles.jl`, `arguments.jl` | ownership of Rust objects; how Julia values become C arguments (table at the top) |
 | `macros.jl` | `@wrap_simple_ops`, `@wrap_expr_method`, `@curry`: the header says which one to use |
-| `dataframe.jl`, `lazyframe.jl`, `series.jl`, `value.jl` | the types, `collect`, `explain`, display, reading values |
+| `dataframe.jl`, `lazyframe.jl`, `series.jl`, `value.jl` | the types, display, reading values. `lazyframe.jl` also runs queries: `collect`, `explain` |
 | `batches.jl` | `collect_batches`, `sink_batches`: a result in parts, while the query runs |
 | `select.jl`, `sort.jl`, `group_by.jl`, `join.jl`, `reshape.jl`, `verbs.jl`, `describe.jl` | functions on frames. `verbs.jl` is for what fits nowhere else |
 | `indexing.jl`, `hints.jl` | `df[rows, columns]`; "write this instead" for code as in Python or DataFrames.jl |
-| `expr/expr.jl`, `statistics.jl`, `ranges.jl`, `udf.jl` | expressions; `rank`, `ewm_*`, rolling; `datetime`, `date_range`; `map_batches`, `fold` |
+| `expr/{expr,operators,cast,functions}.jl` | the type and most functions; `==`, `+`; `cast`; `when`, `fold`, `*_horizontal` |
+| `expr/{statistics,rolling,ranges,udf}.jl` | `mean`, `rank`, `ewm_*`; `rolling_*`; `datetime`, `date_range`; `map_batches`, `map_elements` |
 | `expr/{string,datetime,list,array,struct,categorical,selectors,meta}.jl` | `Strings`, `Dt`, `Lists`, `Arrays`, `Structs`, `Categoricals`, `Selectors`, `Polars.Meta` |
-| `io/*.jl` | one file per format; `overwrite.jl` puts files in place, `partition.jl` is `PartitionByKey`, `encoding.jl` is for CSV files not in UTF-8 |
+| `io/*.jl` | one file per format; `common.jl` has what they share, `overwrite.jl` puts files in place, `partition.jl` is `PartitionByKey`, `encoding.jl` is for CSV files not in UTF-8 |
 | `arrow/{write,read,schema}.jl` | Julia → polars (Arrow.jl), polars → Julia (our own reader), types |
 | `workload.jl` | what is precompiled |
 
@@ -32,12 +33,13 @@ path and get the eager one free. The Rust side does the minimum: unwrap, call po
 
 | Path | What is in it |
 |---|---|
-| `c-polars/src/` | `expr.rs`, `dataframe.rs`, `series.rs`, `value.rs`, `io.rs` (scans, sinks), `sink_file.rs` (files of a sink), `udf.rs` (Julia functions, async `collect`), `batches.rs` (a result in parts), `types.rs` (enums, handles), `lib.rs` (errors, `guard_error`, `expr_fn!`), `tests.rs` (memory safety) |
+| `c-polars/src/` | `expr/` and `io/` are divided as in `src/`. `lazyframe.rs`, `dataframe.rs`, `group_by.rs`, `join.rs`, `series.rs`, `value.rs`, `types.rs` (enums, handles), `lib.rs` (errors, `guard_error`, `expr_fn!`), `ffi_util.rs` (reading arguments), `tests/` (memory safety) |
+| `c-polars/src/{query,udf,batches,memory}.rs` | running a query on another thread, Julia functions, a result in parts, memory in use. `io/sink_file.rs` has the files of a sink |
 | `c-polars/include/polars.h` | **generated** by `c-polars/regen_header.sh` |
 | `c-polars/check_*.py` | header against Rust, the released library and the bindings; missing `guard_error`s |
 | `gen/` | `generate.jl` makes `src/api/generated.jl`; `prologue.jl` finds the library |
 | `ext/` | CategoricalArrays, StatsBase, TimeZones |
-| `test/` | mirrors `src/`. A new file goes into `runtests.jl`. `fixtures.jl` has helpers, `smoke.jl` runs with the released library too. No data files: write them into a `mktempdir()` |
+| `test/` | mirrors `src/`. A new file goes into `runtests.jl`. `fixtures.jl` has helpers (`values_of`, `columns_of`, `same_frame`): look there first; `smoke.jl` runs with the released library too. No data files: write them into a `mktempdir()` |
 | `docs/src/` | user guide, reference (list a new function there), `limitations.md`, `developer.md` (releases, concurrency) |
 | `examples/` | two books and benchmarks, ported and compared with Python |
 | `.github/workflows/` | `Tests.yml`, `Release-libpolars.yml` (with `publish` off, it only builds and tests a branch) |
@@ -65,7 +67,7 @@ as the old library stays loaded (with Kaimon: `manage_repl`, `command="restart"`
 3. Julia: a macro of `macros.jl` in the file of its category, and export it unless `Base` or `Polars` has the
    name. By hand, take `expr::ExprLike`, which accepts a `Selector` too. Add the piped form (`@curry`).
 4. Try it live with nulls, NaN, empty frames, wrong types and every option, against Python. Then write tests.
-5. Reference page, `coming-from-python.md` if it differs, `CHANGELOG.md`.
+5. Reference page, `differences-from-python.md` if it differs, `CHANGELOG.md`.
 
 **Docstrings** follow the wording of the Rust documentation of the method
 (`~/.cargo/registry/src/*/polars-*-0.55*/`), not Python's. What differs here is a `Note:` paragraph. They are
@@ -75,7 +77,8 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 
 - **`main` runs with the released library until the next release.** Never change the arguments of a released C
   function, or a struct or enum it uses: the call would crash instead of failing. Add a new function, and call
-  it only where it is needed. A user gets "could not load symbol" until libpolars is released.
+  it only where it is needed. A user gets "could not load symbol" until libpolars is released. Once it is, delete
+  the old function if nothing calls it anymore.
 - **A panic across `extern "C"` kills Julia.** Whatever can fail returns `*const polars_error_t`, gives its
   result through `out`, and has `guard_error` in its own body. No `unwrap` or `expect`. A function that returns
   a handle or a number has no way to report an error, so it must not be able to panic.
@@ -115,9 +118,9 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 - **Bugs of polars 0.55 have workarounds**: `is_in`, `rle`, `slice`, `write_json`, all sinks and others.
   `grep -rn "polars 0.55" c-polars/src src test` finds them. See which can go when upgrading polars.
 - **Sinks**: a write that fails leaves nothing behind and doesn't touch the old file. polars' tasks can outlive
-  the query, so `sink_file.rs` opens the files and closes them when the query is over.
+  the query, so `io/sink_file.rs` opens the files and closes them when the query is over.
 - **Queries with Julia functions run on polars' threads.** Don't add another way to run a query without reading
-  the header of `udf.rs` and "Memory management & concurrency" in `developer.md`: the usual result is a hang.
+  the headers of `query.rs` and `udf.rs`, and "Memory management & concurrency" in `developer.md`: the usual result is a hang.
 - **Handles aren't thread-safe.**
 - **An extension can only add methods**, so its hook in `src/` is a function without any (`arrow/schema.jl`).
 - CSV scans have no `hive_partitioning`, and only Parquet scans can ignore extra columns: limits of polars.
