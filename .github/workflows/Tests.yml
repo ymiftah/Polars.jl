@@ -69,6 +69,22 @@ jobs:
           uvx --with "pre-commit>=4.1.0" pre-commit run runic --files src/api/generated.jl || true
           git diff --exit-code -- src/api/generated.jl
 
+  jet:
+    # JET looks for errors that the types already show. Its results change with the version of Julia and of JET, so both
+    # are fixed: here, and in test/jet/Project.toml. It doesn't run our code, so the released library will do.
+    runs-on: "ubuntu-latest"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - name: Install JET
+        run: julia --project=test/jet -e 'import Pkg; Pkg.instantiate()'
+      - name: Run JET
+        run: julia --project=test/jet test/jet/jet.jl
+
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
