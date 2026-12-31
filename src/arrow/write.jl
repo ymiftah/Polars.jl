@@ -202,16 +202,20 @@ end
 `W`, the type of the values in a column, or an error if there is one in it that Arrow.jl sends as an extension type,
 such as a `UUID`: polars would take its bytes for the value. 128-bit integers can only be a column of their own.
 """
-_check_wiretype(::Type{W}) where {W} = (_check_values(nonmissingtype(W)); W)
-_check_values(::Type{W}) where {W} = nothing
-_check_values(::Type{Union{}}) = nothing
-_check_values(::Type{W}) where {W <: AbstractVector} = isconcretetype(W) && _check_value(nonmissingtype(eltype(W)))
-_check_values(::Type{W}) where {W <: NamedTuple} = isconcretetype(W) && foreach(F -> _check_value(nonmissingtype(F)), fieldtypes(W))
-_check_value(::Type{Union{}}) = nothing
-function _check_value(::Type{W}) where {W}
-    _is_wide(W) &&
+_check_wiretype(::Type{W}) where {W} = (_check_values(nonmissingtype(W), ()); W)
+function _check_values(::Type{W}, outer::Tuple) where {W}
+    isconcretetype(W) && !(W in outer) || return nothing
+    if W <: AbstractVector
+        _check_value(nonmissingtype(eltype(W)), (outer..., W))
+    elseif W <: NamedTuple || _is_plain_struct(W) && !(W <: Decimal)
+        foreach(F -> _check_value(nonmissingtype(F), (outer..., W)), fieldtypes(W))
+    end
+    return nothing
+end
+function _check_value(::Type{W}, outer::Tuple) where {W}
+    W !== Union{} && _is_wide(W) &&
         throw(ArgumentError("a list or a struct can't have `$W` values, only a column of its own: convert them first, for example to `Int64` or `Float64`"))
-    return _check_values(W)
+    return _check_values(W, outer)
 end
 
 """As `_wirecolumn`, but values without a common type become text, as polars writes them, instead of an error."""

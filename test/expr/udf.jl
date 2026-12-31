@@ -619,6 +619,19 @@ end
     r = run_udf_script(script)
     @test r.ok && r.out == "soon" && !occursin("signal", r.err)
 
+    # Nor does one that a task collects. That Julia knows of a function makes `collect` wait as a task.
+    script = """
+    keep = map_batches(identity, col("x"))
+    numbers = lazy(DataFrame((; a = 1:1_000_000)))
+    @async collect(select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") - col("b"))); engine = :streaming)
+    sleep(0.5)
+    print(Polars.RUNNING_QUERIES[], ", ")
+    start = time()
+    atexit(() -> (Polars._wait_for_queries_at_exit(0); print(time() - start < 8 ? "soon" : "late")))
+    """
+    r = run_udf_script(script)
+    @test r.ok && r.out == "1, soon" && !occursin("signal", r.err)
+
     # An exit hook of the user's can still run a query.
     script = """
     query() = size(run_with(s -> sum(collect(s)); engine = :in_memory))

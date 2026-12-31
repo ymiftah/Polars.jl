@@ -117,6 +117,23 @@ end
     @test_throws "no longer holds" fetch(reader)
     Polars.polars_interrupt_queries()
     Polars._wait_for_stopped_batches()
+
+    # Also while the other task is just then reading, in which case that one frees them.
+    lf = lazy(DataFrame((; x = 1:200)))
+    for i in 1:30
+        batches = collect_batches(lf; chunk_size = 1)
+        reader = Threads.@spawn try
+            length(collect(batches))
+        catch err
+            sprint(showerror, err)
+        end
+        i == 1 ? wait(reader) : i % 3 == 0 ? sleep(0.001) : yield()
+        finalize(batches)
+        @test timedwait(() -> istaskdone(reader), 30) === :ok
+        result = fetch(reader)
+        @test i == 1 ? result == 200 : result == 200 || contains(result, "no longer holds") || contains(result, "interrupted")
+        @test !batches.reading && (batches.news === nothing || !isopen(batches.news))
+    end
 end
 
 @testset "sink_batches" begin

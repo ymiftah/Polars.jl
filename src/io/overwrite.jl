@@ -5,7 +5,11 @@
 
 """The file system path that polars writes to for `path`, or `nothing` if it isn't a local one."""
 function _local_path(path::String)
-    startswith(path, "file://") && return path[(ncodeunits("file://") + 1):end]
+    if startswith(path, "file://")
+        path = chopprefix(path, "file://")
+        # In "file:///C:/data", the path starts after the slash.
+        return String(Sys.iswindows() && occursin(r"^/[A-Za-z]:", path) ? path[2:end] : path)
+    end
     occursin("://", path) && return nothing
     return path
 end
@@ -44,7 +48,11 @@ function _overwriting(write::F, path::AbstractString) where {F}
     new = tempname(dir) # which Julia removes at its end, if Ctrl-C ends the script here
     try
         write(new)
-        chmod(new, filemode(target) & 0o777)
+        try
+            chmod(new, filemode(target) & 0o777)
+        catch err
+            err isa Base.IOError || rethrow() # some file systems have no permissions to set
+        end
         _move_over(new, target)
     finally
         _remove(new)

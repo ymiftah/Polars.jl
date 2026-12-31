@@ -364,23 +364,16 @@ cast(df::DataFrame, dtypes::Pair...; strict::Bool = true) = cast(lazy(df), dtype
 cast(df::LazyFrame; strict::Bool = true) = df
 
 """
-    cast(df::LazyFrame, dtype::Type; strict::Bool=true)::LazyFrame
-    cast(df::DataFrame, dtype::Type; strict::Bool=true)::DataFrame
+    cast(df::LazyFrame, dtype::Type; strict::Bool=true, options...)::LazyFrame
+    cast(df::DataFrame, dtype::Type; strict::Bool=true, options...)::DataFrame
 
 Cast all frame columns of `df` to `dtype`, resulting in a new frame. If `strict` is `true` (default), a
 value that can't be cast raises a `PolarsError`. If `false`, it becomes `missing`.
 
-Note: only plain (parameter-free) dtypes are reachable through this whole-frame form, the same
-restriction as the single-`Expr` [`Polars.cast`](@ref) — a `DateTime`/duration `Period` subtype
-with its own `time_unit`/`time_zone` needs the `AbstractDict` form instead (per-column, going
-through `Polars.cast` itself).
+The types and the other options, such as `time_unit` for a `DateTime`, are those of [`cast`](@ref) for an expression.
 """
-function cast(df::LazyFrame, dtype::Type; strict::Bool = true)
-    value_type = _plain_value_type_code(dtype)
-    value_type === nothing && error("could not cast to type $dtype")
-    return LazyFrame(polars_lazy_frame_cast_all(df, value_type, strict))
-end
-cast(df::DataFrame, dtype::Type; strict::Bool = true) = cast(lazy(df), dtype; strict) |> _collect_eager(df)
+cast(df::LazyFrame, dtype::Type; options...) = with_columns(df, col("*") |> cast(dtype; options...))
+cast(df::DataFrame, dtype::Type; options...) = cast(lazy(df), dtype; options...) |> _collect_eager(df)
 
 export fill_null, cast
 

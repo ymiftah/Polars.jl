@@ -539,7 +539,7 @@ function Base.:(==)(a::DataFrame, b::DataFrame)
 end
 # As `isequal`, but `0.0` and `-0.0` are the same, as in Python.
 _same_values(a, b) = isequal(a, b)
-_same_values(a::AbstractFloat, b::AbstractFloat) = a == b || isequal(a, b)
+_same_values(a::Real, b::Real) = a == b || isequal(a, b)
 _same_values(a::AbstractVector, b::AbstractVector) = axes(a) == axes(b) && all(splat(_same_values), zip(a, b))
 _same_values(a::NamedTuple, b::NamedTuple) = keys(a) == keys(b) && all(splat(_same_values), zip(a, b))
 # Without `-0.0`, which has another hash than `0.0`.

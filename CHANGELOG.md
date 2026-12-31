@@ -10,6 +10,7 @@
 
 ### Added
 
+- `cast(df, T)` for a whole frame takes all the types that `cast(expr, T)` takes, such as `Int128`, `Decimal{10, 2}` and `DateTime`, and its options, such as `time_unit = :ms`.
 - More functions have a piped form: `add`, `sub`, `mul`, `pow`, `eq`, `gt`, `and`, `or` and `arctan2`, as in `col("x") |> pow(2)`, `tail(n)`, `dot(expr)`, `Dt.second(; fractional = true)` and `Structs.with_fields(; name = expr)`.
 - In the piped form too, these options can be given by position, as in Python: `interpolate("nearest")`, `gather_every(2, 1)`, `Lists.gather_every(2, 1)`, `is_between(1, 2, "left")` and `Polars.sample(3)`.
 - `filter(expr, a, b)` and `filter(expr, [a, b])` take several conditions, as in Python and as `filter` of a frame does. The conditions can also be a tuple, for both.
@@ -17,6 +18,18 @@
 
 ### Fixed
 
+- **128-bit integers in the fields of a Julia struct were stored as their bytes.** They are an error now, as they were in lists and named tuples: polars only has them as columns of their own.
+- `finalize(batches)` of `collect_batches`, while another task was reading them, could crash Julia.
+- `exit()`, while a task was collecting a query, waited ten seconds for it if Julia knew of a function for polars.
+- A program that read hundreds of results of `collect_batches` at once, and left many of them before their end, could hang.
+- The file of a sink stayed open if the query wasn't started, because another one that Ctrl-C had interrupted wasn't over yet. Windows can't remove such a file.
+- `describe` cut `.000000` off the end of text.
+- `Strings.to_datetime(expr; ambiguous = col("x"))` without a `time_zone` failed.
+- `argmax` and `argmin` of a `Series` of lists without a value are `missing`, as for any other type, instead of an error.
+- Frames with `0` and `-0.0` are equal, as those with `0.0` and `-0.0` are.
+- `cut` of CategoricalArrays, and `kurtosis`, `skewness`, `mode` and `sample` of StatsBase, take a selector too.
+- Replacing a file on Windows by its URI, `file:///C:/data.csv`, is as safe as by its path: if writing fails, the old one stays. And where a file has no permissions that could be copied to the new one, writing no longer fails for that.
+- The errors for `col("x").arr` and `col("x").cat` name the modules `Arrays` and `Categoricals`.
 - `col("x") |> Strings.extract(col("pattern"), 1)`, with a pattern from a column, was an "ambiguous" `MethodError`.
 - The errors for `col("x") |> round(2)`, `col("x") |> get(0)`, `col("x") |> std(; ddof = 0)` and the like, which are functions of Julia without a piped form, say what to write instead. So does the one for joining a `DataFrame` with a `LazyFrame`.
 - The path to write to can be any string, such as a part of another one: `write_csv(df, split(line, ',')[1])` was a `MethodError`, as was every other `write_*` and `sink_*`.

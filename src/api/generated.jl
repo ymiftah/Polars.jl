@@ -3323,17 +3323,6 @@ function polars_lazy_frame_cache(df)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_cache(df::Ptr{polars_lazy_frame_t})::Cvoid
 end
 
-"""
-    polars_lazy_frame_cast_all(lf, dtype, strict)
-
-Casts every column of `df` to `dtype`. Only plain (parameter-free) dtypes are reachable here -- same restriction as [`polars_expr_cast`](@ref) -- since [`polars_value_type_t`](@ref) cannot carry a Datetime's time unit/zone; cast individual columns via `Polars.cast` for that. For casting a *subset* of columns (upstream's dict form of `DataFrame.cast`), the Julia side composes this from `with_columns` + the existing per-`Expr` `cast` instead of a dedicated FFI function.
-"""
-function polars_lazy_frame_cast_all(lf, dtype, strict)
-    out = Ref{Ptr{polars_lazy_frame_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_cast_all(lf::Ptr{polars_lazy_frame_t}, dtype::polars_value_type_t, strict::Bool, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
-    return out[]
-end
-
 function polars_lazy_frame_clone(df)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_clone(df::Ptr{polars_lazy_frame_t})::Ptr{polars_lazy_frame_t}
 end

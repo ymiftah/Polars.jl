@@ -81,9 +81,7 @@ pub(crate) unsafe fn read_names(
     let lens = std::slice::from_raw_parts(lens, n);
     ptrs.iter()
         .zip(lens.iter())
-        .map(|(&p, &len)| {
-            std::str::from_utf8(std::slice::from_raw_parts(p, len)).map(PlSmallStr::from_str)
-        })
+        .map(|(&p, &len)| read_str(p, len).map(PlSmallStr::from_str))
         .collect()
 }
 

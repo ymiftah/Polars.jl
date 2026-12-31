@@ -225,9 +225,20 @@ end
     @test all(ismissing, collect(r_str[:b]))
     @test_throws PolarsError cast(df, Float64)
 
-    # a dtype the plain FFI type code can't carry (needs a time unit/zone) is a clean Julia-side
-    # error, not a silent misconversion -- the scope cut documented on `Polars.cast`(df, dtype)
-    @test_throws ErrorException cast(df_num, DateTime)
+    # All the types and options that an expression can be cast with
+    df_int = DataFrame((; a = [1, 2], b = [3, 4]))
+    for (T, a) in (
+            Int128 => Int128[1, 2], Decimal{10, 2} => [dec"1.00", dec"2.00"], Union{Missing, Int8} => Int8[1, 2],
+            Millisecond => Millisecond.([1, 2]), DateTime => fill(DateTime(1970), 2),
+        )
+        @test cast(df_int, T)["a"] == a && cast(df_int, T)["b"] != a || T === DateTime
+        @test collect(cast(lazy(df_int), T)) == cast(df_int, T)
+    end
+    @test cast(df_int, DateTime; time_unit = :ms)["a"] == [DateTime(1970) + Millisecond(1), DateTime(1970) + Millisecond(2)]
+    @test_throws PolarsError cast(DataFrame((; a = [300])), Int8)
+    @test ismissing(cast(DataFrame((; a = [300])), Int8; strict = false)[1, 1])
+    @test size(cast(DataFrame(), Int8)) == (0, 0)
+    @test_throws "could not cast to type Symbol" cast(df_int, Symbol)
 end
 
 @testset "frame-level aggregations (sum/mean/min/max/median/std/var/quantile/prod)" begin

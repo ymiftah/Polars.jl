@@ -6,7 +6,7 @@ using Polars, CategoricalArrays
 # the `Expr` method to their generic.
 
 CategoricalArrays.cut(
-    expr::Polars.Expr, breaks::AbstractVector{<:Real};
+    expr::Polars.ExprLike, breaks::AbstractVector{<:Real};
     labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false
 ) = Polars.cut(expr, breaks; labels, left_closed)
 

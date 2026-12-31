@@ -11,7 +11,6 @@ use polars_plan::plans::{HintIR, Sorted};
 
 use crate::ffi_util::*;
 use crate::types::*;
-use crate::value::polars_value_type_t;
 use crate::{guard_error, polars_error_t, Failed};
 
 #[no_mangle]
@@ -110,32 +109,6 @@ lazy_frame_fn!(
     /// a `lit`). Distinct from `polars_expr_fill_null` (per-expression, inside `select`/`with_columns`).
     polars_lazy_frame_fill_null(df, fill_value: Expr) => df.fill_null(fill_value)
 );
-
-/// Casts every column of `df` to `dtype`. Only plain (parameter-free) dtypes are reachable here --
-/// same restriction as `polars_expr_cast` -- since `polars_value_type_t` cannot carry a Datetime's
-/// time unit/zone; cast individual columns via `Polars.cast` for that. For casting a *subset* of
-/// columns (upstream's dict form of `DataFrame.cast`), the Julia side composes this from
-/// `with_columns` + the existing per-`Expr` `cast` instead of a dedicated FFI function.
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_cast_all(
-    lf: *mut polars_lazy_frame_t,
-    dtype: polars_value_type_t,
-    strict: bool,
-    out: *mut *mut polars_lazy_frame_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let dtype = dtype.to_dtype()?;
-        let wildcard = col(PlSmallStr::from_static("*"));
-        let cast_expr = if strict {
-            wildcard.strict_cast(dtype)
-        } else {
-            wildcard.cast(dtype)
-        };
-        let result = (*lf).inner.clone().with_columns(vec![cast_expr]);
-        *out = make_lazy_frame(result);
-        Ok(())
-    })
-}
 
 lazy_frame_fn!(polars_lazy_frame_slice(df, offset: i64, len: usize) => {
     let dropped = offset.min(0).unsigned_abs().saturating_sub(len as u64).min(i64::MAX as u64) as i64;

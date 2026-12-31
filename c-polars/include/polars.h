@@ -2806,18 +2806,6 @@ void polars_lazy_frame_bottom_k(struct polars_lazy_frame_t *df,
 
 void polars_lazy_frame_cache(struct polars_lazy_frame_t *df);
 
-/**
- * Casts every column of `df` to `dtype`. Only plain (parameter-free) dtypes are reachable here --
- * same restriction as `polars_expr_cast` -- since `polars_value_type_t` cannot carry a Datetime's
- * time unit/zone; cast individual columns via `Polars.cast` for that. For casting a *subset* of
- * columns (upstream's dict form of `DataFrame.cast`), the Julia side composes this from
- * `with_columns` + the existing per-`Expr` `cast` instead of a dedicated FFI function.
- */
-const struct polars_error_t *polars_lazy_frame_cast_all(struct polars_lazy_frame_t *lf,
-                                                        enum polars_value_type_t dtype,
-                                                        bool strict,
-                                                        struct polars_lazy_frame_t **out);
-
 struct polars_lazy_frame_t *polars_lazy_frame_clone(struct polars_lazy_frame_t *df);
 
 const struct polars_error_t *polars_lazy_frame_collect(struct polars_lazy_frame_t *df,

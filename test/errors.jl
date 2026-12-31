@@ -215,6 +215,7 @@ end
         @test contains(error_text(() -> a.sum()), "`sum(expr, ...)` or `expr |> sum`")
         @test contains(error_text(() -> a.str.len_chars()), "Strings.f(expr, ...)")
         @test contains(error_text(() -> a.dt), "Dt.f(expr, ...)")
+        @test contains(error_text(() -> a.arr), "Arrays.f(expr, ...)") && contains(error_text(() -> a.cat), "Categoricals.f(expr, ...)")
         @test contains(error_text(() -> a.name), "`prefix`, `suffix`")
         @test contains(error_text(() -> Selectors.numeric().sum()), "expr |> sum")
         @test contains(error_text(() -> df.filter(a > 1)), "`filter(df, ...)`")

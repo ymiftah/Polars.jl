@@ -151,6 +151,22 @@ end
         @test !ispath(path)
         isdir("/proc/self/fd") && @test !any(startswith(path), opened.(readdir("/proc/self/fd"; join = true)))
     end
+
+    # So is that of one that didn't even start, because a query that was interrupted isn't over yet.
+    started, go_on = Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false)
+    waiting(s) = (started[] = true; timedwait(() -> go_on[], 60); s)
+    waits = select(lazy(DataFrame((; x = [1]))), col("x") |> map_batches(waiting; return_type = Int64))
+    query = @async collect(waits)
+    try
+        @test timedwait(() -> started[], 60) === :ok
+        Polars.polars_interrupt_queries()
+        @test_throws PolarsError sink_csv(waits, path)
+        @test !ispath(path)
+        isdir("/proc/self/fd") && @test !any(startswith(path), opened.(readdir("/proc/self/fd"; join = true)))
+    finally
+        go_on[] = true
+    end
+    @test timedwait(() -> istaskdone(query), 60) === :ok
 end
 
 # polars 0.55 ignored that the last part of a CSV or NDJSON file couldn't be written.

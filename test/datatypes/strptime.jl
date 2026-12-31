@@ -242,6 +242,8 @@ end
     @test isequal(utc(in_paris(ambiguous = "earliest")), [DateTime(2024, 10, 27, 0, 30), DateTime(2024, 6, 1, 10), missing])
     @test isequal(utc(in_paris(ambiguous = lit("latest"))), [DateTime(2024, 10, 27, 1, 30), DateTime(2024, 6, 1, 10), missing])
     @test_throws "is ambiguous in time zone" in_paris() |> utc
+    # Without a zone, nothing is ambiguous.
+    @test isequal(column(Strings.to_datetime(u, format; ambiguous = lit("latest"))), column(Strings.to_datetime(u, format)))
     # The digits of the format decide on the unit, unless there is one.
     unit(e) = isempty(names(select(select(df, alias(e, "r")), Selectors.datetime(:ms)))) ? :us : :ms
     @test unit(Strings.to_datetime(m, "%Y-%m-%d %H:%M:%S%.3f")) == :ms
