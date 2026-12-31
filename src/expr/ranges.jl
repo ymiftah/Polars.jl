@@ -1,4 +1,4 @@
-# Component-wise temporal constructors: `datetime`/`duration`/`date`/`Base.time`/`from_epoch`.
+# Component-wise temporal constructors: `datetime`/`duration`/`date`/`time`/`from_epoch`.
 # Sequence-generating range functions: `int_range`/`int_ranges`/`date_range`/`datetime_range`/
 # `time_range`, those with a range in each row (`date_ranges`, ...), and `linear_space`/`linear_spaces`.
 
