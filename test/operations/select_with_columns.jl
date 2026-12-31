@@ -49,14 +49,13 @@ end
 end
 
 @testset "select duplicate output name (py-polars test_select_duplicate_name)" begin
-    # this is a Step-5-priority abort-safety check: two expressions producing the same output
-    # name must be a clean PolarsError, not a process abort -- it's caught by the query planner
+    # two expressions producing the same output name must be a clean PolarsError, not a process abort -- it's caught by the query planner
     # before any data is touched
     df = DataFrame((; x = [1]))
     @test_throws PolarsError select(df, col("x"), col("x"))
 end
 
-@testset "Symbol column references (Julia-side P2.4)" begin
+@testset "Symbol column references" begin
     # `_as_expr` (expr/expr.jl) coerces String *or* Symbol column references to `col(...)` and is
     # shared by every verb below, so `select(df, :x)` reaches `col` as a `String` rather than
     # hitting `MethodError: ncodeunits(::Symbol)` inside it.

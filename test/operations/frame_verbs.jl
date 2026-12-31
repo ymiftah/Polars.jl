@@ -1,6 +1,6 @@
 using TimeZones
 
-@testset "get_column / Polars.item (API gap batch four, Phase 5)" begin
+@testset "get_column / Polars.item" begin
     df = DataFrame((; x = [1, 2, 3], y = ["a", "b", "c"]))
 
     # get_column matches plain getindex, same values and name
@@ -55,7 +55,7 @@ end
     # live-verified: our `drop` calls the Rust `Selector::ByName` primitive directly with the
     # literal string "*", which has no glob meaning there (unlike `col("*")`'s expression-level
     # wildcard) -- it looks for an actual column named "*" and raises `ColumnNotFoundError`-
-    # equivalent instead. See plans/parity/api_gap_audit.md Group 1.
+    # equivalent instead.
     @test_broken size(drop(df, ["*"])) == (3, 0)
 end
 
@@ -170,8 +170,7 @@ end
     @test Tables.columnnames(r2) == (:a, :b, :c, :d, :e)
     @test collect(r2[:e]) == ["x", "y", "z"]
 
-    # length mismatch -- clean PolarsError, not a crash (live-verified: this is a real
-    # DataFrame::new validation path, see plans/definitive_guide_gap_closure.md)
+    # length mismatch -- clean PolarsError, not a crash
     short = Series("short", [1, 2])
     @test_throws PolarsError hstack(df, [short])
 
@@ -384,7 +383,7 @@ end
     # upstream's hypothesis test_null_count carries two explicit (non-generated) @example cases:
     # a schema-only 0-row frame (null_count.shape == (1, ncols)) and a fully empty 0x0 frame
     # (shape == (1, 0)). The 0-row/N-col case matches for both null_count and count; the 0x0 case
-    # does not -- see the note below and plans/parity/tier12-sweep-frame-verbs.md.
+    # does not -- see the note below.
     df_schema_only = DataFrame((; x = Int[], y = Int[], z = Int[]))
     @test size(null_count(df_schema_only)) == (1, 3)
     @test size(count(df_schema_only)) == (1, 3)

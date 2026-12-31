@@ -1,5 +1,4 @@
-# `Dt.total_*` Duration-decomposition family -- see `plans/definitive_guide_gap_closure.md`'s
-# Phase 5. Every Duration column here is built the same way the existing "Time cast" testset in
+# `Dt.total_*` Duration-decomposition family. Every Duration column here is built the same way the existing "Time cast" testset in
 # `times.jl` builds a Time column: cast an `Int64` column via
 # `cast(col(...), Dates.Nanosecond|Microsecond|Millisecond)`.
 

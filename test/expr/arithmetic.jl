@@ -118,7 +118,7 @@ end
     end
 end
 
-@testset "derived comparison operators: <=, >=, != (Julia-side P2.1)" begin
+@testset "derived comparison operators: <=, >=, !=" begin
     # polars' C ABI only wraps `eq`/`lt`/`gt` directly; `<=`/`>=`/`!=` are composed from those via
     # `not` (see `_le`/`_ge`/`_neq` in expr/operators.jl). Must agree with `eq`/`lt`/`gt` themselves,
     # including on rows with a null operand (where `not` must propagate null, not just flip a
@@ -136,7 +136,7 @@ end
     @test isequal(collect(r[:ne]), [true, false, true, missing])
 end
 
-@testset "Expr <: Number was dropped -- explicit mixed-argument operators (Julia-side P2.1)" begin
+@testset "Expr <: Number was dropped -- explicit mixed-argument operators" begin
     df = DataFrame((; x = [1, 2, 3]))
 
     # both mixed-argument orders, for every operator category -- note operand order matters for

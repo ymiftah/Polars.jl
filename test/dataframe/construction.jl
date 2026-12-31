@@ -36,7 +36,7 @@ end
     @test contains(Polars.native_repr(empty_df), "shape: (0, 1)")
 end
 
-@testset "bare all-missing column (Vector{Missing}) goes through group_by, filter and parquet (see plans/parity/gap_closure_scope.md A2)" begin
+@testset "bare all-missing column (Vector{Missing}) goes through group_by, filter and parquet" begin
     # survives a group_by/agg and a filter
     df_g = DataFrame((; g = ["a", "a", "b"], x = Vector{Missing}(missing, 3)))
     r = collect(agg(group_by(lazy(df_g), "g"), count(col("x"))))

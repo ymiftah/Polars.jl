@@ -1,11 +1,10 @@
-# FFI safety tests for the c-polars hardening pass (see plans/c_polars_hardening.md).
-# Several of these exercise paths where a slip invokes undefined behaviour or aborts the whole
+# Memory safety at the C boundary. Several of these exercise paths where a slip invokes undefined behaviour or aborts the whole
 # process rather than raising a catchable Julia error -- so "the test process is still alive" is
 # itself part of what is being asserted.
 
 using TimeZones
 
-@testset "empty expr list / null pointer into read_exprs (P0.3)" begin
+@testset "empty expr list / null pointer into read_exprs" begin
     # `slice::from_raw_parts` requires a non-null aligned pointer even for len 0, and the Julia
     # side may pass null/dangling for an empty list -- constructing the slice regardless is UB,
     # so this must come back as a plain error return from polars itself, with the process intact.
@@ -18,7 +17,7 @@ using TimeZones
     @test size(Polars.collect(Polars.drop(lazy(df), String[]))) == (3, 1)
 end
 
-@testset "unencodable cast returns an error, not a silent Unknown cast (P1.1)" begin
+@testset "unencodable cast returns an error, not a silent Unknown cast" begin
     # `to_dtype` must reject the dtypes it can't encode (Datetime/Duration/List/Struct) rather than
     # mapping them to `Unknown(UnknownKind::Any)`, which would turn `cast(col, Datetime)` into a
     # silent cast-to-unknown. Drive the C ABI directly: Julia's own `cast` whitelist would reject
@@ -50,7 +49,7 @@ end
     end
 end
 
-@testset "invalid UTF-8 raises rather than corrupting (P0.5/P1.7)" begin
+@testset "invalid UTF-8 raises rather than corrupting" begin
     bad = String(UInt8[0xff, 0xfe]) # not valid UTF-8
     df = DataFrame((; s = [(a = 1, b = 2)]))
 
@@ -60,7 +59,7 @@ end
     @test_throws Exception select(df, col("s") |> Structs.field_by_name(bad))
 end
 
-@testset "row index offset does not wrap (P1.5)" begin
+@testset "row index offset does not wrap" begin
     df = DataFrame((; x = [1, 2, 3]))
     # the offset must be range-checked: an unguarded `offset as IdxSize` wraps a negative i64
     # into a huge u32
@@ -70,7 +69,7 @@ end
     @test collect(r[:idx]) == [10, 11, 12]
 end
 
-@testset "values larger than one callback chunk are not truncated (P1.6)" begin
+@testset "values larger than one callback chunk are not truncated" begin
     # `Write::write` may report a short count and silently drop the tail. Must be `write_all`.
     big = "x"^(1024 * 1024)
     @test collect(DataFrame((; s = [big]))[:s])[1] == big
@@ -115,7 +114,7 @@ end
     end
 end
 
-@testset "tail/rename are reachable unqualified (Julia-side P0.1)" begin
+@testset "tail/rename are reachable unqualified" begin
     # Both names are unexported Base bindings (`Base.tail`/`Base.rename`). Extending them without
     # a local binding to `export` would leave plain `tail(df, n)`/`rename(df, ...)` raising
     # `UndefVarError` even though the `Base.`-qualified call works.
@@ -147,7 +146,7 @@ function exported_formats(table)
     end
 end
 
-@testset "String/binary/list write path uses 64-bit offsets (Julia-side P0.7)" begin
+@testset "String/binary/list write path uses 64-bit offsets" begin
     # The 32-bit-offset formats ("u"/"z"/"+l") cap a column at 2 GiB of string data, or 2^31 list
     # elements. This doesn't fabricate multi-GB data (impractical for a test) -- it checks the
     # formats sent and exercises the actual round trip through polars.
@@ -256,7 +255,7 @@ end
 # below -- must live outside the `@testset`'s local scope rather than as a closure.
 _noop_release_offset_carray(::Ptr{Polars.API.ArrowArray}) = nothing
 
-@testset "_read_offset: classic Utf8/LargeUtf8 bulk reader (Julia-side P1.2)" begin
+@testset "_read_offset: classic Utf8/LargeUtf8 bulk reader" begin
     # polars itself only ever exports the view formats ("vu"/"vz"), which `_read_view` handles
     # and the "string/binary" testset in datatypes/series.jl exercises live -- `_read_offset`
     # (classic Utf8/LargeUtf8/Binary/LargeBinary, Int32/Int64 offset buffers) is unreachable

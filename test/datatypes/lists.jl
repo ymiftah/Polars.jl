@@ -127,14 +127,14 @@ end
     @test isequal(collect(r_all_kleene[:all]), [true, false, true, false, false, missing, true])
 end
 
-@testset "Lists.count_matches (see plans/parity/gap_closure_scope.md)" begin
+@testset "Lists.count_matches" begin
     df = DataFrame((; a = [[1, 2, 1, 3, 1]]))
     r = select(df, alias(Lists.count_matches(col("a"), 1), "c"))
     r_curried = select(df, alias(col("a") |> Lists.count_matches(1), "c"))
     @test collect(r_curried[:c]) == collect(r[:c])
 end
 
-@testset "Lists.union / set_difference / set_intersection / set_symmetric_difference (see plans/parity/gap_closure_scope.md)" begin
+@testset "Lists.union / set_difference / set_intersection / set_symmetric_difference" begin
     df = DataFrame((; a = [[1, 2, 3]], b = [[2, 3, 4]]))
     r_union = select(df, alias(Lists.union(col("a"), col("b")), "u"))
 

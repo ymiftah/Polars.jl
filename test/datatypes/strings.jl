@@ -44,8 +44,7 @@ end
     @test isequal(collect(r2_end[:p]), ["a   ", "bbbbbb", "cc  ", "d   ", missing])
 
     # non-ASCII fill_char, char-count (not byte-count) width -- py-polars test_pad_end_unicode /
-    # test_pad_start_unicode (this repo has a documented history of non-ASCII string bugs, see
-    # CLAUDE.md's ncodeunits note, so this matters more here than it looks upstream)
+    # test_pad_start_unicode
     df3 = DataFrame((; a = Union{Missing, String}["Café", "345", "東京", missing]))
     r3_end = select(df3, alias(Strings.pad_end(col("a"), 6; fill_char = '日'), "p"))
     @test isequal(collect(r3_end[:p]), ["Café日日", "345日日日", "東京日日日日", missing])
@@ -133,7 +132,7 @@ end
     r = select(df, alias(Strings.escape_regex(col("text")), "escaped"))
     @test isequal(collect(r[:escaped]), ["abc", "def", missing, "abc\\(\\\\w\\+\\)"])
 
-    # wrong-dtype raises cleanly rather than aborting the process (Step 5)
+    # wrong-dtype raises cleanly rather than aborting the process
     df_int = DataFrame((; a = [1, 2, 3]))
     @test_throws PolarsError collect(select(lazy(df_int), alias(Strings.escape_regex(col("a")), "e")))
 end

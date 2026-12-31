@@ -91,7 +91,7 @@ end
     @test collect(r_naive[:same]) == df[:d]
 end
 
-@testset "Dt.cast_time_unit / Dt.with_time_unit (Group 4 gap closure)" begin
+@testset "Dt.cast_time_unit / Dt.with_time_unit" begin
     # `cast_time_unit` rescales the underlying integer; `with_time_unit` only relabels it. A
     # `Vector{DateTime}`-built column is `:us`, so relabeling as `:ms` without rescaling reads the
     # raw microsecond count back out as if it were a millisecond count -- 1000x too large.
@@ -134,9 +134,7 @@ end
 end
 
 @testset "Dt.replace invalid components raise cleanly (py-polars test_replace_date_invalid_components / test_replace_datetime_invalid_date_components / test_replace_datetime_invalid_time_components)" begin
-    # a load-bearing check per CLAUDE.md/pypolars-test-parity: these are process-abort hazards,
-    # not routine input validation, until proven otherwise -- each must raise `PolarsError`
-    # cleanly rather than crash the process.
+    # each must raise a `PolarsError` rather than crash the process
     df_date = DataFrame((; a = [Date(2025, 1, 1)]))
     @test_throws PolarsError collect(select(df_date, alias(Dt.replace(col("a"); month = 13), "x")))
     @test_throws PolarsError collect(select(df_date, alias(Dt.replace(col("a"); day = 32), "x")))

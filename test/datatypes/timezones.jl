@@ -50,7 +50,7 @@ end
 end
 
 @testset "null in a timezone-aware struct field (PolarsTimeZonesExt.load_value)" begin
-    # Same shape as the P0.9 guard covered in test/datatypes/structs.jl, for the `ZonedDateTime`
+    # The same as in structs.jl, for the `ZonedDateTime`
     # loader the TimeZones extension supplies. A null *column* element never reaches `load_value`
     # (`getindex` short-circuits on the validity bitmap first), but a null in a schema-typed
     # struct field does: it reports its real dtype even while null, so it slips past the

@@ -14,7 +14,7 @@
     @test_throws ErrorException Base.round(col("x"); mode = :bogus)
 end
 
-@testset "clip_min / clip_max: single-sided clip, missing passes through (see plans/parity/gap_closure_scope.md)" begin
+@testset "clip_min / clip_max: single-sided clip, missing passes through" begin
     df = DataFrame((; a = Union{Missing, Int}[1, 5, 10, missing]))
 
     r_min = select(df, alias(clip_min(col("a"), 3), "n"))
@@ -136,9 +136,8 @@ end
     @test r_date[:p] == Int32[1, 0] # days since epoch
 
     # casting a categorical results in a UInt32 physical repr (upstream's exact assertion,
-    # `s.to_physical().dtype == pl.UInt32`, series/test_series.py::test_to_physical); this
-    # package has no `Enum` dtype (upstream's other to_physical case, Enum -> UInt8), so that half
-    # of the upstream test doesn't port -- see the parity note's Step 8 divergence entry
+    # `s.to_physical().dtype == pl.UInt32`, series/test_series.py::test_to_physical); the
+    # one of an Enum is in datatypes/enums.jl
     df_cat = DataFrame((; c = ["cat1", "cat2", "cat1"]))
     r_cat = select(df_cat, alias(cast_categorical(col("c")) |> to_physical, "p"))
     codes = collect(r_cat[:p])

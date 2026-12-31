@@ -1,4 +1,4 @@
-@testset "bottom_k: curried form (see plans/parity/gap_closure_scope.md)" begin
+@testset "bottom_k: curried form" begin
     df = DataFrame((; x = [3, 1, 4, 1, 5]))
 
     r_curried = select(df, alias(col("x") |> bottom_k(2), "b"))
@@ -9,7 +9,6 @@ end
     df = DataFrame((; a = [1, 2, 3, 4]))
 
     # null_on_oob = false (default) -> a catchable PolarsError, not a process abort
-    # (see CLAUDE.md's `polars_series_get` history)
     @test_throws PolarsError collect(select(lazy(df), gather(col("a"), lit([99])) |> alias("g")))
 end
 

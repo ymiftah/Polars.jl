@@ -57,7 +57,7 @@
     @test collect(select(dfus, lit(DateTime(9999, 12, 31)))[1])[1] == DateTime(9999, 12, 31)
     @test_throws InexactError lit(typemax(DateTime))
 
-    # Meta.is_literal (Task 3) reports false for these -- a Cast(Literal(...)) tree, not a
+    # Meta.is_literal reports false for these -- a Cast(Literal(...)) tree, not a
     # genuine Literal node -- diverging from py-polars, but cosmetic only (see
     # docs/src/limitations.md)
     @test Polars.Meta.is_literal(lit(Date(2024, 3, 15))) == false
@@ -129,7 +129,7 @@ end
 end
 
 @testset "Null-dtype DataFrame show/print" begin
-    # The full PrettyTables render (MIME"text/plain" -- see P2.5) routes through the same scalar
+    # The full PrettyTables render (MIME"text/plain") routes through the same scalar
     # Series getindex as collect() -- a regression guard beyond the collect()-only cases above.
     df = DataFrame((; a = [1, 2, 3]))
     r = select(df, col("a"), lit(missing) |> alias("k"))

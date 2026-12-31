@@ -10,8 +10,8 @@ end
 
     @test_throws ErrorException pivot(df, "var", "id", "val"; column_naming = :bogus)
 
-    # `index` naming the same column twice (e.g. via a caller-built list) is a Step-5 abort-safety
-    # check: a clean PolarsError, not a crash (py-polars test_duplicate_column_names_which_should_raise_14305)
+    # `index` naming the same column twice (e.g. via a caller-built list) is
+    # a clean PolarsError, not a crash (py-polars test_duplicate_column_names_which_should_raise_14305)
     df_dup = DataFrame((; a = [1, 3, 2], c = ["a", "a", "a"], d = [7, 8, 9]))
     @test_throws PolarsError pivot(df_dup, "c", ["a", "a"], "d")
 end
@@ -71,8 +71,7 @@ end
 
     # new_col_names of the WRONG length (relative to numeric's row count, 3) -- a clean
     # PolarsError (ShapeMismatch from transpose_impl's own polars_ensure!), not an
-    # index-out-of-bounds panic (live-verified; flagged as a real panic-risk candidate in
-    # plans/definitive_guide_gap_closure.md)
+    # index-out-of-bounds panic
     @test_throws PolarsError transpose(numeric; new_col_names = ["only_one", "two"])
 
     # explicitly-empty new_col_names behaves like omitting it (auto-generated names)

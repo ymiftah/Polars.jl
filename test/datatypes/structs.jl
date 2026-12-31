@@ -34,7 +34,7 @@ end
     @test_throws PolarsError select(r, Structs.rename_fields(col("s"), ["same", "same", "c"]))
 end
 
-@testset "prefix_fields / suffix_fields (py-polars test_prefix_suffix_fields, Group 4 gap closure)" begin
+@testset "prefix_fields / suffix_fields (py-polars test_prefix_suffix_fields)" begin
     # `.name.prefix_fields`/`.name.suffix_fields` upstream -- top-level here (not under `Structs`),
     # mirroring how `prefix`/`suffix` (the non-Struct, whole-expression renamers) already are.
     df = DataFrame((; x = [(a = 1, b = 2)]))
@@ -62,7 +62,7 @@ end
     @test_throws PolarsError collect(select(df_int, suffix_fields(col("y"), "_f")))
 end
 
-@testset "Structs.with_fields: overwrite in place, or append a genuinely new field (see plans/parity/gap_closure_scope.md)" begin
+@testset "Structs.with_fields: overwrite in place, or append a genuinely new field" begin
     df = DataFrame((; s = [(a = 1, b = 2), (a = 2, b = 1)]))
     r = read_parquet(write_temp_parquet(df))
 
@@ -81,7 +81,7 @@ end
     @test out_add[2] == (a = 2, b = 1, sum = 3)
 end
 
-@testset "Struct field holding a null temporal value (Julia-side P0.9)" begin
+@testset "Struct field holding a null temporal value" begin
     # The temporal `load_value` methods
     # (`::Value{<:Period}`/`::Value{DateTime}`/`::Value{Date}`/`::Value{Time}`) need the same
     # `PolarsValueTypeNull` guard every other `load_value` method has. A *bare* untyped null (e.g.
