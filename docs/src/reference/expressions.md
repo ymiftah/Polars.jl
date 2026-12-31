@@ -381,7 +381,7 @@ select(
 )
 ```
 
-Missing values, `NaN`, and value replacement:
+Missing values, `NaN`, and value replacement. `drop_nulls` and `drop_nans` leave out the missing values and the `NaN`s of an expression, and whole rows of a frame:
 
 ```@example expressions
 df_null = DataFrame((; x = Union{Float64, Missing}[1.0, NaN, Inf, missing]))
