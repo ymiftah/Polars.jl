@@ -102,7 +102,7 @@ Filter the rows of the frame based on an expression: a `String`/`Symbol` column 
 `Selector` (each treated as a boolean-dtype column reference). It must yield boolean values;
 rows where it resolves to `missing` are not included in the result.
 
-Given several expressions, also as a single vector, only the rows where all of them are `true` are
+Given several expressions, also as a vector or a tuple, only the rows where all of them are `true` are
 included: `filter(df, col("x") > 1, col("y") == "a")`.
 """
 Base.filter(df::Union{DataFrame, LazyFrame}, expr) = _filter(df, expr)
@@ -111,9 +111,9 @@ function _filter(df, expr)
     return _apply(polars_lazy_frame_filter, df, _as_expr(expr))
 end
 
-# `Base` has methods for a string and for some arrays as the second argument, of which these would be ambiguous.
+# `Base` has methods for a string, a tuple and some arrays as the second argument, of which these would be ambiguous.
 Base.filter(df::Union{DataFrame, LazyFrame}, expr::Union{SubString{String}, String}) = _filter(df, expr)
-for T in (:AbstractVector, :Vector, :BitVector)
+for T in (:AbstractVector, :Vector, :BitVector, :Tuple)
     @eval Base.filter(df::Union{DataFrame, LazyFrame}, exprs::$T) = _filter(df, _all_of(exprs))
 end
 Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) = filter(df, Any[first, second, rest...])
@@ -142,7 +142,7 @@ _check_not_mask(::Union{Bool, Missing, AbstractVector{<:Union{Bool, Missing}}}; 
 Remove rows, dropping those that match the given predicate expression(s): the opposite of [`filter`](@ref), whose
 arguments it takes. Rows where the predicate is `missing` are kept.
 
-Given several expressions, also as a single vector, only the rows where all of them are `true` are removed.
+Given several expressions, also as a vector or a tuple, only the rows where all of them are `true` are removed.
 
 Note: `filter(df, !(predicate))` isn't the same, as it also leaves out the rows where the predicate is `missing`.
 

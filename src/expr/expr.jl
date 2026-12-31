@@ -1091,30 +1091,29 @@ gather_every(n::Integer, offset::Integer) = gather_every(n; offset)
 export gather_every
 
 """
-    filter(expr::Polars.Expr, predicate)::Polars.Expr
+    filter(expr::Polars.Expr, predicates...)::Polars.Expr
     expr |> filter(predicate)
 
-Filters `expr`'s own values by `predicate`, both evaluated in the same context -- typically inside
-[`agg`](@ref)/[`over`](@ref), e.g. `col("x") |> filter(col("x") > 0) |> sum`. `predicate` is an `Expr` or a
-[`Selector`](@ref), or, without the pipe, the name of a column.
+Filters `expr`'s own values by `predicates`, evaluated in the same context, and keeps those for which all of
+them are `true` -- typically inside [`agg`](@ref)/[`over`](@ref), e.g. `col("x") |> filter(col("x") > 0) |> sum`.
+Each predicate is an `Expr`, a [`Selector`](@ref) or the name of a column. They can also be a vector or a tuple.
+
+Note: with `|>`, there is a single predicate, which can't be the name of a column, or a vector of them. Write
+`filter(a & b)` or `filter([a, b])` for several. What comes first in `filter(a, b)` is what to filter.
 
 Distinct from `filter` on a `LazyFrame`/`DataFrame`, which filters a whole frame's rows -- this
 filters one expression's values without touching the rest of the row.
 """
-function Base.filter(expr::ExprLike, predicate)
-    predicate = _as_expr(predicate)
-    return Expr(API.polars_expr_filter(expr, predicate))
+Base.filter(expr::ExprLike, predicate) = Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
+# As for frames, see `src/select.jl`: without these, they would be ambiguous with methods of `Base`.
+Base.filter(expr::ExprLike, predicate::Union{SubString{String}, String}) = filter(expr, col(predicate))
+for T in (:AbstractVector, :Vector, :BitVector, :Tuple)
+    @eval Base.filter(expr::ExprLike, predicates::$T) = filter(expr, _all_of(predicates))
 end
-# A separate, more specific method for `String`/`SubString{String}` predicates: without it,
-# `filter(expr::Expr, ::String)` is ambiguous with `Base.filter(f, s::Union{SubString{String},
-# String})` (character-filtering a string) -- both match equally well, since the generic method
-# above accepts `predicate::Any`. Mirrors `Base.filter(df::LazyFrame,
-# ::Union{SubString{String},String})` in src/select.jl, same reasoning.
-Base.filter(expr::ExprLike, predicate::Union{SubString{String}, String}) =
-    Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
+Base.filter(expr::ExprLike, first, second, rest...) = filter(expr, Any[first, second, rest...])
 # In a pipe, `filter(predicate)` is given what to filter, an expression or a frame. The `filter(f)` of Base
 # would pass it as the second argument: the values of the predicate, filtered by the column.
-Base.filter(predicate::ExprLike) = x -> filter(x, predicate)
+Base.filter(predicate::Union{ExprLike, AbstractVector{<:ExprLike}, Tuple{ExprLike, Vararg{ExprLike}}}) = x -> filter(x, predicate)
 
 """
     is_sorted(expr::Polars.Expr; rev::Union{Nothing,Bool}=false,

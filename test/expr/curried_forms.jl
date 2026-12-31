@@ -121,6 +121,22 @@ end
     for frame in (df, lazy(df))
         @test collect(collect(lazy(frame |> filter(col("x") < 3)))["x"]) == [2, 1]
     end
+    # several predicates, as in Python
+    x, vip = col("x"), col("vip")
+    for piped in (x |> filter([x > 1, vip]), x |> filter((x > 1, vip)), x |> filter((x > 1) & vip))
+        @test values(piped) == [4, 3, 2]
+    end
+    for e in (filter(x, x > 1, vip), filter(x, [x > 1, vip]), filter(x, (x > 1, vip)), filter(x, x > 1, "vip"), filter(x, view([x > 1, vip], 1:2)))
+        @test values(e) == [4, 3, 2]
+    end
+    @test values(filter(x, split("paid,x", ',')[1])) == [4, 3] == values(filter(x, "paid"))
+    for frame in (df, lazy(df)), several in ([x > 1, vip], (x > 1, vip))
+        @test collect(collect(lazy(filter(frame, several)))["x"]) == [4, 3, 2] == collect(collect(lazy(frame |> filter(several)))["x"])
+    end
+    for mask in ([true, false, true, true], trues(4), (true, false, true, true))
+        @test_throws "use lit(mask)" filter(x, mask)
+        @test_throws "use lit(mask)" filter(df, mask)
+    end
     out = agg(group_by(df, "paid"; maintain_order = true), col("x") |> filter(col("vip")) |> sum)
     @test collect(out["x"]) == [7, 2]
 end
