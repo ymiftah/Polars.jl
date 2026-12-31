@@ -295,35 +295,6 @@ pub unsafe extern "C" fn polars_expr_map_columns(
     })
 }
 
-/// [`polars_expr_map_columns`] without `expand`.
-#[no_mangle]
-pub unsafe extern "C" fn polars_expr_map_batches(
-    exprs: *const *const polars_expr_t,
-    n: usize,
-    call: UdfCallback,
-    release: UdfRelease,
-    user: *const c_void,
-    return_type: *const polars_series_t,
-    elementwise: bool,
-    returns_scalar: bool,
-    out: *mut *const polars_expr_t,
-) -> *const polars_error_t {
-    guard_error(move || {
-        polars_expr_map_columns(
-            exprs,
-            n,
-            call,
-            release,
-            user,
-            return_type,
-            elementwise,
-            returns_scalar,
-            false,
-            out,
-        )
-    })
-}
-
 unsafe fn copy_values<T: PolarsNumericType>(
     values: *const c_void,
     validity: Option<Bitmap>,

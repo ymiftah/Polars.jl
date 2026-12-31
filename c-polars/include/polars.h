@@ -515,21 +515,12 @@ const struct polars_error_t *polars_dataframe_partition_by(struct polars_datafra
                                                            uintptr_t *out_len);
 
 /**
- * Reads a JSON file (a single top-level array of objects -- upstream's `JsonFormat::Json`) from
- * `path` into a `DataFrame`. Unlike Parquet/CSV/IPC, plain JSON has no lazy scan counterpart
- * upstream either (the whole array must be parsed to know its shape), so this is eager-only --
- * there is no `polars_lazy_frame_scan_json` to pair it with.
- */
-const struct polars_error_t *polars_dataframe_read_json(const uint8_t *path,
-                                                        uintptr_t pathlen,
-                                                        struct polars_dataframe_t **out);
-
-/**
- * [`polars_dataframe_read_json`] with options. If `path` is null, the file is the `datalen` bytes
- * in memory at `data`. `infer_schema_length` is how many of the first objects give the schema, null
- * for all of them. `schema` and `schema_overrides` are frames whose columns have the names and
- * types to read the file as, or null: the first for all of its columns, the second for some of
- * them. Their rows don't matter.
+ * Reads a JSON file, which is one array of objects at the top level, from `path`, or if that is
+ * null, from the `datalen` bytes in memory at `data`. There is no scan of such a file in polars.
+ * `infer_schema_length` is how many of the first objects give the schema, null for all of them.
+ * `schema` and `schema_overrides` are frames whose columns have the names and types to read the
+ * file as, or null: the first for all of its columns, the second for some of them. Their rows don't
+ * matter.
  */
 const struct polars_error_t *polars_dataframe_read_json_with_options(
     const uint8_t *path,
@@ -540,18 +531,6 @@ const struct polars_error_t *polars_dataframe_read_json_with_options(
     const struct polars_dataframe_t *schema,
     const struct polars_dataframe_t *schema_overrides,
     struct polars_dataframe_t **out);
-
-/**
- * Reads a newline-delimited JSON file (upstream's `JsonFormat::JsonLines`) from `path` into a
- * `DataFrame`. `infer_schema_length` (null = default 100 rows, matching upstream) caps how many
- * leading rows are scanned to infer the schema; `ignore_errors` turns a per-row parse mismatch
- * into a `null` instead of a hard error.
- */
-const struct polars_error_t *polars_dataframe_read_ndjson(const uint8_t *path,
-                                                          uintptr_t pathlen,
-                                                          const uintptr_t *infer_schema_length,
-                                                          bool ignore_errors,
-                                                          struct polars_dataframe_t **out);
 
 /**
  * Samples `n` rows. Without a `seed`, they are others every time. Without `shuffle`, their order is
@@ -1780,8 +1759,6 @@ const struct polars_expr_t *polars_expr_literal_bool(bool value);
 
 const struct polars_expr_t *polars_expr_literal_f32(float value);
 
-const struct polars_expr_t *polars_expr_literal_f64(double value);
-
 const struct polars_expr_t *polars_expr_literal_i32(int32_t value);
 
 const struct polars_expr_t *polars_expr_literal_i64(int64_t value);
@@ -1816,19 +1793,6 @@ const struct polars_expr_t *polars_expr_lower_bound(const struct polars_expr_t *
 
 const struct polars_expr_t *polars_expr_lt(const struct polars_expr_t *a,
                                            const struct polars_expr_t *b);
-
-/**
- * [`polars_expr_map_columns`] without `expand`.
- */
-const struct polars_error_t *polars_expr_map_batches(const struct polars_expr_t *const *exprs,
-                                                     uintptr_t n,
-                                                     UdfCallback call,
-                                                     UdfRelease release,
-                                                     const void *user,
-                                                     const struct polars_series_t *return_type,
-                                                     bool elementwise,
-                                                     bool returns_scalar,
-                                                     const struct polars_expr_t **out);
 
 /**
  * An expression that calls a Julia function on whole columns, batches or groups of them.
@@ -2396,8 +2360,8 @@ const struct polars_expr_t *polars_expr_slice(const struct polars_expr_t *expr,
                                               const struct polars_expr_t *length);
 
 /**
- * `Expr::sort` -- sorts `expr`'s own values (as opposed to `polars_expr_sort_by`, which sorts by
- * a different key).
+ * `Expr::sort` -- sorts `expr`'s own values (as opposed to `polars_expr_sort_by_nulls_last`, which
+ * sorts by a different key).
  */
 const struct polars_expr_t *polars_expr_sort(const struct polars_expr_t *expr,
                                              bool descending,
@@ -2405,15 +2369,8 @@ const struct polars_expr_t *polars_expr_sort(const struct polars_expr_t *expr,
                                              bool multithreaded,
                                              bool maintain_order);
 
-const struct polars_expr_t *polars_expr_sort_by(const struct polars_expr_t *expr,
-                                                const struct polars_expr_t *const *by,
-                                                uintptr_t n_by,
-                                                const bool *descending,
-                                                bool nulls_last,
-                                                bool maintain_order);
-
 /**
- * As `polars_expr_sort_by`, but with a `nulls_last` for each of the `by`.
+ * `descending` and `nulls_last` have a value for each of the `by`.
  */
 const struct polars_expr_t *polars_expr_sort_by_nulls_last(const struct polars_expr_t *expr,
                                                            const struct polars_expr_t *const *by,
@@ -3033,31 +2990,9 @@ const struct polars_error_t *polars_lazy_frame_join(
     const uintptr_t *slice_len,
     struct polars_lazy_frame_t **out);
 
-const struct polars_error_t *polars_lazy_frame_join_asof(
-    struct polars_lazy_frame_t *a,
-    struct polars_lazy_frame_t *b,
-    const struct polars_expr_t *on_a,
-    const struct polars_expr_t *on_b,
-    const uint8_t *const *by_a,
-    const uintptr_t *by_a_lens,
-    uintptr_t by_a_len,
-    const uint8_t *const *by_b,
-    const uintptr_t *by_b_lens,
-    uintptr_t by_b_len,
-    enum polars_asof_strategy_t strategy,
-    const uint8_t *tolerance,
-    uintptr_t tolerance_len,
-    bool allow_eq,
-    bool check_sortedness,
-    const uint8_t *suffix,
-    uintptr_t suffix_len,
-    bool nulls_equal,
-    enum polars_maintain_order_join_t maintain_order,
-    struct polars_lazy_frame_t **out);
-
 /**
- * [`polars_lazy_frame_join_asof`] that also takes a number as tolerance. At most one of `tolerance`
- * (a duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
+ * At most one of `tolerance` (a
+ * duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
  * keys) may be given; the others are null.
  */
 const struct polars_error_t *polars_lazy_frame_join_asof_with_tolerance(
@@ -3165,10 +3100,11 @@ const struct polars_error_t *polars_lazy_frame_rolling(
     struct polars_lazy_group_by_t **out);
 
 /**
- * [`polars_lazy_frame_scan_csv_with_options`] with the rest of the options of `pl.scan_csv`.
- * `null_values` take the place of `null_value`: those of all columns, or with as many
- * `null_value_columns`, one for each of these. `schema` is an empty frame with the names and types
- * of all columns.
+ * Scans the CSV files at `n_paths` paths. If `n_paths` is 0, the contents of one file are at
+ * `data`. `schema_overrides` is a frame whose columns have the types to use for the columns of
+ * these names. `n_new_columns` names replace those of the first columns. `null_values` take the
+ * place of `null_value`: those of all columns, or with as many `null_value_columns`, one for each
+ * of these. `schema` is an empty frame with the names and types of all columns.
  */
 const struct polars_error_t *polars_lazy_frame_scan_csv_with_format(
     const uint8_t *const *paths,
@@ -3221,70 +3157,8 @@ const struct polars_error_t *polars_lazy_frame_scan_csv_with_format(
     struct polars_lazy_frame_t **out);
 
 /**
- * Scans the CSV files at `n_paths` paths. If `n_paths` is 0, the contents of one file are at
- * `data`. `schema_overrides` is a frame whose columns have the types to use for the columns of
- * these names. `n_new_columns` names replace those of the first columns.
- */
-const struct polars_error_t *polars_lazy_frame_scan_csv_with_options(
-    const uint8_t *const *paths,
-    const uintptr_t *path_lens,
-    uintptr_t n_paths,
-    const uint8_t *data,
-    uintptr_t datalen,
-    const uintptr_t *n_rows,
-    const uint8_t *row_index_name,
-    uintptr_t row_index_name_len,
-    uint32_t row_index_offset,
-    bool has_header,
-    uint8_t separator,
-    const uint8_t *quote_char,
-    const uint8_t *comment_prefix,
-    uintptr_t comment_prefix_len,
-    uintptr_t skip_rows,
-    uintptr_t skip_rows_after_header,
-    const uint8_t *null_value,
-    uintptr_t null_value_len,
-    bool missing_is_null,
-    bool truncate_ragged_lines,
-    bool try_parse_dates,
-    const uintptr_t *infer_schema_length,
-    bool ignore_errors,
-    bool low_memory,
-    bool rechunk,
-    bool cache,
-    bool glob,
-    const uint8_t *include_file_paths,
-    uintptr_t include_file_paths_len,
-    bool allow_missing_columns,
-    const struct polars_dataframe_t *schema_overrides,
-    const uint8_t *const *new_columns,
-    const uintptr_t *new_column_lens,
-    uintptr_t n_new_columns,
-    enum polars_csv_encoding_t encoding,
-    const struct polars_cloud_options_t *cloud_options,
-    struct polars_lazy_frame_t **out);
-
-const struct polars_error_t *polars_lazy_frame_scan_ipc(
-    const uint8_t *path,
-    uintptr_t pathlen,
-    const uintptr_t *n_rows,
-    const uint8_t *row_index_name,
-    uintptr_t row_index_name_len,
-    uint32_t row_index_offset,
-    bool rechunk,
-    bool cache,
-    bool glob,
-    const uint8_t *include_file_paths,
-    uintptr_t include_file_paths_len,
-    const bool *hive_partitioning,
-    bool allow_missing_columns,
-    bool allow_extra_columns,
-    const struct polars_cloud_options_t *cloud_options,
-    struct polars_lazy_frame_t **out);
-
-/**
- * [`polars_lazy_frame_scan_ipc`] of the files at `n_paths` paths. If `paths` is null, the file is
- * the `datalen` bytes in memory at `data`.
+ * Scans the IPC files at `n_paths` paths. If `paths` is null, the file is the
+ * `datalen` bytes in memory at `data`.
  */
 const struct polars_error_t *polars_lazy_frame_scan_ipc_sources(
     const uint8_t *const *paths,
@@ -3307,27 +3181,11 @@ const struct polars_error_t *polars_lazy_frame_scan_ipc_sources(
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 
-const struct polars_error_t *polars_lazy_frame_scan_ndjson(
-    const uint8_t *path,
-    uintptr_t pathlen,
-    const uintptr_t *n_rows,
-    const uint8_t *row_index_name,
-    uintptr_t row_index_name_len,
-    uint32_t row_index_offset,
-    const uintptr_t *infer_schema_length,
-    bool ignore_errors,
-    bool low_memory,
-    bool rechunk,
-    const uint8_t *include_file_paths,
-    uintptr_t include_file_paths_len,
-    const struct polars_cloud_options_t *cloud_options,
-    struct polars_lazy_frame_t **out);
-
 /**
- * [`polars_lazy_frame_scan_ndjson`] with more options, and for the files at `n_paths` paths. If
- * `paths` is null, the file is the `datalen` bytes in memory at `data`. `schema` and
- * `schema_overrides` are frames whose columns have the names and types to read the file as, or
- * null: the first for all of its columns, the second for some of them. Their rows don't matter.
+ * Scans the NDJSON files at `n_paths` paths. If `paths` is null, the file is the `datalen` bytes in
+ * memory at `data`. `schema` and `schema_overrides` are frames whose columns have the names and
+ * types to read the file as, or null: the first for all of its columns, the second for some of
+ * them. Their rows don't matter.
  */
 const struct polars_error_t *polars_lazy_frame_scan_ndjson_with_options(
     const uint8_t *const *paths,
@@ -3350,31 +3208,9 @@ const struct polars_error_t *polars_lazy_frame_scan_ndjson_with_options(
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 
-const struct polars_error_t *polars_lazy_frame_scan_parquet(
-    const uint8_t *path,
-    uintptr_t pathlen,
-    const uintptr_t *n_rows,
-    const uint8_t *row_index_name,
-    uintptr_t row_index_name_len,
-    uint32_t row_index_offset,
-    enum polars_parquet_parallel_strategy_t parallel,
-    bool low_memory,
-    bool rechunk,
-    bool cache,
-    bool glob,
-    bool use_statistics,
-    bool allow_missing_columns,
-    bool allow_extra_columns,
-    const uint8_t *include_file_paths,
-    uintptr_t include_file_paths_len,
-    const bool *hive_partitioning,
-    const struct polars_cast_columns_policy_t *cast_policy,
-    const struct polars_cloud_options_t *cloud_options,
-    struct polars_lazy_frame_t **out);
-
 /**
- * [`polars_lazy_frame_scan_parquet`] of the files at `n_paths` paths. If `paths` is null, the file
- * is the `datalen` bytes in memory at `data`.
+ * Scans the Parquet files at `n_paths` paths. If `paths` is null, the file is the
+ * `datalen` bytes in memory at `data`.
  */
 const struct polars_error_t *polars_lazy_frame_scan_parquet_sources(
     const uint8_t *const *paths,
@@ -3580,15 +3416,8 @@ const struct polars_error_t *polars_lazy_frame_sink_parquet_partitioned(
 
 void polars_lazy_frame_slice(struct polars_lazy_frame_t *df, int64_t offset, uintptr_t len);
 
-void polars_lazy_frame_sort(struct polars_lazy_frame_t *df,
-                            const struct polars_expr_t *const *exprs,
-                            uintptr_t nexprs,
-                            const bool *descending,
-                            bool nulls_last,
-                            bool maintain_order);
-
 /**
- * As `polars_lazy_frame_sort`, but with a `nulls_last` for each of the `exprs`.
+ * `descending` and `nulls_last` have a value for each of the `exprs`.
  */
 void polars_lazy_frame_sort_nulls_last(struct polars_lazy_frame_t *df,
                                        const struct polars_expr_t *const *exprs,
@@ -3863,14 +3692,6 @@ const struct polars_error_t *polars_value_get_u8(struct polars_value_t *value, u
  */
 const struct polars_error_t *polars_value_list_get(struct polars_value_t *value,
                                                    struct polars_series_t **out);
-
-/**
- * Returns the element type of the provided value which must be a list.
- * The value type is PolarsValueTypeUnknown if the value is not a list
- * so makes sure it is one otherwise, you cannot differentiate between list<unkown>
- * and unkown.
- */
-enum polars_value_type_t polars_value_list_type(struct polars_value_t *value);
 
 const struct polars_error_t *polars_value_string_get(struct polars_value_t *value,
                                                      const void *user,

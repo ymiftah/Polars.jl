@@ -111,8 +111,7 @@ function scan_parquet(
     )
     _check_source(source, storage_options)
     out = _with_cloud_options(storage_options) do cloud_options
-        source isa AbstractString || return polars_lazy_frame_scan_parquet_sources(_sources(source)..., options..., cloud_options)
-        polars_lazy_frame_scan_parquet(_str(_path(source))..., options..., cloud_options)
+        polars_lazy_frame_scan_parquet_sources(_sources(source)..., options..., cloud_options)
     end
     return _set_hive_types(LazyFrame(out), hive_schema, try_parse_hive_dates)
 end

@@ -189,32 +189,8 @@ pub unsafe extern "C" fn polars_dataframe_write_csv(
     })
 }
 
-/// Reads a JSON file (a single top-level array of objects -- upstream's `JsonFormat::Json`) from
-/// `path` into a `DataFrame`. Unlike Parquet/CSV/IPC, plain JSON has no lazy scan counterpart
-/// upstream either (the whole array must be parsed to know its shape), so this is eager-only --
-/// there is no `polars_lazy_frame_scan_json` to pair it with.
-#[no_mangle]
-pub unsafe extern "C" fn polars_dataframe_read_json(
-    path: *const u8,
-    pathlen: usize,
-    out: *mut *mut polars_dataframe_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let path = tri!(read_str(path, pathlen));
-        let file = tri!(std::fs::File::open(path).map_err(|e| PolarsError::IO {
-            error: Arc::new(e),
-            msg: Some(format!("failed to open {path}").into()),
-        }));
-        let df = tri!(JsonReader::new(file)
-            .with_json_format(JsonFormat::Json)
-            .finish());
-        *out = make_dataframe(df);
-        std::ptr::null()
-    })
-}
-
-/// [`polars_dataframe_read_json`] with options. If `path` is null, the file is the `datalen` bytes in
-/// memory at `data`. `infer_schema_length` is how many of the first objects give the schema, null for
+/// Reads a JSON file, which is one array of objects at the top level, from `path`, or if that is null, from the
+/// `datalen` bytes in memory at `data`. There is no scan of such a file in polars. `infer_schema_length` is how many of the first objects give the schema, null for
 /// all of them. `schema` and `schema_overrides` are frames whose columns have the names and types to
 /// read the file as, or null: the first for all of its columns, the second for some of them. Their
 /// rows don't matter.
@@ -281,40 +257,6 @@ fn read_json<R: polars::io::mmap::MmapBytesReader>(
         reader = reader.with_schema_overwrite(schema);
     }
     reader.finish()
-}
-
-/// Reads a newline-delimited JSON file (upstream's `JsonFormat::JsonLines`) from `path` into a
-/// `DataFrame`. `infer_schema_length` (null = default 100 rows, matching upstream) caps how many
-/// leading rows are scanned to infer the schema; `ignore_errors` turns a per-row parse mismatch
-/// into a `null` instead of a hard error.
-#[no_mangle]
-pub unsafe extern "C" fn polars_dataframe_read_ndjson(
-    path: *const u8,
-    pathlen: usize,
-    infer_schema_length: *const usize,
-    ignore_errors: bool,
-    out: *mut *mut polars_dataframe_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let path = tri!(read_str(path, pathlen));
-        let file = tri!(std::fs::File::open(path).map_err(|e| PolarsError::IO {
-            error: Arc::new(e),
-            msg: Some(format!("failed to open {path}").into()),
-        }));
-        let infer_schema_len = match infer_schema_length.as_ref().copied() {
-            Some(n) => Some(tri!(NonZeroUsize::new(n).ok_or_else(|| {
-                PolarsError::InvalidOperation("infer_schema_length must be positive".into())
-            }))),
-            None => Some(NonZeroUsize::new(100).unwrap()),
-        };
-        let df = tri!(JsonReader::new(file)
-            .with_json_format(JsonFormat::JsonLines)
-            .infer_schema_len(infer_schema_len)
-            .with_ignore_errors(ignore_errors)
-            .finish());
-        *out = make_dataframe(df);
-        std::ptr::null()
-    })
 }
 
 /// `df`, laid out so that the JSON writer of polars 0.55 gets it right: in one chunk, as it stops at
@@ -594,43 +536,8 @@ pub unsafe extern "C" fn polars_dataframe_write_ipc(
     })
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_sort(
-    df: *mut polars_lazy_frame_t,
-    exprs: *const *const polars_expr_t,
-    nexprs: usize,
-    descending: *const bool,
-    nulls_last: bool,
-    maintain_order: bool,
-) {
-    let exprs = read_exprs(exprs, nexprs);
-    let descending = read_bool_mask(descending, nexprs);
-    let df = &mut (*df).inner;
-    // `sort_by_exprs` takes `self` by value; the caller cannot observe `*df` between this move
-    // and the following assignment (single-threaded within one ccall), so moving the plan out via
-    // `mem::take` (leaving a cheap `LazyFrame::default()` behind momentarily) avoids the otherwise
-    // redundant plan clone -- the Julia-side eager wrappers already clone before calling in.
-    //
-    // **This soundness argument depends on the mutators staying unguarded.** The window is only
-    // unobservable because a panic between the take and the assignment aborts the process. Wrap
-    // one of these in `guard_error` and the caller gets back a handle silently holding an empty
-    // `LazyFrame::default()` instead of its plan -- so any such change must restore `*df` on the
-    // unwind path (or drop the take and clone) in the same edit. Adding an error channel here is
-    // an ABI change and is tracked as follow-up work, not something to do piecemeal.
-    *df = std::mem::take(df).sort_by_exprs(
-        &exprs,
-        SortMultipleOptions {
-            descending,
-            nulls_last: std::iter::repeat_n(nulls_last, nexprs).collect(),
-            maintain_order,
-            multithreaded: true,
-            limit: None,
-        },
-    );
-}
-
 lazy_frame_fn!(
-    /// As `polars_lazy_frame_sort`, but with a `nulls_last` for each of the `exprs`.
+    /// `descending` and `nulls_last` have a value for each of the `exprs`.
     polars_lazy_frame_sort_nulls_last(
         df,
         exprs: *const *const polars_expr_t,
@@ -1134,59 +1041,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join(
     })
 }
 
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn polars_lazy_frame_join_asof(
-    a: *mut polars_lazy_frame_t,
-    b: *mut polars_lazy_frame_t,
-    on_a: *const polars_expr_t,
-    on_b: *const polars_expr_t,
-    by_a: *const *const u8,
-    by_a_lens: *const usize,
-    by_a_len: usize,
-    by_b: *const *const u8,
-    by_b_lens: *const usize,
-    by_b_len: usize,
-    strategy: polars_asof_strategy_t,
-    tolerance: *const u8,
-    tolerance_len: usize,
-    allow_eq: bool,
-    check_sortedness: bool,
-    suffix: *const u8,
-    suffix_len: usize,
-    nulls_equal: bool,
-    maintain_order: polars_maintain_order_join_t,
-    out: *mut *mut polars_lazy_frame_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        polars_lazy_frame_join_asof_with_tolerance(
-            a,
-            b,
-            on_a,
-            on_b,
-            by_a,
-            by_a_lens,
-            by_a_len,
-            by_b,
-            by_b_lens,
-            by_b_len,
-            strategy,
-            tolerance,
-            tolerance_len,
-            std::ptr::null(),
-            std::ptr::null(),
-            allow_eq,
-            check_sortedness,
-            suffix,
-            suffix_len,
-            nulls_equal,
-            maintain_order,
-            out,
-        )
-    })
-}
-
-/// [`polars_lazy_frame_join_asof`] that also takes a number as tolerance. At most one of `tolerance` (a
+/// At most one of `tolerance` (a
 /// duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
 /// keys) may be given; the others are null.
 #[no_mangle]

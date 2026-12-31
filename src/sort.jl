@@ -87,12 +87,7 @@ function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
     # by a prefix of the keys.
     exprs = _expr_vector(exprs)
     nexprs = length(exprs)
-    if nulls_last isa Bool
-        API.polars_lazy_frame_sort(df, exprs, nexprs, _flags(rev, nexprs), nulls_last, stable)
-    else
-        nulls_last = _flags(nulls_last, nexprs, "nulls_last")
-        API.polars_lazy_frame_sort_nulls_last(df, exprs, nexprs, _flags(rev, nexprs), nulls_last, stable)
-    end
+    API.polars_lazy_frame_sort_nulls_last(df, exprs, nexprs, _flags(rev, nexprs), _flags(nulls_last, nexprs, "nulls_last"), stable)
     return df
 end
 

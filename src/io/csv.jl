@@ -212,22 +212,14 @@ function scan_csv(
     encoding = _encoding(encoding)
     encoding isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
     out = _with_cloud_options(storage_options) do cloud_options
-        options = (
+        polars_lazy_frame_scan_csv_with_format(
             _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
             _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_value)..., missing_is_null,
             truncate_ragged_lines, try_parse_dates, Nullable(_rows_to_infer(infer_schema_length)), ignore_errors, low_memory,
             rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns, overrides, new_names..., encoding,
+            skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, null_values..., schema, cloud_options,
         )
-        more_options = (
-            skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, null_values..., schema,
-        )
-        # libpolars 0.12 only has the first of these.
-        if more_options == (0, UInt8('\n'), false, true, _NO_NAMES..., _NO_NAMES..., C_NULL)
-            polars_lazy_frame_scan_csv_with_options(options..., cloud_options)
-        else
-            polars_lazy_frame_scan_csv_with_format(options..., more_options..., cloud_options)
-        end
     end
     return LazyFrame(out)
 end

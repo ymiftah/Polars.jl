@@ -456,24 +456,3 @@ pub unsafe extern "C" fn polars_value_struct_get(
         std::ptr::null()
     })
 }
-
-/// Returns the element type of the provided value which must be a list.
-/// The value type is PolarsValueTypeUnknown if the value is not a list
-/// so makes sure it is one otherwise, you cannot differentiate between list<unkown>
-/// and unkown.
-#[no_mangle]
-pub unsafe extern "C" fn polars_value_list_type(value: *mut polars_value_t) -> polars_value_type_t {
-    // `AnyValue::dtype()` is unimplemented for Categorical/Enum (it panics -- see the same note on
-    // `polars_value_type`), and a panic across `extern "C"` aborts the process. A categorical value
-    // is not a list, so short-circuit to Unknown here rather than reaching `.dtype()`.
-    match &(*value).inner {
-        AnyValue::Categorical(_, _)
-        | AnyValue::CategoricalOwned(_, _)
-        | AnyValue::Enum(_, _)
-        | AnyValue::EnumOwned(_, _) => polars_value_type_t::PolarsValueTypeUnknown,
-        inner => match inner.dtype() {
-            DataType::List(eltype) => polars_value_type_t::from_dtype(&eltype),
-            _ => polars_value_type_t::PolarsValueTypeUnknown,
-        },
-    }
-}

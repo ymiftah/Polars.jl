@@ -206,16 +206,14 @@ function join_asof(
     tolerance isa Bool && throw(ArgumentError("tolerance must be a number or a duration string, got $tolerance"))
     tolerance isa Integer && tolerance > typemax(Int64) &&
         throw(ArgumentError("tolerance must be at most $(typemax(Int64)), got $tolerance"))
-    keys = (a, b, on_a, on_b, _names(by_left)..., _names(by_right)...)
-    options = (allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal, maintain_order)
-    out = if tolerance isa Real
-        polars_lazy_frame_join_asof_with_tolerance(
-            keys..., strategy, _str(nothing)..., Nullable(tolerance isa Integer ? tolerance : nothing),
-            Nullable(tolerance isa Integer ? nothing : tolerance), options...
-        )
-    else
-        polars_lazy_frame_join_asof(keys..., strategy, _str(tolerance === nothing ? nothing : _duration_string(tolerance))..., options...)
-    end
+    # As a length of time, an integer or a float.
+    duration, int, float = tolerance === nothing ? (nothing, nothing, nothing) :
+        tolerance isa Integer ? (nothing, tolerance, nothing) :
+        tolerance isa Real ? (nothing, nothing, tolerance) : (_duration_string(tolerance), nothing, nothing)
+    out = polars_lazy_frame_join_asof_with_tolerance(
+        a, b, on_a, on_b, _names(by_left)..., _names(by_right)..., strategy, _str(duration)..., Nullable(int), Nullable(float),
+        allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal, maintain_order
+    )
     return LazyFrame(out)
 end
 

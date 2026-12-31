@@ -30,9 +30,6 @@ function read_json(
     _check_source(source, nothing; several = false)
     source isa AbstractString && isdir(_path(source)) &&
         throw(ArgumentError("read_json reads a single file, and `$source` is a directory"))
-    # The function of older libraries serves what it can.
-    source isa InMemory || infer_schema_length != 100 || schema !== nothing || overrides !== nothing ||
-        return DataFrame(polars_dataframe_read_json(_str(_path(source))...))
     out = polars_dataframe_read_json_with_options(
         _source(source)..., Nullable(infer_schema_length), something(schema, C_NULL), something(overrides, C_NULL)
     )
@@ -95,19 +92,11 @@ function scan_ndjson(
     overrides = _schema_frame(schema_overrides, "schema_overrides")
     _check_source(source, storage_options)
     out = _with_cloud_options(storage_options) do cloud_options
-        options = (
-            Nullable(n_rows), _str(row_index_name)..., row_index_offset, Nullable(infer_schema_length),
-            ignore_errors, low_memory, rechunk, _str(include_file_paths)...,
+        polars_lazy_frame_scan_ndjson_with_options(
+            _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, Nullable(infer_schema_length),
+            ignore_errors, low_memory, rechunk, _str(include_file_paths)..., something(schema, C_NULL),
+            something(overrides, C_NULL), cloud_options
         )
-        # The function of older libraries serves what it can.
-        if !(source isa AbstractString) || schema !== nothing || overrides !== nothing
-            polars_lazy_frame_scan_ndjson_with_options(
-                _sources(source)..., options..., something(schema, C_NULL), something(overrides, C_NULL),
-                cloud_options
-            )
-        else
-            polars_lazy_frame_scan_ndjson(_str(_path(source))..., options..., cloud_options)
-        end
     end
     return LazyFrame(out)
 end

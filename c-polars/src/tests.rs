@@ -28,7 +28,7 @@ use crate::ffi_util::{
 };
 use crate::types::*;
 use crate::udf::{
-    polars_error_new, polars_expr_map_batches, polars_lazy_frame_collect_async,
+    polars_error_new, polars_expr_map_columns, polars_lazy_frame_collect_async,
     polars_series_new_primitive,
 };
 use crate::value::polars_value_type_t;
@@ -415,9 +415,12 @@ fn scanning_and_collecting_a_malformed_file_returns_an_error_not_a_crash() {
         let path_str = path.to_str().unwrap();
 
         let mut lf: *mut polars_lazy_frame_t = std::ptr::null_mut();
-        let err = crate::io::polars_lazy_frame_scan_parquet(
-            path_str.as_ptr(),
-            path_str.len(),
+        let err = crate::io::polars_lazy_frame_scan_parquet_sources(
+            &path_str.as_ptr(),
+            &path_str.len(),
+            1,
+            std::ptr::null(),
+            0,
             std::ptr::null(),
             std::ptr::null(),
             0,
@@ -594,9 +597,12 @@ fn cloud_options_handle_is_a_no_op_for_local_paths() {
         // `end_to_end_select_collect_through_the_c_abi`-style tests) to confirm the sink actually
         // wrote the expected data, not just that it didn't error.
         let mut rescanned: *mut polars_lazy_frame_t = std::ptr::null_mut();
-        let err = crate::io::polars_lazy_frame_scan_parquet(
-            path_str.as_ptr(),
-            path_str.len(),
+        let err = crate::io::polars_lazy_frame_scan_parquet_sources(
+            &path_str.as_ptr(),
+            &path_str.len(),
+            1,
+            std::ptr::null(),
+            0,
             std::ptr::null(),
             std::ptr::null(),
             0,
@@ -676,17 +682,18 @@ unsafe extern "C" fn identity_udf(
 }
 
 #[test]
-fn map_batches_releases_the_function_once_when_it_fails() {
+fn map_columns_releases_the_function_once_when_it_fails() {
     let released = AtomicUsize::new(0);
     let mut out = std::ptr::null();
     unsafe {
-        let err = polars_expr_map_batches(
+        let err = polars_expr_map_columns(
             std::ptr::null(),
             0,
             Some(identity_udf),
             Some(count_release),
             (&raw const released).cast(),
             std::ptr::null(),
+            false,
             false,
             false,
             &mut out,
@@ -698,20 +705,21 @@ fn map_batches_releases_the_function_once_when_it_fails() {
 }
 
 #[test]
-fn map_batches_without_a_callback_fails_when_the_query_runs() {
+fn map_columns_without_a_callback_fails_when_the_query_runs() {
     let mut out = std::ptr::null();
     let input = polars_expr_t { inner: col("x") };
     let int = polars_series_t {
         inner: Series::new_empty("".into(), &DataType::Int64),
     };
     let expr = unsafe {
-        let err = polars_expr_map_batches(
+        let err = polars_expr_map_columns(
             [std::ptr::from_ref(&input)].as_ptr(),
             1,
             None,
             None,
             std::ptr::null(),
             &int,
+            false,
             false,
             false,
             &mut out,
@@ -794,7 +802,7 @@ impl TestUdf {
         });
         let mut out = std::ptr::null();
         unsafe {
-            let err = polars_expr_map_batches(
+            let err = polars_expr_map_columns(
                 inputs.as_ptr(),
                 inputs.len(),
                 Some(Self::call),
@@ -803,6 +811,7 @@ impl TestUdf {
                 return_type.as_ref().map_or(std::ptr::null(), |s| s),
                 elementwise,
                 returns_scalar,
+                false,
                 &mut out,
             );
             assert!(err.is_null(), "{}", error_message(err));
@@ -829,7 +838,7 @@ fn try_select(expr: Expr, engine: Engine) -> Result<Series, String> {
 }
 
 #[test]
-fn map_batches_runs_on_both_engines() {
+fn map_columns_runs_on_both_engines() {
     let n = 100_000i64;
     let df = df!("x" => (0..n).collect::<Vec<_>>()).unwrap();
     let expected = Series::new("x".into(), (0..n).map(|x| 2 * x).collect::<Vec<_>>());
@@ -847,7 +856,7 @@ fn map_batches_runs_on_both_engines() {
 }
 
 #[test]
-fn map_batches_passes_several_columns_in_order() {
+fn map_columns_passes_several_columns_in_order() {
     let df = df!("a" => [10i64, 20], "b" => [1i64, 2]).unwrap();
     for engine in ENGINES {
         let udf = TestUdf::new(|s| Ok(Some((&s[0] - &s[1]).unwrap())));
@@ -861,7 +870,7 @@ fn map_batches_passes_several_columns_in_order() {
 }
 
 #[test]
-fn map_batches_passes_the_callbacks_error_on() {
+fn map_columns_passes_the_callbacks_error_on() {
     for engine in ENGINES {
         let failing = || TestUdf::new(|_| Err("héllo from the function".into()));
         let int = Some(DataType::Int64);
@@ -876,7 +885,7 @@ fn map_batches_passes_the_callbacks_error_on() {
 }
 
 #[test]
-fn map_batches_reports_a_callback_that_returns_nothing() {
+fn map_columns_reports_a_callback_that_returns_nothing() {
     for engine in ENGINES {
         let udf = TestUdf::new(|_| Ok(None));
         let expr = udf.on(&["x"], Some(DataType::Int64), false, false);
@@ -886,7 +895,7 @@ fn map_batches_reports_a_callback_that_returns_nothing() {
 }
 
 #[test]
-fn map_batches_rejects_a_wrong_dtype() {
+fn map_columns_rejects_a_wrong_dtype() {
     let ints = Series::new("".into(), [1i64, 2, 3]);
     let lists = Series::new("".into(), vec![Series::new("".into(), [1i64, 2]); 3]);
     let array = |width| DataType::Array(Box::new(DataType::Int64), width);
@@ -916,7 +925,7 @@ fn map_batches_rejects_a_wrong_dtype() {
 }
 
 #[test]
-fn map_batches_says_so_if_made_up_data_gave_only_nulls() {
+fn map_columns_says_so_if_made_up_data_gave_only_nulls() {
     // The made-up data has two rows, and the real data three.
     let udf = || {
         TestUdf::new(|s| {
@@ -933,7 +942,7 @@ fn map_batches_says_so_if_made_up_data_gave_only_nulls() {
 }
 
 #[test]
-fn map_batches_turns_nulls_into_the_declared_dtype() {
+fn map_columns_turns_nulls_into_the_declared_dtype() {
     let int = DataType::Int64;
     let field = Field::new("a".into(), int.clone());
     for declared in [
@@ -955,7 +964,7 @@ fn map_batches_turns_nulls_into_the_declared_dtype() {
 }
 
 #[test]
-fn map_batches_rejects_a_wrong_length() {
+fn map_columns_rejects_a_wrong_length() {
     let int = Some(DataType::Int64);
     for engine in ENGINES {
         let two = TestUdf::returning(Series::new("".into(), [1i64, 2]));
@@ -981,7 +990,7 @@ fn map_batches_rejects_a_wrong_length() {
     let input = polars_expr_t { inner: col("x") };
     let udf = TestUdf::new(double);
     unsafe {
-        let err = polars_expr_map_batches(
+        let err = polars_expr_map_columns(
             [std::ptr::from_ref(&input)].as_ptr(),
             1,
             Some(TestUdf::call),
@@ -990,6 +999,7 @@ fn map_batches_rejects_a_wrong_length() {
             std::ptr::null(),
             true,
             true,
+            false,
             &mut out,
         );
         assert!(error_message(err).contains("can't both be true"));
@@ -999,7 +1009,7 @@ fn map_batches_rejects_a_wrong_length() {
 }
 
 #[test]
-fn map_batches_calls_the_function_once_per_group() {
+fn map_columns_calls_the_function_once_per_group() {
     let df = df!("g" => [1i64, 2, 1, 3, 2, 1], "x" => [1i64, 2, 3, 4, 5, 6]).unwrap();
     for engine in ENGINES {
         let sum = TestUdf::new(|s| {
@@ -1021,7 +1031,7 @@ fn map_batches_calls_the_function_once_per_group() {
 }
 
 #[test]
-fn map_batches_finds_the_dtype_for_each_use_of_an_expression() {
+fn map_columns_finds_the_dtype_for_each_use_of_an_expression() {
     // `x` has another type in each frame, so one answer must not be used for the next.
     let same = TestUdf::new(|s| Ok(Some(s[0].clone())));
     let expr = same.on(&["x"], None, false, false);
@@ -1046,7 +1056,7 @@ fn map_batches_finds_the_dtype_for_each_use_of_an_expression() {
 }
 
 #[test]
-fn map_batches_can_ask_for_the_schema_of_its_own_frame() {
+fn map_columns_can_ask_for_the_schema_of_its_own_frame() {
     unsafe fn ask(lf: *mut polars_lazy_frame_t) -> bool {
         let mut schema = std::mem::MaybeUninit::uninit();
         let err = crate::dataframe::polars_lazy_frame_collect_schema(lf, schema.as_mut_ptr());
@@ -1080,7 +1090,7 @@ fn map_batches_can_ask_for_the_schema_of_its_own_frame() {
 }
 
 #[test]
-fn map_batches_accepts_literals() {
+fn map_columns_accepts_literals() {
     for engine in ENGINES {
         for elementwise in [false, true] {
             let sum = TestUdf::new(|s| Ok(Some((&s[0] + &s[1]).unwrap())));
@@ -1097,7 +1107,7 @@ fn map_batches_accepts_literals() {
 }
 
 #[test]
-fn map_batches_releases_the_function_once_when_the_last_plan_is_dropped() {
+fn map_columns_releases_the_function_once_when_the_last_plan_is_dropped() {
     let udf = TestUdf::new(double);
     let released = || udf.released.load(Ordering::SeqCst);
     let expr = udf.on(&["x"], None, false, false);

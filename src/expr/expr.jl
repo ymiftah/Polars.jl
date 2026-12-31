@@ -1346,7 +1346,6 @@ function sort_by(expr::ExprLike, by...; rev = false, descending = rev, nulls_las
     by = _expr_vector(by)
     n_by = length(by)
     descending = _flags(descending, n_by)
-    nulls_last isa Bool && return Expr(API.polars_expr_sort_by(expr, by, n_by, descending, nulls_last, maintain_order))
     return Expr(API.polars_expr_sort_by_nulls_last(expr, by, n_by, descending, _flags(nulls_last, n_by, "nulls_last"), maintain_order))
 end
 

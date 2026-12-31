@@ -155,59 +155,7 @@ unsafe fn read_sources(
     Ok((ScanSources::Paths(paths.collect()), cloud_options))
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_scan_parquet(
-    path: *const u8,
-    pathlen: usize,
-    n_rows: *const usize,
-    row_index_name: *const u8,
-    row_index_name_len: usize,
-    row_index_offset: u32,
-    parallel: polars_parquet_parallel_strategy_t,
-    low_memory: bool,
-    rechunk: bool,
-    cache: bool,
-    glob: bool,
-    use_statistics: bool,
-    allow_missing_columns: bool,
-    allow_extra_columns: bool,
-    include_file_paths: *const u8,
-    include_file_paths_len: usize,
-    hive_partitioning: *const bool,
-    // By pointer, not by value: an 11-byte all-`bool` struct passed by value here corrupted the
-    // ABI-adjacent `cloud_options`/`out` args when marshalled through Julia's `@ccall` -- see
-    // `plans/cast_policy_abi_fix.md`.
-    cast_policy: *const polars_cast_columns_policy_t,
-    cloud_options: *const polars_cloud_options_t,
-    out: *mut *mut polars_lazy_frame_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        let path = tri!(read_str(path, pathlen));
-        let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
-        let sources = ScanSources::Paths(std::iter::once(PlRefPath::new(path)).collect());
-        *out = make_lazy_frame(tri!(scan_parquet(
-            sources,
-            cloud_options,
-            n_rows,
-            tri!(read_opt_str(row_index_name, row_index_name_len)),
-            row_index_offset,
-            parallel,
-            low_memory,
-            rechunk,
-            cache,
-            glob,
-            use_statistics,
-            allow_missing_columns,
-            allow_extra_columns,
-            tri!(read_opt_str(include_file_paths, include_file_paths_len)),
-            hive_partitioning,
-            cast_policy,
-        )));
-        std::ptr::null()
-    })
-}
-
-/// [`polars_lazy_frame_scan_parquet`] of the files at `n_paths` paths. If `paths` is null, the file is the
+/// Scans the Parquet files at `n_paths` paths. If `paths` is null, the file is the
 /// `datalen` bytes in memory at `data`.
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_scan_parquet_sources(
@@ -399,104 +347,7 @@ unsafe fn scan_parquet(
 
 /// Scans the CSV files at `n_paths` paths. If `n_paths` is 0, the contents of one file are at `data`.
 /// `schema_overrides` is a frame whose columns have the types to use for the columns of these names.
-/// `n_new_columns` names replace those of the first columns.
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_options(
-    paths: *const *const u8,
-    path_lens: *const usize,
-    n_paths: usize,
-    data: *const u8,
-    datalen: usize,
-    n_rows: *const usize,
-    row_index_name: *const u8,
-    row_index_name_len: usize,
-    row_index_offset: u32,
-    has_header: bool,
-    separator: u8,
-    quote_char: *const u8,
-    comment_prefix: *const u8,
-    comment_prefix_len: usize,
-    skip_rows: usize,
-    skip_rows_after_header: usize,
-    null_value: *const u8,
-    null_value_len: usize,
-    missing_is_null: bool,
-    truncate_ragged_lines: bool,
-    try_parse_dates: bool,
-    infer_schema_length: *const usize,
-    ignore_errors: bool,
-    low_memory: bool,
-    rechunk: bool,
-    cache: bool,
-    glob: bool,
-    include_file_paths: *const u8,
-    include_file_paths_len: usize,
-    allow_missing_columns: bool,
-    schema_overrides: *const polars_dataframe_t,
-    new_columns: *const *const u8,
-    new_column_lens: *const usize,
-    n_new_columns: usize,
-    encoding: polars_csv_encoding_t,
-    cloud_options: *const polars_cloud_options_t,
-    out: *mut *mut polars_lazy_frame_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        polars_lazy_frame_scan_csv_with_format(
-            paths,
-            path_lens,
-            n_paths,
-            data,
-            datalen,
-            n_rows,
-            row_index_name,
-            row_index_name_len,
-            row_index_offset,
-            has_header,
-            separator,
-            quote_char,
-            comment_prefix,
-            comment_prefix_len,
-            skip_rows,
-            skip_rows_after_header,
-            null_value,
-            null_value_len,
-            missing_is_null,
-            truncate_ragged_lines,
-            try_parse_dates,
-            infer_schema_length,
-            ignore_errors,
-            low_memory,
-            rechunk,
-            cache,
-            glob,
-            include_file_paths,
-            include_file_paths_len,
-            allow_missing_columns,
-            schema_overrides,
-            new_columns,
-            new_column_lens,
-            n_new_columns,
-            encoding,
-            0,
-            b'\n',
-            false,
-            true,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            cloud_options,
-            out,
-        )
-    })
-}
-
-/// [`polars_lazy_frame_scan_csv_with_options`] with the rest of the options of `pl.scan_csv`. `null_values`
-/// take the place of `null_value`: those of all columns, or with as many `null_value_columns`, one for
+/// `n_new_columns` names replace those of the first columns. `null_values` take the place of `null_value`: those of all columns, or with as many `null_value_columns`, one for
 /// each of these. `schema` is an empty frame with the names and types of all columns.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
@@ -550,7 +401,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
     cloud_options: *const polars_cloud_options_t,
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
-    // See the matching comment on `polars_lazy_frame_scan_parquet` above: `reader.finish()` is
+    // See the matching comment on `scan_parquet` above: `reader.finish()` is
     // also purely lazy DSL node construction (no file content is read yet), but is guarded as
     // defense-in-depth the same way.
     guard_error(|| {
@@ -630,50 +481,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
     })
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_scan_ipc(
-    path: *const u8,
-    pathlen: usize,
-    n_rows: *const usize,
-    row_index_name: *const u8,
-    row_index_name_len: usize,
-    row_index_offset: u32,
-    rechunk: bool,
-    cache: bool,
-    glob: bool,
-    include_file_paths: *const u8,
-    include_file_paths_len: usize,
-    hive_partitioning: *const bool,
-    allow_missing_columns: bool,
-    allow_extra_columns: bool,
-    cloud_options: *const polars_cloud_options_t,
-    out: *mut *mut polars_lazy_frame_t,
-) -> *const polars_error_t {
-    // See the matching comment on `scan_parquet` above: `scan_ipc` is also purely lazy DSL node
-    // construction, but is guarded as defense-in-depth the same way.
-    guard_error(|| {
-        let path = tri!(read_str(path, pathlen));
-        let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
-        let sources = ScanSources::Paths(std::iter::once(PlRefPath::new(path)).collect());
-        *out = make_lazy_frame(tri!(scan_ipc(
-            sources,
-            cloud_options,
-            n_rows,
-            tri!(read_opt_str(row_index_name, row_index_name_len)),
-            row_index_offset,
-            rechunk,
-            cache,
-            glob,
-            tri!(read_opt_str(include_file_paths, include_file_paths_len)),
-            hive_partitioning,
-            allow_missing_columns,
-            allow_extra_columns,
-        )));
-        std::ptr::null()
-    })
-}
-
-/// [`polars_lazy_frame_scan_ipc`] of the files at `n_paths` paths. If `paths` is null, the file is the
+/// Scans the IPC files at `n_paths` paths. If `paths` is null, the file is the
 /// `datalen` bytes in memory at `data`.
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_scan_ipc_sources(
@@ -769,51 +577,8 @@ unsafe fn scan_ipc(
     LazyFrame::scan_ipc_sources(sources, IpcScanOptions::default(), unified_scan_args)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_scan_ndjson(
-    path: *const u8,
-    pathlen: usize,
-    n_rows: *const usize,
-    row_index_name: *const u8,
-    row_index_name_len: usize,
-    row_index_offset: u32,
-    infer_schema_length: *const usize,
-    ignore_errors: bool,
-    low_memory: bool,
-    rechunk: bool,
-    include_file_paths: *const u8,
-    include_file_paths_len: usize,
-    cloud_options: *const polars_cloud_options_t,
-    out: *mut *mut polars_lazy_frame_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        polars_lazy_frame_scan_ndjson_with_options(
-            &path,
-            &pathlen,
-            1,
-            std::ptr::null(),
-            0,
-            n_rows,
-            row_index_name,
-            row_index_name_len,
-            row_index_offset,
-            infer_schema_length,
-            ignore_errors,
-            low_memory,
-            rechunk,
-            include_file_paths,
-            include_file_paths_len,
-            std::ptr::null(),
-            std::ptr::null(),
-            cloud_options,
-            out,
-        )
-    })
-}
-
-/// [`polars_lazy_frame_scan_ndjson`] with more options, and for the files at `n_paths` paths. If `paths` is
-/// null, the file is the `datalen` bytes in memory at `data`. `schema` and `schema_overrides` are frames whose columns have the names and
-/// types to read the file as, or null: the first for all of its columns, the second for some of them.
+/// Scans the NDJSON files at `n_paths` paths. If `paths` is null, the file is the `datalen` bytes in memory at
+/// `data`. `schema` and `schema_overrides` are frames whose columns have the names and types to read the file as, or null: the first for all of its columns, the second for some of them.
 /// Their rows don't matter.
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_scan_ndjson_with_options(

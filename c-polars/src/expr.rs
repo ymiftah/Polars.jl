@@ -70,7 +70,6 @@ gen_literal_get!(polars_expr_literal_i64, Int64, i64);
 gen_literal_get!(polars_expr_literal_u32, UInt32, u32);
 gen_literal_get!(polars_expr_literal_u64, UInt64, u64);
 gen_literal_get!(polars_expr_literal_f32, Float32, f32);
-gen_literal_get!(polars_expr_literal_f64, Float64, f64);
 
 expr_fn!(
     /// An `Int128`, or a `UInt128` if it isn't `signed`, from its upper and lower half.
@@ -877,30 +876,8 @@ try_expr_fn!(
     }
 );
 
-expr_fn!(polars_expr_sort_by(
-    expr: Expr,
-    by: *const *const polars_expr_t,
-    n_by: usize,
-    descending: *const bool,
-    nulls_last: bool,
-    maintain_order: bool,
-) => {
-    let by = read_exprs(by, n_by);
-    let descending = read_bool_mask(descending, n_by);
-    expr.sort_by(
-        by,
-        SortMultipleOptions {
-            descending,
-            nulls_last: std::iter::repeat_n(nulls_last, n_by).collect(),
-            maintain_order,
-            multithreaded: true,
-            limit: None,
-        },
-    )
-});
-
 expr_fn!(
-    /// As `polars_expr_sort_by`, but with a `nulls_last` for each of the `by`.
+    /// `descending` and `nulls_last` have a value for each of the `by`.
     polars_expr_sort_by_nulls_last(
         expr: Expr,
         by: *const *const polars_expr_t,
@@ -1307,7 +1284,7 @@ expr_fn!(
 );
 
 expr_fn!(
-    /// `Expr::sort` -- sorts `expr`'s own values (as opposed to `polars_expr_sort_by`, which sorts by
+    /// `Expr::sort` -- sorts `expr`'s own values (as opposed to `polars_expr_sort_by_nulls_last`, which sorts by
     /// a different key).
     polars_expr_sort(
         expr: Expr,
@@ -1351,7 +1328,7 @@ expr_fn!(
 );
 
 // `by` is one or more key expressions, and `descending` a mask of the same length, as in
-// `polars_expr_sort_by`.
+// `polars_expr_sort_by_nulls_last`.
 expr_fn!(polars_expr_top_k_by(
     expr: Expr,
     k: Expr,

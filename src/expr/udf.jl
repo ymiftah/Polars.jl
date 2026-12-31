@@ -362,11 +362,10 @@ function _map_columns(
     end
     # From here on it is Rust that calls `release`, also if this fails.
     out = GC.@preserve exprs udf begin
-        arguments = (
+        polars_expr_map_columns(
             expr_ptrs, length(expr_ptrs), call, release, pointer_from_objref(udf),
-            something(empty_result, C_NULL), elementwise, returns_scalar,
+            something(empty_result, C_NULL), elementwise, returns_scalar, expand
         )
-        expand ? polars_expr_map_columns(arguments..., true) : polars_expr_map_batches(arguments...)
     end
     return Expr(out)
 end

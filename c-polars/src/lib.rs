@@ -162,8 +162,9 @@ macro_rules! expr_fn_impl {
         pub unsafe extern "C" fn $n($df: *mut $crate::types::polars_lazy_frame_t, $($sig)*) {
             $($bind)*
             let plan = &mut (*$df).inner;
-            // The plan is moved out and the new one moved in, which saves a clone. See the comment in
-            // `polars_lazy_frame_sort`: this is only sound as long as it is not inside of `guard_error`.
+            // The plan is moved out and the new one moved in, which saves a clone. This is only sound as long
+            // as it is not inside of `guard_error`: a panic in between ends the process, while an error would
+            // leave the caller with an empty frame.
             let $df: ::polars::prelude::LazyFrame = std::mem::take(plan);
             *plan = $body;
         }
@@ -269,8 +270,8 @@ fn load_unknown_extension_types_as_storage() {
 /// What this *cannot* cover is the entry points with no error channel: those returning a handle,
 /// `usize`, `bool`, or a `#[repr(C)]` enum by value, plus the void in-place mutators. A panic in
 /// any of those still aborts the host process. That is why `polars_value_type_t::from_any_value`
-/// and `polars_value_list_type` guard `AnyValue::dtype()`'s known Categorical/Enum panic by hand:
-/// both return an enum by value, so there is nothing to report an error through. Giving such a
+/// guards `AnyValue::dtype()`'s known Categorical/Enum panic by hand:
+/// it returns an enum by value, so there is nothing to report an error through. Giving such a
 /// function an error channel is an ABI change -- until then, an operation known to be able to
 /// panic must not be exposed through an infallible signature.
 pub(crate) fn guard_error<F>(f: F) -> *const polars_error_t
