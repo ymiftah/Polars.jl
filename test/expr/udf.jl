@@ -152,11 +152,15 @@ end
 end
 
 @testset "a function lives as long as something refers to it" begin
-    function none_left(map_with, f)
+    # A function of its own, as one that is still running can keep the last of its values alive.
+    @noinline function some_queries(map_with, f)
         for i in 1:50
             expr = map_with(f(i), col("x"); return_type = Int64)
             collect(select(lazy(DataFrame((; x = [1]))), expr))
         end
+    end
+    function none_left(map_with, f)
+        some_queries(map_with, f)
         GC.gc()
         GC.gc()
         return isempty(Polars.LIVE_UDFS)
