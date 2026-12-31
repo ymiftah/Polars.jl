@@ -243,6 +243,18 @@ impl<E: ToString> From<E> for Failed {
     }
 }
 
+/// Files can have columns with an extension type of Arrow, such as the periods of pandas or `arrow.uuid`. These become
+/// columns of what the type is stored as, as in Python. By default, polars has a type for them that few functions take.
+fn load_unknown_extension_types_as_storage() {
+    use polars::datatypes::extension;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        extension::set_unknown_extension_type_behavior(
+            extension::UnknownExtensionTypeBehavior::LoadAsStorage,
+        );
+    });
+}
+
 /// Runs `f`, converting a Rust panic into a `polars_error_t` instead of letting it unwind across
 /// the `extern "C"` boundary (which aborts the whole host process). Upstream polars still
 /// `panic!`s for some feature-gated / codec paths (see CLAUDE.md), and this turns those into a
@@ -265,6 +277,7 @@ pub(crate) fn guard_error<F>(f: F) -> *const polars_error_t
 where
     F: FnOnce() -> *const polars_error_t,
 {
+    load_unknown_extension_types_as_storage();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(ret) => ret,
         Err(payload) => {

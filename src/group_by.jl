@@ -213,7 +213,7 @@ in each group. `q` and `method` are those of [`quantile`](@ref) of an expression
 
 Note: `method` is what Python calls `interpolation`.
 """
-Statistics.quantile(gb::_AnyGroupBy, q; method::Symbol = :nearest) = agg(gb, quantile(col("*"), q; method))
+Statistics.quantile(gb::_AnyGroupBy, q; method::OptionName = :nearest) = agg(gb, quantile(col("*"), q; method))
 
 """
     all(gb::LazyGroupBy)::LazyFrame
@@ -300,6 +300,7 @@ function map_groups(f, gb::GroupBy)
     isempty(results) && throw(ArgumentError("cannot map_groups on a DataFrame without rows"))
     return concat(results)
 end
+map_groups(gb::GroupBy, f::Base.Callable) = map_groups(f, gb) # as in `gb.map_groups(f)`
 
 """
     group_by_dynamic(df::LazyFrame, index_column, group_by=[];
@@ -332,10 +333,10 @@ function group_by_dynamic(
         every,
         period = nothing,
         offset = "0ns",
-        closed::Symbol = :left,
-        label::Symbol = :left,
+        closed::OptionName = :left,
+        label::OptionName = :left,
         include_boundaries::Bool = false,
-        start_by::Symbol = :window_bound,
+        start_by::OptionName = :window_bound,
     )
     index_expr = _as_expr(index_column)
     group_by = _expr_vector((group_by,))
@@ -376,7 +377,7 @@ function rolling(
         group_by = group_by_,
         period,
         offset = nothing,
-        closed::Symbol = :right,
+        closed::OptionName = :right,
     )
     index_expr = _as_expr(index_column)
     group_by = _expr_vector((group_by,))

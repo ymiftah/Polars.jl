@@ -1,12 +1,13 @@
 """
-    _csv_byte(c::Char, name::Symbol)::UInt8
+    _csv_byte(c::CharLike, name::Symbol)::UInt8
 
 The single byte polars' CSV reader and writers take for `separator`/`quote_char`. Only ASCII is
 accepted: `UInt8(c)` would turn a character from U+0080 to U+00FF into its Latin-1 code (`'§'` into
 `0xA7`), a byte that never appears on its own in UTF-8 text, so a scan would silently find no
 separator and a write would produce invalid UTF-8.
 """
-function _csv_byte(c::Char, name::Symbol)
+function _csv_byte(c::CharLike, name::Symbol)
+    c = _only_char(c)
     isascii(c) || throw(
         ArgumentError("$name must be a single-byte ASCII character, got $(repr(c))")
     )
@@ -163,8 +164,8 @@ function scan_csv(
         row_index_name::Union{Nothing, AbstractString} = nothing,
         row_index_offset::Integer = 0,
         has_header::Bool = true,
-        separator::Char = ',',
-        quote_char::Union{Nothing, Char} = '"',
+        separator::CharLike = ',',
+        quote_char::Union{Nothing, CharLike} = '"',
         comment_prefix::Union{Nothing, AbstractString} = nothing,
         skip_rows::Integer = 0,
         skip_lines::Integer = 0,
@@ -174,7 +175,7 @@ function scan_csv(
         missing_is_null::Bool = true,
         truncate_ragged_lines::Bool = false,
         decimal_comma::Bool = false,
-        eol_char::Char = '\n',
+        eol_char::CharLike = '\n',
         try_parse_dates::Bool = false,
         infer_schema::Bool = true,
         infer_schema_length::Union{Nothing, Integer} = 100,
@@ -215,7 +216,7 @@ function scan_csv(
             _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
             _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_value)..., missing_is_null,
-            truncate_ragged_lines, try_parse_dates, Nullable(infer_schema_length), ignore_errors, low_memory,
+            truncate_ragged_lines, try_parse_dates, Nullable(_rows_to_infer(infer_schema_length)), ignore_errors, low_memory,
             rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns, overrides, new_names..., encoding,
         )
         more_options = (
@@ -231,12 +232,15 @@ function scan_csv(
     return LazyFrame(out)
 end
 
+# polars 0.55 reserves memory for as many rows as this, and ends the process if it can't have it.
+_rows_to_infer(n) = n !== nothing && n > 10_000_000 ? nothing : n
+
 """
     read_csv(source; columns=nothing, kwargs...)::DataFrame
 
 Reads a dataframe stored in a CSV file. `source` is a path, a list of paths, a `Vector{UInt8}` with the contents of a
-file, or an `IO` to read them from. `columns` are those to read, by name or, counting from 0, by position. Accepts the
-same keyword options as [`scan_csv`](@ref).
+file, or an `IO` to read them from. `columns` are those to read, by name or, counting from 0, by position. They come in
+the order of the file. Accepts the same keyword options as [`scan_csv`](@ref).
 
 `encoding` can also be `"ascii"`, `"latin1"` (`"iso-8859-1"`), `"windows-1252"` (`"cp1252"`), `"iso-8859-15"`, `"utf-16"`,
 `"utf-16-le"` or `"utf-16-be"`. A single file is then converted to UTF-8 in memory before it is read. For any other
@@ -246,7 +250,15 @@ function read_csv(source; columns = nothing, encoding::Union{Symbol, AbstractStr
     if !(_encoding(encoding) isa Symbol)
         source, encoding = _decoded(source, encoding), :utf8
     end
-    return collect(_only_columns(scan_csv(source; encoding, kwargs...), columns))
+    lf = scan_csv(source; encoding, kwargs...)
+    return collect(columns === nothing ? lf : _in_order_of_file(lf, columns isa AbstractVector ? columns : [columns]))
+end
+
+"""The columns to read, in the order of the file: that of `columns` doesn't matter, as in Python."""
+function _in_order_of_file(lf::LazyFrame, columns)
+    all(column -> column isa Union{Integer, ColId}, columns) && !isempty(columns) || return _only_columns(lf, columns)
+    selectors = [column isa Integer ? Selectors.by_index(column) : Selectors._selector(column) for column in columns]
+    return select(lf, reduce(|, selectors))
 end
 
 """
@@ -289,11 +301,11 @@ function write_csv(
         io::IO, df::DataFrame;
         include_header::Bool = true,
         include_bom::Bool = false,
-        separator::Char = ',',
-        quote_char::Char = '"',
+        separator::CharLike = ',',
+        quote_char::CharLike = '"',
         null_value::Union{Nothing, AbstractString} = nothing,
         line_terminator::Union{Nothing, AbstractString} = nothing,
-        quote_style::Symbol = :necessary,
+        quote_style::OptionName = :necessary,
         date_format::Union{Nothing, AbstractString} = nothing,
         time_format::Union{Nothing, AbstractString} = nothing,
         datetime_format::Union{Nothing, AbstractString} = nothing,
@@ -342,17 +354,17 @@ function sink_csv(
         lf::LazyFrame, path::String;
         include_header::Bool = true,
         include_bom::Bool = false,
-        separator::Char = ',',
-        quote_char::Char = '"',
+        separator::CharLike = ',',
+        quote_char::CharLike = '"',
         null_value::Union{Nothing, AbstractString} = nothing,
         line_terminator::Union{Nothing, AbstractString} = nothing,
-        quote_style::Symbol = :necessary,
+        quote_style::OptionName = :necessary,
         date_format::Union{Nothing, AbstractString} = nothing,
         time_format::Union{Nothing, AbstractString} = nothing,
         datetime_format::Union{Nothing, AbstractString} = nothing,
         float_precision::Union{Nothing, Integer} = nothing,
         decimal_comma::Bool = false,
-        compression::Symbol = :uncompressed,
+        compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         mkdir::Bool = false,
         maintain_order::Bool = true,
@@ -389,17 +401,17 @@ function sink_csv(
         lf::LazyFrame, target::PartitionByKey;
         include_header::Bool = true,
         include_bom::Bool = false,
-        separator::Char = ',',
-        quote_char::Char = '"',
+        separator::CharLike = ',',
+        quote_char::CharLike = '"',
         null_value::Union{Nothing, AbstractString} = nothing,
         line_terminator::Union{Nothing, AbstractString} = nothing,
-        quote_style::Symbol = :necessary,
+        quote_style::OptionName = :necessary,
         date_format::Union{Nothing, AbstractString} = nothing,
         time_format::Union{Nothing, AbstractString} = nothing,
         datetime_format::Union{Nothing, AbstractString} = nothing,
         float_precision::Union{Nothing, Integer} = nothing,
         decimal_comma::Bool = false,
-        compression::Symbol = :uncompressed,
+        compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         maintain_order::Bool = true,
         storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing

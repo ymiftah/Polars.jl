@@ -409,6 +409,21 @@ end
     @test_throws PolarsError of(rolling_rank(col("a"), 2; min_samples = 4))
 end
 
+@testset "rolling_rank: a window larger than the column" begin # polars 0.55 takes memory for the whole window
+    df = _rolled()
+    of(expr) = select(df, expr)[1]
+    for window in (10_000_001, 10^9, 4 * 10^9), center in (false, true), method in (:average, :min, :max, :dense)
+        huge = of(rolling_rank(col("a"), window, method; min_samples = 1, center))
+        same = of(rolling_rank(col("a"), 13, method; min_samples = 1, center)) # twice the column
+        @test isequal(huge, same) && eltype(huge) == eltype(same)
+        @test all(ismissing, of(rolling_rank(col("a"), window, method; center)))
+        @test isequal(select(df, rolling_rank(col("a"), window, method; min_samples = 1, center) |> over("n")), select(df, rolling_rank(col("a"), 13, method; min_samples = 1, center) |> over("n")))
+        @test isempty(select(head(df, 0), rolling_rank(col("a"), window, method; min_samples = 1, center))[1])
+    end
+    @test names(select(df, rolling_rank(col("a"), 10^9))) == ["a"]
+    @test_throws PolarsError of(rolling_rank(col("s"), 10^9))
+end
+
 @testset "rolling_skew / rolling_kurtosis" begin
     df = _rolled()
     of(expr) = collect(select(df, expr)[1])

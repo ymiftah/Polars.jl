@@ -205,3 +205,17 @@ end
     @test by(nulls_last = [false, true], descending = [false, true]) == [4, 2, 3, 1]
     @test_throws ArgumentError by(nulls_last = [true, false, true])
 end
+
+@testset "sort, top_k and bottom_k are stable only if asked, as in Python" begin
+    lf = lazy(DataFrame((; a = [1, 1, 2], b = [1, 2, 3])))
+    is_stable(lf) = contains(explain(lf; optimized = false), "maintain_order: true")
+    for f in (sort, (lf, by; options...) -> top_k(lf, 2, by; options...), (lf, by; options...) -> bottom_k(lf, 2, by; options...))
+        @test !is_stable(f(lf, "a")) && !is_stable(f(lf, "a"; stable = false)) && is_stable(f(lf, "a"; stable = true))
+    end
+    @test is_stable(sort(lf, "a"; maintain_order = true))
+    n = 100_000
+    df = DataFrame((; key = [i % 3 for i in 1:n], row = 1:n))
+    @test sort(df, "key"; stable = true)["row"] == [3:3:n; 1:3:n; 2:3:n]
+    @test sort(df, "key"; maintain_order = true)["row"] == [3:3:n; 1:3:n; 2:3:n]
+    @test sort(sort(df, "key"), "key", "row") == sort(df, "key"; stable = true)
+end

@@ -6,6 +6,7 @@
     datetime(year, month, day; hour=0, minute=0, second=0, microsecond=0,
              time_unit::Symbol=:us, time_zone::Union{Nothing,AbstractString}=nothing,
              ambiguous::AbstractString="raise")::Polars.Expr
+    datetime(year, month, day, hour, minute=0, second=0, microsecond=0; ...)::Polars.Expr
 
 Constructs a `DateTime` column from its components, each of which is a number, an expression or the name of a
 column. Distinct from [`cast_datetime`](@ref), which reinterprets/casts an existing value rather than building one from
@@ -16,7 +17,7 @@ Note: the output column is named `"datetime"`, not after the first argument.
 """
 function datetime(
         year, month, day; hour = 0, minute = 0, second = 0, microsecond = 0,
-        time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing,
+        time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing,
         ambiguous::AbstractString = "raise"
     )
     year = _column_or_value(year)
@@ -31,6 +32,8 @@ function datetime(
     )
     return Expr(out)
 end
+datetime(year, month, day, hour, minute = 0, second = 0, microsecond = 0; options...) =
+    datetime(year, month, day; hour, minute, second, microsecond, options...)
 
 export datetime
 
@@ -45,7 +48,7 @@ By default, `time_unit` is `:ns` if `nanoseconds` is given, and `:us` otherwise.
 """
 function duration(;
         weeks = 0, days = 0, hours = 0, minutes = 0, seconds = 0,
-        milliseconds = 0, microseconds = 0, nanoseconds = nothing, time_unit::Union{Nothing, Symbol} = nothing
+        milliseconds = 0, microseconds = 0, nanoseconds = nothing, time_unit::Union{Nothing, OptionName} = nothing
     )
     time_unit = something(time_unit, nanoseconds === nothing ? :us : :ns)
     nanoseconds = something(nanoseconds, 0)
@@ -106,7 +109,8 @@ to *microseconds* first (`:s` x1_000_000, `:ms` x1_000) and always land on `Date
 second/sub-millisecond input; `:d` casts to `Date`, whose physical representation is already
 days-since-epoch.
 """
-function from_epoch(expr::ExprLike, time_unit::Symbol = :s)
+function from_epoch(expr::ExprLike, time_unit::OptionName = :s)
+    time_unit = Symbol(time_unit)
     if time_unit in (:ns, :us)
         return cast_datetime(expr; time_unit)
     elseif time_unit == :s
@@ -119,7 +123,7 @@ function from_epoch(expr::ExprLike, time_unit::Symbol = :s)
         error("unknown time_unit $time_unit, expected one of (:ns, :us, :ms, :s, :d)")
     end
 end
-from_epoch(column::Union{AbstractString, Symbol}, time_unit::Symbol = :s) = from_epoch(_as_expr(column), time_unit)
+from_epoch(column::Union{AbstractString, Symbol}, time_unit::OptionName = :s) = from_epoch(_as_expr(column), time_unit)
 
 export from_epoch
 
@@ -181,7 +185,7 @@ See [`date_ranges`](@ref) for a range in each row.
 select(DataFrame(), date_range(Date(2024, 1, 1), Date(2024, 1, 31), Week(1)))
 ```
 """
-date_range(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::Symbol = :both) =
+date_range(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::OptionName = :both) =
     _range(API.polars_expr_date_range, start, stop, interval, closed)
 
 """
@@ -194,7 +198,7 @@ Create a column of date ranges: a `List` column, whose value in each row is the 
 with_columns(df, date_ranges("first_day", "last_day") |> alias("days"))
 ```
 """
-date_ranges(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::Symbol = :both) =
+date_ranges(start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::OptionName = :both) =
     _range(API.polars_expr_date_ranges, start, stop, interval, closed)
 
 _range(f, start, stop, interval, options...) =
@@ -216,8 +220,8 @@ single one; `stop` is named `end` upstream -- `end` is a reserved word in Julia.
 See [`datetime_ranges`](@ref) for a range in each row.
 """
 function datetime_range(
-        start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::Symbol = :both,
-        time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing
+        start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::OptionName = :both,
+        time_unit::Union{Nothing, OptionName} = nothing, time_zone::Union{Nothing, AbstractString} = nothing
     )
     # Without a column, there is only our own `:us`, and the released library doesn't have the function for one.
     values = !(start isa Union{ExprLike, ColId} || stop isa Union{ExprLike, ColId})
@@ -239,8 +243,8 @@ Create a column of datetime ranges: a `List` column, whose value in each row is 
 See [`datetime_range`](@ref) for the arguments, which are expressions, names of columns or values.
 """
 datetime_ranges(
-    start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::Symbol = :both,
-    time_unit::Union{Nothing, Symbol} = nothing, time_zone::Union{Nothing, AbstractString} = nothing
+    start, stop, every::DurationLike = "1d"; interval::DurationLike = every, closed::OptionName = :both,
+    time_unit::Union{Nothing, OptionName} = nothing, time_zone::Union{Nothing, AbstractString} = nothing
 ) = _range(
     API.polars_expr_datetime_ranges, start, stop, interval, closed,
     something(time_unit, _datetime_unit(interval), _SAME_UNIT), _str(time_zone)...
@@ -261,7 +265,7 @@ keyword. `start` and `stop` are `Dates.Time`s, or expressions or names of column
 
 See [`time_ranges`](@ref) for a range in each row.
 """
-time_range(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; interval::DurationLike = every, closed::Symbol = :both) =
+time_range(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; interval::DurationLike = every, closed::OptionName = :both) =
     _range(API.polars_expr_time_range, start, stop, _within_a_day(interval), closed)
 
 """
@@ -270,7 +274,7 @@ time_range(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; inte
 Create a column of time ranges: a `List` column, whose value in each row is the range from `start` to `stop`. See
 [`time_range`](@ref) for the arguments, which are expressions, names of columns or values.
 """
-time_ranges(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; interval::DurationLike = every, closed::Symbol = :both) =
+time_ranges(start = _DAY_START, stop = _DAY_END, every::DurationLike = "1h"; interval::DurationLike = every, closed::OptionName = :both) =
     _range(API.polars_expr_time_ranges, start, stop, _within_a_day(interval), closed)
 
 """The interval of a range of times, which polars would take for 0 if it has days."""
@@ -298,7 +302,7 @@ select(DataFrame(), linear_space(0, 1, 5))   # 0.0, 0.25, 0.5, 0.75, 1.0
 Note: `stop` is named `end` in Python, which is a reserved word in Julia. Its name for the column is that of
 `start`, as in Python, or `literal` for a value.
 """
-linear_space(start, stop, n = nothing; num_samples = _required(n, "num_samples"), closed::Symbol = :both) =
+linear_space(start, stop, n = nothing; num_samples = _required(n, "num_samples"), closed::OptionName = :both) =
     Expr(API.polars_expr_linear_space(_column_or_value(start), _column_or_value(stop), _column_or_value(num_samples), closed))
 
 """
@@ -308,7 +312,7 @@ Create a column of linearly-spaced sequences: a `List` column, whose value in ea
 [`linear_space`](@ref) of `start`, `stop` and `num_samples` there. With `as_array`, it is an `Array` column, and
 `num_samples` has to be a number.
 """
-linear_spaces(start, stop, n = nothing; num_samples = _required(n, "num_samples"), closed::Symbol = :both, as_array::Bool = false) = Expr(
+linear_spaces(start, stop, n = nothing; num_samples = _required(n, "num_samples"), closed::OptionName = :both, as_array::Bool = false) = Expr(
     API.polars_expr_linear_spaces(
         _column_or_value(start), _column_or_value(stop), _column_or_value(num_samples), closed, as_array
     )
@@ -342,6 +346,8 @@ const _WEEK_MASK = (true, true, true, true, true, false, false)
 
 """The C argument of a `week_mask`: 7 `Bool`s."""
 function _week_mask(week_mask)
+    week_mask isa AbstractString &&
+        throw(ArgumentError("`week_mask` is a vector of 7 `Bool`s, for Monday to Sunday, such as $_WEEK_MASK"))
     days = collect(Bool, week_mask)
     length(days) == 7 || throw(ArgumentError("`week_mask` must have 7 values, for Monday to Sunday, got $(length(days))"))
     any(days) || throw(ArgumentError("`week_mask` must have at least one business day"))

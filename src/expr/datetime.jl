@@ -1,5 +1,5 @@
 module Dt
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, _column_or_value, _duration_string, _holidays, _week_mask,
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, Expr, ExprLike, OptionName, _column_or_value, _duration_string, _holidays, _week_mask,
         _WEEK_MASK, cast, floor_div
     using Dates: Date, Period, CompoundPeriod
 
@@ -65,9 +65,9 @@ module Dt
     Number of `time_unit`s (one of `:ns`, `:us` (default), `:ms`) since the Unix epoch
     (1970-01-01) for each Date/Datetime value in `expr`.
     """
-    @wrap_expr_method timestamp(expr::Expr; time_unit::Symbol = :us) polars_expr_dt_timestamp curried = true
-    timestamp(expr::ExprLike, time_unit::Symbol) = timestamp(expr; time_unit)
-    timestamp(time_unit::Symbol) = timestamp(; time_unit)
+    @wrap_expr_method timestamp(expr::Expr; time_unit::OptionName = :us) polars_expr_dt_timestamp curried = true
+    timestamp(expr::ExprLike, time_unit::OptionName) = timestamp(expr; time_unit)
+    timestamp(time_unit::OptionName) = timestamp(; time_unit)
 
     export timestamp
 
@@ -78,9 +78,9 @@ module Dt
     data** accordingly (e.g. casting `:ms` to `:ns` multiplies each value by `1_000_000`). Compare
     [`with_time_unit`](@ref), which relabels without rescaling.
     """
-    @wrap_expr_method cast_time_unit(expr::Expr; time_unit::Symbol) polars_expr_dt_cast_time_unit curried = true
-    cast_time_unit(expr::ExprLike, time_unit::Symbol) = cast_time_unit(expr; time_unit)
-    cast_time_unit(time_unit::Symbol) = cast_time_unit(; time_unit)
+    @wrap_expr_method cast_time_unit(expr::Expr; time_unit::OptionName) polars_expr_dt_cast_time_unit curried = true
+    cast_time_unit(expr::ExprLike, time_unit::OptionName) = cast_time_unit(expr; time_unit)
+    cast_time_unit(time_unit::OptionName) = cast_time_unit(; time_unit)
 
     export cast_time_unit
 
@@ -91,7 +91,9 @@ module Dt
     data** -- e.g. reinterpreting values already at `:ms` as if they were `:ns`, changing what they
     mean rather than converting them. Compare [`cast_time_unit`](@ref), which rescales.
     """
-    @wrap_expr_method with_time_unit(expr::Expr; time_unit::Symbol) polars_expr_dt_with_time_unit curried = true
+    @wrap_expr_method with_time_unit(expr::Expr; time_unit::OptionName) polars_expr_dt_with_time_unit curried = true
+    with_time_unit(expr::ExprLike, time_unit::OptionName) = with_time_unit(expr; time_unit)
+    with_time_unit(time_unit::OptionName) = with_time_unit(; time_unit)
 
     export with_time_unit
 
@@ -102,9 +104,9 @@ module Dt
     `time_unit` (one of `:ns`, `:us` (default), `:ms`). `time` is a `Dates.Time`, or an expression or the name of
     a column with one for each row.
     """
-    combine(expr::ExprLike, time; time_unit::Symbol = :us) =
+    combine(expr::ExprLike, time; time_unit::OptionName = :us) =
         Expr(API.polars_expr_dt_combine(expr, _column_or_value(time), time_unit))
-    @curry combine(time; time_unit::Symbol = :us)
+    @curry combine(time; time_unit::OptionName = :us)
 
     export combine
 
@@ -118,7 +120,8 @@ module Dt
     millisecond timestamp by (floored) integer division, matching whole seconds/days since the
     epoch.
     """
-    function epoch(expr::ExprLike, time_unit::Symbol = :us)
+    function epoch(expr::ExprLike, time_unit::OptionName = :us)
+        time_unit = Symbol(time_unit)
         if time_unit in (:ns, :us, :ms)
             return timestamp(expr; time_unit)
         elseif time_unit == :s
@@ -130,6 +133,7 @@ module Dt
             error("unknown time_unit $time_unit, expected one of (:ns, :us, :ms, :s, :d)")
         end
     end
+    @curry epoch(time_unit::OptionName)
 
     export epoch
 
@@ -185,7 +189,7 @@ module Dt
     """
         replace_time_zone(expr::Polars.Expr, tz::Union{Nothing,String} = nothing;
                            ambiguous::Union{String,Polars.Expr} = "raise",
-                           non_existent::Symbol = :raise)::Polars.Expr
+                           non_existent::OptionName = :raise)::Polars.Expr
 
     Attaches, strips (`tz = nothing`), or re-attaches a time zone label to the expression's
     *local wall-clock* values -- unlike [`convert_time_zone`](@ref), which preserves the instant
@@ -197,7 +201,7 @@ module Dt
     """
     @wrap_expr_method replace_time_zone(
         expr::Expr, tz::Union{Nothing, AbstractString} = nothing;
-        ambiguous::Expr = "raise", non_existent::Symbol = :raise
+        ambiguous::Expr = "raise", non_existent::OptionName = :raise
     ) polars_expr_dt_replace_time_zone curried = true
 
     export replace_time_zone
@@ -225,11 +229,11 @@ module Dt
       `:forward` to the next or `:backward` to the previous business day before adding.
     """
     function add_business_days(
-            expr::ExprLike, n; week_mask = _WEEK_MASK, holidays = Date[], roll::Symbol = :raise
+            expr::ExprLike, n; week_mask = _WEEK_MASK, holidays = Date[], roll::OptionName = :raise
         )
         return Expr(API.polars_expr_dt_add_business_days(expr, _column_or_value(n), _week_mask(week_mask), _holidays(holidays), roll))
     end
-    @curry add_business_days(n; week_mask = _WEEK_MASK, holidays = Date[], roll::Symbol = :raise)
+    @curry add_business_days(n; week_mask = _WEEK_MASK, holidays = Date[], roll::OptionName = :raise)
 
     """
         is_business_day(expr::Polars.Expr; week_mask=(true, true, true, true, true, false, false),

@@ -117,3 +117,15 @@ end
     @test sprint(glimpse, DataFrame((;))) == "Rows: 0\nColumns: 0\n"
     @test_throws ArgumentError glimpse(devnull, df; max_colname_length = 0)
 end
+
+@testset "describe: dates that are all missing" begin # their quantile is a panic of polars 0.55
+    for dates in (Union{Missing, Date}[missing, missing], Date[])
+        d = describe(DataFrame((; d = dates, x = dates .|> _ -> 1)))
+        @test d["statistic"] == ["count", "null_count", "mean", "std", "min", "25%", "50%", "75%", "max"]
+        @test isequal(d["d"], ["0", string(length(dates)), missing, missing, missing, missing, missing, missing, missing])
+    end
+    df = DataFrame((; d = Date.(2024, 1, [1, 4, 6, 10])))
+    quantiles(method) = collect(describe(df; interpolation = method)["d"])[6:8]
+    @test quantiles(:nearest) == ["2024-01-04", "2024-01-06", "2024-01-06"]
+    @test quantiles(:linear) == ["2024-01-03", "2024-01-05", "2024-01-07"]
+end

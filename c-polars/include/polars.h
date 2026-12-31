@@ -1105,6 +1105,11 @@ const struct polars_expr_t *polars_expr_literal_f32(float value);
 const struct polars_expr_t *polars_expr_literal_f64(double value);
 
 /**
+ * An `Int128`, or a `UInt128` if it isn't `signed`, from its upper and lower half.
+ */
+const struct polars_expr_t *polars_expr_literal_128_bits(uint64_t high, uint64_t low, bool signed_);
+
+/**
  * An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the
  * integer or float column it is combined with, or a wider one if it doesn't fit in there.
  */
@@ -1421,6 +1426,13 @@ const struct polars_error_t *polars_expr_time_range(const struct polars_expr_t *
 const struct polars_expr_t *polars_expr_cast_decimal(const struct polars_expr_t *expr,
                                                      uintptr_t precision,
                                                      uintptr_t scale);
+
+/**
+ * Cast to `Int128`, or to `UInt128` if it isn't `signed`, which `polars_value_type_t` doesn't have.
+ */
+const struct polars_expr_t *polars_expr_cast_128_bits(const struct polars_expr_t *expr,
+                                                      bool signed_,
+                                                      bool strict);
 
 /**
  * Casts to `Categorical`, using the global category registry shared by every Categorical column

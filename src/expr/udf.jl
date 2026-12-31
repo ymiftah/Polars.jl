@@ -24,18 +24,19 @@ const EXITING = Threads.Atomic{Bool}(false)
 
 function _wait_for_queries_at_exit(exitcode)
     EXITING[] = true
-    # Here a function itself called `exit`, and its query can't end before the function does.
-    Threads.threadpool() === :foreign && return nothing
-    # Ctrl-C in a script, or another signal. Julia then calls this in the middle of whatever its main
-    # thread was doing, where any kind of waiting can hang.
-    if exitcode == 128
-        KILLED[] = true
-        return nothing
+    try
+        # Here a function itself called `exit`, and its query can't end before the function does.
+        Threads.threadpool() === :foreign && return nothing
+        # Ctrl-C in a script, or another signal. Julia then calls this in the middle of whatever its main
+        # thread was doing, where any kind of waiting can hang.
+        exitcode == 128 && return nothing
+        # One that was read in batches, and left before its end, could go on for long.
+        _stop_all_batches() || polars_interrupt_queries()
+        # Not forever, since the function may be waiting for something that won't happen anymore.
+        timedwait(() -> _stop_all_batches() && RUNNING_QUERIES[] == 0, 10; pollint = 0.01)
+    finally
+        ENDING[] = true
     end
-    # One that was read in batches, and left before its end, could go on for long.
-    _stop_all_batches() || polars_interrupt_queries()
-    # Not forever, since the function may be waiting for something that won't happen anymore.
-    timedwait(() -> _stop_all_batches() && RUNNING_QUERIES[] == 0, 10; pollint = 0.01)
     return nothing
 end
 
@@ -263,7 +264,7 @@ function _null_of(::Type{T}, option) where {T}
     T <: Dates.Period && !(T <: Union{Dates.Millisecond, Dates.Microsecond, Dates.Nanosecond}) && throw(
         ArgumentError("`$option`: a length of time in polars is a number of `Millisecond`s, `Microsecond`s or `Nanosecond`s, not of `$T`s")
     )
-    (T === DateTime || T <: Union{Dates.Period, Decimal{<:Any, <:Any}} || _plain_value_type_code(T) !== nothing) &&
+    (T === DateTime || T <: Union{Dates.Period, Decimal{<:Any, <:Any}, Int128, UInt128} || _plain_value_type_code(T) !== nothing) &&
         return cast(lit(missing), T; strict = false)
     T <: Enum && isconcretetype(T) && return cast_enum(lit(missing), T; strict = false)
     # The message of this one says what is wrong with `T`.
@@ -323,6 +324,7 @@ function map_batches(f, exprs::AbstractVector; kwargs...)
 end
 map_batches(f, expr; kwargs...) = map_batches(f, [_as_expr(expr)]; kwargs...)
 map_batches(f; kwargs...) = expr -> map_batches(f, expr; kwargs...)
+map_batches(expr::ExprLike, f::Base.Callable; kwargs...) = map_batches(f, expr; kwargs...) # as in `expr.map_batches(f)`
 
 export map_batches
 
@@ -445,6 +447,7 @@ map_elements(f, ::AbstractVector; kwargs...) = throw(
     )
 )
 map_elements(f; kwargs...) = expr -> map_elements(f, expr; kwargs...)
+map_elements(expr::ExprLike, f::Base.Callable; kwargs...) = map_elements(f, expr; kwargs...) # as in `expr.map_elements(f)`
 
 # As Julia values, a column of lists or strings can take many times the memory it does in polars.
 const MAP_BLOCK = 16_384

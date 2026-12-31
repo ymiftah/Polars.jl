@@ -87,7 +87,7 @@ function scan_parquet(
         n_rows::Union{Nothing, Integer} = nothing,
         row_index_name::Union{Nothing, AbstractString} = nothing,
         row_index_offset::Integer = 0,
-        parallel::Symbol = :auto,
+        parallel::OptionName = :auto,
         low_memory::Bool = false,
         rechunk::Bool = false,
         cache::Bool = true,
@@ -180,7 +180,7 @@ The `path::String` method is the same as [`sink_parquet`](@ref), and has all of 
 """
 function write_parquet(
         io::IO, df::DataFrame;
-        compression::Symbol = :zstd,
+        compression::OptionName = :zstd,
         compression_level::Union{Nothing, Integer} = nothing,
         statistics::Bool = true,
         row_group_size::Union{Nothing, Integer} = nothing,
@@ -227,7 +227,7 @@ also be one that the query reads.
 sink_parquet(df::DataFrame, path::String; kwargs...) = sink_parquet(lazy(df), path; kwargs...)
 function sink_parquet(
         lf::LazyFrame, path::String;
-        compression::Symbol = :zstd,
+        compression::OptionName = :zstd,
         compression_level::Union{Nothing, Integer} = nothing,
         statistics::Bool = true,
         row_group_size::Union{Nothing, Integer} = nothing,
@@ -272,7 +272,7 @@ Accepts the same `compression`/`compression_level`/`statistics`/`row_group_size`
 sink_parquet(df::DataFrame, target::PartitionByKey; kwargs...) = sink_parquet(lazy(df), target; kwargs...)
 function sink_parquet(
         lf::LazyFrame, target::PartitionByKey;
-        compression::Symbol = :zstd,
+        compression::OptionName = :zstd,
         compression_level::Union{Nothing, Integer} = nothing,
         statistics::Bool = true,
         row_group_size::Union{Nothing, Integer} = nothing,

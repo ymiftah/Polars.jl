@@ -412,3 +412,19 @@ end
     @test_throws ArgumentError read_csv([path, path]; encoding = "latin1")
     @test_throws "use `read_csv`" scan_csv(path; encoding = "latin1")
 end
+
+@testset "read_csv: the order of `columns` doesn't matter" begin # as in Python
+    data() = IOBuffer("a,b,c\n1,2,3\n")
+    for columns in (["c", "a"], [:c, "a"], [2, 0], [-1, "a"], ["^[ac]\$"])
+        @test read_csv(data(); columns) == DataFrame((; a = [1], c = [3]))
+    end
+    @test names(read_csv(data(); columns = [col("c"), col("a") |> alias("x")])) == ["c", "x"]
+    @test_throws PolarsError read_csv(data(); columns = ["c", "z"])
+end
+
+@testset "read_csv: more rows for the types than fit into memory" begin # polars 0.55 ended the process
+    for n in (10^9, typemax(Int))
+        @test read_csv(IOBuffer("a\n1\nx\n"); infer_schema_length = n) == DataFrame((; a = ["1", "x"]))
+        @test read_csv(IOBuffer("a\n1\n2\n"); infer_schema_length = n) == DataFrame((; a = [1, 2]))
+    end
+end

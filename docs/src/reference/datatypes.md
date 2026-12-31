@@ -13,7 +13,7 @@ using Polars, Dates, Tables
 | `Boolean` | `Bool` | `Union{Bool,Missing}` |
 | `Int8`, `Int16`, `Int32`, `Int64` | `Int8`, `Int16`, `Int32`, `Int64` | `Union{...,Missing}` |
 | `UInt8`, `UInt16`, `UInt32`, `UInt64` | `UInt8`, `UInt16`, `UInt32`, `UInt64` | `Union{...,Missing}` |
-| `Int128`, `UInt128` | `Int128`, `UInt128` (read-only) | `Union{...,Missing}` |
+| `Int128`, `UInt128` | `Int128`, `UInt128` | `Union{...,Missing}` |
 | `Float32`, `Float64` | `Float32`, `Float64` | `Union{...,Missing}` |
 | `String` (`Utf8`) | `String` | `Union{String,Missing}` |
 | `Binary` | `Vector{UInt8}` | `Union{Vector{UInt8},Missing}` |

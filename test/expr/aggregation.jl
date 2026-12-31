@@ -615,3 +615,15 @@ end
         @test_throws "lengths" collect(select(lazy(df), f(col("x"), sum(col("y"))) |> over("g")); engine)
     end
 end
+
+@testset "max_by / min_by by numbers of `when` ($engine)" for engine in (:in_memory, :streaming)
+    # These have no type of their own until the query runs.
+    df = DataFrame((; g = [1, 1, 2], x = [1, 2, 3], s = ["a", "b", "c"]))
+    for (high, low) in ((1, 0), (1.5, 0.5), (Int8(1), Int8(0)), (lit("b"), lit("a")))
+        by = when(col("s") == "b", high, low)
+        @test collect(select(lazy(df), max_by(col("x"), by), min_by(col("s"), by) |> alias("m")); engine)["x"] == [2]
+        groups = collect(agg(group_by(lazy(df), "g"; maintain_order = true), max_by(col("x"), by), min_by(col("s"), by)); engine)
+        @test groups["x"] == [2, 3] && groups["s"] == ["a", "c"]
+        @test collect(select(lazy(df), max_by(col("x"), by) |> over("g")); engine)["x"] == [2, 2, 3]
+    end
+end

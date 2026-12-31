@@ -56,7 +56,7 @@ The piped form `expr |> f(arguments...)` exists where the arguments can't be mis
 
 What comes first in a call is the column if it is an expression: `shift(col("qty"))` shifts `qty` by 1, as `.shift()` does. So with `|>`, the first argument can't be an expression. Give the name of a column, or write the call in full: `shift(col("qty"), col("n"))`.
 
-Options can be written with their name in Python, also where Julia has another one: `sort(df, "qty"; descending = true)` is `sort(df, "qty"; rev = true)`, and `innerjoin(df, other; on = "store")` is `innerjoin(df, other, "store")`. An error for a method, such as `col("qty").sum()`, says how it is written here.
+Options can be written with their name in Python, also where Julia has another one: `sort(df, "qty"; descending = true)` is `sort(df, "qty"; rev = true)`, and `innerjoin(df, other; on = "store")` is `innerjoin(df, other, "store")`. The value of an option can be a string, as in Python, or a `Symbol`: `fill_null(expr; strategy = "forward")` is `fill_null(expr; strategy = :forward)`. An error for a method, such as `col("qty").sum()`, says how it is written here.
 
 ## Names that differ
 
@@ -98,6 +98,7 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `df.unpivot(["a", "b"], index="id")` | `unpivot(df, ["a", "b"]; index = "id")` |
 | `df.pivot("k", index="id", values="v")` | `pivot(df, "k"; index = "id", values = "v")` |
 | `df.write_csv(path)` | `write_csv(df, path)`, or `write_csv(path, df)` |
+| `df.fill_null(strategy="forward")` | `fill_null(df; strategy = "forward")` |
 | `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `explode(col("a"))` |
 | `df.unique(subset=["a"])` | `unique(df, "a")`, or `unique(df; subset = ["a"])` |
 | `df.rename({"a": "x"})` | `rename(df, "a" => "x")` |

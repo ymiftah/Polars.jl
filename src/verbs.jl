@@ -46,7 +46,7 @@ With `maintain_order=true`, the order of kept rows is maintained; with `maintain
 default), the order of the kept rows may change.
 """
 Base.unique(df::DataFrame, subset...; kwargs...) = unique(lazy(df), subset...; kwargs...) |> _collect_eager(df)
-function Base.unique(lf::LazyFrame, columns...; subset = columns, keep::Symbol = :any, maintain_order::Bool = false)
+function Base.unique(lf::LazyFrame, columns...; subset = columns, keep::OptionName = :any, maintain_order::Bool = false)
     subset = _expr_vector(subset === nothing ? () : subset isa Tuple ? subset : (subset,))
     isempty(subset) && return LazyFrame(polars_lazy_frame_unique(lf, _names(String[])..., keep, maintain_order))
     if all(Meta.is_column, subset)
@@ -207,7 +207,7 @@ selects the mode:
 Several `Series` give one `Series` with the name of the first. They need the same type, and `how` has to be
 `:vertical`.
 """
-function concat(frames; how::Symbol = :vertical)
+function concat(frames; how::OptionName = :vertical)
     frames = [frame for frame in frames]
     isempty(frames) && throw(ArgumentError("concat needs at least one frame"))
     for F in (DataFrame, LazyFrame, Series)
@@ -215,14 +215,15 @@ function concat(frames; how::Symbol = :vertical)
     end
     throw(ArgumentError("concat takes only `DataFrame`s, only `LazyFrame`s or only `Series`, not $(join(unique(map(_type_name, frames)), ", ", " and "))"))
 end
-concat(frame::Union{DataFrame, LazyFrame, Series}, frames::Union{DataFrame, LazyFrame, Series}...; how::Symbol = :vertical) =
+concat(frame::Union{DataFrame, LazyFrame, Series}, frames::Union{DataFrame, LazyFrame, Series}...; how::OptionName = :vertical) =
     concat([frame, frames...]; how)
-function concat(series::Vector{Series}; how::Symbol = :vertical)
-    how === :vertical || throw(ArgumentError("concat: several `Series` can only have `how = :vertical`"))
+function concat(series::Vector{Series}; how::OptionName = :vertical)
+    Symbol(how) === :vertical || throw(ArgumentError("concat: several `Series` can only have `how = :vertical`"))
     return concat([_from_series([name(first(series))], Series[s]) for s in series])[1]
 end
 _type_name(x) = nameof(typeof(x))
-function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
+function concat(frames::Vector{DataFrame}; how::OptionName = :vertical)
+    how = Symbol(how)
     how in _ALIGN && return collect(_concat_aligned(map(lazy, frames), how))
     # As in `vstack`, any frame can follow one without columns.
     if how in (:vertical, :vertical_relaxed)
@@ -231,8 +232,8 @@ function concat(frames::Vector{DataFrame}; how::Symbol = :vertical)
     end
     return collect(concat(map(lazy, frames); how))
 end
-concat(frames::Vector{LazyFrame}; how::Symbol = :vertical) = how in _ALIGN ? _concat_aligned(frames, how) :
-    LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
+concat(frames::Vector{LazyFrame}; how::OptionName = :vertical) =
+    Symbol(how) in _ALIGN ? _concat_aligned(frames, Symbol(how)) : LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
 
 # `[df1; df2]` and `[df1 df2]` would be a vector and a matrix of frames.
 """
@@ -303,6 +304,7 @@ vstack(df::DataFrame, other::DataFrame) = DataFrame(polars_dataframe_vstack(df, 
 """
     fill_null(df::LazyFrame, value)::LazyFrame
     fill_null(df::DataFrame, value)::DataFrame
+    fill_null(df::Union{DataFrame,LazyFrame}; strategy::Symbol, limit::Union{Nothing,Integer}=nothing)
 
 Fill `null` values in `df` with `value`: a plain value, an `Expr`, or a `Symbol` naming a column.
 
@@ -329,6 +331,8 @@ function fill_null(df::LazyFrame, value)
     return with_columns(df, fill_null(Selectors.as_expr(columns | Selectors.by_dtype(Missing)), value))
 end
 fill_null(df::DataFrame, value) = fill_null(lazy(df), value) |> _collect_eager(df)
+fill_null(df::Union{DataFrame, LazyFrame}; strategy::OptionName, limit::Union{Nothing, Integer} = nothing) =
+    select(df, fill_null(col("*"); strategy, limit))
 
 """The columns of a frame that `fill_null` fills with a plain value like this one, or `nothing` if it
 is not restricted to some."""
@@ -482,7 +486,7 @@ Aggregate all the columns of `df` as their `q`-th quantile values (`q` an `Expr`
 literal in `[0, 1]`), using the given interpolation `method` (see the per-`Expr`
 [`Statistics.quantile`](@ref) for the choices).
 """
-Statistics.quantile(df::Union{DataFrame, LazyFrame}, q; method::Symbol = :nearest) =
+Statistics.quantile(df::Union{DataFrame, LazyFrame}, q; method::OptionName = :nearest) =
     _apply(API.polars_lazy_frame_quantile, df, _quantile_expr(q), method)
 
 """
@@ -656,10 +660,10 @@ This estimation is the sum of the size of its buffers and validity, including ne
 arrays may share buffers and bitmaps, so the size of two frames is not the sum of the sizes computed
 here. A sliced array reports the size of the whole buffer it is a slice of, so this is an upper bound.
 """
-function estimated_size(df::DataFrame, unit::Symbol = :b)
+function estimated_size(df::DataFrame, unit::OptionName = :b)
     size = Int(polars_dataframe_estimated_size(df))
-    scale = _enum_lookup(unit, "unit", :b => 1, :kb => 1024, :mb => 1024^2, :gb => 1024^3, :tb => 1024^4)
-    return unit === :b ? size : size / scale
+    scale = _enum_lookup(Symbol(unit), "unit", :b => 1, :kb => 1024, :mb => 1024^2, :gb => 1024^3, :tb => 1024^4)
+    return scale == 1 ? size : size / scale
 end
 
 export estimated_size

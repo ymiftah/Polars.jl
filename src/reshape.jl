@@ -116,7 +116,7 @@ end
 function pivot(
         lf::LazyFrame, on, positional_index = nothing, positional_values = nothing; on_columns,
         index = positional_index, values = positional_values, agg::Union{Nothing, Symbol, AbstractString, Expr} = nothing,
-        maintain_order::Bool = false, separator::AbstractString = "_", column_naming::Symbol = :auto
+        maintain_order::Bool = false, separator::AbstractString = "_", column_naming::OptionName = :auto
     )
     index === nothing && values === nothing &&
         throw(ArgumentError("pivot needs `index` or `values`, as in `pivot(df, on; index = \"id\", values = \"x\")`"))
@@ -157,9 +157,9 @@ when `by` is given (at some extra cost); if `false`, order is not guaranteed.
 """
 function upsample(
         df::DataFrame, time_column::ColId; by::Union{ColId, AbstractVector{<:ColId}} = String[],
-        group_by::Union{ColId, AbstractVector{<:ColId}} = by, every::DurationLike, stable::Bool = true
+        group_by::Union{ColId, AbstractVector{<:ColId}} = by, every::DurationLike, stable::Bool = true, maintain_order::Bool = stable
     )
-    out = polars_dataframe_upsample(df, _names(_name_vector(group_by))..., _str(String(time_column))..., _str(_duration_string(every))..., stable)
+    out = polars_dataframe_upsample(df, _names(_name_vector(group_by))..., _str(String(time_column))..., _str(_duration_string(every))..., maintain_order)
     return DataFrame(out)
 end
 
@@ -246,8 +246,9 @@ The new columns are called `"<column>_<number>"`, counting from 0.
 unstack(DataFrame((; x = 1:5)); step = 2)   # x_0 = [1, 2], x_1 = [3, 4], x_2 = [5, missing]
 ```
 """
-function unstack(df::DataFrame; step::Integer, how::Symbol = :vertical, columns = nothing, fill_values = missing)
+function unstack(df::DataFrame; step::Integer, how::OptionName = :vertical, columns = nothing, fill_values = missing)
     step > 0 || throw(ArgumentError("step must be positive, got $step"))
+    how = Symbol(how)
     how in (:vertical, :horizontal) ||
         throw(ArgumentError("unknown how $(repr(how)), expected one of (:vertical, :horizontal)"))
     columns === nothing || (df = select(df, columns))

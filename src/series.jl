@@ -44,6 +44,7 @@ function Series(name::Union{AbstractString, Symbol}, values)
     return df[name]
 end
 
+Base.cconvert(::Type{Ptr{polars_series_t}}, series::Series) = series # unlike any other array, see handles.jl
 Base.unsafe_convert(::Type{Ptr{polars_series_t}}, series::Series) = _handle_ptr(series)
 Base.deepcopy_internal(series::Series, ::IdDict) = series # see handles.jl
 
@@ -276,7 +277,7 @@ plain dtypes it agrees with `eltype(series)` (modulo `missing`-wrapping), but it
 cases the `Series{T}` type parameter can't represent on its own, e.g. Datetime (no time
 unit/timezone). A Categorical or an Enum has the code of a String. `select(df, Selectors.categorical())` finds them.
 """
-function dtype(series)
+function dtype(series::Series)
     return API.polars_series_type(series)
 end
 
@@ -285,7 +286,7 @@ end
 
 Returns the name of this polars series.
 """
-function name(series)
+function name(series::Series)
     ptr = Ref{Ptr{UInt8}}()
     return GC.@preserve series begin
         len = polars_series_name(series, ptr)

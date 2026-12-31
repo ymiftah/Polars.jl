@@ -10,9 +10,9 @@ _opt_cols(lf::Polars.LazyFrame) = _opt_cols(collect(lf))
         ("unique of a vector", (lf; options...) -> unique(lf, ["a"]; options...), :maintain_order, false),
         ("unique of all", (lf; options...) -> unique(lf; options...), :maintain_order, false),
         ("group_by", (lf; options...) -> agg(group_by(lf, "a"; options...), sum(col("b"))), :maintain_order, false),
-        ("sort", (lf; options...) -> sort(lf, "a"; options...), :stable, true),
-        ("top_k", (lf; options...) -> top_k(lf, 2, "a"; options...), :stable, true),
-        ("bottom_k", (lf; options...) -> bottom_k(lf, 2, "a"; options...), :stable, true),
+        ("sort", (lf; options...) -> sort(lf, "a"; options...), :stable, false),
+        ("top_k", (lf; options...) -> top_k(lf, 2, "a"; options...), :stable, false),
+        ("bottom_k", (lf; options...) -> bottom_k(lf, 2, "a"; options...), :stable, false),
         ("sort_by", (lf; options...) -> select(lf, sort_by(col("a"), "b"; options...)), :maintain_order, false),
         ("curried sort_by", (lf; options...) -> select(lf, col("a") |> sort_by("b"; options...)), :maintain_order, false),
     )

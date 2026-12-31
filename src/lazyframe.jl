@@ -65,8 +65,8 @@ documentation. Setting the environment variable
 `POLARS_FORCE_STREAMING` to `1` makes every query use the streaming engine, including the eager
 `DataFrame` operations and those that ask for `:in_memory`.
 """
-function Base.collect(df::LazyFrame; engine::Symbol = :default)
-    return _collect(df, engine, _can_wait_as_task())
+function Base.collect(df::LazyFrame; engine::OptionName = :default)
+    return _collect(df, Symbol(engine), _can_wait_as_task())
 end
 
 """
@@ -99,14 +99,14 @@ on the combined plan, meaning that diverging queries will run only once.
 `engine` is that of [`collect`](@ref). The frames come back in the order of `lazy_frames`.
 
 """
-function collect_all(lazy_frames::AbstractVector; engine::Symbol = :default)
+function collect_all(lazy_frames::AbstractVector; engine::OptionName = :default)
     frames = LazyFrame[
         frame isa LazyFrame ? frame :
             throw(ArgumentError("collect_all takes LazyFrames, got a $(typeof(frame)): use `lazy(df)`"))
             for frame in lazy_frames
     ]
     # See expr/udf.jl.
-    array = _can_wait_as_task() ? _collect_waiting(frames, engine) :
+    array = _can_wait_as_task() ? _collect_waiting(frames, Symbol(engine)) :
         polars_lazy_frame_collect_all(frames, length(frames), engine)
     result = _take_frames(array, length(frames))
     _collect_garbage_if_memory_grew()

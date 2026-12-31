@@ -49,7 +49,14 @@ end
     ArgumentError("a group-by has functions, not methods: write `$name(group_by(df, ...), ...)` for `df.group_by(...).$name(...)`")
 )
 
-for T in (:Expr, :Selector, :DataFrame, :LazyFrame, :GroupBy, :LazyGroupBy)
+@noinline _no_property(::Series, name::Symbol) = throw(
+    ArgumentError(
+        "a Series has functions, not methods: write `$name(series, ...)` for `series.$name(...)`. " *
+            "Some names differ from those of py-polars, see \"Coming from Python\" in the documentation"
+    )
+)
+
+for T in (:Expr, :Selector, :DataFrame, :LazyFrame, :GroupBy, :LazyGroupBy, :Series)
     @eval @inline Base.getproperty(x::$T, name::Symbol) =
         hasfield(typeof(x), name) ? getfield(x, name) : _no_property(x, name)
 end
@@ -76,11 +83,26 @@ const _OTHER_NAMES = Dict{Any, String}(
         "`Lists.get(expr, 0)` is the first value of each list. These functions count from 0",
 )
 
+# For these, Julia gets further than it should, and fails with an error about something else, or not at all.
+for (m, f, instead) in (
+        [(Dates, f, "`Dt.$f(expr)`") for f in (:year, :quarter, :month, :week, :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond)]...,
+        (Dates, :dayofweek, "`Dt.weekday(expr)`"), (Dates, :dayofyear, "`Dt.ordinal_day(expr)`"),
+        (Dates, :daysinmonth, "`Dt.days_in_month(expr)`"), (Dates, :isleapyear, "`Dt.is_leap_year(expr)`"),
+        (Base, :cumsum, "`cum_sum(expr)`"), (Base, :cumprod, "`cum_prod(expr)`"),
+        (Base, :lpad, "`Strings.pad_start(expr, length, fill)`"), (Base, :rpad, "`Strings.pad_end(expr, length, fill)`"),
+    )
+    # `lpad` and `rpad` of Julia have types for the length and the text.
+    for args in (f in (:lpad, :rpad) ? ([:(n::Integer)], [:(n::Integer), :(p::Union{AbstractChar, AbstractString})]) : ([:(args...)],))
+        @eval $m.$f(::ExprLike, $(args...); options...) =
+            throw(ArgumentError($("`$f` is a function of Julia for values. For an expression, it is $instead")))
+    end
+end
+
 """What to write for a keyword that `f` doesn't have, or `nothing`."""
 function _instead_of_keyword(f, keyword::Symbol)
     name = f isa Function ? nameof(f) : :f
     keyword in (:subset, :columns) && return "the columns as arguments: `$name(df, \"a\", \"b\")`"
-    keyword === :how && f !== concat && return "one function for each kind of join: `innerjoin`, `leftjoin`, `rightjoin`, " *
+    keyword === :how && f ∉ (concat, unstack, update) && return "one function for each kind of join: `innerjoin`, `leftjoin`, `rightjoin`, " *
         "`outerjoin`, `semijoin`, `antijoin` and `crossjoin`"
     keyword === :min_periods && return "`min_samples`"
     keyword === :corrected && return "`ddof`, which is 1 by default, and 0 for `corrected = false`"
@@ -99,6 +121,8 @@ _is_frame_type(T) = T isa Type && T <: Union{DataFrame, LazyFrame}
 function _method_hint(io::IO, exc, argtypes, kwargs)
     f = exc.f
     argtypes = collect(Any, argtypes)
+    # `eval` is a name that each module of Julia has already.
+    (f === Lists.eval || f === Arrays.eval) && return print(io, "\n\nThe `eval` of polars is called `apply` here: `Lists.apply(expr, element() * 2)`.")
     # Not an object that was called by mistake, such as a frame.
     f isa Union{Function, Type} || return nothing
     in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Selectors, Meta)

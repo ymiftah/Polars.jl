@@ -1,5 +1,5 @@
 module Lists
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, element, implode, API, Expr, ExprLike, _names
+    using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, element, implode, API, ColId, Expr, ExprLike, OptionName, _names
 
     @wrap_simple_ops begin
         gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::lengths, "Length of each list in `expr` (`null` list entries count, and a `null` list itself gives a `null` length -- an empty list gives `0`).")
@@ -10,7 +10,6 @@ module Lists
         gen_impl_expr_list!(polars_expr_list_sum, ListNameSpace::sum, "Sum of the values within each list of `expr`.")
         gen_impl_expr_list!(polars_expr_list_mean, ListNameSpace::mean, "Mean of the values within each list of `expr`.")
         gen_impl_expr_list!(polars_expr_list_reverse, ListNameSpace::reverse, "Reverses the element order within each list of `expr` (the list count/row order is unchanged -- compare the top-level [`reverse`](@ref), which reverses row order).")
-        gen_impl_expr_list!(polars_expr_list_unique, ListNameSpace::unique, "Distinct elements within each list of `expr` (order not guaranteed) -- see [`unique_stable`](@ref) to preserve first-occurrence order.")
         gen_impl_expr_list!(polars_expr_list_unique_stable, ListNameSpace::unique_stable, "Like [`unique`](@ref), but preserves each element's first-occurrence order within the list (more expensive).")
         gen_impl_expr_list!(polars_expr_list_first, ListNameSpace::first, "First element of each list in `expr`.")
         gen_impl_expr_list!(polars_expr_list_last, ListNameSpace::last, "Last element of each list in `expr`.")
@@ -126,7 +125,7 @@ module Lists
     first `n` elements of each list with `null`) or `:drop` (drops the first `n` elements instead,
     shortening each list).
     """
-    @wrap_expr_method diff(expr::Expr, n::Integer = 1; null_behavior::Symbol = :ignore) polars_expr_list_diff
+    @wrap_expr_method diff(expr::Expr, n::Integer = 1; null_behavior::OptionName = :ignore) polars_expr_list_diff curried = true
 
     # `n_unique` and the four set operations are exported by `@wrap_simple_ops` itself (generated in
     # the block at the top of this file), so they are deliberately absent from the manual lists here;
@@ -137,19 +136,30 @@ module Lists
     @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_list_all "Whether every element within each list of `expr` is `true`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, three-valued (Kleene) logic applies: a list with no `false` element but at least one `null` gives `null` instead of `true`."
 
     """
+        unique(expr::Polars.Expr; maintain_order::Bool=false)::Polars.Expr
+        unique(; maintain_order::Bool=false)::Base.Callable
+
+    Distinct elements within each list of `expr`, in any order. With `maintain_order`, they are in the order of their
+    first occurrences, as with [`unique_stable`](@ref), which takes longer.
+    """
+    unique(expr::ExprLike; maintain_order::Bool = false) =
+        maintain_order ? unique_stable(expr) : Expr(API.polars_expr_list_unique(expr))
+    @curry unique(; maintain_order::Bool = false)
+
+    """
         std(expr::Polars.Expr; ddof::Integer=1)::Polars.Expr
 
     Standard deviation of the values within each list of `expr`, with `ddof` degrees of freedom
     subtracted.
     """
-    @wrap_expr_method std(expr::Expr; ddof::Integer = 1) polars_expr_list_std
+    @wrap_expr_method std(expr::Expr; ddof::Integer = 1) polars_expr_list_std curried = true
 
     """
         var(expr::Polars.Expr; ddof::Integer=1)::Polars.Expr
 
     Variance of the values within each list of `expr`, with `ddof` degrees of freedom subtracted.
     """
-    @wrap_expr_method var(expr::Expr; ddof::Integer = 1) polars_expr_list_var
+    @wrap_expr_method var(expr::Expr; ddof::Integer = 1) polars_expr_list_var curried = true
 
     # Named `apply` rather than upstream's `eval` -- `eval`/`include` are reserved per-module names
     # in Julia and cannot be redefined. `reverse`/`unique`/`unique_stable` above are built from this
@@ -188,16 +198,26 @@ module Lists
     export to_array
 
     """
-        to_struct(expr::Polars.Expr, names::Vector{String})::Polars.Expr
-        to_struct(expr::Polars.Expr; upper_bound::Integer)::Polars.Expr
+        to_struct(expr::Polars.Expr, fields)::Polars.Expr
+        to_struct(expr::Polars.Expr; fields)::Polars.Expr
+        to_struct(expr::Polars.Expr; upper_bound::Integer, fields=nothing)::Polars.Expr
 
-    Converts a `List`-typed `expr` to a `Struct` column, one field per list position, named
-    `names[i]`, or `field_0`, `field_1`, ... for the first `upper_bound` positions. The number of fields has to be
-    known before the query runs: a row whose list is
+    Converts a `List`-typed `expr` to a `Struct` column, one field per list position. `fields` are their names, or a
+    function that returns the name for a position, counting from 0. Without them, the names are `field_0`, `field_1`, ...
+    for the first `upper_bound` positions. The number of fields has to be known before the query runs: a row whose list is
     shorter gets `missing` for the missing trailing fields; the extra elements of a longer one are dropped.
     """
-    to_struct(expr::ExprLike, names::Vector{String}) = Expr(API.polars_expr_list_to_struct(expr, _names(names)...))
-    to_struct(expr::ExprLike; upper_bound::Integer) = to_struct(expr, ["field_$i" for i in 0:(upper_bound - 1)])
+    to_struct(expr::ExprLike, names::AbstractVector{<:ColId}) = Expr(API.polars_expr_list_to_struct(expr, _names(names)...))
+    function to_struct(expr::ExprLike; fields = nothing, upper_bound::Union{Nothing, Integer} = nothing)
+        fields isa AbstractVector && return to_struct(expr, fields)
+        upper_bound === nothing && throw(
+            ArgumentError("to_struct: the names of the `fields` or their number, `upper_bound`, are needed before the query runs")
+        )
+        name = something(fields, i -> "field_$i")
+        return to_struct(expr, String[String(name(i)) for i in 0:(upper_bound - 1)])
+    end
+    to_struct(names::AbstractVector{<:ColId}) = expr -> to_struct(expr, names)
+    to_struct(; options...) = expr -> to_struct(expr; options...)
     export to_struct
 
     # `get`/`contains`/`head` are intentionally not exported -- they collide with

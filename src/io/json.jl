@@ -28,6 +28,8 @@ function read_json(
     schema = _schema_frame(schema, "schema")
     overrides = _schema_frame(schema_overrides, "schema_overrides")
     _check_source(source, nothing; several = false)
+    source isa AbstractString && isdir(_path(source)) &&
+        throw(ArgumentError("read_json reads a single file, and `$source` is a directory"))
     # The function of older libraries serves what it can.
     source isa InMemory || infer_schema_length != 100 || schema !== nothing || overrides !== nothing ||
         return DataFrame(polars_dataframe_read_json(_str(_path(source))...))

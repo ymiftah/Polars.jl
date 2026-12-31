@@ -74,3 +74,22 @@ end
         @test isequal(collect_schema(lazy(out)), collect_schema(lazy(c)))
     end
 end
+
+@testset "columns of Arrow extension types" begin
+    # They are read as the type that they are stored as, whether you ask for the column or not.
+    path = joinpath(mktempdir(), "a.arrow")
+    ids = [Base.UUID(1), Base.UUID(2)]
+    Arrow.write(path, (; n = [1, 2], symbol = [:x, :y], id = ids, char = ['a', 'b'], lists = [[:x], [:y, :x]]); file = true)
+    names_ = ["n", "symbol", "id", "char", "lists"]
+    @test names(read_ipc(path)) == collect(string.(collect_schema(scan_ipc(path)).names)) == names_
+    df = read_ipc(path; columns = ["n", "symbol", "char"])
+    @test df["n"] == [1, 2] && df["symbol"] == ["x", "y"]
+    for engine in (:in_memory, :streaming)
+        @test collect(select(scan_ipc(path), "n"); engine) == DataFrame((; n = [1, 2]))
+        @test isequal(collect(scan_ipc(path); engine), read_ipc(path))
+    end
+    @test isequal(read_ipc(read(path)), read_ipc(path))
+    copy = joinpath(mktempdir(), "a.parquet")
+    sink_parquet(scan_ipc(path), copy)
+    @test isequal(read_parquet(copy), read_ipc(path))
+end

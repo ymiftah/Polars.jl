@@ -463,7 +463,7 @@ end
     counts = value_counts(s; sort = true)
     @test names(counts) == ["v", "count"] && collect(counts["count"]) == [3, 1, 1] && counts["v"][1] == "b"
     @test names(value_counts(s; name = "n")) == ["v", "n"]
-    @test sum(value_counts(s; normalize = true)["count"]) ≈ 1
+    @test sum(value_counts(s; normalize = true)["proportion"]) ≈ 1
     @test n_unique(s) == 3 && n_unique(Series("v", Int[])) == 0
 end
 

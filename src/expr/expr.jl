@@ -69,6 +69,8 @@ end
 # These have no literal of their own, hence the cast, as for a `Date` below.
 Base.convert(::Type{Expr}, v::T) where {T <: Union{Int8, Int16, UInt8, UInt16}} =
     cast(convert(Expr, Int32(v)), T)
+Base.convert(::Type{Expr}, v::Union{Int128, UInt128}) =
+    Expr(API.polars_expr_literal_128_bits((v >> 64) % UInt64, v % UInt64, v isa Int128))
 Base.convert(::Type{Expr}, v::AbstractIrrational) = convert(Expr, Float64(v))
 function Base.convert(::Type{Expr}, v::Bool)
     out = polars_expr_literal_bool(v)
@@ -146,6 +148,7 @@ _instead_of(::Nothing) = ": use `missing` for a null, and `is_null` to find thes
 _instead_of(x::Symbol) = ": use `col($(repr(x)))` for the column, or $(repr(string(x))) for the string"
 _instead_of(::Real) = ": convert it to a type that polars has first, such as `Int64` or `Float64`"
 _instead_of(::Dates.Period) = ", as months and years differ in length. Add it to a column of dates instead"
+_instead_of(::Regex) = ": a pattern is a string with a regular expression of Rust, such as `raw\"\\d+\"` or `\"(?i)abc\"`"
 _instead_of(::Function) = ": use `map_batches` or `map_elements` to call it on a column"
 
 # Derived comparison DSL primitives -- polars' C ABI only wraps `eq`/`lt`/`gt` directly (see
@@ -185,23 +188,30 @@ export eq_missing, ne_missing
 #     with the `(E, Any)` method above and make `col("x") == missing` raise a `MethodError:
 #     ambiguous`. These route `missing` through `convert(Expr, missing)` -- a real DSL null
 #     literal -- so it participates in the DSL's own null-propagation instead of Julia's.
+#   - A comparison with the literal on the left is turned around, as Python does it: `2 < col("x")` is
+#     `col("x") > 2`, so that the result is called `x` and not `literal`.
 #
 # As in Python, a string is a value next to `+` and in a comparison, and the name of a column next to the others,
 # which polars doesn't have for strings.
-for (op, dsl, operand) in (
-        (:(==), :eq, :_value), (:!=, :_neq, :_value),
-        (:<, :(Base.lt), :_value), (:<=, :_le, :_value),
-        (:>, :gt, :_value), (:>=, :_ge, :_value),
-        (:+, :add, :_value), (:-, :sub, :_column_or_value), (:*, :mul, :_column_or_value),
-        (:/, :_true_div, :_column_or_value), (:^, :pow, :_column_or_value),
-        (:&, :and, :_column_or_value), (:|, :or, :_column_or_value),
+for (op, dsl, operand, turned) in (
+        (:(==), :eq, :_value, :(==)), (:!=, :_neq, :_value, :!=),
+        (:<, :(Base.lt), :_value, :>), (:<=, :_le, :_value, :>=),
+        (:>, :gt, :_value, :<), (:>=, :_ge, :_value, :<=),
+        (:+, :add, :_value, nothing), (:-, :sub, :_column_or_value, nothing), (:*, :mul, :_column_or_value, nothing),
+        (:/, :_true_div, :_column_or_value, nothing), (:^, :pow, :_column_or_value, nothing),
+        (:&, :and, :_column_or_value, nothing), (:|, :or, :_column_or_value, nothing),
     )
     @eval begin
         Base.$op(a::ExprLike, b::ExprLike) = $dsl(convert(Expr, a), convert(Expr, b))
         Base.$op(a::ExprLike, b) = $dsl(convert(Expr, a), $operand(b))
-        Base.$op(a, b::ExprLike) = $dsl($operand(a), convert(Expr, b))
         Base.$op(a::ExprLike, ::Missing) = $dsl(convert(Expr, a), convert(Expr, missing))
-        Base.$op(::Missing, b::ExprLike) = $dsl(convert(Expr, missing), convert(Expr, b))
+    end
+    if turned === nothing
+        @eval Base.$op(a, b::ExprLike) = $dsl($operand(a), convert(Expr, b))
+        @eval Base.$op(::Missing, b::ExprLike) = $dsl(convert(Expr, missing), convert(Expr, b))
+    else
+        @eval Base.$op(a, b::ExprLike) = $turned(b, a)
+        @eval Base.$op(::Missing, b::ExprLike) = $turned(b, missing)
     end
 end
 
@@ -523,7 +533,7 @@ raises a `PolarsError` when the query is run. If `false`, it becomes `missing`.
 """
 function cast(
         expr, dtype;
-        time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing,
+        time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing,
         strict::Bool = true
     )
     if dtype == DateTime
@@ -536,6 +546,8 @@ function cast(
         return cast_duration(expr; time_unit = :ms, strict)
     elseif dtype isa Type{<:Decimal}
         return _cast_decimal(expr, dtype; strict)
+    elseif dtype === Int128 || dtype === UInt128
+        return Expr(API.polars_expr_cast_128_bits(expr, dtype === Int128, strict))
     end
     dtype isa Type && Missing <: dtype && dtype !== Missing && dtype !== Any &&
         return cast(expr, nonmissingtype(dtype); time_unit, time_zone, strict)
@@ -570,13 +582,13 @@ implementation. `Datetime` needs its own entry point because `polars_value_type_
 - `strict`: whether a value that can't be cast raises an error (default) or becomes `missing`
 """
 function cast_datetime(
-        expr::ExprLike; time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing,
+        expr::ExprLike; time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing,
         strict::Bool = true
     )
     cast = strict ? API.polars_expr_strict_cast_datetime : API.polars_expr_cast_datetime
     return Expr(cast(expr, time_unit, _str(time_zone)...))
 end
-@curry cast_datetime(; time_unit::Symbol = :us, time_zone::Union{Nothing, AbstractString} = nothing, strict::Bool = true)
+@curry cast_datetime(; time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing, strict::Bool = true)
 
 """
     cast_duration(expr::Polars.Expr; time_unit::Symbol=:us, strict::Bool=true)::Polars.Expr
@@ -590,11 +602,11 @@ pass `time_unit` as a keyword.
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
 - `strict`: whether a value that can't be cast raises an error (default) or becomes `missing`
 """
-function cast_duration(expr::ExprLike; time_unit::Symbol = :us, strict::Bool = true)
+function cast_duration(expr::ExprLike; time_unit::OptionName = :us, strict::Bool = true)
     cast = strict ? API.polars_expr_strict_cast_duration : API.polars_expr_cast_duration
     return Expr(cast(expr, time_unit))
 end
-@curry cast_duration(; time_unit::Symbol = :us, strict::Bool = true)
+@curry cast_duration(; time_unit::OptionName = :us, strict::Bool = true)
 
 """
     cast_decimal(expr::Polars.Expr, precision::Integer, scale::Integer; strict::Bool=true)::Polars.Expr
@@ -1048,14 +1060,14 @@ Replaces every `null` value in `expr` using a fill *strategy* instead of a fixed
 !!! note "Has a curried form"
     The keyword-only method above, for `|>` pipelines.
 """
-function fill_null(expr::ExprLike; strategy::Union{Nothing, Symbol} = nothing, limit::Union{Nothing, Integer} = nothing)
+function fill_null(expr::ExprLike; strategy::Union{Nothing, OptionName} = nothing, limit::Union{Nothing, Integer} = nothing)
     if strategy === nothing
         limit === nothing || throw(ArgumentError("fill_null: `limit` is for a `strategy`, and there is none"))
         return x -> fill_null(x, expr) # `col("x") |> fill_null(col("y"))`
     end
     return Expr(API.polars_expr_fill_null_with_strategy(expr, strategy, Nullable(limit)))
 end
-@curry fill_null(; strategy::Symbol, limit::Union{Nothing, Integer} = nothing)
+@curry fill_null(; strategy::OptionName, limit::Union{Nothing, Integer} = nothing)
 
 """
     forward_fill(expr::Polars.Expr; limit::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -1100,7 +1112,7 @@ export shift_and_fill
 Rounds to `decimals` decimal places, which can also be given as `decimals` or `digits`, breaking ties according to `mode`: one of
 `:half_to_even` (default, banker's rounding), `:half_away_from_zero`, `:to_zero`.
 """
-Base.round(expr::ExprLike, places::Integer = 0; digits::Integer = places, decimals::Integer = digits, mode::Symbol = :half_to_even) =
+Base.round(expr::ExprLike, places::Integer = 0; digits::Integer = places, decimals::Integer = digits, mode::OptionName = :half_to_even) =
     Expr(API.polars_expr_round(expr, decimals, mode))
 
 @wrap_expr_method round_sig_figs(expr::Expr, digits::Integer) polars_expr_round_sig_figs "Round to a number of significant figures." curried = true
@@ -1202,8 +1214,9 @@ Note: a string is the name of a column. Use [`lit`](@ref) for the string itself:
 `is_between(col("name"), lit("a"), lit("f"))`.
 """
 @wrap_expr_method is_between(
-    expr::Expr, lower_bound::ColumnOrValue, upper_bound::ColumnOrValue; closed::Symbol = :both
+    expr::Expr, lower_bound::ColumnOrValue, upper_bound::ColumnOrValue; closed::OptionName = :both
 ) polars_expr_is_between curried = true
+is_between(expr::ExprLike, lower_bound, upper_bound, closed::OptionName) = is_between(expr, lower_bound, upper_bound; closed)
 
 export is_between
 
@@ -1289,7 +1302,7 @@ Without any `partition_by`, the whole frame is one group.
 """
 function over(
         expr::ExprLike, partition_by...;
-        mapping_strategy::Symbol = :group_to_rows,
+        mapping_strategy::OptionName = :group_to_rows,
         order_by = nothing,
         rev::Bool = false,
         descending::Bool = rev,
@@ -1446,10 +1459,11 @@ sorted already.
   the rightmost.
 - `descending`, or `rev`: whether `expr` is sorted in descending order.
 """
-function search_sorted(expr::ExprLike, element; side::Symbol = :any, rev::Bool = false, descending::Bool = rev)
+function search_sorted(expr::ExprLike, element; side::OptionName = :any, rev::Bool = false, descending::Bool = rev)
     return Expr(API.polars_expr_search_sorted(expr, convert(Expr, element), side, descending))
 end
 
+search_sorted(expr::ExprLike, element, side::OptionName; options...) = search_sorted(expr, element; side, options...)
 search_sorted(element; options...) = expr -> search_sorted(expr, element; options...)
 
 """
@@ -1776,7 +1790,8 @@ Fills `null`s by interpolating between the surrounding non-null values, using `m
 (default) or `:nearest`. Leading/trailing `null`s (with no non-null value on one side) remain
 `null`.
 """
-@wrap_expr_method interpolate(expr::Expr; method::Symbol = :linear) polars_expr_interpolate curried = true
+@wrap_expr_method interpolate(expr::Expr; method::OptionName = :linear) polars_expr_interpolate curried = true
+interpolate(expr::ExprLike, method::OptionName) = interpolate(expr; method)
 
 """
     interpolate_by(expr::Polars.Expr, by)::Polars.Expr
@@ -1800,7 +1815,7 @@ Computes the first discrete difference between shifted items (`expr[i] - expr[i 
 `null_behavior` is one of `:ignore` (default, pads the first `n` values with `null`) or `:drop`
 (drops the first `n` values instead).
 """
-@wrap_expr_method Base.diff(expr::Expr, n::ColumnOrValue = 1; null_behavior::Symbol = :ignore) polars_expr_diff
+@wrap_expr_method Base.diff(expr::Expr, n::ColumnOrValue = 1; null_behavior::OptionName = :ignore) polars_expr_diff
 
 # `to_lowercase`/`to_uppercase` are exported by `@wrap_simple_ops` itself (they're generated in
 # this file's block alongside `keep_name`), so they are deliberately absent here.

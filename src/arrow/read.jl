@@ -33,7 +33,7 @@ mutable struct ExportedArray
 end
 
 function release!(h::ExportedArray)
-    (h.released || KILLED[]) && return nothing
+    (h.released || ENDING[]) && return nothing
     h.released = true
     ref = Ref(h.carray)
     GC.@preserve ref _release_or_throw(h.carray.release, Base.unsafe_convert(Ptr{CArrowArray}, ref))

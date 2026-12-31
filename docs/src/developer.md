@@ -124,10 +124,11 @@ Julia never ends precompiling a package if a thread that it didn't start has run
 That is why `map_batches` passes no callback then, and its queries fail. `collect_batches` collects the whole result at
 once then, because its own thread could be the last to hold a column of Julia's, and call Julia to free it.
 
-If a signal ends Julia, such as Ctrl-C in a script, its main thread stops wherever it is, and runs the exit hooks and
-finalizers there. It may have been in the middle of `free`, or have a lock of ours. So `KILLED` in `src/handles.jl` makes
-the finalizers do nothing then, and `polars_batches_destroy` doesn't wait for a lock for long. Julia's own exit hooks can
-still hang there, rarely, with or without polars.
+When Julia ends, it runs the finalizers of all objects, also of those that other tasks go on using. So `ENDING` in
+`src/handles.jl` makes the finalizers do nothing from then on. If it is a signal that ends Julia, such as Ctrl-C in a
+script, its main thread stops wherever it is, and runs the exit hooks and finalizers there. It may have been in the middle
+of `free`, or have a lock of ours, which is why `polars_batches_destroy` doesn't wait for a lock for long. Julia's own exit
+hooks can still hang there, rarely, with or without polars.
 
 polars' own parallelism (rayon) is independent of Julia's thread pool: it's hard-enabled on the
 Rust side for the operations that support it, runs on rayon's own pool sized by

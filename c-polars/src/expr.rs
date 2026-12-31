@@ -18,8 +18,8 @@ use polars_plan::dsl::functions::{
     rolling_cov, spearman_rank_corr, sum_horizontal, time_range, time_ranges, DatetimeArgs,
     DurationArgs,
 };
-use polars_plan::dsl::DataTypeExpr;
-use polars_plan::prelude::Literal;
+use polars_plan::dsl::{new_column_udf, BaseColumnUdf, DataTypeExpr};
+use polars_plan::prelude::{FunctionOptions, Literal};
 use polars_plan::utils::expr_output_name;
 
 use crate::{
@@ -71,6 +71,18 @@ gen_literal_get!(polars_expr_literal_u32, UInt32, u32);
 gen_literal_get!(polars_expr_literal_u64, UInt64, u64);
 gen_literal_get!(polars_expr_literal_f32, Float32, f32);
 gen_literal_get!(polars_expr_literal_f64, Float64, f64);
+
+expr_fn!(
+    /// An `Int128`, or a `UInt128` if it isn't `signed`, from its upper and lower half.
+    polars_expr_literal_128_bits(high: u64, low: u64, signed: bool) => {
+        let value = (u128::from(high) << 64) | u128::from(low);
+        lit(if signed {
+            Scalar::new(DataType::Int128, AnyValue::Int128(value as i128))
+        } else {
+            Scalar::new(DataType::UInt128, AnyValue::UInt128(value))
+        })
+    }
+);
 
 expr_fn!(
     /// An integer without a type of its own, which is what `lit(1)` is in Rust: it takes the type of the
@@ -514,6 +526,14 @@ expr_fn!(
     polars_expr_cast_decimal(expr: Expr, precision: usize, scale: usize) => {
         let dtype = DataType::Decimal(precision, scale);
         cast(expr, dtype)
+    }
+);
+
+expr_fn!(
+    /// Cast to `Int128`, or to `UInt128` if it isn't `signed`, which `polars_value_type_t` doesn't have.
+    polars_expr_cast_128_bits(expr: Expr, signed: bool, strict: bool) => {
+        let dtype = if signed { DataType::Int128 } else { DataType::UInt128 };
+        if strict { expr.strict_cast(dtype) } else { expr.cast(dtype) }
     }
 );
 
@@ -2804,7 +2824,11 @@ fn one_value_per_row(by: Expr, expr: &Expr) -> Expr {
             Ok(by.into_column())
         },
         inputs,
-        |_, fields| Ok(fields[0].clone()),
+        |_, fields| {
+            // That of `when(...).then(1)` is still open, as `1` has no type of its own.
+            let dtype = fields[0].dtype().clone().materialize_unknown(true)?;
+            Ok(Field::new(fields[0].name().clone(), dtype))
+        },
     );
     if let Expr::AnonymousFunction { fmt_str, .. } = &mut by {
         **fmt_str = "one_value_per_row".into(); // for `explain`
@@ -2943,6 +2967,47 @@ c_enum! {
     }
 }
 
+/// The rolling rank with a window that is larger than most columns. polars 0.55 reserves memory for the whole window,
+/// and a failure to do so ends the process, so this takes no more than it needs to cover the column from each row.
+fn rolling_rank_in_large_window(
+    expr: Expr,
+    options: RollingOptionsFixedWindow,
+    is_average: bool,
+) -> Expr {
+    let dtype = if is_average {
+        DataType::Float64
+    } else {
+        IDX_DTYPE
+    };
+    let output_type = dtype.clone();
+    let function = move |columns: &mut [Column]| {
+        let column = std::mem::take(&mut columns[0]);
+        let series = column.as_materialized_series();
+        let mut options = options.clone();
+        options.window_size = options.window_size.min(2 * series.len() + 2);
+        if options.min_periods > series.len() {
+            options.min_periods = 0;
+            // An error if there is no rank for its type.
+            let _ = series.clear().rolling_rank(options)?;
+            return Ok(Column::full_null(
+                series.name().clone(),
+                series.len(),
+                &dtype,
+            ));
+        }
+        series.rolling_rank(options).map(Column::from)
+    };
+    let output_type = move |_: &Schema, fields: &[Field]| {
+        Ok(Field::new(fields[0].name().clone(), output_type.clone()))
+    };
+    Expr::AnonymousFunction {
+        input: vec![expr],
+        function: new_column_udf(BaseColumnUdf::new(function, output_type)),
+        options: FunctionOptions::length_preserving(),
+        fmt_str: Box::new("rolling_rank".into()),
+    }
+}
+
 expr_fn!(
     /// `seed` is only used by the method `random`, and may be null.
     polars_expr_rolling_rank(
@@ -2958,7 +3023,12 @@ expr_fn!(
             method: method.to_rolling_rank_method(),
             seed: seed.as_ref().copied(),
         });
-        expr.rolling_rank(options)
+        if window_size > 10_000_000 {
+            let is_average = matches!(method, polars_rolling_rank_method_t::PolarsRollingRankMethodAverage);
+            rolling_rank_in_large_window(expr, options, is_average)
+        } else {
+            expr.rolling_rank(options)
+        }
     }
 );
 
