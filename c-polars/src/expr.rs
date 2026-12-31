@@ -1,15 +1,13 @@
 use std::ffi::c_void;
 use std::io::Write;
-use std::ops::Neg;
 use std::sync::Arc;
 
-use polars::{lazy::dsl::string::StringNameSpace, lazy::dsl::ListNameSpace, prelude::*};
+use polars::prelude::*;
 use polars_compute::ewm::EWMOptions;
 use polars_compute::rolling::RollingRankMethod;
 use polars_core::series::ops::NullBehavior;
 use polars_ops::series::round::RoundMode;
 use polars_ops::series::InterpolationMethod;
-use polars_plan::dsl::dt::DateLikeNameSpace;
 use polars_plan::dsl::functions::{
     all_horizontal, any_horizontal, arg_sort_by, as_struct, business_day_count, coalesce,
     concat_arr, concat_list, concat_str, cov, cum_fold_exprs, date_range, date_ranges, datetime,
@@ -545,22 +543,16 @@ expr_fn!(
     }
 );
 
-macro_rules! gen_impl_expr {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(expr: Expr) => $t(expr));
-    };
-}
-
-gen_impl_expr!(polars_expr_sum, Expr::sum);
-gen_impl_expr!(polars_expr_product, Expr::product);
-gen_impl_expr!(polars_expr_mean, Expr::mean);
-gen_impl_expr!(polars_expr_median, Expr::median);
-gen_impl_expr!(polars_expr_min, Expr::min);
-gen_impl_expr!(polars_expr_max, Expr::max);
-gen_impl_expr!(polars_expr_arg_min, Expr::arg_min);
-gen_impl_expr!(polars_expr_arg_max, Expr::arg_max);
-gen_impl_expr!(polars_expr_nan_min, Expr::nan_min);
-gen_impl_expr!(polars_expr_nan_max, Expr::nan_max);
+expr_fn!(polars_expr_sum(expr: Expr) => expr.sum());
+expr_fn!(polars_expr_product(expr: Expr) => expr.product());
+expr_fn!(polars_expr_mean(expr: Expr) => expr.mean());
+expr_fn!(polars_expr_median(expr: Expr) => expr.median());
+expr_fn!(polars_expr_min(expr: Expr) => expr.min());
+expr_fn!(polars_expr_max(expr: Expr) => expr.max());
+expr_fn!(polars_expr_arg_min(expr: Expr) => expr.arg_min());
+expr_fn!(polars_expr_arg_max(expr: Expr) => expr.arg_max());
+expr_fn!(polars_expr_nan_min(expr: Expr) => expr.nan_min());
+expr_fn!(polars_expr_nan_max(expr: Expr) => expr.nan_max());
 
 expr_fn!(polars_expr_std(expr: Expr, ddof: u8) => expr.std(ddof));
 
@@ -901,33 +893,33 @@ expr_fn!(polars_expr_quantile(expr: Expr, quantile: Expr, method: polars_quantil
     expr.quantile(quantile, method.to_quantile_method())
 });
 
-gen_impl_expr!(polars_expr_floor, Expr::floor);
-gen_impl_expr!(polars_expr_ceil, Expr::ceil);
-gen_impl_expr!(polars_expr_abs, Expr::abs);
-gen_impl_expr!(polars_expr_cos, Expr::cos);
-gen_impl_expr!(polars_expr_sin, Expr::sin);
-gen_impl_expr!(polars_expr_tan, Expr::tan);
-gen_impl_expr!(polars_expr_cosh, Expr::cosh);
-gen_impl_expr!(polars_expr_sinh, Expr::sinh);
-gen_impl_expr!(polars_expr_tanh, Expr::tanh);
-gen_impl_expr!(polars_expr_arccos, Expr::arccos);
-gen_impl_expr!(polars_expr_arcsin, Expr::arcsin);
-gen_impl_expr!(polars_expr_arctan, Expr::arctan);
-gen_impl_expr!(polars_expr_arccosh, Expr::arccosh);
-gen_impl_expr!(polars_expr_arcsinh, Expr::arcsinh);
-gen_impl_expr!(polars_expr_arctanh, Expr::arctanh);
-gen_impl_expr!(polars_expr_cot, Expr::cot);
-gen_impl_expr!(polars_expr_degrees, Expr::degrees);
-gen_impl_expr!(polars_expr_radians, Expr::radians);
+expr_fn!(polars_expr_floor(expr: Expr) => expr.floor());
+expr_fn!(polars_expr_ceil(expr: Expr) => expr.ceil());
+expr_fn!(polars_expr_abs(expr: Expr) => expr.abs());
+expr_fn!(polars_expr_cos(expr: Expr) => expr.cos());
+expr_fn!(polars_expr_sin(expr: Expr) => expr.sin());
+expr_fn!(polars_expr_tan(expr: Expr) => expr.tan());
+expr_fn!(polars_expr_cosh(expr: Expr) => expr.cosh());
+expr_fn!(polars_expr_sinh(expr: Expr) => expr.sinh());
+expr_fn!(polars_expr_tanh(expr: Expr) => expr.tanh());
+expr_fn!(polars_expr_arccos(expr: Expr) => expr.arccos());
+expr_fn!(polars_expr_arcsin(expr: Expr) => expr.arcsin());
+expr_fn!(polars_expr_arctan(expr: Expr) => expr.arctan());
+expr_fn!(polars_expr_arccosh(expr: Expr) => expr.arccosh());
+expr_fn!(polars_expr_arcsinh(expr: Expr) => expr.arcsinh());
+expr_fn!(polars_expr_arctanh(expr: Expr) => expr.arctanh());
+expr_fn!(polars_expr_cot(expr: Expr) => expr.cot());
+expr_fn!(polars_expr_degrees(expr: Expr) => expr.degrees());
+expr_fn!(polars_expr_radians(expr: Expr) => expr.radians());
 
-gen_impl_expr!(polars_expr_sqrt, Expr::sqrt);
-gen_impl_expr!(polars_expr_cbrt, Expr::cbrt);
-gen_impl_expr!(polars_expr_sign, Expr::sign);
-gen_impl_expr!(polars_expr_exp, Expr::exp);
-gen_impl_expr!(polars_expr_log1p, Expr::log1p);
+expr_fn!(polars_expr_sqrt(expr: Expr) => expr.sqrt());
+expr_fn!(polars_expr_cbrt(expr: Expr) => expr.cbrt());
+expr_fn!(polars_expr_sign(expr: Expr) => expr.sign());
+expr_fn!(polars_expr_exp(expr: Expr) => expr.exp());
+expr_fn!(polars_expr_log1p(expr: Expr) => expr.log1p());
 
-gen_impl_expr!(polars_expr_rle, rle);
-gen_impl_expr!(polars_expr_rle_id, Expr::rle_id);
+expr_fn!(polars_expr_rle(expr: Expr) => rle(expr));
+expr_fn!(polars_expr_rle_id(expr: Expr) => expr.rle_id());
 
 /// `Expr::rle`, but the same code for both engines. The streaming one of polars 0.55 declares its
 /// struct as `value, len` and fills it as `len, value`, so that what follows takes the one for the
@@ -965,7 +957,7 @@ expr_fn!(polars_expr_clip(expr: Expr, min: Expr, max: Expr) => expr.clip(min, ma
 // `sub` -- that silently wraps on an unsigned column (e.g. `UInt8` `0-1` -> `255`) where
 // `Expr::neg` (via `FunctionExpr::Negate`) has its own per-dtype validation and correctly raises
 // instead (upstream `test_neg_unsigned_int`, live-verified both directions before writing this).
-gen_impl_expr!(polars_expr_neg, Neg::neg);
+expr_fn!(polars_expr_neg(expr: Expr) => -expr);
 
 expr_fn!(polars_expr_replace(expr: Expr, old: Expr, new: Expr) => expr.replace(old, new));
 
@@ -983,16 +975,16 @@ expr_fn!(polars_expr_replace_strict(
     expr.replace_strict(old, new, default, Option::<DataTypeExpr>::None)
 });
 
-gen_impl_expr!(polars_expr_n_unique, Expr::n_unique);
-gen_impl_expr!(polars_expr_unique, Expr::unique);
-gen_impl_expr!(polars_expr_unique_stable, Expr::unique_stable);
-gen_impl_expr!(polars_expr_is_duplicated, Expr::is_duplicated);
-gen_impl_expr!(polars_expr_is_unique, Expr::is_unique);
-gen_impl_expr!(polars_expr_is_first_distinct, Expr::is_first_distinct);
-gen_impl_expr!(polars_expr_is_last_distinct, Expr::is_last_distinct);
-gen_impl_expr!(polars_expr_count, Expr::count);
-gen_impl_expr!(polars_expr_first, Expr::first);
-gen_impl_expr!(polars_expr_last, Expr::last);
+expr_fn!(polars_expr_n_unique(expr: Expr) => expr.n_unique());
+expr_fn!(polars_expr_unique(expr: Expr) => expr.unique());
+expr_fn!(polars_expr_unique_stable(expr: Expr) => expr.unique_stable());
+expr_fn!(polars_expr_is_duplicated(expr: Expr) => expr.is_duplicated());
+expr_fn!(polars_expr_is_unique(expr: Expr) => expr.is_unique());
+expr_fn!(polars_expr_is_first_distinct(expr: Expr) => expr.is_first_distinct());
+expr_fn!(polars_expr_is_last_distinct(expr: Expr) => expr.is_last_distinct());
+expr_fn!(polars_expr_count(expr: Expr) => expr.count());
+expr_fn!(polars_expr_first(expr: Expr) => expr.first());
+expr_fn!(polars_expr_last(expr: Expr) => expr.last());
 
 expr_fn!(
     /// The aggregation form of `item()`: errors if the expression evaluates to `!= 1` values, unless
@@ -1003,20 +995,20 @@ expr_fn!(
     polars_expr_item(expr: Expr, allow_empty: bool) => expr.item(allow_empty)
 );
 
-gen_impl_expr!(polars_expr_not, Expr::not);
+expr_fn!(polars_expr_not(expr: Expr) => expr.not());
 
 expr_fn!(polars_expr_all(expr: Expr, ignore_nulls: bool) => expr.all(ignore_nulls));
 
 expr_fn!(polars_expr_any(expr: Expr, ignore_nulls: bool) => expr.any(ignore_nulls));
 
-gen_impl_expr!(polars_expr_is_finite, Expr::is_finite);
-gen_impl_expr!(polars_expr_is_infinite, Expr::is_infinite);
-gen_impl_expr!(polars_expr_is_nan, Expr::is_nan);
-gen_impl_expr!(polars_expr_is_null, Expr::is_null);
-gen_impl_expr!(polars_expr_is_not_null, Expr::is_not_null);
-gen_impl_expr!(polars_expr_null_count, Expr::null_count);
-gen_impl_expr!(polars_expr_drop_nans, Expr::drop_nans);
-gen_impl_expr!(polars_expr_drop_nulls, Expr::drop_nulls);
+expr_fn!(polars_expr_is_finite(expr: Expr) => expr.is_finite());
+expr_fn!(polars_expr_is_infinite(expr: Expr) => expr.is_infinite());
+expr_fn!(polars_expr_is_nan(expr: Expr) => expr.is_nan());
+expr_fn!(polars_expr_is_null(expr: Expr) => expr.is_null());
+expr_fn!(polars_expr_is_not_null(expr: Expr) => expr.is_not_null());
+expr_fn!(polars_expr_null_count(expr: Expr) => expr.null_count());
+expr_fn!(polars_expr_drop_nans(expr: Expr) => expr.drop_nans());
+expr_fn!(polars_expr_drop_nulls(expr: Expr) => expr.drop_nulls());
 
 expr_fn!(polars_expr_arg_sort(expr: Expr, descending: bool, nulls_last: bool) => {
     expr.arg_sort(descending, nulls_last)
@@ -1048,42 +1040,36 @@ expr_fn!(polars_expr_flatten(expr: Expr, empty_as_null: bool, keep_nulls: bool) 
     })
 });
 
-gen_impl_expr!(polars_expr_reverse, Expr::reverse);
+expr_fn!(polars_expr_reverse(expr: Expr) => expr.reverse());
 
-gen_impl_expr!(polars_expr_arg_unique, Expr::arg_unique);
-gen_impl_expr!(polars_expr_to_physical, Expr::to_physical);
-gen_impl_expr!(polars_expr_lower_bound, Expr::lower_bound);
-gen_impl_expr!(polars_expr_upper_bound, Expr::upper_bound);
+expr_fn!(polars_expr_arg_unique(expr: Expr) => expr.arg_unique());
+expr_fn!(polars_expr_to_physical(expr: Expr) => expr.to_physical());
+expr_fn!(polars_expr_lower_bound(expr: Expr) => expr.lower_bound());
+expr_fn!(polars_expr_upper_bound(expr: Expr) => expr.upper_bound());
 
-macro_rules! gen_impl_expr_binary {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(a: Expr, b: Expr) => $t(a, b));
-    };
-}
+expr_fn!(polars_expr_eq(a: Expr, b: Expr) => a.eq(b));
+expr_fn!(polars_expr_eq_missing(a: Expr, b: Expr) => a.eq_missing(b));
+expr_fn!(polars_expr_neq_missing(a: Expr, b: Expr) => a.neq_missing(b));
+expr_fn!(polars_expr_lt(a: Expr, b: Expr) => a.lt(b));
+expr_fn!(polars_expr_gt(a: Expr, b: Expr) => a.gt(b));
+expr_fn!(polars_expr_or(a: Expr, b: Expr) => a.or(b));
+expr_fn!(polars_expr_xor(a: Expr, b: Expr) => a.xor(b));
+expr_fn!(polars_expr_and(a: Expr, b: Expr) => a.and(b));
 
-gen_impl_expr_binary!(polars_expr_eq, Expr::eq);
-gen_impl_expr_binary!(polars_expr_eq_missing, Expr::eq_missing);
-gen_impl_expr_binary!(polars_expr_neq_missing, Expr::neq_missing);
-gen_impl_expr_binary!(polars_expr_lt, Expr::lt);
-gen_impl_expr_binary!(polars_expr_gt, Expr::gt);
-gen_impl_expr_binary!(polars_expr_or, Expr::or);
-gen_impl_expr_binary!(polars_expr_xor, Expr::xor);
-gen_impl_expr_binary!(polars_expr_and, Expr::and);
-
-gen_impl_expr_binary!(polars_expr_pow, Expr::pow);
-gen_impl_expr_binary!(polars_expr_add, core::ops::Add::add);
-gen_impl_expr_binary!(polars_expr_sub, core::ops::Sub::sub);
-gen_impl_expr_binary!(polars_expr_mul, core::ops::Mul::mul);
+expr_fn!(polars_expr_pow(a: Expr, b: Expr) => a.pow(b));
+expr_fn!(polars_expr_add(a: Expr, b: Expr) => a + b);
+expr_fn!(polars_expr_sub(a: Expr, b: Expr) => a - b);
+expr_fn!(polars_expr_mul(a: Expr, b: Expr) => a * b);
 // Not `core::ops::Div::div`: that is `RustDivide`, which floors integers and divides floats exactly.
 // These two are Python polars' `/` and `//`, which do one or the other whatever the dtype.
-gen_impl_expr_binary!(polars_expr_div, Expr::true_div);
-gen_impl_expr_binary!(polars_expr_floor_div, Expr::floor_div);
+expr_fn!(polars_expr_div(a: Expr, b: Expr) => a.true_div(b));
+expr_fn!(polars_expr_floor_div(a: Expr, b: Expr) => a.floor_div(b));
 
 // Single-sided clip -- the existing `polars_expr_clip` above only wraps the two-sided form.
-gen_impl_expr_binary!(polars_expr_clip_min, Expr::clip_min);
-gen_impl_expr_binary!(polars_expr_clip_max, Expr::clip_max);
+expr_fn!(polars_expr_clip_min(a: Expr, b: Expr) => a.clip_min(b));
+expr_fn!(polars_expr_clip_max(a: Expr, b: Expr) => a.clip_max(b));
 
-gen_impl_expr_binary!(polars_expr_bottom_k, Expr::bottom_k);
+expr_fn!(polars_expr_bottom_k(a: Expr, b: Expr) => a.bottom_k(b));
 
 expr_fn!(
     /// `shift(n, fill_value)` -- unlike the existing binary `shift(n)` (no fill), out-of-range rows
@@ -1093,8 +1079,8 @@ expr_fn!(
     }
 );
 
-gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null);
-gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan);
+expr_fn!(polars_expr_fill_null(a: Expr, b: Expr) => a.fill_null(b));
+expr_fn!(polars_expr_fill_nan(a: Expr, b: Expr) => a.fill_nan(b));
 
 expr_fn!(
     /// `limit` applies only to the `Backward`/`Forward` strategies and is ignored otherwise; a null
@@ -1109,11 +1095,7 @@ expr_fn!(
 );
 // The trailing `false` is `nulls_equal`: a null in `a` is not considered "in" a set containing
 // null (matching Polars' default `is_in`). Exposing this flag is a possible future extension.
-gen_impl_expr_binary!(polars_expr_is_in, |a, b| Expr::is_in(
-    a,
-    trimmed_lists(constant_list(b)),
-    false
-));
+expr_fn!(polars_expr_is_in(a: Expr, b: Expr) => a.is_in(trimmed_lists(constant_list(b)), false));
 
 /// The implode of a literal, as the literal that it comes to. Polars doesn't split a filter that has an
 /// aggregation in it, so none of its other conditions would get to the scan of a file either.
@@ -1146,15 +1128,15 @@ fn trimmed_lists(expr: Expr) -> Expr {
     )
 }
 
-gen_impl_expr_binary!(polars_expr_shift, Expr::shift);
-gen_impl_expr_binary!(polars_expr_pct_change, Expr::pct_change);
+expr_fn!(polars_expr_shift(a: Expr, b: Expr) => a.shift(b));
+expr_fn!(polars_expr_pct_change(a: Expr, b: Expr) => a.pct_change(b));
 
-gen_impl_expr_binary!(polars_expr_log, Expr::log);
-gen_impl_expr_binary!(polars_expr_rem, core::ops::Rem::rem);
-gen_impl_expr_binary!(polars_expr_top_k, Expr::top_k);
+expr_fn!(polars_expr_log(a: Expr, b: Expr) => a.log(b));
+expr_fn!(polars_expr_rem(a: Expr, b: Expr) => a % b);
+expr_fn!(polars_expr_top_k(a: Expr, b: Expr) => a.top_k(b));
 
-gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2);
-gen_impl_expr_binary!(polars_expr_dot, Expr::dot);
+expr_fn!(polars_expr_arctan2(a: Expr, b: Expr) => a.arctan2(b));
+expr_fn!(polars_expr_dot(a: Expr, b: Expr) => a.dot(b));
 
 expr_fn!(
     /// Infallible -- `Expr::entropy` only builds a plan node.
@@ -1349,19 +1331,13 @@ expr_fn!(polars_expr_bottom_k_by(
     expr.bottom_k_by(k, read_exprs(by, n_by), read_bool_mask(descending, n_by))
 });
 
-macro_rules! gen_impl_expr_list {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(a: Expr) => $t(a.list()));
-    };
-}
-
-gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::len);
-gen_impl_expr_list!(polars_expr_list_max, ListNameSpace::max);
-gen_impl_expr_list!(polars_expr_list_min, ListNameSpace::min);
-gen_impl_expr_list!(polars_expr_list_arg_max, ListNameSpace::arg_max);
-gen_impl_expr_list!(polars_expr_list_arg_min, ListNameSpace::arg_min);
-gen_impl_expr_list!(polars_expr_list_sum, ListNameSpace::sum);
-gen_impl_expr_list!(polars_expr_list_mean, ListNameSpace::mean);
+expr_fn!(polars_expr_list_lengths(a: Expr) => a.list().len());
+expr_fn!(polars_expr_list_max(a: Expr) => a.list().max());
+expr_fn!(polars_expr_list_min(a: Expr) => a.list().min());
+expr_fn!(polars_expr_list_arg_max(a: Expr) => a.list().arg_max());
+expr_fn!(polars_expr_list_arg_min(a: Expr) => a.list().arg_min());
+expr_fn!(polars_expr_list_sum(a: Expr) => a.list().sum());
+expr_fn!(polars_expr_list_mean(a: Expr) => a.list().mean());
 expr_fn!(polars_expr_list_reverse(a: Expr) => a.list().eval(element().reverse()));
 
 expr_fn!(polars_expr_list_unique(a: Expr) => a.list().eval(element().unique()));
@@ -1383,10 +1359,10 @@ expr_fn!(polars_expr_list_all(a: Expr, ignore_nulls: bool) => {
     a.list().agg(element().all(ignore_nulls))
 });
 
-gen_impl_expr_list!(polars_expr_list_first, ListNameSpace::first);
-gen_impl_expr_list!(polars_expr_list_last, ListNameSpace::last);
-gen_impl_expr_list!(polars_expr_list_median, ListNameSpace::median);
-gen_impl_expr_list!(polars_expr_list_drop_nulls, ListNameSpace::drop_nulls);
+expr_fn!(polars_expr_list_first(a: Expr) => a.list().first());
+expr_fn!(polars_expr_list_last(a: Expr) => a.list().last());
+expr_fn!(polars_expr_list_median(a: Expr) => a.list().median());
+expr_fn!(polars_expr_list_drop_nulls(a: Expr) => a.list().drop_nulls());
 
 expr_fn!(
     /// `Lists.eval`: runs `evaluation` once per row, with `element()` bound to that row's list values
@@ -1417,29 +1393,14 @@ expr_fn!(polars_expr_list_get(a: Expr, index: Expr, null_on_oob: bool) => {
     a.list().get(index, null_on_oob)
 });
 
-macro_rules! gen_impl_expr_binary_list {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(a: Expr, b: Expr) => $t(a.list(), b));
-    };
-}
-
-gen_impl_expr_binary_list!(polars_expr_list_head, ListNameSpace::head);
-gen_impl_expr_binary_list!(polars_expr_list_tail, ListNameSpace::tail);
-gen_impl_expr_binary_list!(polars_expr_list_shift, ListNameSpace::shift);
-gen_impl_expr_binary_list!(polars_expr_list_count_matches, ListNameSpace::count_matches);
-gen_impl_expr_binary_list!(polars_expr_list_union, ListNameSpace::union);
-gen_impl_expr_binary_list!(
-    polars_expr_list_set_difference,
-    ListNameSpace::set_difference
-);
-gen_impl_expr_binary_list!(
-    polars_expr_list_set_intersection,
-    ListNameSpace::set_intersection
-);
-gen_impl_expr_binary_list!(
-    polars_expr_list_set_symmetric_difference,
-    ListNameSpace::set_symmetric_difference
-);
+expr_fn!(polars_expr_list_head(a: Expr, b: Expr) => a.list().head(b));
+expr_fn!(polars_expr_list_tail(a: Expr, b: Expr) => a.list().tail(b));
+expr_fn!(polars_expr_list_shift(a: Expr, b: Expr) => a.list().shift(b));
+expr_fn!(polars_expr_list_count_matches(a: Expr, b: Expr) => a.list().count_matches(b));
+expr_fn!(polars_expr_list_union(a: Expr, b: Expr) => a.list().union(b));
+expr_fn!(polars_expr_list_set_difference(a: Expr, b: Expr) => a.list().set_difference(b));
+expr_fn!(polars_expr_list_set_intersection(a: Expr, b: Expr) => a.list().set_intersection(b));
+expr_fn!(polars_expr_list_set_symmetric_difference(a: Expr, b: Expr) => a.list().set_symmetric_difference(b));
 
 expr_fn!(polars_expr_list_std(a: Expr, ddof: u8) => a.list().std(ddof));
 
@@ -1600,53 +1561,29 @@ expr_fn!(
     }
 );
 
-macro_rules! gen_impl_expr_str {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(a: Expr) => $t(a.str()));
-    };
-}
+expr_fn!(polars_expr_str_to_uppercase(a: Expr) => a.str().to_uppercase());
+expr_fn!(polars_expr_str_to_lowercase(a: Expr) => a.str().to_lowercase());
+expr_fn!(polars_expr_str_to_titlecase(a: Expr) => a.str().to_titlecase());
+expr_fn!(polars_expr_str_len_bytes(a: Expr) => a.str().len_bytes());
+expr_fn!(polars_expr_str_reverse(a: Expr) => a.str().reverse());
+expr_fn!(polars_expr_str_len_chars(a: Expr) => a.str().len_chars());
+expr_fn!(polars_expr_str_escape_regex(a: Expr) => a.str().escape_regex());
 
-gen_impl_expr_str!(polars_expr_str_to_uppercase, StringNameSpace::to_uppercase);
-gen_impl_expr_str!(polars_expr_str_to_lowercase, StringNameSpace::to_lowercase);
-gen_impl_expr_str!(polars_expr_str_to_titlecase, StringNameSpace::to_titlecase);
-gen_impl_expr_str!(polars_expr_str_len_bytes, StringNameSpace::len_bytes);
-gen_impl_expr_str!(polars_expr_str_reverse, StringNameSpace::reverse);
-gen_impl_expr_str!(polars_expr_str_len_chars, StringNameSpace::len_chars);
-gen_impl_expr_str!(polars_expr_str_escape_regex, StringNameSpace::escape_regex);
+expr_fn!(polars_expr_str_starts_with(a: Expr, b: Expr) => a.str().starts_with(b));
+expr_fn!(polars_expr_str_ends_with(a: Expr, b: Expr) => a.str().ends_with(b));
+expr_fn!(polars_expr_str_contains_literal(a: Expr, b: Expr) => a.str().contains_literal(b));
 
-macro_rules! gen_impl_expr_binary_str {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(a: Expr, b: Expr) => $t(a.str(), b));
-    };
-}
-
-gen_impl_expr_binary_str!(polars_expr_str_starts_with, StringNameSpace::starts_with);
-gen_impl_expr_binary_str!(polars_expr_str_ends_with, StringNameSpace::ends_with);
-gen_impl_expr_binary_str!(
-    polars_expr_str_contains_literal,
-    StringNameSpace::contains_literal
-);
-
-gen_impl_expr_binary_str!(polars_expr_str_strip_chars, StringNameSpace::strip_chars);
-gen_impl_expr_binary_str!(polars_expr_str_strip_prefix, StringNameSpace::strip_prefix);
-gen_impl_expr_binary_str!(polars_expr_str_strip_suffix, StringNameSpace::strip_suffix);
-gen_impl_expr_binary_str!(polars_expr_str_split, StringNameSpace::split);
-gen_impl_expr_binary_str!(
-    polars_expr_str_split_inclusive,
-    StringNameSpace::split_inclusive
-);
-gen_impl_expr_binary_str!(polars_expr_str_extract_all, StringNameSpace::extract_all);
-gen_impl_expr_binary_str!(polars_expr_str_zfill, StringNameSpace::zfill);
-gen_impl_expr_binary_str!(polars_expr_str_head, StringNameSpace::head);
-gen_impl_expr_binary_str!(polars_expr_str_tail, StringNameSpace::tail);
-gen_impl_expr_binary_str!(
-    polars_expr_str_strip_chars_start,
-    StringNameSpace::strip_chars_start
-);
-gen_impl_expr_binary_str!(
-    polars_expr_str_strip_chars_end,
-    StringNameSpace::strip_chars_end
-);
+expr_fn!(polars_expr_str_strip_chars(a: Expr, b: Expr) => a.str().strip_chars(b));
+expr_fn!(polars_expr_str_strip_prefix(a: Expr, b: Expr) => a.str().strip_prefix(b));
+expr_fn!(polars_expr_str_strip_suffix(a: Expr, b: Expr) => a.str().strip_suffix(b));
+expr_fn!(polars_expr_str_split(a: Expr, b: Expr) => a.str().split(b));
+expr_fn!(polars_expr_str_split_inclusive(a: Expr, b: Expr) => a.str().split_inclusive(b));
+expr_fn!(polars_expr_str_extract_all(a: Expr, b: Expr) => a.str().extract_all(b));
+expr_fn!(polars_expr_str_zfill(a: Expr, b: Expr) => a.str().zfill(b));
+expr_fn!(polars_expr_str_head(a: Expr, b: Expr) => a.str().head(b));
+expr_fn!(polars_expr_str_tail(a: Expr, b: Expr) => a.str().tail(b));
+expr_fn!(polars_expr_str_strip_chars_start(a: Expr, b: Expr) => a.str().strip_chars_start(b));
+expr_fn!(polars_expr_str_strip_chars_end(a: Expr, b: Expr) => a.str().strip_chars_end(b));
 
 expr_fn!(polars_expr_str_replace_n(a: Expr, pat: Expr, value: Expr, literal: bool, n: i64) => {
     a.str().replace_n(pat, value, literal, n)
@@ -1809,57 +1746,39 @@ try_expr_fn!(
     }
 );
 
-macro_rules! gen_impl_expr_dt {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(a: Expr) => $t(a.dt()));
-    };
-}
-
-gen_impl_expr_dt!(polars_expr_dt_month_start, DateLikeNameSpace::month_start);
-gen_impl_expr_dt!(polars_expr_dt_month_end, DateLikeNameSpace::month_end);
-gen_impl_expr_dt!(
-    polars_expr_dt_days_in_month,
-    DateLikeNameSpace::days_in_month
-);
-gen_impl_expr_dt!(polars_expr_dt_year, DateLikeNameSpace::year);
-gen_impl_expr_dt!(polars_expr_dt_month, DateLikeNameSpace::month);
-gen_impl_expr_dt!(polars_expr_dt_day, DateLikeNameSpace::day);
-gen_impl_expr_dt!(polars_expr_dt_hour, DateLikeNameSpace::hour);
-gen_impl_expr_dt!(polars_expr_dt_minute, DateLikeNameSpace::minute);
-gen_impl_expr_dt!(polars_expr_dt_second, DateLikeNameSpace::second);
-gen_impl_expr_dt!(polars_expr_dt_weekday, DateLikeNameSpace::weekday);
-gen_impl_expr_dt!(polars_expr_dt_ordinal_day, DateLikeNameSpace::ordinal_day);
-gen_impl_expr_dt!(polars_expr_dt_week, DateLikeNameSpace::week);
-gen_impl_expr_dt!(polars_expr_dt_quarter, DateLikeNameSpace::quarter);
-gen_impl_expr_dt!(polars_expr_dt_millisecond, DateLikeNameSpace::millisecond);
-gen_impl_expr_dt!(polars_expr_dt_microsecond, DateLikeNameSpace::microsecond);
-gen_impl_expr_dt!(polars_expr_dt_nanosecond, DateLikeNameSpace::nanosecond);
+expr_fn!(polars_expr_dt_month_start(a: Expr) => a.dt().month_start());
+expr_fn!(polars_expr_dt_month_end(a: Expr) => a.dt().month_end());
+expr_fn!(polars_expr_dt_days_in_month(a: Expr) => a.dt().days_in_month());
+expr_fn!(polars_expr_dt_year(a: Expr) => a.dt().year());
+expr_fn!(polars_expr_dt_month(a: Expr) => a.dt().month());
+expr_fn!(polars_expr_dt_day(a: Expr) => a.dt().day());
+expr_fn!(polars_expr_dt_hour(a: Expr) => a.dt().hour());
+expr_fn!(polars_expr_dt_minute(a: Expr) => a.dt().minute());
+expr_fn!(polars_expr_dt_second(a: Expr) => a.dt().second());
+expr_fn!(polars_expr_dt_weekday(a: Expr) => a.dt().weekday());
+expr_fn!(polars_expr_dt_ordinal_day(a: Expr) => a.dt().ordinal_day());
+expr_fn!(polars_expr_dt_week(a: Expr) => a.dt().week());
+expr_fn!(polars_expr_dt_quarter(a: Expr) => a.dt().quarter());
+expr_fn!(polars_expr_dt_millisecond(a: Expr) => a.dt().millisecond());
+expr_fn!(polars_expr_dt_microsecond(a: Expr) => a.dt().microsecond());
+expr_fn!(polars_expr_dt_nanosecond(a: Expr) => a.dt().nanosecond());
 // Both ungated in polars-plan (no `#[cfg]`) -- unlike the `total_*` family below, no
 // `dtype-duration` feature is needed for these two.
-gen_impl_expr_dt!(polars_expr_dt_date, DateLikeNameSpace::date);
-gen_impl_expr_dt!(polars_expr_dt_time, DateLikeNameSpace::time);
-gen_impl_expr_dt!(polars_expr_dt_datetime, DateLikeNameSpace::datetime);
-gen_impl_expr_dt!(polars_expr_dt_iso_year, DateLikeNameSpace::iso_year);
-gen_impl_expr_dt!(polars_expr_dt_is_leap_year, DateLikeNameSpace::is_leap_year);
-gen_impl_expr_dt!(polars_expr_dt_century, DateLikeNameSpace::century);
-gen_impl_expr_dt!(polars_expr_dt_millennium, DateLikeNameSpace::millennium);
+expr_fn!(polars_expr_dt_date(a: Expr) => a.dt().date());
+expr_fn!(polars_expr_dt_time(a: Expr) => a.dt().time());
+expr_fn!(polars_expr_dt_datetime(a: Expr) => a.dt().datetime());
+expr_fn!(polars_expr_dt_iso_year(a: Expr) => a.dt().iso_year());
+expr_fn!(polars_expr_dt_is_leap_year(a: Expr) => a.dt().is_leap_year());
+expr_fn!(polars_expr_dt_century(a: Expr) => a.dt().century());
+expr_fn!(polars_expr_dt_millennium(a: Expr) => a.dt().millennium());
 // Gated `#[cfg(feature = "timezones")]` in polars-plan, not by anything of ours -- `timezones` is
 // already active (`c-polars/Cargo.toml`), same as `convert_time_zone`/`replace_time_zone` below.
-gen_impl_expr_dt!(
-    polars_expr_dt_base_utc_offset,
-    DateLikeNameSpace::base_utc_offset
-);
-gen_impl_expr_dt!(polars_expr_dt_dst_offset, DateLikeNameSpace::dst_offset);
+expr_fn!(polars_expr_dt_base_utc_offset(a: Expr) => a.dt().base_utc_offset());
+expr_fn!(polars_expr_dt_dst_offset(a: Expr) => a.dt().dst_offset());
 
-macro_rules! gen_impl_expr_binary_dt {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(a: Expr, b: Expr) => $t(a.dt(), b));
-    };
-}
-
-gen_impl_expr_binary_dt!(polars_expr_dt_truncate, DateLikeNameSpace::truncate);
-gen_impl_expr_binary_dt!(polars_expr_dt_round, DateLikeNameSpace::round);
-gen_impl_expr_binary_dt!(polars_expr_dt_offset_by, DateLikeNameSpace::offset_by);
+expr_fn!(polars_expr_dt_truncate(a: Expr, b: Expr) => a.dt().truncate(b));
+expr_fn!(polars_expr_dt_round(a: Expr, b: Expr) => a.dt().round(b));
+expr_fn!(polars_expr_dt_offset_by(a: Expr, b: Expr) => a.dt().offset_by(b));
 
 // Both variants are only ever produced on the Julia side (`@cenum`) and received here as a
 // C-ABI parameter value, never constructed by Rust itself -- a false positive for dead_code.
@@ -1972,43 +1891,13 @@ try_expr_fn!(polars_expr_dt_strftime(expr: Expr, format: *const u8, len: usize) 
     expr.dt().strftime(format)
 });
 
-/// `total_*` Duration-decomposition family (`total_days`/`total_hours`/`total_minutes`/
-/// `total_seconds`/`total_milliseconds`/`total_microseconds`/`total_nanoseconds`) -- each takes
-/// a `fractional` flag (whole-unit truncation vs. exact fractional value) and is otherwise
-/// identical in shape, so unlike `gen_impl_expr_dt!` above (no extra args) these get their own
-/// small macro rather than 7x hand-written boilerplate. Gated on `dtype-duration` in polars-plan
-/// (see c-polars/Cargo.toml and the gap-closure plan's Phase 5 sweep notes) -- also reached
-/// transitively via `dtype-slim` (part of the `polars` crate's own default features), so naming it
-/// in Cargo.toml is belt-and-suspenders explicitness (contrast `dtype-time`, which polars-ops does
-/// not get from any default and must be listed).
-macro_rules! gen_impl_expr_dt_fractional {
-    ($n:ident, $t:expr) => {
-        expr_fn!($n(a: Expr, fractional: bool) => $t(a.dt(), fractional));
-    };
-}
-
-gen_impl_expr_dt_fractional!(polars_expr_dt_total_days, DateLikeNameSpace::total_days);
-gen_impl_expr_dt_fractional!(polars_expr_dt_total_hours, DateLikeNameSpace::total_hours);
-gen_impl_expr_dt_fractional!(
-    polars_expr_dt_total_minutes,
-    DateLikeNameSpace::total_minutes
-);
-gen_impl_expr_dt_fractional!(
-    polars_expr_dt_total_seconds,
-    DateLikeNameSpace::total_seconds
-);
-gen_impl_expr_dt_fractional!(
-    polars_expr_dt_total_milliseconds,
-    DateLikeNameSpace::total_milliseconds
-);
-gen_impl_expr_dt_fractional!(
-    polars_expr_dt_total_microseconds,
-    DateLikeNameSpace::total_microseconds
-);
-gen_impl_expr_dt_fractional!(
-    polars_expr_dt_total_nanoseconds,
-    DateLikeNameSpace::total_nanoseconds
-);
+expr_fn!(polars_expr_dt_total_days(a: Expr, fractional: bool) => a.dt().total_days(fractional));
+expr_fn!(polars_expr_dt_total_hours(a: Expr, fractional: bool) => a.dt().total_hours(fractional));
+expr_fn!(polars_expr_dt_total_minutes(a: Expr, fractional: bool) => a.dt().total_minutes(fractional));
+expr_fn!(polars_expr_dt_total_seconds(a: Expr, fractional: bool) => a.dt().total_seconds(fractional));
+expr_fn!(polars_expr_dt_total_milliseconds(a: Expr, fractional: bool) => a.dt().total_milliseconds(fractional));
+expr_fn!(polars_expr_dt_total_microseconds(a: Expr, fractional: bool) => a.dt().total_microseconds(fractional));
+expr_fn!(polars_expr_dt_total_nanoseconds(a: Expr, fractional: bool) => a.dt().total_nanoseconds(fractional));
 
 try_expr_fn!(polars_expr_struct_field_by_name(a: Expr, name: *const u8, len: usize) => {
     let name = read_str(name, len)?;
@@ -2031,9 +1920,7 @@ try_expr_fn!(polars_expr_struct_rename_fields(
     a.struct_().rename_fields(names)
 });
 
-gen_impl_expr!(polars_expr_struct_json_encode, |e: Expr| e
-    .struct_()
-    .json_encode());
+expr_fn!(polars_expr_struct_json_encode(expr: Expr) => expr.struct_().json_encode());
 
 expr_fn!(
     /// Applies each of `fields` to the struct's selected field(s) in place (via `pl.field("x")...`
@@ -2550,16 +2437,13 @@ try_expr_fn!(
 );
 
 try_expr_fn!(polars_expr_mode(expr: Expr, maintain_order: bool) => expr.mode(maintain_order));
-gen_impl_expr!(polars_expr_approx_n_unique, Expr::approx_n_unique);
-gen_impl_expr!(polars_expr_unique_counts, Expr::unique_counts);
-gen_impl_expr!(polars_expr_peak_min, Expr::peak_min);
-gen_impl_expr!(polars_expr_peak_max, Expr::peak_max);
-gen_impl_expr!(
-    polars_expr_arg_where,
-    polars_plan::dsl::functions::arg_where
-);
-gen_impl_expr_binary!(polars_expr_index_of, Expr::index_of);
-gen_impl_expr_binary!(polars_expr_repeat_by, Expr::repeat_by);
+expr_fn!(polars_expr_approx_n_unique(expr: Expr) => expr.approx_n_unique());
+expr_fn!(polars_expr_unique_counts(expr: Expr) => expr.unique_counts());
+expr_fn!(polars_expr_peak_min(expr: Expr) => expr.peak_min());
+expr_fn!(polars_expr_peak_max(expr: Expr) => expr.peak_max());
+expr_fn!(polars_expr_arg_where(expr: Expr) => polars_plan::dsl::functions::arg_where(expr));
+expr_fn!(polars_expr_index_of(a: Expr, b: Expr) => a.index_of(b));
+expr_fn!(polars_expr_repeat_by(a: Expr, b: Expr) => a.repeat_by(b));
 
 try_expr_fn!(polars_expr_hash(expr: Expr, k0: u64, k1: u64, k2: u64, k3: u64) => {
     expr.hash(k0, k1, k2, k3)
@@ -2611,10 +2495,7 @@ try_expr_fn!(
     }
 );
 
-gen_impl_expr_binary_str!(
-    polars_expr_str_json_path_match,
-    StringNameSpace::json_path_match
-);
+expr_fn!(polars_expr_str_json_path_match(a: Expr, b: Expr) => a.str().json_path_match(b));
 
 try_expr_fn!(polars_expr_str_contains_any(
     expr: Expr,
@@ -2823,26 +2704,17 @@ expr_fn!(polars_expr_min_by(expr: Expr, by: Expr) => {
     expr.min_by(by)
 });
 
-gen_impl_expr_binary!(polars_expr_interpolate_by, Expr::interpolate_by);
+expr_fn!(polars_expr_interpolate_by(a: Expr, b: Expr) => a.interpolate_by(b));
 
-gen_impl_expr!(polars_expr_bitwise_count_ones, Expr::bitwise_count_ones);
-gen_impl_expr!(polars_expr_bitwise_count_zeros, Expr::bitwise_count_zeros);
-gen_impl_expr!(polars_expr_bitwise_leading_ones, Expr::bitwise_leading_ones);
-gen_impl_expr!(
-    polars_expr_bitwise_leading_zeros,
-    Expr::bitwise_leading_zeros
-);
-gen_impl_expr!(
-    polars_expr_bitwise_trailing_ones,
-    Expr::bitwise_trailing_ones
-);
-gen_impl_expr!(
-    polars_expr_bitwise_trailing_zeros,
-    Expr::bitwise_trailing_zeros
-);
-gen_impl_expr!(polars_expr_bitwise_and, Expr::bitwise_and);
-gen_impl_expr!(polars_expr_bitwise_or, Expr::bitwise_or);
-gen_impl_expr!(polars_expr_bitwise_xor, Expr::bitwise_xor);
+expr_fn!(polars_expr_bitwise_count_ones(expr: Expr) => expr.bitwise_count_ones());
+expr_fn!(polars_expr_bitwise_count_zeros(expr: Expr) => expr.bitwise_count_zeros());
+expr_fn!(polars_expr_bitwise_leading_ones(expr: Expr) => expr.bitwise_leading_ones());
+expr_fn!(polars_expr_bitwise_leading_zeros(expr: Expr) => expr.bitwise_leading_zeros());
+expr_fn!(polars_expr_bitwise_trailing_ones(expr: Expr) => expr.bitwise_trailing_ones());
+expr_fn!(polars_expr_bitwise_trailing_zeros(expr: Expr) => expr.bitwise_trailing_zeros());
+expr_fn!(polars_expr_bitwise_and(expr: Expr) => expr.bitwise_and());
+expr_fn!(polars_expr_bitwise_or(expr: Expr) => expr.bitwise_or());
+expr_fn!(polars_expr_bitwise_xor(expr: Expr) => expr.bitwise_xor());
 
 expr_fn!(polars_expr_str_to_decimal(expr: Expr, scale: usize) => expr.str().to_decimal(scale));
 
