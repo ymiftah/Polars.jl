@@ -3,7 +3,7 @@ use std::io::Write;
 
 use polars::prelude::*;
 
-use crate::{ffi_util::*, guard_error, make_error, polars_error_t, series::make_series, types::*};
+use crate::{ffi_util::*, guard_error, polars_error_t, series::make_series, types::*};
 
 #[repr(C)]
 #[derive(Debug)]
@@ -237,13 +237,12 @@ macro_rules! gen_value_get {
                     // `gen_series_get!` in series.rs, which shares this shape) -- name the
                     // expectation and what was actually there.
                     other => {
-                        return make_error(format!(
-                            "expected a {} value, got {other:?}",
-                            stringify!($rt)
-                        ));
+                        return Err(
+                            format!("expected a {} value, got {other:?}", stringify!($rt)).into(),
+                        );
                     }
                 }
-                std::ptr::null()
+                Ok(())
             })
         }
     };
@@ -270,9 +269,9 @@ pub unsafe extern "C" fn polars_value_get_f32(
         match &(*value).inner {
             AnyValue::Float32(v) => *out = *v,
             AnyValue::Float16(v) => *out = f32::from(*v),
-            other => return make_error(format!("expected a Float32 value, got {other:?}")),
+            other => return Err(format!("expected a Float32 value, got {other:?}").into()),
         }
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -293,13 +292,13 @@ pub unsafe extern "C" fn polars_value_get_int128(
         let bits = match &(*value).inner {
             AnyValue::Int128(v) | AnyValue::Decimal(v, _, _) => *v as u128,
             AnyValue::UInt128(v) => *v,
-            other => return make_error(format!("expected a 128-bit value, got {other:?}")),
+            other => return Err(format!("expected a 128-bit value, got {other:?}").into()),
         };
         *out = polars_int128_t {
             low: bits as u64,
             high: (bits >> 64) as u64,
         };
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -314,9 +313,9 @@ pub unsafe extern "C" fn polars_value_list_get(
             AnyValue::List(series) | AnyValue::Array(series, _) => {
                 *out = make_series(series.clone())
             }
-            other => return make_error(format!("expected a list value, got {other:?}")),
+            other => return Err(format!("expected a list value, got {other:?}").into()),
         }
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -330,11 +329,11 @@ pub unsafe extern "C" fn polars_value_string_get(
         let mut w = UserIOCallback(callback, user);
         // get_str() also resolves Categorical/Enum values to their string representation.
         let Some(s) = (*value).inner.get_str() else {
-            return make_error(format!("expected a string value, got {:?}", (*value).inner));
+            return Err(format!("expected a string value, got {:?}", (*value).inner).into());
         };
         // write_all, not write: a single write() may report a short count and silently drop the tail.
-        tri!(w.write_all(s.as_bytes()));
-        std::ptr::null()
+        w.write_all(s.as_bytes())?;
+        Ok(())
     })
 }
 
@@ -347,10 +346,10 @@ pub unsafe extern "C" fn polars_value_duration_get(
     guard_error(|| {
         match &(*value).inner {
             AnyValue::Duration(i, _) => *out = *i,
-            other => return make_error(format!("expected a duration value, got {other:?}")),
+            other => return Err(format!("expected a duration value, got {other:?}").into()),
         }
 
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -365,10 +364,10 @@ pub unsafe extern "C" fn polars_value_datetime_get(
             // `DatetimeOwned` is what `into_static` produces (see `polars_value_t`); the borrowed
             // `Datetime` arm is kept so the accessor stays correct for a value built another way.
             AnyValue::DatetimeOwned(i, _, _) | AnyValue::Datetime(i, _, _) => *out = *i,
-            other => return make_error(format!("expected a datetime value, got {other:?}")),
+            other => return Err(format!("expected a datetime value, got {other:?}").into()),
         }
 
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -381,10 +380,10 @@ pub unsafe extern "C" fn polars_value_date_get(
     guard_error(|| {
         match &(*value).inner {
             AnyValue::Date(i) => *out = *i,
-            other => return make_error(format!("expected a date value, got {other:?}")),
+            other => return Err(format!("expected a date value, got {other:?}").into()),
         }
 
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -399,10 +398,10 @@ pub unsafe extern "C" fn polars_value_time_get(
     guard_error(|| {
         match &(*value).inner {
             AnyValue::Time(i) => *out = *i,
-            other => return make_error(format!("expected a time value, got {other:?}")),
+            other => return Err(format!("expected a time value, got {other:?}").into()),
         }
 
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -419,11 +418,11 @@ pub unsafe extern "C" fn polars_value_binary_get(
         let s: &[u8] = match &(*value).inner {
             AnyValue::BinaryOwned(v) => v,
             AnyValue::Binary(v) => v,
-            other => return make_error(format!("expected a binary value, got {other:?}")),
+            other => return Err(format!("expected a binary value, got {other:?}").into()),
         };
         // write_all, not write: a single write() may report a short count and silently drop the tail.
-        tri!(w.write_all(s));
-        std::ptr::null()
+        w.write_all(s)?;
+        Ok(())
     })
 }
 
@@ -442,17 +441,18 @@ pub unsafe extern "C" fn polars_value_struct_get(
         // `_iter_struct_av` (the borrowed-`Struct` accessor) hits an `unreachable!()` on an owned
         // struct, and that panic has no greppable message.
         let AnyValue::StructOwned(payload) = &(*value).inner else {
-            return make_error("invalid type for value");
+            return Err("invalid type for value".into());
         };
         let Some(field_value) = payload.0.get(fieldidx) else {
-            return make_error(format!(
+            return Err(format!(
                 "invalid field index {fieldidx} (struct has {} fields)",
                 payload.0.len()
-            ));
+            )
+            .into());
         };
 
         *out = make_value(field_value.clone());
 
-        std::ptr::null()
+        Ok(())
     })
 }

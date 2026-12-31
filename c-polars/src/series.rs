@@ -2,7 +2,7 @@ use polars::prelude::*;
 use polars_core::utils::arrow::ffi::{self, ArrowArray, ArrowSchema};
 
 use crate::ffi_util::export_field;
-use crate::{guard_error, make_error, polars_error_t, types::*, value::polars_value_type_t};
+use crate::{guard_error, polars_error_t, types::*, value::polars_value_type_t};
 
 pub(crate) fn make_series(series: Series) -> *mut polars_series_t {
     polars_series_t { inner: series }.into_handle()
@@ -40,7 +40,7 @@ pub unsafe extern "C" fn polars_series_schema(
         out.write(export_field(
             (*series).inner.field().to_arrow(CompatLevel::newest()),
         ));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -56,10 +56,10 @@ pub unsafe extern "C" fn polars_series_export_carray(
     guard_error(|| {
         let rechunked = (*series).inner.rechunk();
         let Some(chunk) = rechunked.chunks().first() else {
-            return make_error("series has no chunks to export");
+            return Err("series has no chunks to export".into());
         };
         out.write(ffi::export_array_to_c(chunk.to_boxed()));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -103,9 +103,9 @@ pub unsafe extern "C" fn polars_series_get(
     out: *mut *mut polars_value_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let value = tri!((*series).inner.get(index));
+        let value = (*series).inner.get(index)?;
         *out = make_value(value);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -117,20 +117,19 @@ macro_rules! gen_series_get {
             index: usize,
             out: *mut $t,
         ) -> *const polars_error_t {
-            guard_error(|| match (*series).inner.get(index) {
-                Ok(AnyValue::$rt(value)) => {
+            guard_error(|| match (*series).inner.get(index)? {
+                AnyValue::$rt(value) => {
                     *out = value;
-                    std::ptr::null()
+                    Ok(())
                 }
                 // Reached both when the element's dtype is not `$rt` and when it is null (the
                 // Julia side checks `polars_series_is_null` first, so the latter is a direct-ABI
                 // caller's path) -- name both the expectation and what was actually there.
-                Ok(other) => make_error(format!(
-                    "expected a {} value at index {index}, got {:?}",
+                other => Err(format!(
+                    "expected a {} value at index {index}, got {other:?}",
                     stringify!($rt),
-                    other
-                )),
-                Err(err) => make_error(err),
+                )
+                .into()),
             })
         }
     };

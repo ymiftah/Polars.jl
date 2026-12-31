@@ -188,15 +188,12 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_parquet_sources(
 ) -> *const polars_error_t {
     guard_error(|| {
         let (sources, cloud_options) =
-            match read_sources(paths, path_lens, n_paths, data, datalen, cloud_options) {
-                Ok(read) => read,
-                Err(err) => return err.0,
-            };
-        *out = make_lazy_frame(tri!(scan_parquet(
+            read_sources(paths, path_lens, n_paths, data, datalen, cloud_options)?;
+        *out = make_lazy_frame(scan_parquet(
             sources,
             cloud_options,
             n_rows,
-            tri!(read_opt_str(row_index_name, row_index_name_len)),
+            read_opt_str(row_index_name, row_index_name_len)?,
             row_index_offset,
             parallel,
             low_memory,
@@ -206,11 +203,11 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_parquet_sources(
             use_statistics,
             allow_missing_columns,
             allow_extra_columns,
-            tri!(read_opt_str(include_file_paths, include_file_paths_len)),
+            read_opt_str(include_file_paths, include_file_paths_len)?,
             hive_partitioning,
             cast_policy,
-        )));
-        std::ptr::null()
+        )?);
+        Ok(())
     })
 }
 
@@ -237,14 +234,14 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_set_hive_types(
             ..
         } = plan
         else {
-            return crate::make_error("not a scan of files");
+            return Err("not a scan of files".into());
         };
         let options = &mut unified_scan_args.hive_options;
         options.schema = schema.as_ref().map(|df| df.inner.schema().clone());
         options.try_parse_dates = try_parse_dates;
         *cached_ir = Default::default();
         *out = make_lazy_frame(lf);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -405,15 +402,15 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
     // also purely lazy DSL node construction (no file content is read yet), but is guarded as
     // defense-in-depth the same way.
     guard_error(|| {
-        let row_index_name = tri!(read_opt_str(row_index_name, row_index_name_len));
-        let comment_prefix = tri!(read_opt_str(comment_prefix, comment_prefix_len));
-        let null_value = tri!(read_opt_str(null_value, null_value_len));
-        let null_values = tri!(read_names(null_values, null_value_lens, n_null_values));
-        let null_value_columns = tri!(read_names(
+        let row_index_name = read_opt_str(row_index_name, row_index_name_len)?;
+        let comment_prefix = read_opt_str(comment_prefix, comment_prefix_len)?;
+        let null_value = read_opt_str(null_value, null_value_len)?;
+        let null_values = read_names(null_values, null_value_lens, n_null_values)?;
+        let null_value_columns = read_names(
             null_value_columns,
             null_value_column_lens,
-            n_null_value_columns
-        ));
+            n_null_value_columns,
+        )?;
         let null_values = if !null_value_columns.is_empty() {
             Some(NullValues::Named(
                 null_value_columns.into_iter().zip(null_values).collect(),
@@ -423,12 +420,9 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
         } else {
             null_value.map(NullValues::AllColumnsSingle)
         };
-        let include_file_paths = tri!(read_opt_str(include_file_paths, include_file_paths_len));
+        let include_file_paths = read_opt_str(include_file_paths, include_file_paths_len)?;
         let (sources, cloud_options) =
-            match read_sources(paths, path_lens, n_paths, data, datalen, cloud_options) {
-                Ok(read) => read,
-                Err(err) => return err.0,
-            };
+            read_sources(paths, path_lens, n_paths, data, datalen, cloud_options)?;
 
         let mut reader = LazyCsvReader::new_with_sources(sources)
             .with_n_rows(n_rows.as_ref().copied())
@@ -471,13 +465,13 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
             .with_encoding(encoding.to_csv_encoding())
             .with_cloud_options(cloud_options);
         if !new_columns.is_null() {
-            let names = tri!(read_names(new_columns, new_column_lens, n_new_columns));
+            let names = read_names(new_columns, new_column_lens, n_new_columns)?;
             reader = reader.with_column_names_overwrite(names.into_iter().collect());
         }
 
-        let lf = tri!(reader.finish());
+        let lf = reader.finish()?;
         *out = make_lazy_frame(lf);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -507,25 +501,22 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_ipc_sources(
 ) -> *const polars_error_t {
     guard_error(|| {
         let (sources, cloud_options) =
-            match read_sources(paths, path_lens, n_paths, data, datalen, cloud_options) {
-                Ok(read) => read,
-                Err(err) => return err.0,
-            };
-        *out = make_lazy_frame(tri!(scan_ipc(
+            read_sources(paths, path_lens, n_paths, data, datalen, cloud_options)?;
+        *out = make_lazy_frame(scan_ipc(
             sources,
             cloud_options,
             n_rows,
-            tri!(read_opt_str(row_index_name, row_index_name_len)),
+            read_opt_str(row_index_name, row_index_name_len)?,
             row_index_offset,
             rechunk,
             cache,
             glob,
-            tri!(read_opt_str(include_file_paths, include_file_paths_len)),
+            read_opt_str(include_file_paths, include_file_paths_len)?,
             hive_partitioning,
             allow_missing_columns,
             allow_extra_columns,
-        )));
-        std::ptr::null()
+        )?);
+        Ok(())
     })
 }
 
@@ -605,17 +596,14 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_ndjson_with_options(
     // See the matching comment on `scan_parquet` above: `reader.finish()` is also purely lazy DSL
     // node construction, but is guarded as defense-in-depth the same way.
     guard_error(|| {
-        let row_index_name = tri!(read_opt_str(row_index_name, row_index_name_len));
-        let include_file_paths = tri!(read_opt_str(include_file_paths, include_file_paths_len));
+        let row_index_name = read_opt_str(row_index_name, row_index_name_len)?;
+        let include_file_paths = read_opt_str(include_file_paths, include_file_paths_len)?;
         let (sources, cloud_options) =
-            match read_sources(paths, path_lens, n_paths, data, datalen, cloud_options) {
-                Ok(read) => read,
-                Err(err) => return err.0,
-            };
+            read_sources(paths, path_lens, n_paths, data, datalen, cloud_options)?;
         let infer_schema_length = match infer_schema_length.as_ref().copied() {
-            Some(n) => Some(tri!(NonZeroUsize::new(n).ok_or_else(|| {
+            Some(n) => Some(NonZeroUsize::new(n).ok_or_else(|| {
                 PolarsError::InvalidOperation("infer_schema_length must be positive".into())
-            }))),
+            })?),
             None => None,
         };
 
@@ -638,9 +626,9 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_ndjson_with_options(
             )
             .with_cloud_options(cloud_options);
 
-        let lf = tri!(reader.finish());
+        let lf = reader.finish()?;
         *out = make_lazy_frame(lf);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -686,25 +674,25 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let path = tri!(read_str(path, pathlen));
-        let options = tri!(build_parquet_write_options(
+        let path = read_str(path, pathlen)?;
+        let options = build_parquet_write_options(
             compression,
             compression_level,
             statistics,
             row_group_size,
             data_page_size,
-        ));
-        let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
+        )?;
+        let cloud_options = resolve_cloud_options(path, cloud_options)?;
         let file_format = FileWriteFormat::Parquet(Arc::new(options));
-        *out = tri!(sink_to_file(
+        *out = sink_to_file(
             with_own_lock(&(*lf).inner),
             path,
             file_format,
             mkdir,
             maintain_order,
-            cloud_options
-        ));
-        std::ptr::null()
+            cloud_options,
+        )?;
+        Ok(())
     })
 }
 
@@ -814,32 +802,32 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet_partitioned(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let base_path = tri!(read_str(base_path, base_pathlen));
-        let partitions = tri!(Partitions::read(
+        let base_path = read_str(base_path, base_pathlen)?;
+        let partitions = Partitions::read(
             keys,
             n_keys,
             include_keys,
             max_rows_per_file,
-            approximate_bytes_per_file
-        ));
-        let options = tri!(build_parquet_write_options(
+            approximate_bytes_per_file,
+        )?;
+        let options = build_parquet_write_options(
             compression,
             compression_level,
             statistics,
             row_group_size,
             data_page_size,
-        ));
-        let cloud_options = tri!(resolve_cloud_options(base_path, cloud_options));
-        *out = tri!(sink_to_partitions(
+        )?;
+        let cloud_options = resolve_cloud_options(base_path, cloud_options)?;
+        *out = sink_to_partitions(
             with_own_lock(&(*lf).inner),
             base_path,
             partitions,
             FileWriteFormat::Parquet(Arc::new(options)),
             "parquet",
             maintain_order,
-            cloud_options
-        ));
-        std::ptr::null()
+            cloud_options,
+        )?;
+        Ok(())
     })
 }
 
@@ -945,8 +933,8 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_csv(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let path = tri!(read_str(path, pathlen));
-        let options = tri!(build_csv_writer_options(
+        let path = read_str(path, pathlen)?;
+        let options = build_csv_writer_options(
             include_header,
             include_bom,
             separator,
@@ -966,18 +954,18 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_csv(
             decimal_comma,
             compression,
             compression_level,
-        ));
-        let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
+        )?;
+        let cloud_options = resolve_cloud_options(path, cloud_options)?;
         let file_format = FileWriteFormat::Csv(options);
-        *out = tri!(sink_to_file(
+        *out = sink_to_file(
             with_own_lock(&(*lf).inner),
             path,
             file_format,
             mkdir,
             maintain_order,
-            cloud_options
-        ));
-        std::ptr::null()
+            cloud_options,
+        )?;
+        Ok(())
     })
 }
 
@@ -995,23 +983,19 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ipc(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let path = tri!(read_str(path, pathlen));
-        let options = tri!(build_ipc_writer_options(
-            compression,
-            compression_level,
-            record_batch_size
-        ));
-        let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
+        let path = read_str(path, pathlen)?;
+        let options = build_ipc_writer_options(compression, compression_level, record_batch_size)?;
+        let cloud_options = resolve_cloud_options(path, cloud_options)?;
         let file_format = FileWriteFormat::Ipc(options);
-        *out = tri!(sink_to_file(
+        *out = sink_to_file(
             with_own_lock(&(*lf).inner),
             path,
             file_format,
             mkdir,
             maintain_order,
-            cloud_options
-        ));
-        std::ptr::null()
+            cloud_options,
+        )?;
+        Ok(())
     })
 }
 
@@ -1051,15 +1035,15 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_csv_partitioned(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let base_path = tri!(read_str(base_path, base_pathlen));
-        let partitions = tri!(Partitions::read(
+        let base_path = read_str(base_path, base_pathlen)?;
+        let partitions = Partitions::read(
             keys,
             n_keys,
             include_keys,
             max_rows_per_file,
-            approximate_bytes_per_file
-        ));
-        let options = tri!(build_csv_writer_options(
+            approximate_bytes_per_file,
+        )?;
+        let options = build_csv_writer_options(
             include_header,
             include_bom,
             separator,
@@ -1079,18 +1063,18 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_csv_partitioned(
             decimal_comma,
             compression,
             compression_level,
-        ));
-        let cloud_options = tri!(resolve_cloud_options(base_path, cloud_options));
-        *out = tri!(sink_to_partitions(
+        )?;
+        let cloud_options = resolve_cloud_options(base_path, cloud_options)?;
+        *out = sink_to_partitions(
             with_own_lock(&(*lf).inner),
             base_path,
             partitions,
             FileWriteFormat::Csv(options),
             "csv",
             maintain_order,
-            cloud_options
-        ));
-        std::ptr::null()
+            cloud_options,
+        )?;
+        Ok(())
     })
 }
 
@@ -1114,30 +1098,26 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ipc_partitioned(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let base_path = tri!(read_str(base_path, base_pathlen));
-        let partitions = tri!(Partitions::read(
+        let base_path = read_str(base_path, base_pathlen)?;
+        let partitions = Partitions::read(
             keys,
             n_keys,
             include_keys,
             max_rows_per_file,
-            approximate_bytes_per_file
-        ));
-        let options = tri!(build_ipc_writer_options(
-            compression,
-            compression_level,
-            record_batch_size
-        ));
-        let cloud_options = tri!(resolve_cloud_options(base_path, cloud_options));
-        *out = tri!(sink_to_partitions(
+            approximate_bytes_per_file,
+        )?;
+        let options = build_ipc_writer_options(compression, compression_level, record_batch_size)?;
+        let cloud_options = resolve_cloud_options(base_path, cloud_options)?;
+        *out = sink_to_partitions(
             with_own_lock(&(*lf).inner),
             base_path,
             partitions,
             FileWriteFormat::Ipc(options),
             "ipc",
             maintain_order,
-            cloud_options
-        ));
-        std::ptr::null()
+            cloud_options,
+        )?;
+        Ok(())
     })
 }
 
@@ -1232,19 +1212,12 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let path = tri!(read_str(path, pathlen));
-        let cloud_options = tri!(resolve_cloud_options(path, cloud_options));
+        let path = read_str(path, pathlen)?;
+        let cloud_options = resolve_cloud_options(path, cloud_options)?;
         let lf = with_own_lock(&(*lf).inner);
-        let (lf, file_format) = tri!(json_format(lf, None));
-        *out = tri!(sink_to_file(
-            lf,
-            path,
-            file_format,
-            mkdir,
-            maintain_order,
-            cloud_options
-        ));
-        std::ptr::null()
+        let (lf, file_format) = json_format(lf, None)?;
+        *out = sink_to_file(lf, path, file_format, mkdir, maintain_order, cloud_options)?;
+        Ok(())
     })
 }
 
@@ -1265,27 +1238,27 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson_partitioned(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let base_path = tri!(read_str(base_path, base_pathlen));
-        let mut partitions = tri!(Partitions::read(
+        let base_path = read_str(base_path, base_pathlen)?;
+        let mut partitions = Partitions::read(
             keys,
             n_keys,
             include_keys,
             max_rows_per_file,
-            approximate_bytes_per_file
-        ));
+            approximate_bytes_per_file,
+        )?;
         let lf = with_own_lock(&(*lf).inner);
-        let (lf, file_format) = tri!(json_format(lf, Some(&mut partitions)));
-        let cloud_options = tri!(resolve_cloud_options(base_path, cloud_options));
-        *out = tri!(sink_to_partitions(
+        let (lf, file_format) = json_format(lf, Some(&mut partitions))?;
+        let cloud_options = resolve_cloud_options(base_path, cloud_options)?;
+        *out = sink_to_partitions(
             lf,
             base_path,
             partitions,
             file_format,
             "jsonl",
             maintain_order,
-            cloud_options
-        ));
-        std::ptr::null()
+            cloud_options,
+        )?;
+        Ok(())
     })
 }
 
@@ -1323,11 +1296,11 @@ pub unsafe extern "C" fn polars_cloud_options_new(
     out: *mut *mut polars_cloud_options_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let keys = tri!(read_names(keys, key_lens, n));
-        let values = tri!(read_names(values, value_lens, n));
+        let keys = read_names(keys, key_lens, n)?;
+        let values = read_names(values, value_lens, n)?;
         let pairs = keys.into_iter().zip(values).collect();
         *out = polars_cloud_options_t { pairs }.into_handle();
-        std::ptr::null()
+        Ok(())
     })
 }
 

@@ -32,6 +32,7 @@ use crate::{
     series::make_series,
     types::*,
     value::polars_value_type_t,
+    Failed,
 };
 
 /// Calls the user's function on `n` series. Takes ownership of every handle in `inputs`, on failure
@@ -214,11 +215,9 @@ impl AnonymousColumnsUdf for JuliaUdf {
 pub unsafe extern "C" fn polars_error_new(msg: *const u8, len: usize) -> *const polars_error_t {
     guard_error(|| {
         if len == 0 {
-            return make_error("");
+            return Err("".into());
         }
-        make_error(String::from_utf8_lossy(std::slice::from_raw_parts(
-            msg, len,
-        )))
+        Err(String::from_utf8_lossy(std::slice::from_raw_parts(msg, len)).into())
     })
 }
 
@@ -257,10 +256,10 @@ pub unsafe extern "C" fn polars_expr_map_columns(
     };
     guard_error(move || {
         if n == 0 {
-            return make_error("a Julia function needs at least one expression as its input");
+            return Err("a Julia function needs at least one expression as its input".into());
         }
         if elementwise && returns_scalar {
-            return make_error("`elementwise` and `returns_scalar` can't both be true");
+            return Err("`elementwise` and `returns_scalar` can't both be true".into());
         }
         // Upstream sets `OPTIONAL_RE_ENTRANT` for Python functions, in case they run a query. With
         // it, the streaming engine calls the function on tokio's blocking threads, which come and
@@ -291,7 +290,7 @@ pub unsafe extern "C" fn polars_expr_map_columns(
             },
             fmt_str: Box::new("julia_udf".into()),
         });
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -344,10 +343,10 @@ pub unsafe extern "C" fn polars_series_new_primitive(
                 let array = values.with_validity(validity);
                 BooleanChunked::with_chunk(PlSmallStr::EMPTY, array).into_series()
             }
-            other => return make_error(format!("{other:?} is neither numeric nor Boolean")),
+            other => return Err(format!("{other:?} is neither numeric nor Boolean").into()),
         };
         *out = make_series(series);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -442,13 +441,12 @@ impl Query {
         });
         // Only what runs in `catch_polars_abort` can be interrupted. The error is made in `run` already,
         // unless another query was interrupted that isn't over yet.
-        let err = guard_error(|| {
-            catch_polars_abort(run).unwrap_or_else(|_| {
-                // Waiting for the end of the other isn't an option, as that may be waiting for this one.
-                make_error(
-                    "the query wasn't started, as another that was interrupted isn't over yet",
-                )
-            })
+        let err = guard_error(|| match catch_polars_abort(run) {
+            Ok(err) => Failed::check(err),
+            // Waiting for the end of the other isn't an option, as that may be waiting for this one.
+            Err(_) => Err(
+                "the query wasn't started, as another that was interrupted isn't over yet".into(),
+            ),
         });
         // First, or the caller's next query might find no idle thread.
         idle_threads().push(thread.clone());
@@ -520,8 +518,8 @@ pub extern "C" fn polars_interrupt_queries() {
 /// Runs a query that hands over its result by itself.
 unsafe fn run_sink(frame: polars_lazy_frame_t, engine: polars_engine_t) -> *const polars_error_t {
     guard_error(|| {
-        tri!(frame.inner.collect_with_engine(engine.into()));
-        std::ptr::null()
+        frame.inner.collect_with_engine(engine.into())?;
+        Ok(())
     })
 }
 
@@ -577,9 +575,9 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_async(
         if let Err(err) = query.start() {
             // The query doesn't run, so it can't close the file of its sink.
             let _stop = (*df).sink.as_ref().map(|sink| sink.stop_on_drop());
-            return make_error(err);
+            return Err(err.into());
         }
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -597,7 +595,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_all_async(
 ) -> *const polars_error_t {
     guard_error(|| {
         let query = Query {
-            frame: tri!(all_frames(frames, n)),
+            frame: all_frames(frames, n)?,
             engine,
             out: QueryOut::All(n, out),
             caller: Caller::Waiting {
@@ -607,7 +605,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_all_async(
             },
             interruptions: INTERRUPTIONS.load(SeqCst),
         };
-        tri!(query.start());
-        std::ptr::null()
+        query.start()?;
+        Ok(())
     })
 }

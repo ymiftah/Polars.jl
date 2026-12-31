@@ -22,7 +22,7 @@ use crate::types::*;
 use crate::value::{
     polars_closed_window_t, polars_label_t, polars_start_by_t, polars_value_type_t,
 };
-use crate::{guard_error, make_error, polars_error_t};
+use crate::{guard_error, polars_error_t, Failed};
 
 #[no_mangle]
 pub unsafe extern "C" fn polars_dataframe_size(
@@ -54,23 +54,23 @@ pub unsafe extern "C" fn polars_dataframe_new_from_carrow(
     guard_error(move || {
         // Safety: the field ptr is expected to be a valid pointer to an ArrowSchema according to
         // the C Data interface.
-        let field = tri!(ffi::import_field_from_c(&*cfield));
+        let field = ffi::import_field_from_c(&*cfield)?;
 
-        let array = tri!(ffi::import_array_from_c(carray, field.dtype.clone()));
+        let array = ffi::import_array_from_c(carray, field.dtype.clone())?;
 
         // The caller is expected to provide a struct array (arrow format "+s") whose fields are
         // the dataframe's columns.
         let Some(sarray) = array.as_any().downcast_ref::<StructArray>() else {
-            return make_error(format!(
+            return Err(format!(
                 "expected a struct array (arrow format \"+s\") whose fields are the dataframe's columns, got dtype {:?}",
                 array.dtype()
-            ));
+            ).into());
         };
 
-        let df = tri!(DataFrame::try_from(sarray.clone()));
+        let df = DataFrame::try_from(sarray.clone())?;
 
         *out = make_dataframe(df);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn polars_dataframe_schema(
             false,
         );
         out.write(export_field(structfield));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -122,9 +122,9 @@ pub unsafe extern "C" fn polars_dataframe_new_from_series(
                 .collect()
         };
         let height = series.first().map_or(0, |s| s.len());
-        let df = tri!(DataFrame::new(height, series));
+        let df = DataFrame::new(height, series)?;
         *out = make_dataframe(df);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -159,11 +159,11 @@ pub unsafe extern "C" fn polars_dataframe_write_csv(
     guard_error(|| {
         let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
 
-        let null_value = tri!(read_opt_str(null_value, null_value_len));
-        let line_terminator = tri!(read_opt_str(line_terminator, line_terminator_len));
-        let date_format = tri!(read_opt_str(date_format, date_format_len));
-        let time_format = tri!(read_opt_str(time_format, time_format_len));
-        let datetime_format = tri!(read_opt_str(datetime_format, datetime_format_len));
+        let null_value = read_opt_str(null_value, null_value_len)?;
+        let line_terminator = read_opt_str(line_terminator, line_terminator_len)?;
+        let date_format = read_opt_str(date_format, date_format_len)?;
+        let time_format = read_opt_str(time_format, time_format_len)?;
+        let datetime_format = read_opt_str(datetime_format, datetime_format_len)?;
 
         let w = UserIOCallback(callback, user);
         let mut writer = CsvWriter::new(w)
@@ -184,8 +184,8 @@ pub unsafe extern "C" fn polars_dataframe_write_csv(
             writer = writer.with_line_terminator(line_terminator);
         }
 
-        tri!(writer.finish(df));
-        std::ptr::null()
+        writer.finish(df)?;
+        Ok(())
     })
 }
 
@@ -207,9 +207,9 @@ pub unsafe extern "C" fn polars_dataframe_read_json_with_options(
 ) -> *const polars_error_t {
     guard_error(|| {
         let infer_schema_len = match infer_schema_length.as_ref().copied() {
-            Some(n) => Some(tri!(NonZeroUsize::new(n).ok_or_else(|| {
+            Some(n) => Some(NonZeroUsize::new(n).ok_or_else(|| {
                 PolarsError::InvalidOperation("infer_schema_length must be positive".into())
-            }))),
+            })?),
             None => None,
         };
         let schema = schema.as_ref().map(|df| df.inner.schema().clone());
@@ -229,15 +229,15 @@ pub unsafe extern "C" fn polars_dataframe_read_json_with_options(
                 &schema_overrides,
             )
         } else {
-            let path = tri!(read_str(path, pathlen));
-            let file = tri!(std::fs::File::open(path).map_err(|e| PolarsError::IO {
+            let path = read_str(path, pathlen)?;
+            let file = std::fs::File::open(path).map_err(|e| PolarsError::IO {
                 error: Arc::new(e),
                 msg: Some(format!("failed to open {path}").into()),
-            }));
+            })?;
             read_json(file, infer_schema_len, schema, &schema_overrides)
         };
-        *out = make_dataframe(tri!(df));
-        std::ptr::null()
+        *out = make_dataframe(df?);
+        Ok(())
     })
 }
 
@@ -284,10 +284,10 @@ pub unsafe extern "C" fn polars_dataframe_write_json(
     guard_error(|| {
         let df = &mut for_json(&(*df).inner);
         let w = UserIOCallback(callback, user);
-        tri!(JsonWriter::new(w)
+        JsonWriter::new(w)
             .with_json_format(JsonFormat::Json)
-            .finish(df));
-        std::ptr::null()
+            .finish(df)?;
+        Ok(())
     })
 }
 
@@ -302,10 +302,10 @@ pub unsafe extern "C" fn polars_dataframe_write_ndjson(
     guard_error(|| {
         let df = &mut for_json(&(*df).inner);
         let w = UserIOCallback(callback, user);
-        tri!(JsonWriter::new(w)
+        JsonWriter::new(w)
             .with_json_format(JsonFormat::JsonLines)
-            .finish(df));
-        std::ptr::null()
+            .finish(df)?;
+        Ok(())
     })
 }
 
@@ -318,8 +318,8 @@ pub unsafe extern "C" fn polars_dataframe_show(
     guard_error(|| {
         let df = &(*df).inner;
         let mut w = UserIOCallback(callback, user);
-        tri!(write!(w, "{df}"));
-        std::ptr::null()
+        write!(w, "{df}")?;
+        Ok(())
     })
 }
 
@@ -331,14 +331,14 @@ pub unsafe extern "C" fn polars_dataframe_get(
     out: *mut *mut polars_series_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let name = tri!(read_str(name, len));
+        let name = read_str(name, len)?;
 
         let df = &(*df).inner;
-        let column = tri!(df.column(name));
+        let column = df.column(name)?;
 
         *out = series::make_series(column.as_materialized_series().clone());
 
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -364,18 +364,18 @@ pub unsafe extern "C" fn polars_dataframe_upsample(
     out: *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let by = tri!(read_names(by_names, by_lens, n_by));
-        let time_column = tri!(read_str(time_column, time_column_len));
-        let every_str = tri!(read_str(every, every_len));
-        let every = tri!(Duration::try_parse(every_str));
+        let by = read_names(by_names, by_lens, n_by)?;
+        let time_column = read_str(time_column, time_column_len)?;
+        let every_str = read_str(every, every_len)?;
+        let every = Duration::try_parse(every_str)?;
 
         let result = if stable {
             (*df).inner.upsample_stable(by, time_column, every)
         } else {
             (*df).inner.upsample(by, time_column, every)
         };
-        *out = make_dataframe(tri!(result));
-        std::ptr::null()
+        *out = make_dataframe(result?);
+        Ok(())
     })
 }
 
@@ -394,17 +394,17 @@ pub unsafe extern "C" fn polars_dataframe_partition_by(
     out_len: *mut usize,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
+        let names = read_names(names, lens, n)?;
         let df = &(*df).inner;
-        let frames = tri!(if maintain_order {
+        let frames = if maintain_order {
             df.partition_by_stable(names, include_key)
         } else {
             df.partition_by(names, include_key)
-        });
+        }?;
         let handles: Box<[_]> = frames.into_iter().map(make_dataframe).collect();
         *out_len = handles.len();
         *out = Box::into_raw(handles).cast();
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -431,9 +431,9 @@ pub unsafe extern "C" fn polars_dataframe_hstack(
 ) -> *const polars_error_t {
     guard_error(|| {
         let columns = read_series(series, n);
-        let result = tri!((*df).inner.hstack(&columns));
+        let result = (*df).inner.hstack(&columns)?;
         *out = make_dataframe(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -446,9 +446,9 @@ pub unsafe extern "C" fn polars_dataframe_vstack(
     out: *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let result = tri!((*df).inner.vstack(&(*other).inner));
+        let result = (*df).inner.vstack(&(*other).inner)?;
         *out = make_dataframe(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -469,12 +469,8 @@ pub unsafe extern "C" fn polars_dataframe_transpose(
     out: *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let keep_names_as = tri!(read_opt_str(keep_names_as, keep_names_as_len));
-        let names = tri!(read_names(
-            new_col_names,
-            new_col_names_lens,
-            n_new_col_names
-        ));
+        let keep_names_as = read_opt_str(keep_names_as, keep_names_as_len)?;
+        let names = read_names(new_col_names, new_col_names_lens, n_new_col_names)?;
         let new_col_names = if names.is_empty() {
             None
         } else {
@@ -482,12 +478,12 @@ pub unsafe extern "C" fn polars_dataframe_transpose(
                 names.into_iter().map(|s| s.to_string()).collect(),
             ))
         };
-        let result = tri!((*df)
+        let result = (*df)
             .inner
             .clone()
-            .transpose(keep_names_as.as_deref(), new_col_names));
+            .transpose(keep_names_as.as_deref(), new_col_names)?;
         *out = make_dataframe(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -515,11 +511,7 @@ pub unsafe extern "C" fn polars_dataframe_write_ipc(
     guard_error(|| {
         let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
 
-        let options = tri!(build_ipc_writer_options(
-            compression,
-            compression_level,
-            record_batch_size
-        ));
+        let options = build_ipc_writer_options(compression, compression_level, record_batch_size)?;
 
         // An IPC file has one dictionary for a column, while polars writes one for every chunk.
         if df
@@ -531,8 +523,8 @@ pub unsafe extern "C" fn polars_dataframe_write_ipc(
         }
 
         let w = UserIOCallback(callback, user);
-        tri!(options.to_writer(w).finish(df));
-        std::ptr::null()
+        options.to_writer(w).finish(df)?;
+        Ok(())
     })
 }
 
@@ -570,37 +562,35 @@ pub unsafe extern "C" fn polars_lazy_frame_concat(
 
         let df = match how {
             polars_concat_how_t::PolarsConcatHowHorizontal => {
-                tri!(concat_lf_horizontal(&frames, HConcatOptions::default()))
+                concat_lf_horizontal(&frames, HConcatOptions::default())?
             }
-            polars_concat_how_t::PolarsConcatHowVertical => {
-                tri!(concat(&frames, UnionArgs::default()))
-            }
-            polars_concat_how_t::PolarsConcatHowVerticalRelaxed => tri!(concat(
+            polars_concat_how_t::PolarsConcatHowVertical => concat(&frames, UnionArgs::default())?,
+            polars_concat_how_t::PolarsConcatHowVerticalRelaxed => concat(
                 &frames,
                 UnionArgs {
                     to_supertypes: true,
                     ..Default::default()
-                }
-            )),
-            polars_concat_how_t::PolarsConcatHowDiagonal => tri!(concat(
+                },
+            )?,
+            polars_concat_how_t::PolarsConcatHowDiagonal => concat(
                 &frames,
                 UnionArgs {
                     diagonal: true,
                     ..Default::default()
-                }
-            )),
-            polars_concat_how_t::PolarsConcatHowDiagonalRelaxed => tri!(concat(
+                },
+            )?,
+            polars_concat_how_t::PolarsConcatHowDiagonalRelaxed => concat(
                 &frames,
                 UnionArgs {
                     diagonal: true,
                     to_supertypes: true,
                     ..Default::default()
-                }
-            )),
+                },
+            )?,
         };
         *out = make_lazy_frame(df);
 
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -616,10 +606,10 @@ pub unsafe extern "C" fn polars_lazy_frame_merge_sorted(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let keys = tri!(read_names(keys, lens, n_keys));
+        let keys = read_names(keys, lens, n_keys)?;
         let (a, b) = ((*a).inner.clone(), (*b).inner.clone());
-        *out = make_lazy_frame(tri!(a.merge_sorted(b, keys, maintain_order)));
-        std::ptr::null()
+        *out = make_lazy_frame(a.merge_sorted(b, keys, maintain_order)?);
+        Ok(())
     })
 }
 
@@ -660,7 +650,7 @@ pub unsafe extern "C" fn polars_lazy_frame_cast_all(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let dtype = tri!(dtype.to_dtype());
+        let dtype = dtype.to_dtype()?;
         let wildcard = col(PlSmallStr::from_static("*"));
         let cast_expr = if strict {
             wildcard.strict_cast(dtype)
@@ -669,7 +659,7 @@ pub unsafe extern "C" fn polars_lazy_frame_cast_all(
         };
         let result = (*lf).inner.clone().with_columns(vec![cast_expr]);
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -812,10 +802,10 @@ pub unsafe extern "C" fn polars_lazy_frame_explain(
 ) -> *const polars_error_t {
     guard_error(|| {
         let df = (*df).inner.clone();
-        let text = tri!(df.explain(optimized));
+        let text = df.explain(optimized)?;
         let mut w = UserIOCallback(callback, user);
-        tri!(write!(w, "{text}"));
-        std::ptr::null()
+        write!(w, "{text}")?;
+        Ok(())
     })
 }
 
@@ -829,15 +819,15 @@ pub unsafe extern "C" fn polars_lazy_frame_collect(
         // An error may be here before the sink's own tasks are done. Don't let them go on.
         let _stop = (*df).sink.as_ref().map(|sink| sink.stop_on_drop());
         let df = (*df).inner.clone();
-        let result = tri!(df.collect_with_engine(engine.into()));
+        let result = df.collect_with_engine(engine.into())?;
         let df = match result {
             QueryResult::Single(df) => df,
             QueryResult::Multiple(_) => {
-                return make_error("query produced multiple frames; expected a single result")
+                return Err("query produced multiple frames; expected a single result".into())
             }
         };
         *out = make_dataframe(df);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -861,7 +851,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_schema(
     out: *mut ArrowSchema,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let schema = tri!(with_own_lock(&(*df).inner).collect_schema());
+        let schema = with_own_lock(&(*df).inner).collect_schema()?;
         let arrow_schema = schema.to_arrow(CompatLevel::newest());
         let structfield = arrow::datatypes::Field::new(
             "polars.dataframe".into(),
@@ -877,7 +867,7 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_schema(
         // destination first, which is the correct way to populate caller-allocated-but-not-yet-
         // initialized memory.
         out.write(export_field(structfield));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -919,20 +909,20 @@ pub unsafe extern "C" fn polars_lazy_frame_group_by_dynamic(
     guard_error(|| {
         let group_by = read_exprs(group_by_exprs, n_group_by);
 
-        let every_str = tri!(read_str(every, every_len));
+        let every_str = read_str(every, every_len)?;
         // A zero-length `period` deliberately defaults to `every` (a window as wide as its step).
         let period_str = if period_len == 0 {
             every_str
         } else {
-            tri!(read_str(period, period_len))
+            read_str(period, period_len)?
         };
-        let offset_str = tri!(read_str(offset, offset_len));
+        let offset_str = read_str(offset, offset_len)?;
 
-        let every = tri!(Duration::try_parse(every_str));
-        let period = tri!(Duration::try_parse(period_str));
-        let offset = tri!(Duration::try_parse(offset_str));
+        let every = Duration::try_parse(every_str)?;
+        let period = Duration::try_parse(period_str)?;
+        let offset = Duration::try_parse(offset_str)?;
 
-        let index_col_name = tri!(expr_output_name(&(*index_expr).inner));
+        let index_col_name = expr_output_name(&(*index_expr).inner)?;
 
         let opts = DynamicGroupOptions {
             index_column: index_col_name,
@@ -951,7 +941,7 @@ pub unsafe extern "C" fn polars_lazy_frame_group_by_dynamic(
             opts,
         );
         *out = make_lazy_group_by(gb);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -971,13 +961,13 @@ pub unsafe extern "C" fn polars_lazy_frame_rolling(
     guard_error(|| {
         let group_by = read_exprs(group_by_exprs, n_group_by);
 
-        let period_str = tri!(read_str(period, period_len));
-        let offset_str = tri!(read_str(offset, offset_len));
+        let period_str = read_str(period, period_len)?;
+        let offset_str = read_str(offset, offset_len)?;
 
-        let period = tri!(Duration::try_parse(period_str));
-        let offset = tri!(Duration::try_parse(offset_str));
+        let period = Duration::try_parse(period_str)?;
+        let offset = Duration::try_parse(offset_str)?;
 
-        let index_col_name = tri!(expr_output_name(&(*index_expr).inner));
+        let index_col_name = expr_output_name(&(*index_expr).inner)?;
 
         let opts = RollingGroupOptions {
             index_column: index_col_name,
@@ -988,7 +978,7 @@ pub unsafe extern "C" fn polars_lazy_frame_rolling(
 
         let gb = with_own_lock(&(*df).inner).rolling((*index_expr).inner.clone(), &group_by, opts);
         *out = make_lazy_group_by(gb);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1015,7 +1005,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join(
     guard_error(|| {
         let exprs_a = read_exprs(exprs_a, exprs_a_len);
         let exprs_b = read_exprs(exprs_b, exprs_b_len);
-        let suffix = tri!(read_opt_str(suffix, suffix_len));
+        let suffix = read_opt_str(suffix, suffix_len)?;
         let slice = slice_offset
             .as_ref()
             .zip(slice_len.as_ref())
@@ -1037,7 +1027,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join(
             args,
         );
         *out = make_lazy_frame(df);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1071,15 +1061,15 @@ pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_tolerance(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let left_by = tri!(read_names(by_a, by_a_lens, by_a_len));
-        let right_by = tri!(read_names(by_b, by_b_lens, by_b_len));
-        let tolerance_str = tri!(read_opt_str(tolerance, tolerance_len));
+        let left_by = read_names(by_a, by_a_lens, by_a_len)?;
+        let right_by = read_names(by_b, by_b_lens, by_b_len)?;
+        let tolerance_str = read_opt_str(tolerance, tolerance_len)?;
         let tolerance = match (tolerance_int.as_ref(), tolerance_float.as_ref()) {
             (Some(int), _) => Some(Scalar::from(*int)),
             (None, Some(float)) => Some(Scalar::from(*float)),
             (None, None) => None,
         };
-        let suffix = tri!(read_opt_str(suffix, suffix_len));
+        let suffix = read_opt_str(suffix, suffix_len)?;
 
         let asof_options = AsOfOptions {
             strategy: strategy.to_asof_strategy(),
@@ -1115,7 +1105,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_tolerance(
             args,
         );
         *out = make_lazy_frame(df);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1130,7 +1120,7 @@ pub unsafe extern "C" fn polars_lazy_frame_unique(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
+        let names = read_names(names, lens, n)?;
         let subset = selector_by_name_opt(names, true);
         let lf = (*lf).inner.clone();
         let result = if maintain_order {
@@ -1139,7 +1129,7 @@ pub unsafe extern "C" fn polars_lazy_frame_unique(
             lf.unique(subset, keep.to_keep_strategy())
         };
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1161,7 +1151,7 @@ pub unsafe extern "C" fn polars_lazy_frame_unique_by_exprs(
         } else {
             lf.unique_generic(subset, keep.to_keep_strategy())
         });
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1175,10 +1165,10 @@ pub unsafe extern "C" fn polars_lazy_frame_drop(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
+        let names = read_names(names, lens, n)?;
         let result = (*lf).inner.clone().drop(selector_by_name(names, strict));
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1194,11 +1184,11 @@ pub unsafe extern "C" fn polars_lazy_frame_rename(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let existing = tri!(read_names(existing, existing_lens, n));
-        let new = tri!(read_names(new, new_lens, n));
+        let existing = read_names(existing, existing_lens, n)?;
+        let new = read_names(new, new_lens, n)?;
         let result = (*lf).inner.clone().rename(existing, new, strict);
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1211,11 +1201,11 @@ pub unsafe extern "C" fn polars_lazy_frame_drop_nulls(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
+        let names = read_names(names, lens, n)?;
         let subset = selector_by_name_opt(names, true);
         let result = (*lf).inner.clone().drop_nulls(subset);
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1228,11 +1218,11 @@ pub unsafe extern "C" fn polars_lazy_frame_drop_nans(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
+        let names = read_names(names, lens, n)?;
         let subset = selector_by_name_opt(names, true);
         let result = (*lf).inner.clone().drop_nans(subset);
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1246,15 +1236,16 @@ pub unsafe extern "C" fn polars_lazy_frame_with_row_index(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let name = PlSmallStr::from_str(tri!(read_str(name, name_len)));
+        let name = PlSmallStr::from_str(read_str(name, name_len)?);
         let offset = if has_offset {
             match IdxSize::try_from(offset) {
                 Ok(o) => Some(o),
                 Err(_) => {
-                    return make_error(format!(
+                    return Err(format!(
                         "row index offset must be between 0 and {}, got {offset}",
                         IdxSize::MAX
-                    ))
+                    )
+                    .into())
                 }
             }
         } else {
@@ -1262,7 +1253,7 @@ pub unsafe extern "C" fn polars_lazy_frame_with_row_index(
         };
         let result = (*lf).inner.clone().with_row_index(name, offset);
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1281,7 +1272,7 @@ pub unsafe extern "C" fn polars_lazy_frame_explode(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
+        let names = read_names(names, lens, n)?;
         let result = (*lf).inner.clone().explode(
             selector_by_name(names, true),
             ExplodeOptions {
@@ -1290,7 +1281,7 @@ pub unsafe extern "C" fn polars_lazy_frame_explode(
             },
         );
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1310,10 +1301,10 @@ pub unsafe extern "C" fn polars_lazy_frame_unpivot(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let index_names = tri!(read_names(index_names, index_lens, n_index));
-        let on_names = tri!(read_names(on_names, on_lens, n_on));
-        let variable_name = tri!(read_opt_str(variable_name, variable_name_len));
-        let value_name = tri!(read_opt_str(value_name, value_name_len));
+        let index_names = read_names(index_names, index_lens, n_index)?;
+        let on_names = read_names(on_names, on_lens, n_on)?;
+        let variable_name = read_opt_str(variable_name, variable_name_len)?;
+        let value_name = read_opt_str(value_name, value_name_len)?;
 
         let args = UnpivotArgsDSL {
             on: selector_by_name_opt(on_names, true),
@@ -1323,7 +1314,7 @@ pub unsafe extern "C" fn polars_lazy_frame_unpivot(
         };
         let result = (*lf).inner.clone().unpivot(args);
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1338,8 +1329,8 @@ pub unsafe extern "C" fn polars_lazy_frame_unnest(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
-        let separator = tri!(read_opt_str(separator, separator_len));
+        let names = read_names(names, lens, n)?;
+        let separator = read_opt_str(separator, separator_len)?;
         // `LazyFrame::unnest` is infallible (`-> Self`) -- the strict-by-name selector below still
         // surfaces a nonexistent-column or non-struct-dtype error, just deferred until `collect`
         // resolves the schema (see the `guard_error`-wrapped collect path).
@@ -1348,7 +1339,7 @@ pub unsafe extern "C" fn polars_lazy_frame_unnest(
             .clone()
             .unnest(selector_by_name(names, true), separator);
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1373,10 +1364,10 @@ pub unsafe extern "C" fn polars_lazy_frame_pivot(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let on_names = tri!(read_names(on_names, on_lens, n_on));
-        let index_names = tri!(read_names(index_names, index_lens, n_index));
-        let values_names = tri!(read_names(values_names, values_lens, n_values));
-        let separator = PlSmallStr::from_str(tri!(read_str(separator, separator_len)));
+        let on_names = read_names(on_names, on_lens, n_on)?;
+        let index_names = read_names(index_names, index_lens, n_index)?;
+        let values_names = read_names(values_names, values_lens, n_values)?;
+        let separator = PlSmallStr::from_str(read_str(separator, separator_len)?);
 
         let on_columns = Arc::new((*on_columns).inner.clone());
         let agg = (*agg).inner.clone();
@@ -1393,7 +1384,7 @@ pub unsafe extern "C" fn polars_lazy_frame_pivot(
             column_naming.to_pivot_column_naming(),
         );
         *out = make_lazy_frame(result);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1445,7 +1436,7 @@ pub unsafe extern "C" fn polars_lazy_group_by_head(
 ) -> *const polars_error_t {
     guard_error(|| {
         *out = make_lazy_frame((*gb).inner.clone().head(Some(n)));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1458,7 +1449,7 @@ pub unsafe extern "C" fn polars_lazy_group_by_tail(
 ) -> *const polars_error_t {
     guard_error(|| {
         *out = make_lazy_frame((*gb).inner.clone().tail(Some(n)));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1477,11 +1468,11 @@ pub unsafe extern "C" fn polars_lazy_frame_join_where(
     guard_error(|| {
         let predicates = read_exprs(predicates, n_predicates);
         let mut builder = (*a).inner.clone().join_builder().with((*b).inner.clone());
-        if let Some(suffix) = tri!(read_opt_str(suffix, suffix_len)) {
+        if let Some(suffix) = read_opt_str(suffix, suffix_len)? {
             builder = builder.suffix(suffix);
         }
         *out = make_lazy_frame(builder.join_where(predicates));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1502,8 +1493,8 @@ pub unsafe extern "C" fn polars_dataframe_to_dummies(
     out: *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let names = tri!(read_names(names, lens, n));
-        let separator = tri!(read_opt_str(separator, separator_len));
+        let names = read_names(names, lens, n)?;
+        let separator = read_opt_str(separator, separator_len)?;
         let separator = separator.as_deref();
         let df = &(*df).inner;
         let result = if all_columns {
@@ -1512,8 +1503,8 @@ pub unsafe extern "C" fn polars_dataframe_to_dummies(
             let names = names.iter().map(|name| name.as_str()).collect();
             df.columns_to_dummies(names, separator, drop_first, drop_nulls)
         };
-        *out = make_dataframe(tri!(result));
-        std::ptr::null()
+        *out = make_dataframe(result?);
+        Ok(())
     })
 }
 
@@ -1534,8 +1525,8 @@ pub unsafe extern "C" fn polars_dataframe_sample_n(
         let result = (*df)
             .inner
             .sample_n_literal(n, with_replacement, shuffle, seed);
-        *out = make_dataframe(tri!(result));
-        std::ptr::null()
+        *out = make_dataframe(result?);
+        Ok(())
     })
 }
 
@@ -1548,13 +1539,13 @@ pub unsafe extern "C" fn polars_dataframe_is_duplicated(
 ) -> *const polars_error_t {
     guard_error(|| {
         let df = &(*df).inner;
-        let mask = tri!(if unique {
+        let mask = if unique {
             df.is_unique()
         } else {
             df.is_duplicated()
-        });
+        }?;
         *out = series::make_series(mask.into_series());
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1566,7 +1557,7 @@ pub unsafe extern "C" fn polars_dataframe_estimated_size(
 ) -> *const polars_error_t {
     guard_error(|| {
         *out = (*df).inner.estimated_size();
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1610,17 +1601,17 @@ pub(crate) unsafe fn collect_all(
         let frames = if n == 0 {
             Vec::new()
         } else {
-            match tri!(all.inner.clone().collect_with_engine(engine.into())) {
+            match all.inner.clone().collect_with_engine(engine.into())? {
                 QueryResult::Multiple(frames) => frames,
-                QueryResult::Single(_) => return make_error("expected a result for each query"),
+                QueryResult::Single(_) => return Err("expected a result for each query".into()),
             }
         };
         if frames.len() != n {
-            return make_error(format!("expected {n} results, got {}", frames.len()));
+            return Err(format!("expected {n} results, got {}", frames.len()).into());
         }
         let handles: Box<[_]> = frames.into_iter().map(make_dataframe).collect();
         *out = Box::into_raw(handles).cast();
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -1635,8 +1626,8 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_all(
     out: *mut *mut *mut polars_dataframe_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let all = tri!(all_frames(frames, n));
-        collect_all(&all, n, engine, out)
+        let all = all_frames(frames, n)?;
+        Failed::check(collect_all(&all, n, engine, out))
     })
 }
 
@@ -1652,7 +1643,7 @@ pub unsafe extern "C" fn polars_lazy_frame_set_sorted(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let sorted: Vec<_> = tri!(read_names(names, lens, n))
+        let sorted: Vec<_> = read_names(names, lens, n)?
             .into_iter()
             .map(|column| Sorted {
                 column,
@@ -1660,8 +1651,8 @@ pub unsafe extern "C" fn polars_lazy_frame_set_sorted(
                 nulls_last: Some(nulls_last),
             })
             .collect();
-        let hinted = tri!((*df).inner.clone().hint(HintIR::Sorted(sorted.into())));
+        let hinted = (*df).inner.clone().hint(HintIR::Sorted(sorted.into()))?;
         *out = make_lazy_frame(hinted);
-        std::ptr::null()
+        Ok(())
     })
 }

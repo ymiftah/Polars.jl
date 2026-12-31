@@ -62,8 +62,7 @@ fn guard_error_turns_a_panic_into_an_error() {
         crate::polars_error_destroy(err);
     }
 
-    // The success path passes its return value straight through.
-    let ok = guard_error(std::ptr::null);
+    let ok = guard_error(|| Ok(()));
     assert!(ok.is_null());
 }
 

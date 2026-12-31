@@ -25,7 +25,7 @@ use crate::{
         read_bool_mask, read_exprs, read_f64_array, read_i64_array, read_names, read_opt_str,
         read_str, selector_by_name, IOCallback, UserIOCallback,
     },
-    guard_error, make_error, polars_error_t,
+    guard_error, polars_error_t,
     types::*,
     value::{polars_closed_window_t, polars_time_unit_t, polars_value_type_t},
     Failed,
@@ -38,20 +38,6 @@ pub(crate) fn make_expr(expr: Expr) -> *const polars_expr_t {
 #[no_mangle]
 pub unsafe extern "C" fn polars_expr_destroy(expr: *const polars_expr_t) {
     Opaque::destroy(expr.cast_mut());
-}
-
-/// The end of a `try_expr_fn!`: the `Expr` of `body` as a handle in `out`, or its error.
-pub(crate) unsafe fn write_expr(
-    out: *mut *const polars_expr_t,
-    body: impl FnOnce() -> Result<Expr, Failed>,
-) -> *const polars_error_t {
-    match body() {
-        Ok(expr) => {
-            *out = make_expr(expr);
-            std::ptr::null()
-        }
-        Err(Failed(err)) => err,
-    }
 }
 
 macro_rules! gen_literal_get {
@@ -1975,11 +1961,11 @@ pub unsafe extern "C" fn polars_expr_meta_output_name(
     // node construction -- so a hypothetical internal upstream panic becomes a catchable error here
     // rather than aborting the process across the FFI boundary.
     guard_error(|| {
-        let name = tri!((*expr).inner.clone().meta().output_name());
+        let name = (*expr).inner.clone().meta().output_name()?;
         let mut w = UserIOCallback(callback, user);
         // write_all, not write: a single write() may report a short count and silently drop the tail.
-        tri!(w.write_all(name.as_bytes()));
-        std::ptr::null()
+        w.write_all(name.as_bytes())?;
+        Ok(())
     })
 }
 
@@ -1992,8 +1978,8 @@ pub unsafe extern "C" fn polars_expr_show(
 ) -> *const polars_error_t {
     guard_error(|| {
         let mut w = UserIOCallback(callback, user);
-        tri!(write!(w, "{}", (*expr).inner));
-        std::ptr::null()
+        write!(w, "{}", (*expr).inner)?;
+        Ok(())
     })
 }
 
@@ -2009,15 +1995,15 @@ pub unsafe extern "C" fn polars_expr_meta_tree_format(
     // guard_error-wrapped for the same reason as output_name above: into_tree_formatter resolves
     // the expression tree for display, so guard against an internal upstream panic.
     guard_error(|| {
-        let formatter = tri!((*expr)
+        let formatter = (*expr)
             .inner
             .clone()
             .meta()
-            .into_tree_formatter(display_as_dot, None));
+            .into_tree_formatter(display_as_dot, None)?;
         let text = formatter.to_string();
         let mut w = UserIOCallback(callback, user);
-        tri!(w.write_all(text.as_bytes()));
-        std::ptr::null()
+        w.write_all(text.as_bytes())?;
+        Ok(())
     })
 }
 
@@ -2038,14 +2024,15 @@ pub unsafe extern "C" fn polars_expr_meta_root_names_get(
     guard_error(|| {
         let names = (*expr).inner.clone().meta().root_names();
         let Some(name) = names.get(index) else {
-            return make_error(format!(
+            return Err(format!(
                 "root_names index {index} out of bounds (len {})",
                 names.len()
-            ));
+            )
+            .into());
         };
         let mut w = UserIOCallback(callback, user);
-        tri!(w.write_all(name.as_bytes()));
-        std::ptr::null()
+        w.write_all(name.as_bytes())?;
+        Ok(())
     })
 }
 
