@@ -177,25 +177,23 @@ function scan_csv(
                 "write `[\"a\" => Int64, \"b\" => String]`. For the types of some columns by name, use `schema_overrides`"
         )
     )
-    schema = something(_schema_frame(schema, "schema"), C_NULL)
+    types = something(_schema_frame(schema, "schema"), C_NULL)
     new_names = new_columns === nothing || isempty(new_columns) ? _NO_NAMES : _names(new_columns)
-    infer_schema || (infer_schema_length = 0)
-    if null_value !== nothing
-        null_values === nothing || throw(ArgumentError("`null_value` is another name for `null_values`: give only one of them"))
-        null_values = null_value
-    end
-    null_value, null_values... = _null_values(null_values)
+    rows_to_infer = Nullable(_rows_to_infer(infer_schema ? infer_schema_length : 0))
+    null_value === nothing || null_values === nothing ||
+        throw(ArgumentError("`null_value` is another name for `null_values`: give only one of them"))
+    null_for_all, nulls... = _null_values(something(null_value, Some(null_values)))
     _check_source(source, storage_options)
-    encoding = _encoding(encoding)
-    encoding isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
+    utf8 = _encoding(encoding)
+    utf8 isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
     out = _with_cloud_options(storage_options) do cloud_options
         polars_lazy_frame_scan_csv_with_format(
             _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
-            _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_value)..., missing_is_null,
-            truncate_ragged_lines, try_parse_dates, Nullable(_rows_to_infer(infer_schema_length)), ignore_errors, low_memory,
-            rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns, overrides, new_names..., encoding,
-            skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, null_values..., schema, cloud_options,
+            _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_for_all)..., missing_is_null,
+            truncate_ragged_lines, try_parse_dates, rows_to_infer, ignore_errors, low_memory,
+            rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns, overrides, new_names..., utf8,
+            skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, nulls..., types, cloud_options,
         )
     end
     return LazyFrame(out)

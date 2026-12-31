@@ -101,11 +101,11 @@ on the combined plan, meaning that diverging queries will run only once.
 
 """
 function collect_all(lazy_frames::AbstractVector; engine::OptionName = :default)
-    frames = LazyFrame[
-        frame isa LazyFrame ? frame :
-            throw(ArgumentError("collect_all takes LazyFrames, got a $(typeof(frame)): use `lazy(df)`"))
-            for frame in lazy_frames
-    ]
+    frames = LazyFrame[]
+    for frame in lazy_frames
+        frame isa LazyFrame || throw(ArgumentError("collect_all takes LazyFrames, got a $(typeof(frame)): use `lazy(df)`"))
+        push!(frames, frame)
+    end
     array = _can_wait_as_task() ? _collect_waiting(frames, Symbol(engine)) :
         polars_lazy_frame_collect_all(frames, length(frames), engine)
     result = _take_frames(array, length(frames))
@@ -228,16 +228,30 @@ _may_call_julia() = @lock LIVE_UDFS_LOCK !isempty(LIVE_UDFS)
 Does what `polars_lazy_frame_collect` does, but runs the query on a thread of Rust's, and lets other
 Julia tasks run until it is done.
 """
-function _collect_waiting(lf::Union{LazyFrame, Vector{LazyFrame}}, engine::Symbol)
-    out = _result_ref(lf)
+_collect_waiting(lf::LazyFrame, engine::Symbol) = _wait_for_result(
+    (args...) -> API.polars_lazy_frame_collect_async(lf, engine, args...), polars_dataframe_destroy, Ptr{polars_dataframe_t}
+)
+_collect_waiting(frames::Vector{LazyFrame}, engine::Symbol) = _wait_for_result(
+    (args...) -> API.polars_lazy_frame_collect_all_async(frames, length(frames), engine, args...),
+    array -> _take_frames(array, length(frames)), Ptr{Ptr{polars_dataframe_t}}
+)
+
+"""
+    _wait_for_result(start, destroy, P)
+
+What the query, or several at once, that `start(notify, handle, out, out_err)` starts writes to `out`, a pointer of the type
+`P`. If something else goes wrong, `destroy` gets it, which has to take a null pointer too.
+"""
+function _wait_for_result(start::F, destroy::G, ::Type{P}) where {F, G, P <: Ptr}
+    out = Ref{P}(C_NULL)
     out_err = Ref{Ptr{polars_error_t}}(C_NULL)
     try
         # A Ctrl-C from meanwhile is raised at the end of `disable_sigint`.
-        interruption = disable_sigint(() -> _run_to_the_end(lf, engine, out, out_err))
+        interruption = disable_sigint(() -> _run_to_the_end(start, out, out_err))
         interruption === nothing || throw(interruption)
     catch
         # Null pointers are fine here.
-        _destroy_result(lf, out[])
+        destroy(out[])
         polars_error_destroy(out_err[])
         rethrow()
     end
@@ -245,26 +259,16 @@ function _collect_waiting(lf::Union{LazyFrame, Vector{LazyFrame}}, engine::Symbo
     return out[]
 end
 
-# What a query, or several at once (`collect_all`), write their result to, and how they are started.
-_result_ref(::LazyFrame) = Ref{Ptr{polars_dataframe_t}}(C_NULL)
-_result_ref(::Vector{LazyFrame}) = Ref{Ptr{Ptr{polars_dataframe_t}}}(C_NULL)
-_destroy_result(::LazyFrame, out) = polars_dataframe_destroy(out)
-_destroy_result(frames::Vector{LazyFrame}, out) = (_take_frames(out, length(frames)); nothing)
-_start(lf::LazyFrame, engine, notify, handle, out, out_err) =
-    API.polars_lazy_frame_collect_async(lf, engine, notify, handle, out, out_err)
-_start(frames::Vector{LazyFrame}, engine, notify, handle, out, out_err) =
-    API.polars_lazy_frame_collect_all_async(frames, length(frames), engine, notify, handle, out, out_err)
-
 """
-    _run_to_the_end(lf, engine, out, out_err)
+    _run_to_the_end(start, out, out_err)
 
-Runs the query and returns once Rust is done with `out` and `out_err`, whatever else happens. If an
+Starts a query with `start` and returns once Rust is done with `out` and `out_err`, whatever else happens. If an
 exception is thrown into this task meanwhile, returns it. Otherwise returns `nothing`. Ctrl-C also tells
 polars to stop, which ends the query soon.
 
 To be called with `disable_sigint`, so that Ctrl-C can't end anything but the waiting itself.
 """
-function _run_to_the_end(lf, engine, out, out_err)
+function _run_to_the_end(start::F, out, out_err) where {F}
     interruption = nothing
     done = Base.AsyncCondition()
     Threads.atomic_add!(RUNNING_QUERIES, 1)
@@ -273,7 +277,7 @@ function _run_to_the_end(lf, engine, out, out_err)
     GC.disable_finalizers()
     try
         GC.@preserve out out_err done begin
-            err = _start(lf, engine, cglobal(:uv_async_send), done.handle, out, out_err)
+            err = start(cglobal(:uv_async_send), done.handle, out, out_err)
             polars_error(err)
             while true
                 try

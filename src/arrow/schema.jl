@@ -8,29 +8,15 @@ using .API:
 """
     _tz_aware_datetime_type(tz::AbstractString)
 
-Extension hook: determines the Julia element type for a timezone-aware `Datetime` column.
-Errors by default, since materializing a genuinely timezone-aware value needs
-`TimeZones.ZonedDateTime`, which this package does not depend on directly. Loading `TimeZones.jl`
-(`using TimeZones`) activates this package's `PolarsTimeZonesExt` extension, which adds the
-only method of `_resolve_tz_aware_datetime_type` and makes this function return
-`TimeZones.ZonedDateTime` instead of erroring. An extension can't replace a method, hence the second function.
+The Julia type of the values of a `Datetime` column with the time zone `tz`: `ZonedDateTime` of TimeZones.jl, which this
+package doesn't depend on, or an error if that isn't loaded.
 """
-function _tz_aware_datetime_type(tz::AbstractString)
-    try
-        return _resolve_tz_aware_datetime_type(tz)
-    catch e
-        if e isa MethodError && e.f === _resolve_tz_aware_datetime_type
-            error(
-                "column has timezone \"$tz\" -- load TimeZones.jl (`using TimeZones`) to read " *
-                    "timezone-aware Datetime columns"
-            )
-        end
-        rethrow()
-    end
-end
+_tz_aware_datetime_type(tz::AbstractString) = _zoned_type(nothing, tz)
 
-"""Zero-method extension point -- see `_tz_aware_datetime_type`'s docstring."""
-function _resolve_tz_aware_datetime_type end
+"""Extension hook. `PolarsTimeZonesExt` adds a method for `nothing`, as an extension can't replace a method."""
+_zoned_type(::Any, tz::AbstractString) = error(
+    "column has timezone \"$tz\" -- load TimeZones.jl (`using TimeZones`) to read timezone-aware Datetime columns"
+)
 
 _children(schema::CArrowSchema) = [unsafe_load(unsafe_load(schema.children, i)) for i in 1:schema.n_children]
 

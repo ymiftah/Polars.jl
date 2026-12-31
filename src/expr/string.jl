@@ -129,6 +129,7 @@ module Strings
     @wrap_expr_method replace_all(expr::Expr, pat::Expr, value::Expr; literal::Bool = false) polars_expr_str_replace_all "Replaces all matches of `pat` with `value`. If `literal` is `true`, `pat` is treated as a plain substring rather than a regex." curried = true
 
     @wrap_expr_method extract(expr::Expr, pat::Expr, group_index::Integer = 1) polars_expr_str_extract "Extracts the capture group numbered `group_index` (0 = the whole match) from the first match of the regex `pat`." curried = true
+    extract(pat::ExprLike, group_index::Integer) = expr -> extract(expr, pat, group_index) # not a pattern that is a number
 
     @wrap_expr_method count_matches(expr::Expr, pat::Expr; literal::Bool = false) polars_expr_str_count_matches "Counts the number of non-overlapping matches of `pat`. If `literal` is `true`, `pat` is treated as a plain substring rather than a regex." curried = true
 

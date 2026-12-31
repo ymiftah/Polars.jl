@@ -505,7 +505,7 @@ module Selectors
         throw(ArgumentError("expected columns, given by their names, types or a selector, not a value of type `$(typeof(x))`"))
 
     """Whether polars takes a name for a regular expression."""
-    _is_pattern(name) = (name = String(name); startswith(name, '^') && endswith(name, '$'))
+    _is_pattern(name::ColId) = (text = String(name)::String; startswith(text, '^') && endswith(text, '$'))
 
     export numeric, integer, unsigned_integer, signed_integer, boolean, binary,
         temporal, categorical, date, datetime, duration, decimal, struct_, list, array, nested,

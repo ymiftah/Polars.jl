@@ -227,5 +227,18 @@ once says little: run a new function in a Julia session with all of these first.
 `test/smoke.jl` runs with the released library too, since users of `main` have that one until the next
 release. `cargo test` in `c-polars` checks the memory safety of the C functions.
 
+`test/aqua.jl` checks with Aqua.jl that no call is ambiguous and that no method takes only types of others, without
+exceptions. [JET.jl](https://github.com/aviatesk/JET.jl) isn't part of the tests, as its results change with each
+version of Julia. It finds nothing in our code, which can be checked with
+
+```julia
+using JET, Polars
+report_package(Polars; target_modules = (Polars,))
+```
+
+A report usually means that Julia can't tell the type of a value. The common causes are a variable that is assigned
+twice and used in a closure, and an indexed or stored value of type `Any`: use a second name, or say the type, as in
+`agg(gb)::DataFrame`.
+
 A comment with "polars 0.55" marks a workaround for a bug of that version, in the code and in its test. When
 upgrading polars, remove each and see whether its test still passes.

@@ -141,6 +141,16 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
                 "`round` and `trunc`, have no piped form with arguments: write `round(expr, 2)`, not `expr |> round(2)`."
         )
     end
+    if f === Base.time && !isempty(argtypes) && !any(_is_polars_type, argtypes)
+        call = exc.args isa Tuple ? join(map(_short, exc.args), ", ") : "9, 30"
+        return print(
+            io, "\n\n`time` is the clock of Julia, and only takes the parts of a time if one of them is an expression. " *
+                "Without any, write `Polars.time($call)`."
+        )
+    end
+    # `filter` of `Base`, which takes any kind of vector that ours doesn't, calls the frame with each value.
+    f isa Union{DataFrame, LazyFrame} && length(argtypes) == 1 && argtypes[1] isa Type && argtypes[1] <: Union{Missing, Bool} &&
+        return print(io, "\n\nThe condition for `filter` is an expression. For a vector with a `Bool` for each row, write `filter(df, lit(mask))`.")
     # Not an object that was called by mistake, such as a frame.
     f isa Union{Function, Type} || return nothing
     if f isa Function && exc.args isa Tuple && !any(_is_polars_type, argtypes) && _is_for_an_expression(f, argtypes, first.(collect(kwargs)))

@@ -106,6 +106,8 @@ end
     @test_throws PolarsError select(times, cast(col("a"), Date))
     @test_throws PolarsError select(times, cast(col("a"), DateTime))
     @test_throws PolarsError select(DataFrame((; a = [DateTime(2021, 1, 1)])), cast(col("a"), DateTime; time_zone = "qwerty"))
+    @test_throws "could not cast to type Union{}" cast(col("a"), Union{})
+    @test_throws "no precision and scale" cast(col("a"), Decimal)
 end
 
 # py-polars: operations/test_cast.py::test_cast_integer_to_decimal, ::test_invalid_cast_float_to_decimal

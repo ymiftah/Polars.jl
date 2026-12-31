@@ -5,6 +5,8 @@
 ### Breaking
 
 - **`tail` is a function of Polars, as `head` is,** and no longer that of `Base`, which isn't exported. `tail(df, 3)` works as before. Only `Base.tail(df, 3)` has to become `tail(df, 3)`.
+- **`rank` is a function of Polars,** and no longer that of LinearAlgebra. If you load both packages with `using`, Julia asks which one you mean: write `Polars.rank`, or `using Polars: rank` once.
+- **`time` without any expression is `Polars.time`,** as `time` belongs to Julia: write `Polars.time(9, 30)` in place of `time(9, 30)`, and `Polars.time("h", "m")` in place of `time("h", "m")`. With an expression, as in `time(col("h"), 30)`, nothing changes.
 
 ### Added
 
@@ -12,8 +14,11 @@
 - In the piped form too, these options can be given by position, as in Python: `interpolate("nearest")`, `gather_every(2, 1)`, `Lists.gather_every(2, 1)`, `is_between(1, 2, "left")` and `Polars.sample(3)`.
 - `filter(expr, a, b)` and `filter(expr, [a, b])` take several conditions, as in Python and as `filter` of a frame does. The conditions can also be a tuple, for both.
 
+- `rank("dense")` as a piped form, as in `col("x") |> rank("dense")`.
+
 ### Fixed
 
+- `col("x") |> Strings.extract(col("pattern"), 1)`, with a pattern from a column, was an "ambiguous" `MethodError`.
 - The errors for `col("x") |> round(2)`, `col("x") |> get(0)`, `col("x") |> std(; ddof = 0)` and the like, which are functions of Julia without a piped form, say what to write instead. So does the one for joining a `DataFrame` with a `LazyFrame`.
 - The path to write to can be any string, such as a part of another one: `write_csv(df, split(line, ',')[1])` was a `MethodError`, as was every other `write_*` and `sink_*`.
 - `Matrix(DataFrame())` failed.

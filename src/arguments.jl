@@ -183,7 +183,12 @@ function _enum_lookup(sym::Symbol, label::AbstractString, mapping::Pair{Symbol}.
 end
 
 """`sym`, or the name that we have for it if it is one of those that differ in Python."""
-_our_name(sym::Symbol, names::Pair{Symbol, Symbol}...) = something((ours for (python, ours) in names if python === sym)..., Some(sym))
+function _our_name(sym::Symbol, names::Pair{Symbol, Symbol}...)
+    for (python, ours) in names
+        python === sym && return ours
+    end
+    return sym
+end
 
 # The `Symbol`s that stand for the values of a C enum. With these methods, a `Symbol` or a string can be passed to
 # any binding that takes the enum.

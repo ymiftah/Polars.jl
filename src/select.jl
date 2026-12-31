@@ -33,6 +33,10 @@ value is a literal: `select(df; y = "x", one = 1)` has the column `x` under the 
 select(df::LazyFrame, exprs...; named_exprs...) = _apply_exprs(polars_lazy_frame_select, df, exprs, named_exprs)
 select(df::DataFrame, exprs...; named_exprs...) = select(lazy(df), exprs...; named_exprs...) |> _collect_eager(df)
 
+"""The only column of `select(data, expr)`, or of the same for the frame that has nothing but a series."""
+_select_column(df::DataFrame, expr::ExprLike) = select(df, expr)[1]
+_select_column(series::Series, expr::ExprLike) = _select_column(DataFrame(series), expr)
+
 """
     with_columns(lf::LazyFrame, exprs...; named_exprs...)::LazyFrame
     with_columns(df::DataFrame, exprs...; named_exprs...)::DataFrame
@@ -105,15 +109,16 @@ rows where it resolves to `missing` are not included in the result.
 Given several expressions, also as a vector or a tuple, only the rows where all of them are `true` are
 included: `filter(df, col("x") > 1, col("y") == "a")`.
 """
-Base.filter(df::Union{DataFrame, LazyFrame}, expr) = _filter(df, expr)
+Base.filter(df::Union{DataFrame, LazyFrame}, expr::_Condition) = _filter(df, expr)
 function _filter(df, expr)
     _check_not_mask(expr)
     return _apply(polars_lazy_frame_filter, df, _as_expr(expr))
 end
 
-# `Base` has methods for a string, a tuple and some arrays as the second argument, of which these would be ambiguous.
-Base.filter(df::Union{DataFrame, LazyFrame}, expr::Union{SubString{String}, String}) = _filter(df, expr)
-for T in (:AbstractVector, :Vector, :BitVector, :Tuple)
+for T in _STRINGS
+    @eval Base.filter(df::Union{DataFrame, LazyFrame}, expr::$T) = _filter(df, expr)
+end
+for T in _SEVERAL_CONDITIONS
     @eval Base.filter(df::Union{DataFrame, LazyFrame}, exprs::$T) = _filter(df, _all_of(exprs))
 end
 Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) = filter(df, Any[first, second, rest...])

@@ -716,7 +716,7 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `skew`, `Polars.kurtosis`, `entropy` | `skew(; bias)`, `Polars.kurtosis(; fisher, bias)`, `entropy(; base, normalize)` |
 | `over(expr, partition_by...; ...)` | `over(partition_by...; ...)` (column names / vectors of names only) |
 | `sort_by(expr, by...; ...)` | `sort_by(by...; ...)` (column names / vectors of names only) |
-| `arg_sort`, `rank`, `value_counts` | `arg_sort(; ...)`, `rank(; ...)`, `value_counts(; ...)` |
+| `arg_sort`, `rank`, `value_counts` | `arg_sort(; ...)`, `rank(method; ...)`, `value_counts(; ...)` |
 | `cum_sum`, `cum_prod`, `cum_min`, `cum_max`, `cum_count` | `cum_sum(; reverse)`, ... |
 | `max_by`, `min_by`, `cumulative_eval` | `max_by(by)`, `min_by(by)` (a column name), `cumulative_eval(evaluation; min_samples)` |
 | `map_batches`, `map_elements` | `map_batches(f; ...)`, `map_elements(f; ...)` |

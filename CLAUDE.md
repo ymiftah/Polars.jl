@@ -125,7 +125,8 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 - **Queries with Julia functions run on polars' threads.** Don't add another way to run a query without reading
   the headers of `query.rs` and `udf.rs`, and "Memory management & concurrency" in `developer.md`: the usual result is a hang.
 - **Handles aren't thread-safe.**
-- **An extension can only add methods**, so its hook in `src/` is a function without any (`arrow/schema.jl`).
+- **An extension can only add methods**, never replace one: its hook in `src/` has a method for any argument, and the
+  extension adds a narrower one (`_zoned_type` in `arrow/schema.jl`).
 - CSV scans have no `hive_partitioning`, and only Parquet scans can ignore extra columns: limits of polars.
 
 ## Gotchas: Windows

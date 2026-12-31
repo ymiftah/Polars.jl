@@ -104,9 +104,13 @@ function cast(
     return Expr((strict ? API.polars_expr_strict_cast : API.polars_expr_cast)(expr, value_type))
 end
 cast(dtype; kwargs...) = expr -> cast(expr, dtype; kwargs...)
-_cast_decimal(expr, ::Type{<:Decimal{P, S}}; strict::Bool = true) where {P, S} =
-    cast_decimal(expr, P, _decimal_scale(S); strict)
-_cast_decimal(expr, dtype; strict::Bool = true) = error("could not cast to type $dtype, which has no precision and scale")
+function _cast_decimal(expr, dtype::Type; strict::Bool = true)
+    T = Base.unwrap_unionall(dtype) # `Decimal{10, 2}` leaves the type of the integer open
+    # `Union{}`, which is a subtype of everything, has no parameters.
+    precision, scale = T isa DataType ? T.parameters : (nothing, nothing)
+    precision isa Integer && scale isa Integer || error("could not cast to type $dtype, which has no precision and scale")
+    return cast_decimal(expr, precision, _decimal_scale(scale); strict)
+end
 
 """
     cast_datetime(expr::Polars.Expr; time_unit::Symbol=:us,
@@ -220,7 +224,7 @@ export cast, cast_datetime, cast_duration, cast_decimal, cast_categorical, cast_
 _empty_series(type::Type, name = "return_type"; option = "return_type") =
     type === Missing ? Series(name, Missing[]) : _empty_nullable_series(nonmissingtype(type), name, option)
 _empty_nullable_series(::Type{T}, name, option) where {P, S, T <: Decimal{P, S}} =
-    select(DataFrame(NamedTuple()), alias(_cast_decimal(lit(Missing[]), T; strict = false), name))[1]
+    _select_column(DataFrame(), alias(_cast_decimal(lit(Missing[]), T; strict = false), name))
 function _empty_nullable_series(::Type{T}, name, option) where {T}
     isconcretetype(T) || throw(
         ArgumentError("`$option` must be a concrete type such as `Float64` or `Vector{Int64}`, not `$T`")
@@ -236,7 +240,28 @@ end
 An empty series of exactly the type `dtype`, for when the user names the type of a column: unlike `_empty_series`,
 which has that of a column of these values, it keeps the unit of a length of time and the digits of a `Decimal`.
 """
-_dtype_series(dtype::Type, name; option) = head(select(DataFrame(), alias(_null_of(dtype, option), name)), 0)[1]
+_dtype_series(dtype::Type, name; option) =
+    _select_column(DataFrame(), alias(_null_of(dtype, option), name))[1:0]
+
+"""Expressions for whether `column` has any number with a fraction where `target` has an integer, also in lists and
+structs."""
+function _fractions(column::Expr, @nospecialize(own), @nospecialize(target))
+    own, target = nonmissingtype(own), nonmissingtype(target)
+    if own <: Union{AbstractFloat, Decimal} && target <: Integer
+        # `trunc` doesn't take a decimal.
+        return Expr[any(column != (own <: Decimal ? round(column) : trunc(column)))]
+    elseif own <: AbstractVector && target <: AbstractVector
+        return _fractions(explode(column), eltype(own), eltype(target))
+    elseif own <: NamedTuple && target <: NamedTuple
+        return reduce(
+            vcat, (
+                _fractions(Structs.field_by_name(column, String(field)), fieldtype(own, field), fieldtype(target, field))
+                    for field in fieldnames(own) if hasfield(target, field)
+            ); init = Expr[]
+        )
+    end
+    return Expr[]
+end
 
 """A null of the type `T`."""
 _null_of(::Type{Missing}, option) = lit(missing)

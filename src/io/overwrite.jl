@@ -63,11 +63,8 @@ function _overwriting_directory(write::F, path::AbstractString) where {F}
     target = _local_path(path)
     if target !== nothing
         target = _exists(target) ? realpath(target) : abspath(target)
-        parent = dirname(target)
-        while !_exists(parent) && dirname(parent) != parent
-            parent = dirname(parent)
-        end
     end
+    parent = target === nothing ? "" : _existing_parent(target)
     # What can't become a directory to write to is left to `write` (and its error messages).
     if target === nothing || !isdir(parent) || (_exists(target) && !(isdir(target) && iswritable(target)))
         write(path)
@@ -85,6 +82,15 @@ function _overwriting_directory(write::F, path::AbstractString) where {F}
         _remove(new; recursive = true)
     end
     return nothing
+end
+
+"""The closest of the directories that `path` is in that there is."""
+function _existing_parent(path::AbstractString)
+    parent = dirname(path)
+    while !_exists(parent) && dirname(parent) != parent
+        parent = dirname(parent)
+    end
+    return parent
 end
 
 """Removes `path`, if it is there. Failing to do so mustn't hide why the file couldn't be written."""

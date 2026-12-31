@@ -483,7 +483,7 @@ function Base.collect(series::Series)
     out = read_series(series)
     out !== nothing && return out
     # A Categorical or an Enum, which is exported without its categories.
-    nonmissingtype(eltype(series)) === String && return read_series(select(DataFrame([series]), cast(col("*"), String))[1])
+    nonmissingtype(eltype(series)) === String && return read_series(_select_column(series, cast(nth(0), String)))::Vector
     return eltype(series)[series[i] for i in eachindex(series)]
 end
 

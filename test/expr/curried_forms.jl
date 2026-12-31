@@ -105,6 +105,8 @@ end
     r_direct5 = select(df, alias(Strings.extract(col("s"), lit("(\\w+)"), 1), "r"))
     r_curried5 = select(df, alias(col("s") |> Strings.extract("(\\w+)", 1), "r"))
     @test r_direct5[:r] == r_curried5[:r] == ["hello", "foo", "baz"]
+    patterns = DataFrame((; s = ["ab 12", "cd 34"], p = [raw"(\d+)", raw"([a-z]+)"]))
+    @test values_of(patterns, col("s") |> Strings.extract(col("p"), 1)) == ["12", "cd"]
 
     r_direct6 = select(df, alias(Strings.count_matches(col("s"), lit("o")), "r"))
     r_curried6 = select(df, alias(col("s") |> Strings.count_matches("o"), "r"))
@@ -408,6 +410,8 @@ end
     @test isequal(values_of(df, x |> is_between(1, 4, :left)), [true, missing, false, false])
     @test values_of(df, col("t") |> is_between(Date(2024, 1, 2), Date(2024, 1, 3), "none")) == [false, false, false, false]
     @test values_of(df, col("n") |> is_between("n", 1, "left")) == [false, false, true, true]
+    @test values_of(df, col("n") |> rank("dense")) == [2, 2, 1, 1] == rank(df["n"], "dense")
+    @test values_of(df, col("n") |> rank(:dense; descending = true)) == [1, 1, 2, 2]
     @test values_of(df, col("n") |> Polars.sample(3; seed = 1)) == values_of(df, Polars.sample(col("n"), 3; seed = 1))
     @test size(df |> Polars.sample(3)) == (3, 4)
     # With an expression first, it is the call for this column, and not the piped form.

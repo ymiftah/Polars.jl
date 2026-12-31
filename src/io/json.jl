@@ -127,7 +127,7 @@ function write_json(p::AbstractString, df::DataFrame)
     _check_local(p, "write_json", " only; there is no cloud sink for plain JSON")
     return _overwriting(p -> open(io -> write_json(io, df), p, "w"), p)
 end
-write_json(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_json(target, df; options...) # as in Python
+write_json(df::DataFrame, target::Union{IO, AbstractString}) = write_json(target, df) # as in Python
 
 """
     write_ndjson(io::IO, df::DataFrame)
@@ -145,7 +145,7 @@ function write_ndjson(p::AbstractString, df::DataFrame)
     _check_local(p, "write_ndjson", "; use sink_ndjson for cloud URIs")
     return _overwriting(p -> open(io -> write_ndjson(io, df), p, "w"), p)
 end
-write_ndjson(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ndjson(target, df; options...) # as in Python
+write_ndjson(df::DataFrame, target::Union{IO, AbstractString}) = write_ndjson(target, df) # as in Python
 
 """
     sink_ndjson(lf::LazyFrame, path::AbstractString; kwargs...)

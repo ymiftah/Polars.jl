@@ -39,7 +39,7 @@ end
     # The same function, so that both packages can be loaded with `using`.
     for (owner, names) in (
             :DataAPI => (:innerjoin, :leftjoin, :rightjoin, :outerjoin, :semijoin, :antijoin, :crossjoin, :describe),
-            :LinearAlgebra => (:dot, :rank), :Random => (:shuffle,),
+            :LinearAlgebra => (:dot,), :Random => (:shuffle,),
         )
         for name in names
             @test Base.isexported(Polars, name)
@@ -48,6 +48,6 @@ end
     end
     @test StatsBase.describe === describe
     # What isn't ours is left to the others.
-    @test rank([1 2; 2 4]) == 1 && dot([1, 2], [3, 4]) == 11 && sort(shuffle([2, 1])) == [1, 2]
+    @test dot([1, 2], [3, 4]) == 11 && sort(shuffle([2, 1])) == [1, 2]
     @test_throws MethodError innerjoin([1], [2], "a")
 end

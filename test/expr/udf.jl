@@ -375,9 +375,9 @@ end
             endless = select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") * col("b")))
             # One that polars hears of before the query runs must not get lost.
             for i in 1:300
-                out, out_err, done = Polars._result_ref(endless), Ref{Ptr{Polars.polars_error_t}}(C_NULL), Base.AsyncCondition()
+                out, out_err, done = Ref{Ptr{Polars.polars_dataframe_t}}(C_NULL), Ref{Ptr{Polars.polars_error_t}}(C_NULL), Base.AsyncCondition()
                 GC.@preserve out out_err done begin
-                    err = Polars._start(endless, :streaming, cglobal(:uv_async_send), done.handle, out, out_err)
+                    err = Polars.polars_lazy_frame_collect_async(endless, :streaming, cglobal(:uv_async_send), done.handle, out, out_err)
                     Polars.polars_error(err)
                     Polars.API.polars_interrupt_queries()
                     wait(done)

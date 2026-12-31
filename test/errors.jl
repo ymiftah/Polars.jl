@@ -292,6 +292,9 @@ end
         @test contains(error_text(() -> Lists.eval(a, element())), "Lists.apply(")
         @test contains(error_text(() -> Strings.contains(a, r"x")), "a pattern is a string")
         @test contains(error_text(() -> business_day_count(a, a; week_mask = "1111100")), "vector of 7 `Bool`s")
+        for x in (df, lazy(df)) # a vector that is none of `Array`, `BitArray` and `SubArray`
+            @test contains(error_text(() -> filter(x, reinterpret(Bool, UInt8[1, 0]))), "`filter(df, lit(mask))`")
+        end
         # what has no piped form
         for f in (() -> a |> round(2), () -> a |> trunc(2), () -> col("b") |> coalesce("x"))
             @test contains(error_text(f), "write `round(expr, 2)`")
@@ -301,7 +304,7 @@ end
                 (() -> a |> get(0)) => "get(expr, 0)", (() -> a |> quantile(0.5; method = :linear)) => "quantile(expr, 0.5; method = ...)",
                 (() -> a |> std(; ddof = 0)) => "std(expr; ddof = ...)", (() -> a |> replace("a", "b")) => "replace(expr, \"a\", \"b\")",
                 (() -> a |> dot("b")) => "dot(expr, \"b\")", (() -> a |> spearman_rank_corr("b")) => "spearman_rank_corr(expr, \"b\")",
-                (() -> a |> quantile(collect(0:0.01:1))) => "quantile(expr, ...)", (() -> a |> sum()) => "expr |> sum", (() -> a |> is_null()) => "expr |> is_null",
+                (() -> a |> get(collect(0:0.01:1))) => "get(expr, ...)", (() -> a |> sum()) => "expr |> sum", (() -> a |> is_null()) => "expr |> is_null",
             )
             @test contains(error_text(f), "For an expression, write `$instead`")
         end

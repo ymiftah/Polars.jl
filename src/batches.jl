@@ -94,13 +94,13 @@ function _collect_batches(
         lf, later; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::OptionName = :default
     )
     chunk_size === nothing || chunk_size > 0 || throw(ArgumentError("`chunk_size` must be at least 1, got $chunk_size"))
-    Symbol(engine) in (:default, :auto) && (engine = :streaming)
+    chosen = Symbol(engine) in (:default, :auto) ? :streaming : Symbol(engine)
     start = if ccall(:jl_generating_output, Cint, ()) == 1
         # Precompiling a package never ends once a thread that Julia didn't start has run Julia code. The query's would,
         # to free the columns that are Julia's.
-        () -> iter_slices(collect(lf; engine), something(chunk_size, typemax(Int)))
+        () -> iter_slices(collect(lf; engine = chosen), something(chunk_size, typemax(Int)))
     else
-        () -> polars_lazy_frame_collect_batches(lf, engine, maintain_order, Nullable(chunk_size))
+        () -> polars_lazy_frame_collect_batches(lf, chosen, maintain_order, Nullable(chunk_size))
     end
     batches = Batches(start)
     if !later
@@ -158,8 +158,9 @@ end
 """The next batch, or `nothing` if there are no more."""
 function _next_batch(batches)
     _start(batches)
-    if batches.slices !== nothing
-        next = iterate(batches.slices)
+    slices = batches.slices
+    if slices !== nothing
+        next = iterate(slices)
         return next === nothing ? nothing : first(next)::DataFrame
     end
     out = Ref{Ptr{polars_dataframe_t}}(C_NULL)
@@ -186,8 +187,8 @@ polars doesn't start another one before.
 """
 function _wait_for_batch(batches, out, over)
     interruption = nothing
-    news = batches.news
-    news === nothing && (news = batches.news = Base.AsyncCondition())
+    batches.news === nothing && (batches.news = Base.AsyncCondition())
+    news = batches.news::Base.AsyncCondition
     GC.disable_finalizers() # see `_run_to_the_end`
     batches.waiting = true
     try

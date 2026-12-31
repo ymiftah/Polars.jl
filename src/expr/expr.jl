@@ -194,8 +194,8 @@ _as_expr(x) = throw(
 
 """The expression of an argument that is a value, or the name of a column that has one for each row."""
 _column_or_value(x) = _value(x)
-_column_or_value(x::ColId) = _as_expr(x)
-_value(x) = convert(Expr, x)
+_column_or_value(x::ColId) = _as_expr(x)::Expr
+_value(x) = convert(Expr, x)::Expr
 
 _not_a_column(x) = "Use `lit` for a column of a single value"
 
@@ -218,6 +218,13 @@ _not_a_column(::Function) =
 _not_a_column(::Pair) =
     "Name a new column with `alias`, as in `col(\"a\") * 2 |> alias(\"double\")`, or with a keyword, as in " *
     "`with_columns(df; double = col(\"a\") * 2)`"
+
+# What `filter` takes for a condition. `Base` has a method for each kind of collection as the second argument, and other
+# packages for theirs, so ours are for these types and no others: they would be ambiguous. Those that aren't conditions
+# are here for the error of `_as_expr`.
+const _Condition = Union{ExprLike, Symbol, Number, Missing, Nothing, AbstractChar, Function, Type, Pair}
+const _STRINGS = (:AbstractString, :(Union{String, SubString{String}}))
+const _SEVERAL_CONDITIONS = (:Vector, :BitVector, :(SubArray{<:Any, 1}), :Series, :Tuple)
 
 """One argument's contribution to an expression list: an `AbstractVector` argument is flattened
 one level (so `sort(df, [:a, :b])` means the same as `sort(df, :a, :b)`, matching the `Vector`
@@ -1104,10 +1111,11 @@ Note: with `|>`, there is a single predicate, which can't be the name of a colum
 Distinct from `filter` on a `LazyFrame`/`DataFrame`, which filters a whole frame's rows -- this
 filters one expression's values without touching the rest of the row.
 """
-Base.filter(expr::ExprLike, predicate) = Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
-# As for frames, see `src/select.jl`: without these, they would be ambiguous with methods of `Base`.
-Base.filter(expr::ExprLike, predicate::Union{SubString{String}, String}) = filter(expr, col(predicate))
-for T in (:AbstractVector, :Vector, :BitVector, :Tuple)
+Base.filter(expr::ExprLike, predicate::_Condition) = Expr(API.polars_expr_filter(expr, _as_expr(predicate)))
+for T in _STRINGS
+    @eval Base.filter(expr::ExprLike, predicate::$T) = filter(expr, col(predicate))
+end
+for T in _SEVERAL_CONDITIONS
     @eval Base.filter(expr::ExprLike, predicates::$T) = filter(expr, _all_of(predicates))
 end
 Base.filter(expr::ExprLike, first, second, rest...) = filter(expr, Any[first, second, rest...])
@@ -1300,7 +1308,8 @@ Base.reinterpret(expr::ExprLike, type::Type) = Expr(API.polars_expr_reinterpret(
 Base.reinterpret(type::Type, expr::ExprLike) = reinterpret(expr, type)
 function Base.reinterpret(expr::ExprLike; signed::Union{Nothing, Bool} = nothing, dtype::Union{Nothing, Type} = nothing)
     (signed === nothing) == (dtype === nothing) && throw(ArgumentError("`reinterpret` needs either `signed` or a type"))
-    return dtype === nothing ? Expr(API.polars_expr_reinterpret(expr, signed, C_NULL)) : reinterpret(expr, dtype)
+    dtype === nothing || return reinterpret(expr, dtype)
+    return Expr(API.polars_expr_reinterpret(expr, signed::Bool, C_NULL))
 end
 
 """

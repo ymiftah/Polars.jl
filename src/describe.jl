@@ -17,8 +17,7 @@ A `LazyFrame` is run once, for all statistics.
 Note: a length of time is written as polars does it, such as `1d 12h`, and not as Python's `1 day, 12:00:00`.
 """
 function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation::OptionName = :nearest)
-    schema = collect_schema(lf)
-    columns, types = String[String(name) for name in schema.names], schema.types
+    columns, types = _names_and_types(lf)
     isempty(columns) && throw(ArgumentError("cannot describe a frame that has no columns"))
     "statistic" in columns &&
         throw(ArgumentError("cannot describe a frame that has a column named \"statistic\", rename it first"))

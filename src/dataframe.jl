@@ -55,7 +55,8 @@ to a number. A number that isn't whole is an error for a column of integers, as 
 Note: a `Vector` of plain numbers is shared with the `DataFrame` rather than copied, so do not
 modify it afterwards. Pass a `copy` of it if you need to.
 """
-DataFrame(@nospecialize(table); options...) = _with_schema(_from_table(table; _strict(options)...), table; options...)
+DataFrame(@nospecialize(table); options...) =
+    _with_schema(_from_table(table; _strict(options)...), table; options...)::DataFrame
 DataFrame(::Nothing; options...) = DataFrame((;); options...)
 _strict(options) = haskey(options, :strict) ? (; strict = options[:strict]) : (;)
 function _from_table(@nospecialize(table); strict::Bool = true)
@@ -136,17 +137,16 @@ _schema_error(x) = throw(
 """`df`, which was made of `data`, with the names and types that the options of `DataFrame` ask for."""
 function _with_schema(df::DataFrame, @nospecialize(data); schema = nothing, schema_overrides = nothing, strict::Bool = true)
     schema === nothing && schema_overrides === nothing && return df
-    if schema !== nothing
-        types = _schema_pairs(schema)
-        df = _select_schema(df, data, schema, first.(types))
-    else
-        types = Pair{String, Any}[]
-    end
-    schema_overrides === nothing || append!(types, _schema_pairs(schema_overrides))
-    # The later ones are the overrides.
-    types = Dict(name => T for (name, T) in types if T !== nothing)
-    exprs = Expr[_to_type(df, name, own, types[name], strict) for (name, own) in zip(_names_and_types(df)...) if haskey(types, name)]
-    return isempty(exprs) ? df : with_columns(df, exprs)
+    wanted = schema === nothing ? Pair{String, Any}[] : _schema_pairs(schema)
+    selected = schema === nothing ? df : _select_schema(df, data, schema, first.(wanted))
+    overrides = schema_overrides === nothing ? Pair{String, Any}[] : _schema_pairs(schema_overrides)
+    # Of two for the same name, the later one counts.
+    types = Dict{String, Any}(name => T for (name, T) in [wanted; overrides] if T !== nothing)
+    exprs = Expr[
+        _to_type(selected, name, own, types[name], strict)
+            for (name, own) in zip(_names_and_types(selected)...) if haskey(types, name)
+    ]
+    return isempty(exprs) ? selected : with_columns(selected, exprs)
 end
 
 """`df` with the columns `wanted`, see `schema` of `DataFrame`."""
@@ -193,7 +193,7 @@ function _to_type(df::DataFrame, name, @nospecialize(own), @nospecialize(T), str
     elseif strict
         # polars would cut the fractions off.
         fractions = _fractions(column, own, target)
-        isempty(fractions) || any(any(collect(select(df, alias(any_whole, "x"))[1])) for any_whole in fractions) &&
+        isempty(fractions) || any(any(collect(_select_column(df, any_whole))) for any_whole in fractions) &&
             throw(ArgumentError("DataFrame: the column $(repr(name)) has numbers that aren't whole, for the type `$T`. With `strict = false`, they are cut off"))
     end
     dtype = _schema_series(T, name; option = "schema[$(repr(name))]")
@@ -201,26 +201,6 @@ function _to_type(df::DataFrame, name, @nospecialize(own), @nospecialize(T), str
     # As in Python, "1.0" is a number without a fraction.
     return !strict && target <: Integer && own <: Union{Missing, AbstractString} ?
         coalesce(typed(column), typed(cast(column, Float64; strict = false))) : typed(column)
-end
-
-"""Expressions for whether `column` has any number with a fraction where `target` has an integer, also in lists and
-structs."""
-function _fractions(column, @nospecialize(own), @nospecialize(target))
-    own, target = nonmissingtype(own), nonmissingtype(target)
-    if own <: Union{AbstractFloat, Decimal} && target <: Integer
-        # `trunc` doesn't take a decimal.
-        return Expr[any(column != (own <: Decimal ? round(column) : trunc(column)))]
-    elseif own <: AbstractVector && target <: AbstractVector
-        return _fractions(explode(column), eltype(own), eltype(target))
-    elseif own <: NamedTuple && target <: NamedTuple
-        return reduce(
-            vcat, (
-                _fractions(Structs.field_by_name(column, String(field)), fieldtype(own, field), fieldtype(target, field))
-                    for field in fieldnames(own) if hasfield(target, field)
-            ); init = Expr[]
-        )
-    end
-    return Expr[]
 end
 
 """A frame of these columns under these names, whatever the names of the `Series` themselves."""
@@ -333,7 +313,12 @@ end
 Base.unsafe_convert(::Type{Ptr{polars_dataframe_t}}, df::DataFrame) = _handle_ptr(df)
 Base.deepcopy_internal(df::DataFrame, ::IdDict) = df # see handles.jl
 Base.copy(df::DataFrame) = df # nothing changes a frame
-Base.Matrix(df::DataFrame) = size(df, 2) == 0 ? Matrix{Any}(undef, 0, 0) : Tables.matrix(df)
+function Base.Matrix(df::DataFrame)
+    columns = Vector[collect(df[name]) for name in _column_names(df)]
+    matrix = Matrix{isempty(columns) ? Any : mapreduce(eltype, promote_type, columns)}(undef, size(df)...)
+    foreach((j, column) -> matrix[:, j] = column, axes(matrix, 2), columns)
+    return matrix
+end
 Base.summary(df::DataFrame) = join(size(df), '×') * " DataFrame"
 
 """
@@ -399,7 +384,7 @@ function Base.getindex(column::_TextColumn, i::Int)
     checkbounds(column, i)
     text = cast(_as_expr(Selectors.by_name(String(column.name))), String)
     return try
-        select(slice(column.df, i - 1, 1), text)[1][1]
+        _select_column(slice(column.df, i - 1, 1), text)[1]
     catch e
         e isa PolarsError || rethrow()
         "(not readable)"
@@ -437,11 +422,12 @@ _shown_cell(cell::Union{AbstractVector, NamedTuple}, row, column) = sprint(_prin
 """`df` for PrettyTables, with a `_TextColumn` where a column can't be read. Its type is the same for all
 tables, or Julia would compile PrettyTables anew for every one with other columns."""
 struct _TextTable <: Tables.AbstractColumns
+    names::Vector{Symbol}
     schema::Tables.Schema{nothing, nothing}
     columns::Vector{AbstractVector}
 end
 Tables.schema(table::_TextTable) = getfield(table, :schema)
-Tables.columnnames(table::_TextTable) = getfield(table, :schema).names
+Tables.columnnames(table::_TextTable) = getfield(table, :names)
 Tables.getcolumn(table::_TextTable, i::Int) = getfield(table, :columns)[i]
 Tables.getcolumn(table::_TextTable, name::Symbol) =
     Tables.getcolumn(table, findfirst(==(name), Tables.columnnames(table))::Int)
@@ -450,7 +436,8 @@ Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolu
 _TextTable(df::DataFrame) = _TextTable(df, _names_and_types(df)...)
 function _TextTable(df::DataFrame, names, types)
     columns = AbstractVector[T === Any ? _TextColumn(df, Symbol(name)) : df[name] for (name, T) in zip(names, types)]
-    return _TextTable(Tables.Schema(map(_symbol, names), types; stored = true), columns)
+    names = map(_symbol, names)
+    return _TextTable(names, Tables.Schema(names, types; stored = true), columns)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", df::DataFrame)
@@ -509,7 +496,9 @@ function Base.show(io::IO, ::MIME"text/html", df::DataFrame)
     for row in rows
         print(io, "<tr>")
         row == 0 || (i += 1)
-        foreach(j -> _html_cell(io, "td", row == 0 || j == 0 ? "…" : _html_text(table[i, j])), columns)
+        for j in columns
+            _html_cell(io, "td", row == 0 || j == 0 ? "…" : _html_text(table[i, j]))
+        end
         print(io, "</tr>")
     end
     return print(io, "</tbody></table></div>")
@@ -637,7 +626,10 @@ Row access over a columnar frame is inherently a materialization: every column i
 a native Julia `Vector` once, and rows are then iterated over that. Prefer `Tables.columns` when
 you don't actually need rows.
 """
-Tables.rows(df::DataFrame) = Tables.rows(map(collect, Tables.columntable(df)))
+function Tables.rows(df::DataFrame)
+    names = _column_names(df)
+    return Tables.rows(NamedTuple{Tuple(map(_symbol, names))}(Tuple(collect(df[name]) for name in names)))
+end
 
 """
     DataFrameColumns

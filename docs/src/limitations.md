@@ -82,6 +82,7 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `kurtosis` | `Polars.kurtosis(...)` | Left open for StatsBase.jl |
 | `sample` | `Polars.sample(df; ...)` | Left open for StatsBase.jl |
 | `cut` | `Polars.cut(...)` | Left open for CategoricalArrays.jl |
+| `time` | `Polars.time("h", 30)` | `Base.time` is the clock. It works for expressions, as in `time(col("h"), 30)` |
 | `lt` | `Base.lt(...)` | Collides with unexported `Base.lt` |
 | `Dt.time` | `Dt.time(...)` | Collides with `Base.time` |
 | `Strings.contains`, `replace`, `join`, `reverse` | `Strings.foo(...)` | Collide with `Base` names |
@@ -91,12 +92,13 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `Selectors.all`, `float`, `string`, `time`, `contains`, `empty`, `first`, `last`, `enum` | `Selectors.foo(...)` | Collide with `Base` names |
 | `Meta` | `Polars.Meta.foo(...)` | Collides with exported `Base.Meta` |
 
-Some names are shared with other packages, so that they work for the types of both: the joins and `describe` with DataFrames.jl, `shuffle` with Random, and `dot` and `rank` with LinearAlgebra. These are still exported by two packages, and Julia reports them as not defined when both are loaded with `using`:
+Some names are shared with other packages, so that they work for the types of both: the joins and `describe` with DataFrames.jl, `shuffle` with Random, and `dot` with LinearAlgebra. These are still exported by two packages, and Julia reports them as not defined when both are loaded with `using`:
 
 | Package | Names |
 |---|---|
 | DataFrames.jl | `DataFrame`, `flatten`, `rename`, `select`, `unstack` |
 | StatsBase.jl | `entropy`, `rle` |
+| LinearAlgebra | `rank` |
 
 Load one of the two with `import`, as in `using Polars; import DataFrames`, and write `DataFrames.select(...)` for its functions. Or choose for a single name: `using Polars: select`.
 

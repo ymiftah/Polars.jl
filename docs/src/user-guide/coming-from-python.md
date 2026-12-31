@@ -166,7 +166,7 @@ select(
     orders,
     "store",
     "price",
-    col("price") |> rank(; method = "dense", descending = true) |> over("store") |> alias("rank"),
+    col("price") |> rank("dense"; descending = true) |> over("store") |> alias("rank"),
     (col("price") / (col("price") |> sum |> over("store"))) |> alias("share"),
     col("price") |> cum_sum |> over("store"; order_by = "day") |> alias("running"),
     col("price") |> diff |> over("store") |> alias("change"),

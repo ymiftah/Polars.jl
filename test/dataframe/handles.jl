@@ -43,7 +43,7 @@ end
     @test_throws MethodError Polars.dtype([1, 2])
     @test_throws MethodError Polars.name([1, 2])
     @test_throws MethodError Structs.rename_fields([col("a"), col("b")], ["x", "y"])
-    for value in ([1, 2], ["a"], 1:2, "a", Ref(1), view([1, 2], 1:1), Memory{Int}(undef, 2))
+    for value in ([1, 2], ["a"], 1:2, "a", Ref(1), view([1, 2], 1:1), Memory{Int}(undef, 2), [1 2]', codeunits("a"))
         @test_throws "expected a `Series`" Polars.API.polars_series_type(value)
         @test_throws "expected a `Polars.Expr`" Polars.API.polars_expr_sum(value)
         @test_throws "expected a `DataFrame`" Polars.API.polars_dataframe_schema(value)

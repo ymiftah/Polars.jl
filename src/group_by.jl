@@ -48,7 +48,7 @@ struct GroupBy{F}
 end
 GroupBy(df, by, group) = GroupBy(df, by, group, Expr[])
 
-_lazy(gb::GroupBy) = having(gb.group(lazy(gb.df), gb.by), gb.having)
+_lazy(gb::GroupBy) = having(gb.group(lazy(gb.df), gb.by)::LazyGroupBy, gb.having)
 
 Base.show(io::IO, ::GroupBy) = print(io, "GroupBy(...) (call agg(...), or loop over its groups)")
 
@@ -62,14 +62,14 @@ function Base.iterate(gb::GroupBy)
     row = _unused_name(key_names)
     numbered = select(lazy(gb.df), gb.by..., alias(int_range(0, len()), row))
     by = Expr[_plain_col(name) for name in key_names]
-    groups = collect(agg(gb.group(numbered, by), _exact_col(row)))
-    key_names = filter(!=(row), names(groups)) # also the boundaries of windows, if included
+    all_groups = collect(agg(gb.group(numbered, by)::LazyGroupBy, _exact_col(row)))
+    key_names = filter(!=(row), names(all_groups)) # also the boundaries of windows, if included
     # The conditions need the other columns, which `numbered` doesn't have.
-    isempty(gb.having) ||
-        (groups = semijoin(groups, agg(gb), key_names; nulls_equal = true, maintain_order = :left))
+    groups = isempty(gb.having) ? all_groups :
+        semijoin(all_groups, agg(gb), key_names; nulls_equal = true, maintain_order = :left)
     keys = NamedTuple{Tuple(Symbol.(key_names))}(Tuple(collect(groups[name]) for name in key_names))
     rows = select(groups, _exact_col(row))
-    sizes = collect(select(rows, Lists.lengths(_exact_col(row)))[1])
+    sizes = collect(_select_column(rows, Lists.lengths(_exact_col(row))))
     return iterate(gb, (; keys, rows, sizes, i = 1, block = DataFrame[], block_end = 0))
 end
 function Base.iterate(gb::GroupBy, state)
@@ -105,7 +105,7 @@ function _split(df::DataFrame, rows::DataFrame)
 end
 
 """`col(name)`, which the index column of windows has to be, unless that would mean something else."""
-_plain_col(name) = name == "*" || startswith(name, '^') ? _exact_col(name) : col(name)
+_plain_col(name::AbstractString) = name == "*" || startswith(name, '^') ? _exact_col(name) : col(name)
 
 _unused_name(names) = Iterators.first(name for name in ("row$i" for i in 0:length(names)) if name ∉ names)
 
