@@ -215,7 +215,7 @@ An expression has no brackets, as in Python: write `get(expr, 0)` or `expr |> ga
 | `df.describe()` | a length of time as `1 day, 12:00:00` | `1d 12h` |
 | `df.corr()` | `NaN` for a column with a null | `cor(df)` leaves out the rows with a `missing` |
 
-A number has no type of its own, as in Python: an `Int8` column plus `1` is `Int8`, and a `Float32` column times `2` is `Float32`. That is what an `Int64` or a `Float64` is, the types of numbers that you just write. Values of all other types keep theirs, as `pl.lit(1, dtype=pl.Int16)` does:
+A number that you write in an expression takes the type of the column, as in Python: an `Int8` column plus `1` is `Int8`, and a `Float32` column times `2` is `Float32`. This is the case for every `Int64` and `Float64`, as these are the types that such numbers have in Julia. Values of all other types keep theirs, as `pl.lit(1, dtype=pl.Int16)` does:
 
 ```@example python
 select(

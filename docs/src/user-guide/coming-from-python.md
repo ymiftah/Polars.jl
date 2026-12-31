@@ -126,7 +126,7 @@ filter(orders, (col("qty") > 2) | ~(col("product") == "tea"))
         pl.col("qty").sum(),
         pl.col("price").mean().alias("mean_price"),
         pl.col("qty").filter(pl.col("product") == "tea").sum().alias("tea"),
-        pl.col("product").sort_by("price").last().alias("dearest"),
+        pl.col("product").sort_by("price").last().alias("most_expensive"),
         revenue=(pl.col("qty") * pl.col("price")).sum(),
     )
     .sort("store")
@@ -141,7 +141,7 @@ filter(orders, (col("qty") > 2) | ~(col("product") == "tea"))
         col("qty") |> sum,
         col("price") |> mean |> alias("mean_price"),
         col("qty") |> filter(col("product") == "tea") |> sum |> alias("tea"),
-        col("product") |> sort_by("price") |> last |> alias("dearest");
+        col("product") |> sort_by("price") |> last |> alias("most_expensive");
         revenue = (col("qty") * col("price")) |> sum,
     )
     sort("store")
@@ -405,9 +405,9 @@ orders.group_by("product").agg(
 end
 ```
 
-## Functions of your own
+## Your own functions
 
-A function gets the values of Julia. With `return_type`, polars knows the type of the new column without calling it:
+A Julia function gets the values as Julia has them. With `return_type`, polars knows the type of the new column without calling it:
 
 ```python
 orders.select(
@@ -463,7 +463,7 @@ collect(query)
 
 For a result that doesn't fit into memory, `sink_parquet(query, "teas.parquet")` writes it while the query runs, and `collect(query; engine = "streaming")` uses the streaming engine.
 
-## Out of polars
+## Convert to Julia values
 
 ```python
 orders["qty"].to_list()

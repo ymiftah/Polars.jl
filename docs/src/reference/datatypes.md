@@ -44,18 +44,22 @@ In addition to the types above, `DataFrame(table)` converts these Julia inputs:
 | Julia element type | Resulting Polars dtype |
 |---|---|
 | `DateTime` | `Datetime` (`:us`) |
-| `ZonedDateTime` (single zone per column) | `Datetime` in that zone |
-| `Second`, `Minute`, `Hour`, `Day`, `Week` | `Duration` (`:ms`) |
+| `ZonedDateTime` | `Datetime` (`:us`) in the zone of the first value, which the others are converted to. `UTC` for a zone that is only an offset |
+| `Nanosecond` | `Duration` (`:ns`) |
+| Any other length of time, from `Microsecond` to `Week`, and a `CompoundPeriod` | `Duration` (`:us`) |
 | `Decimal{P, S}`, `DecimalValue` | `Decimal(38, S)` |
 | `Symbol`, `Char` | `String` |
+| The values of an `@enum` | `Enum` with their names (`String` in lists and structs) |
+| `AbstractVector` | `List` |
 | `Tuple` | `Struct` with fields `"1"`, `"2"`, ... |
 | Plain Julia `struct` | `Struct` with its fields |
-| `AbstractDict` | `List` of `Struct{key, value}` |
+| `AbstractDict` whose keys are strings or symbols | `Struct` with a field for each key of any row |
+| Any other `AbstractDict` | `List` of `Struct{key, value}` |
 | `CategoricalArray` of strings | `Categorical` (nested values are stored as `String`) |
 | `Series` | Preserved with its existing dtype |
 | Any other pooled array | Materialized as its element type (not `Categorical`) |
 
-Columns with an abstract element type (such as `Vector{Any}`) are promoted to their common Julia type (e.g. `Any[1, 2.5]` becomes `Float64`), or raise an error if no common type exists.
+Columns with an abstract element type (such as `Vector{Any}`) are promoted to their common Julia type (e.g. `Any[1, 2.5]` becomes `Float64`), or raise an error if no common type exists. With `strict = false`, as in `DataFrame((; a = Any[1, "x"]); strict = false)`, such a column is stored as text.
 
 ## Decimals
 

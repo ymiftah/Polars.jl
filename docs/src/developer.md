@@ -19,7 +19,8 @@ identical results.
 Fallible operations cross the FFI boundary through an out-parameter + error-pointer convention:
 every fallible C function returns a `*const polars_error_t` (null on success) alongside the real
 result. The generated Julia bindings check it and throw a single exception type — `PolarsError`, whose
-`message` field is polars' own (Rust-side) error text, passed across the boundary unmodified.
+`message` field is polars' own (Rust-side) error text. Only the names of options and functions that it
+recommends are replaced with those of Julia (`_in_julia` in `src/Polars.jl`).
 
 ## Distributing the native library
 
@@ -175,7 +176,7 @@ A `write_*`/`sink_*` call onto an existing file writes a new file next to it and
 old one once the query has succeeded (`src/io/overwrite.jl`). polars itself truncates the file at the
 start, which loses it if the query then fails. Worse, polars maps its input files into memory, so a
 sink onto a file that the same query scans gave an empty file, or killed the process with a `SIGBUS`.
-A partitioned `sink_parquet` does the same for the directory it writes to.
+The partitioned sinks do the same for the directory they write to.
 
 CSV scanning has no `hive_partitioning` option, unlike parquet/IPC — not a scope choice but a real
 upstream gap: the builder `scan_csv` uses (`polars_lazy::frame::LazyCsvReader`) hardcodes
@@ -213,8 +214,8 @@ ergonomic point of currying — so these stay in their full, non-curried form. `
 comes second is a column anyway: `col("x") |> dot(col("y"))`. The error for `expr |> round(2)` says what to
 write instead (`_method_hint` in `src/hints.jl`).
 
-`Polars.Meta` is never exported from `Polars`, unlike `Lists`/`Strings`/`Dt`/`Structs`/`Selectors`
-— always reached fully qualified as `Polars.Meta.output_name(...)` etc. `Base.Meta` is itself an
+`Polars.Meta` is never exported from `Polars`, unlike `Lists`, `Arrays`, `Strings`, `Dt`,
+`Structs`, `Categoricals` and `Selectors` — always reached fully qualified as `Polars.Meta.output_name(...)` etc. `Base.Meta` is itself an
 *exported* Base submodule, so exporting `Meta` from `Polars` would make plain `using Polars`
 immediately ambiguous-error on the bare name `Meta` in the importing module.
 

@@ -64,6 +64,22 @@ Calendar expressions compose directly with `group_by`—for instance, comparing 
 end
 ```
 
+## Computing with dates
+
+The difference of two dates is a length of time, and a period of Julia can be added to a column. Months and years have no fixed length, so `Dt.offset_by` adds these. `Dt.add_business_days` and [`business_day_count`](@ref) leave out weekends, and `holidays` if you name them:
+
+```@example time-series
+invoices = DataFrame((; sent = [Date(2024, 1, 31), Date(2024, 3, 28)], paid = [Date(2024, 2, 5), Date(2024, 4, 3)]))
+select(
+    invoices,
+    (col("paid") - col("sent")) |> Dt.total_days |> alias("days"),
+    business_day_count("sent", "paid") |> alias("business days"),
+    (col("sent") + Day(14)) |> alias("due"),
+    col("sent") |> Dt.offset_by("1mo") |> alias("a month later"),
+    col("sent") |> Dt.add_business_days(3) |> alias("reminder"),
+)
+```
+
 ## Dynamic grouping (`group_by_dynamic`)
 
 `group_by_dynamic` groups rows into fixed calendar or duration windows over a **sorted** temporal column. Duration strings use units such as `"1d"`, `"4h"`, `"30m"`, and `"1mo"`:
@@ -122,6 +138,8 @@ sparse = DataFrame((;
     )
 end
 ```
+
+`interpolate` goes by the number of rows between two values. For timestamps with gaps of different lengths, `interpolate_by("ts")` goes by the time between them.
 
 For grouped series, pass `by = ["store"]` to `upsample` so each group is upsampled on its own grid independently.
 

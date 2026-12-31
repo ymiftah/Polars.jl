@@ -51,6 +51,8 @@ write(csv_path, "007,1\n010,2.5\n")
 read_csv(csv_path; has_header = false, new_columns = ["code", "price"], schema_overrides = Dict("code" => String))
 ```
 
+`scan_csv` has no `hive_partitioning`, and only `sink_csv`, not `write_csv`, can compress its output (`:gzip`, `:zstd`).
+
 ## Reading from memory
 
 Every `read_*` and `scan_*` function also takes the contents of a file in the place of its path: a `Vector{UInt8}`, or an `IO`, which is read to its end. A `String` is always a path.
@@ -63,8 +65,6 @@ read_csv(IOBuffer("code,price\n7,1\n10,2.5\n"))
 bytes = read(path)   # the Parquet file written above
 scan_parquet(bytes) |> collect
 ```
-
-Note that `scan_csv` does not support `hive_partitioning`, and only `sink_csv` (not `write_csv`) supports compressed CSV output (`:gzip`, `:zstd`).
 
 ## IPC (Arrow / Feather)
 
@@ -120,7 +120,12 @@ sink_parquet(df, PartitionByKey("/tmp/out"; by = ["year", "month"]))
 
 ## Cloud object storage
 
-Parquet, CSV, and IPC readers/writers accept `s3://`, `gs://` / `gcs://`, `az://` / `azure://` / `abfs(s)://`, `hf://`, and `http(s)://` URIs directly. Credentials can come from ambient environment variables (`AWS_ACCESS_KEY_ID`, `GOOGLE_SERVICE_ACCOUNT`, `AZURE_STORAGE_ACCOUNT`, ...) or an explicit `storage_options::Dict{<:AbstractString,<:AbstractString}`:
+These functions accept `s3://`, `gs://` / `gcs://`, `az://` / `azure://` / `abfs(s)://`, `hf://`, and `http(s)://` URIs directly:
+
+- Reading: every `read_*` and `scan_*` function for Parquet, CSV, IPC and NDJSON.
+- Writing: `sink_parquet`, `sink_csv`, `sink_ipc` and `sink_ndjson`, for a `DataFrame` as well as a `LazyFrame`, and `write_parquet`. The other `write_*` functions write local files only.
+
+Credentials can come from ambient environment variables (`AWS_ACCESS_KEY_ID`, `GOOGLE_SERVICE_ACCOUNT`, `AZURE_STORAGE_ACCOUNT`, ...) or an explicit `storage_options::Dict{<:AbstractString,<:AbstractString}`:
 
 ```julia
 storage_options = Dict(

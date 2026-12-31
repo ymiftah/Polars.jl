@@ -126,7 +126,7 @@ _copy_to_series(::Type{T}, values::Vector{T}, valid = C_NULL) where {T} =
     map_batches(f, expr; return_type=nothing, elementwise=false, returns_scalar=false)::Polars.Expr
     map_batches(f, exprs::AbstractVector; kwargs...)::Polars.Expr
 
-Apply a function/closure once the logical plan get executed. `f` gets one [`Series`](@ref) for each
+Apply a function/closure once the logical plan gets executed. `f` gets one [`Series`](@ref) for each
 expression, and returns a `Series`, an `AbstractVector` or a single value.
 
 It is the responsibility of the caller that the schema is correct by giving the correct

@@ -118,9 +118,7 @@ end
 
 Casts `expr` to `Datetime(time_unit, time_zone)`.
 
-Also reachable as `cast(expr, DateTime; time_unit, time_zone)` -- this is the underlying
-implementation. `Datetime` needs its own entry point because `polars_value_type_t` (what the plain
-`cast` dispatches on) can't carry a time unit or time zone.
+The same as `expr |> cast(DateTime; time_unit, time_zone)`.
 
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
 - `time_zone`: `nothing` (default, naive) or an IANA time zone name
@@ -140,9 +138,7 @@ end
 
 Casts `expr` to `Duration(time_unit)`.
 
-Also reachable via `cast(expr, Dates.Nanosecond|Microsecond|Millisecond)`, which just calls this
-with the unit implied by the chosen `Period` subtype -- this named form is for when you'd rather
-pass `time_unit` as a keyword.
+The same as `expr |> cast(Nanosecond)`, `cast(Microsecond)` or `cast(Millisecond)`, with the unit as a keyword.
 
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
 - `strict`: whether a value that can't be cast raises an error (default) or becomes `missing`
@@ -163,7 +159,7 @@ otherwise it becomes `missing`.
 
 Note: the values of a `Decimal` column are read as `Decimal`s of DataDecimals.jl. With `using
 DataDecimals`, `dec"1.25"` is such a value, which can be used in an expression and in a column, and
-`cast(expr, Decimal{10, 2})` is the same as `cast_decimal(expr, 10, 2)`.
+`expr |> cast(Decimal{10, 2})` is the same as `expr |> cast_decimal(10, 2)`.
 """
 function cast_decimal(expr::ExprLike, precision::Integer, scale::Integer; strict::Bool = true)
     1 <= precision <= 38 && 0 <= scale <= precision || throw(

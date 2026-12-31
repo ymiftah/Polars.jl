@@ -64,4 +64,6 @@ select(
 )
 ```
 
+Those with arguments have a piped form, as in `col("xyz") |> Arrays.get(0)`, the same as in [`Lists`](@ref expr-list).
+
 For everything that only `Lists` has, convert the column with `Arrays.to_list`. To get a row for each item, use [`explode`](@ref).

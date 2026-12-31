@@ -36,6 +36,17 @@ Base.sum(::Polars.Series)
 sum(df[:x]), mean(df[:x]), maximum(df[:x]), count(ismissing, df[:x])
 ```
 
+These functions take a `Series` as well, and give what the expressions of the same name do:
+
+- `n_unique(series)` is a number, and `rank(series)` another `Series`.
+- `value_counts(series)` and `describe(series)` give a `DataFrame`.
+
+For any other expression, write it in a query: `select(df, col("x") |> cum_sum)["x"]`. The functions that Julia has for every vector, such as `unique`, `sort`, `filter`, `vcat` and `copy`, work too, and give a `Vector`.
+
+```@example series
+value_counts(df[:y]; sort = true)
+```
+
 ## Indexing and slicing
 
 Indexing a single position (`series[i]`) returns a Julia scalar (or `missing`). Slicing (`series[a:b]`) returns a zero-copy `Series` view sharing the underlying buffer:

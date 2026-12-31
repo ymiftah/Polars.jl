@@ -57,7 +57,7 @@ Selectors.by_dtype
 select(df, Selectors.by_dtype(Int64, Float64))
 ```
 
-For parameterized types (`Datetime`, `Duration`, `Decimal`, `List`, `Struct`), use the dedicated selectors (`Selectors.datetime()`, `Selectors.duration()`, `Selectors.decimal()`, `Selectors.list()`, `Selectors.struct_()`) rather than `Selectors.by_dtype`.
+A type without its parameters stands for all of them: `Selectors.by_dtype(DateTime, Decimal, Vector)` selects these columns whatever their time zone, number of digits or type of the items. `Selectors.datetime(:us; time_zone = "UTC")` and `Selectors.duration(:ns)` select by unit and zone, which a Julia type can't say.
 
 ## Name and position selectors
 
@@ -108,7 +108,7 @@ select(df, ~Selectors.numeric())
     Use `xor(a, b)` or `a ⊻ b` for symmetric difference; `^` is reserved for exponentiation in Julia.
 
 !!! warning "Combining `Selector` and `Expr`"
-    `|`, `&`, and `xor` of a `Selector` and an `Expr` raise an `ArgumentError`, because `Selectors.numeric() | col("x")` could mean a set of columns or a logical "or" of their values. Write `Selectors.numeric() | Selectors.by_name("x")` for the first, and `(Selectors.boolean() |> Selectors.as_expr) | col("x")` for the second.
+    `|`, `&`, and `xor` of a `Selector` and a plain column raise an `ArgumentError`, because `Selectors.numeric() | col("x")` could mean a set of columns or a logical "or" of their values. With any other expression, as in `Selectors.boolean() | (col("x") > 1)`, it can only be the second. Write `Selectors.numeric() | Selectors.by_name("x")` for the first, and `(Selectors.boolean() |> Selectors.as_expr) | col("x")` for the second.
 
 ## Computing with selected columns
 

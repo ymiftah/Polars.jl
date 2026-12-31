@@ -80,10 +80,10 @@ would otherwise collide with.
 Every function here (except [`as_expr`](@ref Selectors.as_expr)) returns a [`Selector`](@ref), which
 can be used in place of an expression or of the names of columns: passed to a function on frames
 (`select`, `with_columns`, `sort`, `drop`, `unique`, ...), or computed with, which is done for every
-selected column, as in `numeric() * 2` or `numeric() - mean(numeric())`.
+selected column, as in `numeric() * 2` or `numeric() - (numeric() |> mean)`.
 
 `|`, `&`, `-`, `⊻` and `~` combine two selectors into another one. To apply one of these to the values
-instead, use [`as_expr`](@ref Selectors.as_expr): `as_expr(integer()) - as_expr(integer())`.
+instead, use [`as_expr`](@ref Selectors.as_expr): `(integer() |> as_expr) - (integer() |> as_expr)`.
 
 | Function | Selects |
 |---|---|
@@ -116,7 +116,7 @@ module Selectors
         as_expr(selector::Polars.Selector)::Polars.Expr
 
     Materialize the `selector` as a normal expression. This ensures that the operators `|`, `&`, `⊻`, `~`
-    and `-` are applied on the data and not on the selector sets: `~as_expr(boolean())` negates the
+    and `-` are applied on the data and not on the selector sets: `~(boolean() |> as_expr)` negates the
     values of the boolean columns, while `~boolean()` selects all other columns.
     """
     as_expr(selector::Selector) = selector.expr

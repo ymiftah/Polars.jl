@@ -3,7 +3,7 @@
 Window functions evaluate an expression over groups of rows while preserving the original row count. Where `group_by` + `agg` collapses each group into a single row, `over` computes per-group values and maps them back onto every row of the dataframe.
 
 ```@setup window-fns
-using Polars, Chain
+using Polars, Chain, Dates
 ```
 
 We will use the following table of orders across stores:
@@ -97,6 +97,18 @@ select(
     col("x"),
     col("x") |> rolling_mean(3) |> alias("rolling_mean_3"),
     col("x") |> ewm_mean(; alpha = 0.5) |> alias("ewm_mean"),
+)
+```
+
+The rolling functions also exist with a column that says when each value was measured: `rolling_mean_by("day", "7d")`, `rolling_sum_by` and so on take the length of the window as a time, and `ewm_mean_by("day"; half_life = "2d")` weights the values by their age:
+
+```@example window-fns
+measured = DataFrame((; day = Date(2024, 1, 1) .+ Day.([0, 1, 5, 6]), x = [1.0, 2.0, 10.0, 12.0]))
+select(
+    measured,
+    col("day"),
+    col("x") |> rolling_mean_by("day", "3d") |> alias("last 3 days"),
+    col("x") |> ewm_mean_by("day"; half_life = "2d") |> alias("weighted"),
 )
 ```
 

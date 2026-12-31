@@ -83,6 +83,19 @@ Expressions can be filtered and sorted *inside* `agg` without filtering the enti
 end
 ```
 
+`max_by` and `min_by` give the value in the row where another column is largest or smallest, without sorting the group for it. `having` leaves out whole groups, here the stores with a single order:
+
+```@example aggregation
+@chain sales begin
+    group_by("store"; maintain_order = true)
+    having(len() > 1)
+    agg(
+        col("category") |> max_by("unit_price") |> alias("most_expensive"),
+        col("category") |> min_by("unit_price") |> alias("cheapest"),
+    )
+end
+```
+
 ## Descriptive statistics
 
 Statistical reducers such as `mean`, `median`, `std`, `var`, `quantile`, `skew`, and `Polars.kurtosis` work both in `select` (across the entire column) and inside `agg` (per group):

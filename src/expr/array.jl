@@ -76,7 +76,7 @@ module Arrays
     `slice(col("n"), 2)` is the column to slice.
 
     Note: with `as_array`, polars 0.55 raises an error if a subarray is `missing`. `Lists.to_array` works then:
-    `Lists.to_array(Arrays.slice(expr, 1, 2), 2)`.
+    `expr |> Arrays.slice(1, 2) |> Lists.to_array(2)`.
     """
     function slice(expr::ExprLike, offset, length = nothing; as_array::Bool = false)
         length = something(length, typemax(Int64))

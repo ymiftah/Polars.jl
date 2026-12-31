@@ -1,6 +1,6 @@
 # [Categorical](@id expr-categorical)
 
-The `Categoricals` namespace (matching Python Polars' `Expr.cat`) provides operations on `Categorical`-typed columns, which [`cast_categorical`](@ref) makes. They work on the string of each value, but compute the result only once for each category.
+The `Categoricals` namespace (matching Python Polars' `Expr.cat`) provides operations on `Categorical` and `Enum` columns, which [`cast_categorical`](@ref) and [`cast_enum`](@ref) make. They work on the string of each value, but compute the result only once for each category.
 
 ```@setup categoricals
 using Polars

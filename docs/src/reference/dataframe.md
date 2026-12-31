@@ -223,7 +223,13 @@ n_unique(orders; subset = "store")
 
 ## Whole-frame computation
 
-`null_count`, `count`, and `fill_nan` (see [Expressions](@ref)) also have frame-level methods that apply across all columns:
+These functions, which are described with the [Expressions](@ref), also take a whole frame, and work on each of its columns:
+
+- `sum`, `mean`, `min`, `max`, `median`, `std`, `var`, `quantile`, `prod`, `count` and `null_count` give a frame with one row.
+- `cast`, `fill_null` and `fill_nan` change the values.
+- `cor` gives the correlation between every two columns.
+
+Others work on its rows: `sort`, `top_k`, `bottom_k`, `head`, `tail`, `slice`, `reverse`, `gather_every`, `unique` and `filter`. `vcat(a, b)` and `hcat(a, b)`, or `[a; b]` and `[a b]`, put frames together, as [`concat`](@ref) does.
 
 ```@example dataframe
 null_count(orders)
@@ -434,7 +440,7 @@ unpivot
 pivot
 ```
 
-`unpivot` converts wide columns to long format; `pivot` is its eager-only inverse (long to wide):
+`unpivot` converts wide columns to long format; `pivot` is its inverse (long to wide). For a `LazyFrame`, `pivot` needs `on_columns`, the values that become columns, as it can't look them up before the query runs:
 
 ```@example dataframe
 wide = DataFrame((; id = [1, 2], a = [10, 20], b = [100, 200]))
