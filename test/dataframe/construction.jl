@@ -515,6 +515,23 @@ struct NotWide
     at::DateTime
 end
 
+@testset "dictionaries as rows and as values" begin
+    # A type and a set of names that change from row to row
+    rows = [Dict{String, Any}("b" => 1, "a" => 2), missing, Dict{String, Any}("c" => "x", "a" => 2.5), Dict{String, Any}()]
+    df = DataFrame(rows)
+    @test same_frame(df, DataFrame((; a = [2, missing, 2.5, missing], b = [1, missing, missing, missing], c = [missing, missing, "x", missing])))
+    values = collect(DataFrame((; r = rows))["r"])
+    @test isequal(values, [(; a = 2.0, b = 1, c = missing), missing, (; a = 2.5, b = missing, c = "x"), (; a = missing, b = missing, c = missing)])
+    # The keys of several types at once
+    mixed = Any[Dict(:a => 1), Dict("a" => 2, "b" => 3), Dict{Any, Any}("a" => 4, :b => 5), (; a = 6)]
+    @test same_frame(DataFrame(mixed), DataFrame((; a = [1, 2, 4, 6], b = [missing, 3, 5, missing])))
+    # Without names, they are no rows, but pairs for a column of lists.
+    for rows in ([Dict(1 => 2)], [Dict("a" => 1), Dict(1 => 2)], Any[(; a = 1), Dict(1 => 2)])
+        @test_throws "its keys are names" DataFrame(rows)
+    end
+    @test only(DataFrame((; a = [Dict(1 => 2)]))["a"]) == [(; key = 1, value = 2)]
+end
+
 @testset "128-bit integers inside of a struct" begin # polars took their bytes for the values
     for value in ((; a = Int128(1)), WideInside(1, 2), WideFurtherInside(WideInside(1, missing)), [WideInside(1, 2)])
         @test_throws "can't have `Int128` values" DataFrame((; a = [value]))

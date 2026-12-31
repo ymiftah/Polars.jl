@@ -49,6 +49,7 @@ function _decoded(source, encoding)
 end
 
 function _decode(bytes, table::Vector{Char}, encoding)
+    isascii(bytes) && return bytes
     out = IOBuffer(; sizehint = length(bytes) + length(bytes) ÷ 8)
     for (i, byte) in enumerate(bytes)
         if byte < 0x80

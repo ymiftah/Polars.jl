@@ -534,7 +534,7 @@ function Base.:(==)(a::DataFrame, b::DataFrame)
     # `missing`. Without this method, structurally-identical `DataFrame`s compare unequal via the
     # default `===` fallback.
     na, nb = names(a), names(b)
-    na == nb || return false
+    na == nb && size(a) == size(b) || return false
     return all(_same_values(collect(a[n]), collect(b[n])) for n in na)
 end
 # As `isequal`, but `0.0` and `-0.0` are the same, as in Python.

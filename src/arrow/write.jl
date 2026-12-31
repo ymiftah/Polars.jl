@@ -97,17 +97,21 @@ DataFrames.jl does it: its own order changes with its size and the version of Ju
 _names_of(record) = keys(record)
 _names_of(record::Dict) = sort!(collect(keys(record)); by = String)
 
-"""The value of `record` under `name`, or `missing`."""
-_field(record::NamedTuple, name::Symbol) = get(record, name, missing)
-_field(record::AbstractDict, name::Symbol) = get(() -> get(record, name, missing), record, String(name))
+"""The value of `record` under `name`, or `missing`. `text` is `name` as a `String`, which takes a while to make."""
+_field(record::NamedTuple, name::Symbol, text = nothing) = get(record, name, missing)
+function _field(record::AbstractDict, name::Symbol, text::String = String(name))
+    keytype(record) === String && return get(record, text, missing)
+    keytype(record) === Symbol && return get(record, name, missing)
+    return get(() -> get(record, name, missing), record, text)
+end
 
 """The names in any of `records`, in the order in which they appear. Those that are `missing` have none."""
 function _field_names(records)
     names, seen, previous = Symbol[], Set{Symbol}(), nothing
     for record in records
         # Nearly always the same as in the record before.
-        (record === missing || (record isa NamedTuple && typeof(record) === previous)) && continue
-        previous = typeof(record)
+        (record === missing || _has_same_names(record, previous)) && continue
+        previous = record
         for key in _names_of(record)
             name = Symbol(key)
             name in seen || (push!(seen, name); push!(names, name))
@@ -115,6 +119,11 @@ function _field_names(records)
     end
     return names
 end
+
+_has_same_names(record, previous) = false
+_has_same_names(::T, ::T) where {T <: NamedTuple} = true
+_has_same_names(record::T, previous::T) where {T <: AbstractDict} =
+    length(record) == length(previous) && all(key -> haskey(previous, key), keys(record))
 
 """
     _wirevalue(::Type{W}, x)::W
@@ -296,9 +305,16 @@ function _wiretypeof(x::T) where {T}
     return NamedTuple{map(Symbol, fieldnames(T)), Tuple{types...}}
 end
 function _wiretypeof_all(xs)
-    W = Union{}
+    # All dictionaries at once: finding a type for each of them takes far longer.
+    _first_value(xs) isa AbstractDict && all(x -> x === missing || _is_record(x), xs) && return _wiretypeof_records(xs)
+    W, previous, seen = Union{}, Union{}, Base.IdSet{Type}()
     for x in xs
-        W = _commontype(W, _wiretypeof(x))
+        X = _wiretypeof(x)
+        # Finding the common type takes a while for structs.
+        (X === previous || X in seen) && continue
+        previous = X
+        push!(seen, X)
+        W = _commontype(W, X)
         W === Any && break
     end
     # Records with other fields, or with other values in them.
@@ -306,11 +322,18 @@ function _wiretypeof_all(xs)
         _wiretypeof_records(xs) : W
 end
 
+_first_value(xs) = (
+    for x in xs
+        x === missing || return x
+    end; missing
+)
+
 """The struct for all of `records`, with the fields of each of them."""
 function _wiretypeof_records(records)
     names = _field_names(records)
     types = map(names) do name
-        values = Any[_field(record, name) for record in records if record !== missing]
+        text = String(name)
+        values = Any[_field(record, name, text) for record in records if record !== missing]
         T = _wiretypeof_all(values)
         # As Python does it for records, though not for the values of a column.
         T === Any && all(x -> x isa Union{Missing, Real, AbstractString, Symbol, Char}, values) ? Union{Missing, String} : T
@@ -371,7 +394,13 @@ Tables.getcolumn(t::WireTable, name::Symbol) =
 
 function WireTable(@nospecialize(table); strict::Bool = true)
     table isa Base.Generator && (table = collect(table))
-    table isa AbstractVector && _are_records(table) && return _records_table(table; strict)
+    if table isa AbstractVector
+        _are_records(table) && return _records_table(table; strict)
+        # Tables.jl would take a dictionary for an object with the fields that `Dict` has inside.
+        any(row -> row isa AbstractDict, table) && throw(
+            ArgumentError("a dictionary can only be a row if its keys are names, strings or symbols. For a column of dictionaries, give it a name, as in `DataFrame((; a = values))`")
+        )
+    end
     # Tables.jl would take the values of a `NamedTuple` for the rows of the table.
     (table isa NamedTuple || (table isa AbstractDict && (isempty(table) || _is_record(table)))) && return _columns_table(table; strict)
     # Through the `AbstractColumns` interface rather than by iterating the columns object, which
@@ -397,7 +426,7 @@ from the first row."""
 function _records_table(rows; strict::Bool = true)
     names = _field_names(rows)
     W = _wiretypeof_records(rows)
-    column(name) = [_field(row, name) for row in Iterators.map(row -> coalesce(row, (;)), rows)]
+    column(name) = (text = String(name); [_field(row, name, text) for row in Iterators.map(row -> coalesce(row, (;)), rows)])
     # With a type for all of them. Without one, `_wirecolumn` says which column doesn't have any.
     W === Any && return WireTable(names, AbstractVector[_wirecolumn(column(name), strict) for name in names])
     W = nonmissingtype(_nulls_if_empty(W))

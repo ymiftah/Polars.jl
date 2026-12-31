@@ -16,9 +16,14 @@
 - `filter(expr, a, b)` and `filter(expr, [a, b])` take several conditions, as in Python and as `filter` of a frame does. The conditions can also be a tuple, for both.
 - `rank("dense")` as a piped form, as in `col("x") |> rank("dense")`.
 
+### Changed
+
+- Rows that are dictionaries, as in `DataFrame([Dict("a" => 1), Dict("a" => 2)])`, are read about 7 times as fast, and a column of dictionaries 70 times as fast.
+
 ### Fixed
 
 - **128-bit integers in the fields of a Julia struct were stored as their bytes.** They are an error now, as they were in lists and named tuples: polars only has them as columns of their own.
+- Rows that are dictionaries whose keys aren't names, as in `DataFrame([Dict(1 => 2)])`, are an error. They gave a frame of what a `Dict` consists of inside.
 - `finalize(batches)` of `collect_batches`, while another task was reading them, could crash Julia.
 - `exit()`, while a task was collecting a query, waited ten seconds for it if Julia knew of a function for polars.
 - A program that read hundreds of results of `collect_batches` at once, and left many of them before their end, could hang.
