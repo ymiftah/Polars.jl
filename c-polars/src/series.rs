@@ -1,8 +1,12 @@
+use std::ffi::c_void;
+
 use polars::prelude::*;
+use polars_core::utils::arrow::array::BooleanArray;
+use polars_core::utils::arrow::bitmap::Bitmap;
 use polars_core::utils::arrow::ffi::{self, ArrowArray, ArrowSchema};
 
-use crate::ffi_util::export_field;
-use crate::{guard_error, make_error, polars_error_t, types::*, value::polars_value_type_t};
+use crate::ffi_util::{export_field, read_bool_mask};
+use crate::{guard_error, polars_error_t, types::*, value::polars_value_type_t};
 
 pub(crate) fn make_series(series: Series) -> *mut polars_series_t {
     polars_series_t { inner: series }.into_handle()
@@ -26,7 +30,7 @@ pub unsafe extern "C" fn polars_series_length(series: *mut polars_series_t) -> u
 #[no_mangle]
 pub unsafe extern "C" fn polars_series_null_count(series: *mut polars_series_t) -> usize {
     // Not `Series::null_count`: what polars 0.55 stores for the result of `is_in` on a list or struct
-    // column with a null is 0, while its bitmap does have the null.
+    // column with a null is 0, while its bitmap does have the null. Tested in `is_in.jl`.
     let chunks = (*series).inner.chunks();
     chunks.iter().map(|chunk| chunk.null_count()).sum()
 }
@@ -40,7 +44,7 @@ pub unsafe extern "C" fn polars_series_schema(
         out.write(export_field(
             (*series).inner.field().to_arrow(CompatLevel::newest()),
         ));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -56,10 +60,10 @@ pub unsafe extern "C" fn polars_series_export_carray(
     guard_error(|| {
         let rechunked = (*series).inner.rechunk();
         let Some(chunk) = rechunked.chunks().first() else {
-            return make_error("series has no chunks to export");
+            return Err("series has no chunks to export".into());
         };
         out.write(ffi::export_array_to_c(chunk.to_boxed()));
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -103,9 +107,9 @@ pub unsafe extern "C" fn polars_series_get(
     out: *mut *mut polars_value_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let value = tri!((*series).inner.get(index));
+        let value = (*series).inner.get(index)?;
         *out = make_value(value);
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -117,20 +121,19 @@ macro_rules! gen_series_get {
             index: usize,
             out: *mut $t,
         ) -> *const polars_error_t {
-            guard_error(|| match (*series).inner.get(index) {
-                Ok(AnyValue::$rt(value)) => {
+            guard_error(|| match (*series).inner.get(index)? {
+                AnyValue::$rt(value) => {
                     *out = value;
-                    std::ptr::null()
+                    Ok(())
                 }
                 // Reached both when the element's dtype is not `$rt` and when it is null (the
                 // Julia side checks `polars_series_is_null` first, so the latter is a direct-ABI
                 // caller's path) -- name both the expectation and what was actually there.
-                Ok(other) => make_error(format!(
-                    "expected a {} value at index {index}, got {:?}",
+                other => Err(format!(
+                    "expected a {} value at index {index}, got {other:?}",
                     stringify!($rt),
-                    other
-                )),
-                Err(err) => make_error(err),
+                )
+                .into()),
             })
         }
     };
@@ -147,3 +150,59 @@ gen_series_get!(polars_series_get_i32, i32, Int32);
 gen_series_get!(polars_series_get_i64, i64, Int64);
 gen_series_get!(polars_series_get_f32, f32, Float32);
 gen_series_get!(polars_series_get_f64, f64, Float64);
+
+unsafe fn copy_values<T: PolarsNumericType>(
+    values: *const c_void,
+    validity: Option<Bitmap>,
+    len: usize,
+) -> Series
+where
+    ChunkedArray<T>: IntoSeries,
+{
+    let values = match len {
+        0 => Vec::new(), // the pointer may be null
+        _ => std::slice::from_raw_parts(values.cast::<T::Native>(), len).to_vec(),
+    };
+    ChunkedArray::<T>::from_vec_validity(PlSmallStr::EMPTY, values, validity).into_series()
+}
+
+/// A numeric or Boolean series copied from the caller's memory. `valid` has one byte per value, zero
+/// for a null; it is itself null if there are no nulls.
+///
+/// It has to be a copy, because a function may reuse its output buffer for the next call.
+///
+/// This exists because an aggregation calls the function once per group, and a round trip through
+/// Arrow costs far more than copying a few values.
+#[no_mangle]
+pub unsafe extern "C" fn polars_series_new_primitive(
+    value_type: polars_value_type_t,
+    values: *const c_void,
+    valid: *const bool,
+    len: usize,
+    out: *mut *mut polars_series_t,
+) -> *const polars_error_t {
+    use polars_value_type_t::*;
+    guard_error(|| {
+        let validity = (!valid.is_null()).then(|| Bitmap::from(read_bool_mask(valid, len)));
+        let series = match value_type {
+            PolarsValueTypeInt8 => copy_values::<Int8Type>(values, validity, len),
+            PolarsValueTypeInt16 => copy_values::<Int16Type>(values, validity, len),
+            PolarsValueTypeInt32 => copy_values::<Int32Type>(values, validity, len),
+            PolarsValueTypeInt64 => copy_values::<Int64Type>(values, validity, len),
+            PolarsValueTypeUInt8 => copy_values::<UInt8Type>(values, validity, len),
+            PolarsValueTypeUInt16 => copy_values::<UInt16Type>(values, validity, len),
+            PolarsValueTypeUInt32 => copy_values::<UInt32Type>(values, validity, len),
+            PolarsValueTypeUInt64 => copy_values::<UInt64Type>(values, validity, len),
+            PolarsValueTypeFloat32 => copy_values::<Float32Type>(values, validity, len),
+            PolarsValueTypeFloat64 => copy_values::<Float64Type>(values, validity, len),
+            PolarsValueTypeBoolean => {
+                let values = BooleanArray::from_slice(read_bool_mask(values.cast(), len));
+                let array = values.with_validity(validity);
+                BooleanChunked::with_chunk(PlSmallStr::EMPTY, array).into_series()
+            }
+            other => return Err(format!("{other:?} is neither numeric nor Boolean").into()),
+        };
+        *out = make_series(series);
+        Ok(())
+    })
+}

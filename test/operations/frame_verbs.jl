@@ -1,6 +1,6 @@
 using TimeZones
 
-@testset "get_column / Polars.item (API gap batch four, Phase 5)" begin
+@testset "get_column / Polars.item" begin
     df = DataFrame((; x = [1, 2, 3], y = ["a", "b", "c"]))
 
     # get_column matches plain getindex, same values and name
@@ -51,12 +51,7 @@ end
     r_all = drop(df, ["a", "b", "c"])
     @test size(r_all) == (0, 0)
 
-    # py-polars test_drop: "*" wildcard-drops every column (shape (3, 0)). Confirmed divergence,
-    # live-verified: our `drop` calls the Rust `Selector::ByName` primitive directly with the
-    # literal string "*", which has no glob meaning there (unlike `col("*")`'s expression-level
-    # wildcard) -- it looks for an actual column named "*" and raises `ColumnNotFoundError`-
-    # equivalent instead. See plans/parity/api_gap_audit.md Group 1.
-    @test_broken size(drop(df, ["*"])) == (3, 0)
+    @test size(drop(df, ["*"])) == size(drop(df, "*")) == (0, 0)
 end
 
 # py-polars: operations/test_drop.py::test_drop_nulls_empty_subset, ::test_drop_nans_empty_subset
@@ -170,8 +165,7 @@ end
     @test Tables.columnnames(r2) == (:a, :b, :c, :d, :e)
     @test collect(r2[:e]) == ["x", "y", "z"]
 
-    # length mismatch -- clean PolarsError, not a crash (live-verified: this is a real
-    # DataFrame::new validation path, see plans/definitive_guide_gap_closure.md)
+    # length mismatch -- clean PolarsError, not a crash
     short = Series("short", [1, 2])
     @test_throws PolarsError hstack(df, [short])
 
@@ -384,24 +378,15 @@ end
     # upstream's hypothesis test_null_count carries two explicit (non-generated) @example cases:
     # a schema-only 0-row frame (null_count.shape == (1, ncols)) and a fully empty 0x0 frame
     # (shape == (1, 0)). The 0-row/N-col case matches for both null_count and count; the 0x0 case
-    # does not -- see the note below and plans/parity/tier12-sweep-frame-verbs.md.
+    # does not -- see the note below.
     df_schema_only = DataFrame((; x = Int[], y = Int[], z = Int[]))
     @test size(null_count(df_schema_only)) == (1, 3)
     @test size(count(df_schema_only)) == (1, 3)
 
-    # a genuinely 0-column DataFrame: upstream's own hypothesis @example asserts shape (1, 0) for
-    # null_count on `pl.DataFrame((;))`. Our implementation is `collect ∘ null_count ∘ lazy`, and
-    # LazyFrame::null_count()/count() on a 0-column input never emits a row to begin with, giving
-    # (0, 0) instead -- upstream's eager `DataFrame.null_count()` goes through a *different* Rust
-    # binding (`PyDataFrame.null_count`, not the lazy planner) that apparently special-cases this.
-    # This is a Rust/FFI-path divergence, not a Julia-side marshalling bug (no Rust changes in
-    # this task) -- @test_broken per the parity skill, recorded in the plan note.
+    # Without columns, there is no row either, as for a LazyFrame in py-polars. Only its eager
+    # `null_count` gives one: (1, 0).
     df_zero_cols = DataFrame(NamedTuple())
-    @test size(df_zero_cols) == (0, 0)
-    @test_broken size(null_count(df_zero_cols)) == (1, 0)
-    @test size(null_count(df_zero_cols)) == (0, 0) # documents actual current behavior
-    @test_broken size(count(df_zero_cols)) == (1, 0)
-    @test size(count(df_zero_cols)) == (0, 0)
+    @test size(df_zero_cols) == size(null_count(df_zero_cols)) == size(count(df_zero_cols)) == (0, 0)
 
     # fill_nan replaces only NaN, leaves `missing` untouched -- distinct concepts
     r_fn = fill_nan(df, 0.0)
@@ -417,7 +402,7 @@ end
 
     # upstream test_fill_nan (py-polars dataframe/test_df.py + lazyframe/test_lazyframe.py):
     # fill_nan(None) turns NaN into a genuine null, not a no-op -- distinct from the default-value
-    # case above (verified live: `convert(Expr, missing)` already exists, see src/expr/expr.jl)
+    # case above (verified live: `convert(Expr, missing)` already exists)
     df_fn = DataFrame((; a = [1.0, NaN, 3.0]))
     r_fn_none = fill_nan(df_fn, missing)
     @test isequal(collect(r_fn_none[:a]), [1.0, missing, 3.0])

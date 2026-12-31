@@ -5,7 +5,7 @@ using Aqua
         Polars;
         # Ambiguities are real (e.g. `filter(df::DataFrame, expr)` vs several Base.filter
         # methods, Union{Missing,T} dispatch overlaps in series.jl/arrow.jl, and `Expr`'s
-        # unconstrained mixed-argument operators -- see expr/expr.jl -- vs Base's own
+        # unconstrained mixed-argument operators -- see expr/operators.jl -- vs Base's own
         # equally-unconstrained `==(::WeakRef, ::Any)`/`==(::Any, ::WeakRef)`) but none are
         # reachable through normal use of this package; `broken=true` keeps them visible
         # instead of silently disabling detection.

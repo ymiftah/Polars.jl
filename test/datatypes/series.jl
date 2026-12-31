@@ -125,7 +125,7 @@ end
         @test isequal(collect(s), [s[i] for i in eachindex(s)])
     end
 
-    @testset "string/binary (P1.2 bulk read via Arrow view arrays)" begin
+    @testset "string/binary" begin
         # Bulk path must agree with the (still-correct, just slow) per-element getindex path
         # across short (<=12 bytes, inline in the Arrow "view" struct), long (out-of-line, in a
         # variadic data buffer), empty, and non-ASCII values.

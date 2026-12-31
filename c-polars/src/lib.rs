@@ -43,34 +43,18 @@
 //!
 //! Individual arguments *may* be nullable where a function's own doc says so -- optional scalars
 //! (`sample_n`'s `seed`, `fill_null_with_strategy`'s `limit`, every `*const usize`/`*const i32`
-//! knob in `io.rs`), optional handles (`replace_strict`'s `default`, `over`'s `order_by`,
+//! knob in `io/`), optional handles (`replace_strict`'s `default`, `over`'s `order_by`,
 //! `cloud_options`), and optional strings (null pointer; see
 //! `ffi_util::read_opt_str`). That set is large and grows with the API, so each function documents
 //! its own rather than this list trying to stay exhaustive: if a pointer's own doc does not call it
 //! optional, it must be non-null.
 #![allow(non_camel_case_types)]
 #![allow(clippy::missing_safety_doc)]
-// The hand-written `#[repr(C)]` enum mirrors (see CLAUDE.md's "Rust enums crossing the
-// boundary" convention) all share one prefix per type by design, and their `to_*` conversion
+// The `#[repr(C)]` mirrors of polars' enums all share one prefix per type by design, and their `to_*` conversion
 // methods take `self` by value since these are small Copy-able marker types -- both trip
 // idioms clippy expects from ordinary Rust enums.
 #![allow(clippy::enum_variant_names)]
 #![allow(clippy::wrong_self_convention)]
-
-/// Unwraps a `Result`, or early-returns a boxed `polars_error_t` from the enclosing function
-/// (or `guard_error` closure) on `Err` -- both return `*const polars_error_t`, so the same
-/// `return make_error(err)` is valid in either context. Collapses the ~58 hand-written
-/// `match read_str(...) { Ok(v) => v, Err(err) => return make_error(err) }` blocks across
-/// `dataframe`/`expr`/`io`. Defined here, before the `mod` declarations, so textual macro
-/// scoping makes it visible in every submodule; uses `$crate::make_error` for hygiene.
-macro_rules! tri {
-    ($e:expr) => {
-        match $e {
-            Ok(v) => v,
-            Err(err) => return $crate::make_error(err),
-        }
-    };
-}
 
 /// Defines an `extern "C"` function that builds an `Expr`: `expr_fn!`, or `try_expr_fn!` if it can fail.
 ///
@@ -152,7 +136,8 @@ macro_rules! expr_fn_impl {
         ) -> *const $crate::polars_error_t {
             $crate::guard_error(|| {
                 $($bind)*
-                $crate::expr::write_expr(out, || Ok($body))
+                *out = $crate::expr::make_expr($body);
+                Ok(())
             })
         }
     };
@@ -162,8 +147,9 @@ macro_rules! expr_fn_impl {
         pub unsafe extern "C" fn $n($df: *mut $crate::types::polars_lazy_frame_t, $($sig)*) {
             $($bind)*
             let plan = &mut (*$df).inner;
-            // The plan is moved out and the new one moved in, which saves a clone. See the comment in
-            // `polars_lazy_frame_sort`: this is only sound as long as it is not inside of `guard_error`.
+            // The plan is moved out and the new one moved in, which saves a clone. This is only sound as long
+            // as it is not inside of `guard_error`: a panic in between ends the process, while an error would
+            // leave the caller with an empty frame.
             let $df: ::polars::prelude::LazyFrame = std::mem::take(plan);
             *plan = $body;
         }
@@ -197,10 +183,13 @@ mod batches;
 mod dataframe;
 mod expr;
 mod ffi_util;
+mod group_by;
 mod io;
+mod join;
+mod lazyframe;
 mod memory;
+mod query;
 mod series;
-mod sink_file;
 mod types;
 mod udf;
 mod value;
@@ -243,6 +232,17 @@ impl<E: ToString> From<E> for Failed {
     }
 }
 
+impl Failed {
+    /// What another fallible function returned: its error, or null for success.
+    pub(crate) fn check(err: *const polars_error_t) -> Result<(), Failed> {
+        if err.is_null() {
+            Ok(())
+        } else {
+            Err(Failed(err))
+        }
+    }
+}
+
 /// Files can have columns with an extension type of Arrow, such as the periods of pandas or `arrow.uuid`. These become
 /// columns of what the type is stored as, as in Python. By default, polars has a type for them that few functions take.
 fn load_unknown_extension_types_as_storage() {
@@ -255,10 +255,13 @@ fn load_unknown_extension_types_as_storage() {
     });
 }
 
-/// Runs `f`, converting a Rust panic into a `polars_error_t` instead of letting it unwind across
-/// the `extern "C"` boundary (which aborts the whole host process). Upstream polars still
-/// `panic!`s for some feature-gated / codec paths (see CLAUDE.md), and this turns those into a
-/// catchable error on the Julia side rather than a hard crash.
+/// Runs `f`, the body of a function that can fail, and returns its error or null. In it, `?` and
+/// `return Err("...".into())` take anything with a `to_string()`.
+///
+/// Converts a Rust panic into a `polars_error_t` instead of letting it unwind across the `extern "C"`
+/// boundary (which aborts the whole host process). polars still `panic!`s in some places, such as for a
+/// function whose Cargo feature isn't enabled, and this turns those into an error in Julia rather than a
+/// hard crash.
 ///
 /// **Every entry point returning `*const polars_error_t` is wrapped in this** -- the rule is the
 /// signature, not a per-function judgement about which upstream calls look risky. `catch_unwind`
@@ -269,25 +272,23 @@ fn load_unknown_extension_types_as_storage() {
 /// What this *cannot* cover is the entry points with no error channel: those returning a handle,
 /// `usize`, `bool`, or a `#[repr(C)]` enum by value, plus the void in-place mutators. A panic in
 /// any of those still aborts the host process. That is why `polars_value_type_t::from_any_value`
-/// and `polars_value_list_type` guard `AnyValue::dtype()`'s known Categorical/Enum panic by hand:
-/// both return an enum by value, so there is nothing to report an error through. Giving such a
+/// guards `AnyValue::dtype()`'s known Categorical/Enum panic by hand:
+/// it returns an enum by value, so there is nothing to report an error through. Giving such a
 /// function an error channel is an ABI change -- until then, an operation known to be able to
 /// panic must not be exposed through an infallible signature.
-pub(crate) fn guard_error<F>(f: F) -> *const polars_error_t
-where
-    F: FnOnce() -> *const polars_error_t,
-{
+pub(crate) fn guard_error(f: impl FnOnce() -> Result<(), Failed>) -> *const polars_error_t {
     load_unknown_extension_types_as_storage();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
-        Ok(ret) => ret,
+        Ok(Ok(())) => std::ptr::null(),
+        Ok(Err(Failed(err))) => err,
         Err(payload) => {
             let msg = payload
                 .downcast_ref::<&str>()
                 .map(|s| s.to_string())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown cause".to_string());
-            if udf::is_interruption(&msg) {
-                return make_error(udf::INTERRUPTED);
+            if query::is_interruption(&msg) {
+                return make_error(query::INTERRUPTED);
             }
             make_error(format!("internal panic in polars: {msg}"))
         }

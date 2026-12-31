@@ -1,5 +1,4 @@
-# `Polars.Selectors` (py-polars' `cs.*` / `polars.selectors`) -- see
-# `plans/definitive_guide_gap_closure.md`'s Phase 2. `S` is a local alias for brevity, matching
+# `Polars.Selectors` (py-polars' `cs.*` / `polars.selectors`). `S` is a local alias for brevity, matching
 # how `Lists`/`Strings`/`Structs` are used unqualified elsewhere via their top-level export --
 # `Selectors` itself is exported, so `Selectors.numeric()` also works directly; `S` just saves
 # typing in this file.
@@ -29,7 +28,7 @@ const S = Selectors
     @test names(select(df, S.by_name("c", "a"))) == ["c", "a"]
 end
 
-@testset "exclude: inverse of by_name, always non-strict (API gap audit quick-win batch; py-polars test_exprs.py::test_exclude / test_expansion.py::test_exclude_selection)" begin
+@testset "exclude: inverse of by_name, always non-strict (py-polars test_exprs.py::test_exclude / test_expansion.py::test_exclude_selection)" begin
     df = DataFrame((; a = [1, 2, 3], b = [4, 5, 6], c = [7, 8, 9]))
 
     @test sort(names(select(df, exclude("a")))) == ["b", "c"]
@@ -122,8 +121,7 @@ end
     @test_throws ArgumentError S.ends_with()
     @test_throws ArgumentError S.contains()
 
-    # non-ASCII column names (this repo's string-marshaling history -- CLAUDE.md's `ncodeunits`
-    # note -- makes this an important case to exercise, not a nice-to-have)
+    # non-ASCII column names
     dfu = DataFrame(
         (;
             Symbol("café") => [1, 2],

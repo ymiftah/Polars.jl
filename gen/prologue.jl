@@ -6,10 +6,8 @@ using Artifacts
 # prebuilt artifact published as a GitHub Release asset on this repo and pinned by the root
 # `Artifacts.toml`.
 #
-# The registered `libpolars_jll` is deliberately NOT used. It is built from the original upstream
-# repo (`Pangoraw/Polars.jl`) and exports ~153 symbols against the 298 this fork needs, so it fails
-# at `ccall` time rather than at load time -- a late, confusing failure that only ever reached
-# outside users, since every checkout and CI job here has a local build that shadowed it.
+# The registered `libpolars_jll` is NOT used: it is built from the repository that this one was forked
+# from (`Pangoraw/Polars.jl`) and has only some of the functions, so calling the others would fail.
 #
 # Self-hosted artifacts work for an unregistered package because Pkg fetches artifacts by URL with
 # no registry lookup; a package *dependency* could only ever be resolved through a registry.

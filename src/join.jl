@@ -6,11 +6,7 @@ function _join(
         nulls_equal::Bool = false,
         maintain_order::OptionName = :none
     )
-    # No `slice` keyword: `JoinArgs.slice` panics unconditionally in this polars version
-    # ("impl error: slice is not handled", verified live against both the in-memory and
-    # `:streaming` engines) -- caught by `guard_error`'s `catch_unwind` rather than aborting the
-    # process, but there is no working codepath behind it to expose. The FFI parameter stays
-    # (always null here) so a future polars upgrade that fixes this needs only a Julia-side change.
+    # The last two arguments are a slice of the result, for which polars 0.55 always panics.
     coalesce isa Bool && (coalesce = coalesce ? :coalesce_columns : :keep_columns)
     exprs_a = _expr_vector(exprs_a)
     exprs_b = _expr_vector(exprs_b)
@@ -206,16 +202,14 @@ function join_asof(
     tolerance isa Bool && throw(ArgumentError("tolerance must be a number or a duration string, got $tolerance"))
     tolerance isa Integer && tolerance > typemax(Int64) &&
         throw(ArgumentError("tolerance must be at most $(typemax(Int64)), got $tolerance"))
-    keys = (a, b, on_a, on_b, _names(by_left)..., _names(by_right)...)
-    options = (allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal, maintain_order)
-    out = if tolerance isa Real
-        polars_lazy_frame_join_asof_with_tolerance(
-            keys..., strategy, _str(nothing)..., Nullable(tolerance isa Integer ? tolerance : nothing),
-            Nullable(tolerance isa Integer ? nothing : tolerance), options...
-        )
-    else
-        polars_lazy_frame_join_asof(keys..., strategy, _str(tolerance === nothing ? nothing : _duration_string(tolerance))..., options...)
-    end
+    # As a length of time, an integer or a float.
+    duration, int, float = tolerance === nothing ? (nothing, nothing, nothing) :
+        tolerance isa Integer ? (nothing, tolerance, nothing) :
+        tolerance isa Real ? (nothing, nothing, tolerance) : (_duration_string(tolerance), nothing, nothing)
+    out = polars_lazy_frame_join_asof_with_tolerance(
+        a, b, on_a, on_b, _names(by_left)..., _names(by_right)..., strategy, _str(duration)..., Nullable(int), Nullable(float),
+        allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal, maintain_order
+    )
     return LazyFrame(out)
 end
 
@@ -277,7 +271,7 @@ function update(
     join = get((left = leftjoin, inner = innerjoin, full = outerjoin), how, nothing)
     join === nothing && throw(ArgumentError("update: `how` must be :left, :inner or :full, got :$how"))
     on_a, on_b = String.(_name_vector(on_a)), String.(_name_vector(on_b))
-    names_a, names_b = (first(_names_and_types(frame)) for frame in (a, b))
+    names_a, names_b = (_column_names(frame) for frame in (a, b))
     for (on, names, side) in ((on_a, names_a, "first"), (on_b, names_b, "second")), name in on
         name in names || throw(ArgumentError("update: the $side frame has no column `$name` to join on"))
     end

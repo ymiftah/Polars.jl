@@ -3,12 +3,11 @@
 import Arrow
 
 # the columns of a frame, to compare values in one assertion
-_cols(df) = NamedTuple(Symbol(n) => collect(df[n]) for n in names(df))
 # py-polars: dataframe/test_df.py::test_comparisons, dataframe/test_equals.py::test_equals, ::test_equals_bad_input_type
 @testset "DataFrame equality, and elementwise comparison through expressions" begin
     df = DataFrame((; a = [1, 2], b = [3, 4]))
     s = Series("s", [3, 1])
-    @test _cols(select(df, col("*") >= s)) == (a = [false, true], b = [true, true])
+    @test columns_of(select(df, col("*") >= s)) == (a = [false, true], b = [true, true])
     # `==` of two frames is one Bool, as for any Julia container
     @test df != DataFrame((; a = [1, 2], b = [2, 3]))
     @test df != DataFrame((; a = [1, 2], c = [3, 4]))
@@ -45,7 +44,7 @@ end
 
     mixed = select(DataFrame((; a = [1, 2], b = [3, 4])), ["a", col("b"), lit("c")])
     @test names(mixed) == ["a", "b", "literal"]
-    @test _cols(mixed) == (a = [1, 2], b = [3, 4], literal = ["c", "c"])
+    @test columns_of(mixed) == (a = [1, 2], b = [3, 4], literal = ["c", "c"])
 end
 
 # py-polars: dataframe/test_getitem.py::test_df_getitem, ::test_df_getitem_extended, ::test_df_getitem_numpy, ::test_df_getitem_col_single_name, ::test_df_getitem_col_single_index, ::test_df_getitem_col_two_entries
@@ -67,7 +66,7 @@ end
     @test ext[2, 2] == 2.0
     @test ext[3, 1] == 3
     @test [ext[i, "c"] for i in 1:3] == ["a", "b", "c"]
-    @test _cols(select(ext, col(names(ext)[1:2]))) == (a = [1, 2, 3], b = [1.0, 2.0, 3.0])
+    @test columns_of(select(ext, col(names(ext)[1:2]))) == (a = [1, 2, 3], b = [1.0, 2.0, 3.0])
     @test names(select(ext, names(ext)[[false, true, true]])) == ["b", "c"]
 
     xy = DataFrame((; x = [1.0], y = [1.0]))
@@ -85,7 +84,7 @@ end
 # py-polars: dataframe/test_getitem.py::test_df_getitem, ::test_df_getitem_numpy, ::test_df_getitem_extended, ::test_df_getitem_row_empty_list_single_input, ::test_df_getitem_row_invalid_inputs, dataframe/test_df.py::test_select_oob_row_20775
 @testset "selecting rows through gather" begin
     df = DataFrame((; a = [1.0, 2.0, 3.0, 4.0], b = [3, 4, 5, 6]))
-    rows(indices) = _cols(select(df, gather(col("*"), indices)))
+    rows(indices) = columns_of(select(df, gather(col("*"), indices)))
     # `gather` takes 0-based indices, negative ones counting from the end
     for T in (Int8, UInt64)
         @test rows(Series("i", T[1, 0, 3, 2, 3, 0])) == (a = [2.0, 1.0, 4.0, 3.0, 4.0, 1.0], b = [4, 3, 6, 5, 6, 3])
@@ -118,9 +117,9 @@ end
     )
     ascending = (dts = [Date(2077, 10, 2), Date(2077, 10, 2), Date(2077, 10, 3)], strs = ["ghi", "def", "abc"], vals = [15.7, 20.3, 10.5])
     T, N, B = Selectors.temporal(), Selectors.numeric(), Selectors.binary()
-    @test _cols(sort(df, col("^(d|v).*\$"))) == ascending
-    @test _cols(sort(df, T | N)) == ascending
-    @test _cols(sort(df, T, N, B)) == ascending
+    @test columns_of(sort(df, col("^(d|v).*\$"))) == ascending
+    @test columns_of(sort(df, T | N)) == ascending
+    @test columns_of(sort(df, T, N, B)) == ascending
     @test sort(df, col("^(d|v).*\$"); rev = [true]) == df
     @test sort(df, T | N; rev = [true]) == df
     @test sort(df, T, N; rev = [true, true]) == df
@@ -175,22 +174,22 @@ end
 # py-polars: dataframe/test_df.py::test_replace_column, ::test_insert_column
 @testset "a literal Series replaces and inserts columns" begin
     r = with_columns(DataFrame((; x = [1, 2, 3], y = [2, 3, 4])), lit(Series("x", [4, 5, 6])))
-    @test _cols(r) == (x = [4, 5, 6], y = [2, 3, 4])
+    @test columns_of(r) == (x = [4, 5, 6], y = [2, 3, 4])
 
     z = DataFrame((; z = [3, 4, 5]))
     out = select(z, lit(Series("x", [1, 2, 3])), lit(Series("y", [2, 3, 4])), col("z"))
     @test names(out) == ["x", "y", "z"]
-    @test _cols(out) == (x = [1, 2, 3], y = [2, 3, 4], z = [3, 4, 5])
+    @test columns_of(out) == (x = [1, 2, 3], y = [2, 3, 4], z = [3, 4, 5])
 end
 
 # py-polars: dataframe/test_df.py::test_gather_every, ::test_shift
 @testset "gather_every and shift" begin
     df = DataFrame((; a = [1, 2, 3, 4], b = ["w", "x", "y", "z"]))
-    @test _cols(select(df, gather_every(col("*"), 2))) == (a = [1, 3], b = ["w", "y"])
-    @test _cols(select(df, gather_every(col("*"), 2; offset = 1))) == (a = [2, 4], b = ["x", "z"])
+    @test columns_of(select(df, gather_every(col("*"), 2))) == (a = [1, 3], b = ["w", "y"])
+    @test columns_of(select(df, gather_every(col("*"), 2; offset = 1))) == (a = [2, 4], b = ["x", "z"])
 
     shifted = select(DataFrame((; A = ["a", "b", "c"], B = [1, 3, 5])), shift(col("*"), 1))
-    @test isequal(_cols(shifted), (A = [missing, "a", "b"], B = [missing, 1, 3]))
+    @test isequal(columns_of(shifted), (A = [missing, "a", "b"], B = [missing, 1, 3]))
 end
 
 # py-polars: dataframe/test_df.py::test_take_misc
@@ -216,12 +215,12 @@ end
 
     df2 = DataFrame((; c = [2, 1, 3], d = ["a", "b", "c"]))
     expected = (a = [2, 1, 3], b = ["a", "b", "c"], c = [2, 1, 3], d = ["a", "b", "c"])
-    @test _cols(concat([df, df2]; how = :horizontal)) == expected
+    @test columns_of(concat([df, df2]; how = :horizontal)) == expected
 
     df = DataFrame((; foo = [1, 2, 3], bar = [6, missing, 8]))
     mul_add(name) = map_batches(s -> collect(s) .* 3 .+ 1, col(name); return_type = Int64)
     out = with_columns(df, mul_add("foo"), mul_add("bar"))
-    @test isequal(_cols(out), (foo = [4, 7, 10], bar = [19, missing, 25]))
+    @test isequal(columns_of(out), (foo = [4, 7, 10], bar = [19, missing, 25]))
 end
 
 # py-polars: dataframe/test_df.py::test_file_buffer
@@ -243,7 +242,7 @@ end
     df = DataFrame((; letters = ["c", "c", "a", "c", "a", "b"], nrs = 1:6))
     for (f, nrs) in ((tail, [3, 5, 6, 2, 4]), (head, [3, 5, 6, 1, 2]))
         out = sort(collect(explode(agg(group_by(lazy(df), "letters"), f(col("nrs"), 2)), "nrs")), "letters")
-        @test _cols(out) == (letters = ["a", "a", "b", "c", "c"], nrs = nrs)
+        @test columns_of(out) == (letters = ["a", "a", "b", "c", "c"], nrs = nrs)
     end
 end
 
@@ -267,13 +266,13 @@ end
     numeric, temporal = Selectors.as_expr(Selectors.numeric()), Selectors.as_expr(Selectors.temporal())
     out = with_columns(df, cast(numeric, UInt8), cast(temporal, String))
     @test isequal(
-        _cols(out),
+        columns_of(out),
         (a = [1, 2, 3], b = [4, 5, missing], c = [true, false, true], d = ["2020-01-02", "2021-03-04", "2022-05-06"]),
     )
     @test eltype(out[:a]) == UInt8
 
     @test isequal(
-        _cols(cast(df, String)),
+        columns_of(cast(df, String)),
         (
             a = ["1.0", "2.5", "3.0"], b = ["4", "5", missing], c = ["true", "false", "true"],
             d = ["2020-01-02", "2021-03-04", "2022-05-06"],
@@ -305,8 +304,8 @@ end
 # py-polars: dataframe/test_df.py::test_add_string
 @testset "adding a string to every column" begin
     df = DataFrame((; a = ["hi", "there"], b = ["hello", "world"]))
-    @test _cols(select(df, col("*") + " hello")) == (a = ["hi hello", "there hello"], b = ["hello hello", "world hello"])
-    @test _cols(select(df, keep_name(lit("hello ") + col("*")))) ==
+    @test columns_of(select(df, col("*") + " hello")) == (a = ["hi hello", "there hello"], b = ["hello hello", "world hello"])
+    @test columns_of(select(df, keep_name(lit("hello ") + col("*")))) ==
         (a = ["hello hi", "hello there"], b = ["hello hello", "hello world"])
 end
 
@@ -423,7 +422,7 @@ end
             str = ["a", "b", "c"],
         )
     )
-    @test isequal(_cols(prod(df)), (int = [6], flt = [-108.0], bool_0 = [0], bool_1 = [1], str = [missing]))
+    @test isequal(columns_of(prod(df)), (int = [6], flt = [-108.0], bool_0 = [0], bool_1 = [1], str = [missing]))
 end
 
 # py-polars: dataframe/test_df.py::test_is_between_data_types, ::test_group_by_slice_expression_args
@@ -446,7 +445,7 @@ end
     df = DataFrame((; groups = [fill("a", 10); fill("b", 20)], vals = 0:29))
     sliced = slice(col("vals"), cast(Polars.len() * 0.1, Int64), fld(Polars.len(), 5))
     out = collect(explode(agg(group_by(lazy(df), "groups"; maintain_order = true), sliced), "vals"))
-    @test _cols(out) == (groups = ["a", "a", "b", "b", "b", "b"], vals = [1, 2, 12, 13, 14, 15])
+    @test columns_of(out) == (groups = ["a", "a", "b", "b", "b", "b"], vals = [1, 2, 12, 13, 14, 15])
 end
 
 # py-polars: dataframe/test_df.py::test_len_compute, ::test_filter_sequence, ::test_filter_multiple_predicates, ::test_union_with_aliases_4770, ::test_negative_slice_12642
@@ -464,13 +463,13 @@ end
 
     df = DataFrame((; a = [1, 1, 1, 2, 2], b = [1, 1, 2, 2, 2], c = [1, 1, 2, 3, 4]))
     expected = (a = [1, 1, 1], b = [1, 1, 2], c = [1, 1, 2])
-    @test _cols(filter(df, col("a") == 1, col("b") <= 2)) == expected
-    @test _cols(filter(df, [col("a") == 1, col("b") <= 2])) == expected
-    @test _cols(filter(df, col("a") == 1, col("b") == 2)) == (a = [1], b = [2], c = [2])
-    @test _cols(filter(df, col("c") < 4, col("a") == 2, col("b") == 2)) == (a = [2], b = [2], c = [3])
-    @test _cols(filter(df, lit([true, false, false, false, true]))) == (a = [1, 2], b = [1, 2], c = [1, 4])
+    @test columns_of(filter(df, col("a") == 1, col("b") <= 2)) == expected
+    @test columns_of(filter(df, [col("a") == 1, col("b") <= 2])) == expected
+    @test columns_of(filter(df, col("a") == 1, col("b") == 2)) == (a = [1], b = [2], c = [2])
+    @test columns_of(filter(df, col("c") < 4, col("a") == 2, col("b") == 2)) == (a = [2], b = [2], c = [3])
+    @test columns_of(filter(df, lit([true, false, false, false, true]))) == (a = [1, 2], b = [1, 2], c = [1, 4])
     masks = (lit([true, true, false, true, false]), lit([true, false, true, true, false]))
-    @test _cols(filter(df, masks...)) == (a = [1, 2], b = [1, 2], c = [1, 3])
+    @test columns_of(filter(df, masks...)) == (a = [1, 2], b = [1, 2], c = [1, 3])
 
     lf = lazy(DataFrame((; a = [1, missing], b = [3, 4])))
     both = concat([select(lf, col("a") |> alias("x")), select(lf, col("b") |> alias("x"))])
@@ -552,7 +551,7 @@ end
 
     df = DataFrame([Series("a", [1, 2, 3]), Series("b", [4, 5, 6])])
     @test Tables.schema(df) == Tables.Schema((:a, :b), (Int64, Int64))
-    @test _cols(df) == (a = [1, 2, 3], b = [4, 5, 6])
+    @test columns_of(df) == (a = [1, 2, 3], b = [4, 5, 6])
     @test_throws PolarsError DataFrame([Series("a", [1, 2, 3]), Series("a", [4, 5, 6])])
 
     records = DataFrame([(id = 1, value = UInt64(9223372036854775807) + 1)])
@@ -568,7 +567,7 @@ end
 @testset "construction from generators and rows" begin
     gen(n) = ((col1 = string(i), col2 = i) for i in 0:(n - 1))
     out = DataFrame(gen(3))
-    @test _cols(out) == (col1 = ["0", "1", "2"], col2 = [0, 1, 2])
+    @test columns_of(out) == (col1 = ["0", "1", "2"], col2 = [0, 1, 2])
     @test size(DataFrame(gen(0)), 1) == 0
 
     late = DataFrame((c1 = missing, c2 = [string("x", i % 100)]) for i in 0:999)
@@ -582,7 +581,7 @@ end
     @test Tables.rowtable(tuples) == Tables.rowtable(DataFrame((; var"1" = [1, 2], var"2" = [2, 3], var"3" = ["foo", "bar"])))
 
     rows = [(a = 1, b = 2), (b = 1, a = 2), (a = 1, b = 2)]
-    @test _cols(DataFrame(rows)) == (a = [1, 2, 1], b = [2, 1, 2])
+    @test columns_of(DataFrame(rows)) == (a = [1, 2, 1], b = [2, 1, 2])
 end
 
 # py-polars: dataframe/test_df.py::test_from_arrow, ::test_from_arrow_struct_column, ::test_list_of_list_of_struct
@@ -600,7 +599,7 @@ end
 
     batches = Tables.partitioner([(a = [1, 2], b = [3, 4]), (a = [5], b = [6])])
     df = DataFrame(Arrow.Table(Arrow.tobuffer(batches)))
-    @test _cols(df) == (a = [1, 2, 5], b = [3, 4, 6])
+    @test columns_of(df) == (a = [1, 2, 5], b = [3, 4, 6])
 end
 
 # py-polars: dataframe/test_df.py::test_init_datetimes_with_timezone, ::test_init_physical_with_timezone
@@ -622,8 +621,8 @@ end
             utc, alias(cast_datetime(col("d"); time_unit = unit, time_zone = "Asia/Dubai"), "d1"),
             alias(cast_datetime(col("d"); time_unit = unit, time_zone = "Asia/Tokyo"), "d2"),
         )
-        @test _cols(select(out, cast(col("d1"), Int64), cast(col("d2"), Int64)))[1] ==
-            _cols(select(out, cast(col("d2"), Int64)))[1]
+        @test columns_of(select(out, cast(col("d1"), Int64), cast(col("d2"), Int64)))[1] ==
+            columns_of(select(out, cast(col("d2"), Int64)))[1]
         text = Polars.native_repr(out)
         @test occursin("2022-10-12 16:30:00 +04", text)
         @test occursin("2022-10-12 21:30:00 JST", text)
@@ -684,7 +683,7 @@ end
     lf = lazy(DataFrame((; a = [missing, 2, 3, 4], b = [0.5, missing, 2.5, 13.0], c = [true, true, false, missing])))
     cloned = Polars.clone(lf)
     @test cloned !== lf
-    @test isequal(_cols(collect(cloned)), _cols(collect(lf)))
+    @test isequal(columns_of(collect(cloned)), columns_of(collect(lf)))
     @test collect_schema(Polars.clone(filter(lf, lit(false)))) == collect_schema(lf)
     @test size(collect(Polars.clone(filter(lf, lit(false))))) == (0, 3)
 

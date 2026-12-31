@@ -1,242 +1,486 @@
 # Coming from Python
 
-Polars.jl wraps the same Rust library as Python Polars, so the concepts are the same: expressions, contexts, the lazy API. This page lists what is written differently, and the few places where the same call gives another result.
+Polars.jl wraps the same Rust library as Python Polars. A query is made of the same parts, runs through the same optimizer and gives the same result. This page shows queries in Python, then in Julia with their result.
 
-```@setup python
+Three things are enough to read them:
+
+- **A method is a function.** `pl.col("qty").sum()` is `sum(col("qty"))`, or `col("qty") |> sum` in the order of Python. For a frame, `df.sort("price")` is `sort(df, "price")`.
+- **A namespace is a module.** `.str` is `Strings`, `.dt` is `Dt`, `.list` is `Lists`, `.struct` is `Structs`, and `polars.selectors` is `Selectors`.
+- **`None` is `missing`.** Square brackets count from 1, as everywhere in Julia, and functions count from 0, as in Python.
+
+[Differences from Python](@ref) has a table with the names that differ, and the few places where the same call gives another result.
+
+## The data
+
+```python
+import polars as pl
+import polars.selectors as cs
+from datetime import date
+
+orders = pl.DataFrame({
+    "id": [1, 2, 3, 4, 5, 6],
+    "store": ["north", "south", "north", "east", "south", "north"],
+    "product": ["tea", "tea", "coffee", "tea", "coffee", "tea"],
+    "qty": [3, 1, None, 2, 5, 4],
+    "price": [1.5, 1.75, 4.0, 1.25, 3.75, 1.5],
+    "day": [date(2024, 1, 15), date(2024, 2, 1), date(2024, 2, 20), date(2024, 3, 1), date(2024, 3, 9), date(2024, 3, 9)],
+})
+stores = pl.DataFrame({"store": ["north", "south", "west"], "city": ["Oslo", "Rome", "Lyon"]})
+```
+
+A frame is made of a `NamedTuple`, whose names are those of the columns, or of any other table. `@chain` comes from [Chain.jl](https://github.com/jkrumbiegel/Chain.jl):
+
+```@example py
 using Polars, Chain, Dates
-```
 
-```@example python
-df = DataFrame((;
-    store = ["north", "south", "north", "east"],
-    qty = [3, 1, missing, 2],
-    price = [1.5, 4.0, 2.5, 3.0],
-    day = [Date(2024, 1, 15), Date(2024, 2, 1), Date(2024, 2, 20), Date(2025, 1, 1)],
+orders = DataFrame((;
+    id = [1, 2, 3, 4, 5, 6],
+    store = ["north", "south", "north", "east", "south", "north"],
+    product = ["tea", "tea", "coffee", "tea", "coffee", "tea"],
+    qty = [3, 1, missing, 2, 5, 4],
+    price = [1.5, 1.75, 4.0, 1.25, 3.75, 1.5],
+    day = [Date(2024, 1, 15), Date(2024, 2, 1), Date(2024, 2, 20), Date(2024, 3, 1), Date(2024, 3, 9), Date(2024, 3, 9)],
 ))
+stores = DataFrame((; store = ["north", "south", "west"], city = ["Oslo", "Rome", "Lyon"]))
+orders
 ```
 
-## Functions, not methods
+## Select and compute columns
 
-Everything that is a method in Python is a function here, and a chain of methods is a chain of `|>`. Nothing needs a prefix like `pl.`.
+A keyword names a column, as in Python. It comes after a `;`:
 
-| Python | Julia |
-|---|---|
-| `pl.col("qty").sum().alias("total")` | `col("qty") \|> sum \|> alias("total")`, or `alias(sum(col("qty")), "total")` |
-| `df.filter(pl.col("qty") > 1)`, `df.remove(pl.col("qty") > 1)` | `filter(df, col("qty") > 1)`, `remove(df, col("qty") > 1)` |
-| `df.filter(store="north")` | `filter(df, col("store") == "north")` |
-| `df.group_by("store").agg(pl.len())` | `agg(group_by(df, "store"), len())` |
-| `df.group_by("store").sum()` | `sum(group_by(df, "store"))` |
-| `df.group_by("store").having(pl.len() > 1).agg(...)` | `agg(having(group_by(df, "store"), len() > 1), ...)` |
-| `df.with_columns(total=pl.col("qty") * pl.col("price"))` | `with_columns(df; total = col("qty") * col("price"))` |
-| `pl.when(a).then(x).otherwise(y)` | `when(a, x, y)` |
-| `pl.when(a).then(x).when(b).then(y)` | `when(a => x, b => y)` |
-| `lf.collect()` | `collect(lf)` |
-| `for df in lf.collect_batches(chunk_size=1000):` | `for df in collect_batches(lf; chunk_size = 1000)` |
+```python
+orders.select("store", "qty", revenue=pl.col("qty") * pl.col("price"))
+```
 
-```@example python
-agg(
-    group_by(df, "store"; maintain_order = true),
-    len() |> alias("rows"),
-    col("qty") |> sum |> alias("total");
-    revenue = (col("qty") * col("price")) |> sum,
+```@example py
+select(orders, "store", "qty"; revenue = col("qty") * col("price"))
+```
+
+`when` takes the condition and both values. For several conditions, it takes pairs:
+
+```python
+orders.with_columns(
+    (pl.col("price") * 1.25).round(2).alias("with_tax"),
+    pl.col("qty").fill_null(0),
+    size=pl.when(pl.col("qty") > 3).then(pl.lit("large"))
+    .when(pl.col("qty") > 1).then(pl.lit("medium"))
+    .otherwise(pl.lit("small")),
 )
 ```
 
-A pipeline of frames is written with `@chain` of [Chain.jl](https://github.com/jkrumbiegel/Chain.jl), which puts the frame in the first argument of each step:
+```@example py
+with_columns(
+    orders,
+    round(col("price") * 1.25, 2) |> alias("with_tax"),
+    col("qty") |> fill_null(0);
+    size = when(
+        col("qty") > 3 => lit("large"),
+        col("qty") > 1 => lit("medium");
+        otherwise = lit("small"),
+    ),
+)
+```
 
-```@example python
-@chain df begin
-    filter(col("price") > 2)
-    with_columns(; label = when(col("qty") > 1, lit("many"), lit("few")))
-    sort("price"; rev = true)
+## Filter and sort
+
+`@chain` puts the frame into the first argument of each line, so that a chain of methods keeps its order:
+
+```python
+(
+    orders
+    .filter(pl.col("qty") > 1, pl.col("store").is_in(["north", "south"]))
+    .sort("price", "id", descending=[True, False])
+    .head(2)
+)
+```
+
+```@example py
+@chain orders begin
+    filter(col("qty") > 1, col("store") |> is_in(["north", "south"]))
+    sort("price", "id"; descending = [true, false])
+    head(2)
 end
 ```
 
-The piped form `expr |> f(arguments...)` exists where the arguments can't be mistaken for a call of Julia's own function: `col("qty") |> fill_null(0)`, `col("store") |> Strings.contains("o")`, `col("qty") |> cast(Float64)`. Where they can, as in `round(1)` or `quantile(0.5)`, write `round(col("price"), 1)` or `col("price") |> x -> round(x, 1)`.
+Conditions are combined with `&`, `|` and `~`, and need the same parentheses as in Python:
 
-What comes first in a call is the column if it is an expression: `shift(col("qty"))` shifts `qty` by 1, as `.shift()` does. So with `|>`, the first argument can't be an expression. Give the name of a column, or write the call in full: `shift(col("qty"), col("n"))`.
+```python
+orders.filter((pl.col("qty") > 2) | ~(pl.col("product") == "tea"))
+```
 
-Options can be written with their name in Python, also where Julia has another one: `sort(df, "qty"; descending = true)` is `sort(df, "qty"; rev = true)`, and `innerjoin(df, other; on = "store")` is `innerjoin(df, other, "store")`. The value of an option can be a string, as in Python, or a `Symbol`: `fill_null(expr; strategy = "forward")` is `fill_null(expr; strategy = :forward)`. An error for a method, such as `col("qty").sum()`, says how it is written here.
+```@example py
+filter(orders, (col("qty") > 2) | ~(col("product") == "tea"))
+```
 
-## Names that differ
+## Group and aggregate
 
-The namespaces of expressions are modules, and `polars.selectors` is `Selectors`:
-
-| Python | Julia |
-|---|---|
-| `.str.contains(...)`, `.str.len_chars()` | `Strings.contains(expr, ...)`, `Strings.len_chars(expr)` |
-| `.str.to_uppercase()`, `.str.to_lowercase()` | `Strings.uppercase(expr)`, `Strings.lowercase(expr)` |
-| `.dt.year()`, `.dt.truncate("1mo")` | `Dt.year(expr)`, `Dt.truncate(expr, "1mo")` |
-| `.list.len()`, `.list.get(0)` | `Lists.lengths(expr)`, `Lists.get(expr, 0)` |
-| `.arr.len()`, `.arr.get(0)`, `.arr.to_list()` | `Arrays.lengths(expr)`, `Arrays.get(expr, 0)`, `Arrays.to_list(expr)` |
-| `.cat.get_categories()`, `.cat.len_chars()` | `Categoricals.get_categories(expr)`, `Categoricals.len_chars(expr)` |
-| `.list.eval(...)`, `.arr.eval(...)` | `Lists.apply(expr, ...)`, `Arrays.apply(expr, ...)` |
-| `.struct.field("x")` | `Structs.field_by_name(expr, "x")` |
-| `.name.suffix("_x")`, `.name.keep()`, `.name.to_uppercase()` | `suffix(expr, "_x")`, `keep_name(expr)`, `to_uppercase(expr)` |
-| `cs.numeric()`, `cs.by_name("a")`, `cs.first()` | `Selectors.numeric()`, `Selectors.by_name("a")`, `Selectors.first()` |
-
-!!! warning "`to_uppercase` changes the name of the column"
-    `to_uppercase(expr)` and `to_lowercase(expr)` are Python's `.name.to_uppercase()` and `.name.to_lowercase()`. For the values, use `Strings.uppercase` and `Strings.lowercase`.
-
-Functions that Julia already has keep Julia's name and its meaning:
-
-| Python | Julia |
-|---|---|
-| `.product()` | `prod(expr)` |
-| `df.height`, `df.shape`, `df.columns`, `df.is_empty()` | `size(df, 1)`, `size(df)`, `names(df)`, `isempty(df)` |
-| `df.schema`, `lf.collect_schema()` | `Polars.schema(df)`, `collect_schema(lf)` |
-| `a // b`, `a % b` | `fld(a, b)`, `mod(a, b)` |
-| `a ** b` | `a ^ b` |
-| `~a`, `a & b`, `a \| b` | `!a` or `~a`, `a & b`, `a \| b` |
-| `.truncate(2)`, `.log(10)` | `trunc(expr, 2)`, `log(10, expr)` |
-| `.is_nan()`, `.is_null()` | `is_nan(expr)`, `is_null(expr)` |
-| `.cast(pl.Int64)`, `pl.String`, `pl.Date`, `pl.Datetime` | `cast(expr, Int64)`, `String`, `Date`, `DateTime` |
-| `df.join(other, on="k", how="left")` | `leftjoin(df, other, "k")`, and `innerjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin`, `crossjoin` |
-| `df.update(other, on="k")`, `df.merge_sorted(other, key="k")` | `update(df, other, "k")`, `merge_sorted(df, other, "k")` |
-| `pl.fold(acc, f, exprs)` | `fold(f, acc, exprs)` |
-| `df.sort("a", descending=True)` | `sort(df, "a"; rev = true)`, or `descending = true` |
-| `df.unpivot(["a", "b"], index="id")` | `unpivot(df, ["a", "b"]; index = "id")` |
-| `df.pivot("k", index="id", values="v")` | `pivot(df, "k"; index = "id", values = "v")` |
-| `df.write_csv(path)` | `write_csv(df, path)`, or `write_csv(path, df)` |
-| `df.fill_null(strategy="forward")` | `fill_null(df; strategy = "forward")` |
-| `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `explode(col("a"))` |
-| `df.unique(subset=["a"])` | `unique(df, "a")`, or `unique(df; subset = ["a"])` |
-| `df.rename({"a": "x"})` | `rename(df, "a" => "x")` |
-| `pl.all()`, `pl.exclude("a")` | `col("*")` or `Selectors.all()`, `exclude("a")` |
-| `df.item()` | `Polars.item(df)` |
-| `pl.DataFrame(data, schema={"a": pl.Int8, "b": pl.List(pl.String)})` | `DataFrame(data; schema = (a = Int8, b = Vector{String}))`, or `["a" => Int8, ...]` |
-| `pl.DataFrame({"a": [1, "x"]}, strict=False)` | `DataFrame((; a = [1, "x"]); strict = false)` |
-| `pl.read_csv(path, encoding="cp1252")` | `read_csv(path; encoding = "cp1252")`. For encodings that it doesn't know: `read_csv(StringDecoder(open(path), "SHIFT_JIS"))`, with StringEncodings.jl |
-| `df.rows(named=True)`, `df.to_dicts()` | `Tables.rowtable(df)` |
-
-Julia's `÷` and `%` round towards zero, as they do for numbers: `-7 ÷ 2` is `-3` and `-7 % 2` is `-1`, where Python's `//` and `%` give `-4` and `1`.
-
-```@example python
-select(
-    DataFrame((; a = [-7, 7])),
-    fld(col("a"), 2) |> alias("fld"), mod(col("a"), 2) |> alias("mod"),
-    (col("a") ÷ 2) |> alias("÷"), (col("a") % 2) |> alias("%"),
+```python
+(
+    orders
+    .group_by("store")
+    .agg(
+        pl.len().alias("orders"),
+        pl.col("qty").sum(),
+        pl.col("price").mean().round(2).alias("mean_price"),
+        pl.col("qty").filter(pl.col("product") == "tea").sum().alias("tea"),
+        pl.col("product").sort_by("price").last().alias("dearest"),
+        revenue=(pl.col("qty") * pl.col("price")).sum(),
+    )
+    .sort("store")
 )
 ```
 
-```@example python
-select(
-    df,
-    col("store") |> Strings.uppercase,
-    col("day") |> Dt.year |> alias("year"),
-    col("qty") |> prod |> alias("product"),
+```@example py
+@chain orders begin
+    group_by("store")
+    agg(
+        len() |> alias("orders"),
+        col("qty") |> sum,
+        round(mean(col("price")), 2) |> alias("mean_price"),
+        col("qty") |> filter(col("product") == "tea") |> sum |> alias("tea"),
+        col("product") |> sort_by("price") |> last |> alias("dearest");
+        revenue = (col("qty") * col("price")) |> sum,
+    )
+    sort("store")
+end
+```
+
+## Window functions
+
+```python
+orders.select(
+    "store",
+    "price",
+    pl.col("price").rank("dense", descending=True).over("store").alias("rank"),
+    (pl.col("price") / pl.col("price").sum().over("store")).round(3).alias("share"),
+    pl.col("price").cum_sum().over("store", order_by="day").alias("running"),
+    pl.col("price").diff().over("store").alias("change"),
 )
 ```
 
-## A string is the name of a column, or a value
-
-A string is a column in the same places as in Python: in `select`, `group_by`, `sort` and `over`, in place of a number (`Lists.get(expr, "index")`, `clip(expr, "low", "high")`, `is_between`, `datetime("year", "month", "day")`), as the values of `when`, and next to `-`, `*`, `/`, `^`, `&` and `|`. It is a value next to `+` and in a comparison, and where text makes sense: `col("store") == "north"`, `fill_null(expr, "none")`, `Strings.starts_with(expr, "n")`. For the text where a column is expected, write `lit("text")`. Two cases differ:
-
-| | Python | Julia |
-|---|---|---|
-| a function with the name of a column | `pl.sum("qty")`, `pl.max("qty")`, `pl.coalesce("a", "b")` | `sum(col("qty"))`, `max(col("qty"))`, `coalesce(col("a"), "b")` |
-| a list or vector as a value | `pl.lit([1, 2])` is one list | `lit([1, 2])` is a column with the values 1 and 2 |
-
-!!! warning "`min(\"a\", \"b\")`, `first(\"a\")` and `coalesce(\"a\", \"b\")` are calls of Julia's functions"
-    Functions such as `sum`, `min`, `max`, `first`, `coalesce`, `count` and `mean` are those of Julia, with methods for expressions. Given only strings, they do what Julia does with text: `min("a", "b")` and `coalesce("a", "b")` are `"a"`, so `select(df, coalesce("a", "b"))` selects the column `a`. Always give them a `col`.
-
-```@example python
-select(df, when(col("qty") > 1, lit("many"), "store") |> alias("label"), sum(col("qty")) |> alias("total"))
-```
-
-## `missing`, not `None`
-
-A null is `missing`, and a column with nulls is read as a `Vector{Union{Missing, T}}`. `nothing` is not accepted as a value. `NaN` is a floating-point value and not a null, as in Python.
-
-!!! warning "`sum` of a `Series` ignores nulls, `sum` of a `Vector` doesn't"
-    `sum`, `mean`, `maximum`, `std`, `quantile` and the like ignore nulls as in Python, for an expression and for a `Series`: both `select(df, sum(col("qty")))` and `sum(df["qty"])` are 6. A `Vector` follows the rule of Julia: `sum(collect(df["qty"]))` is `missing`, and `sum(skipmissing(collect(df["qty"])))` is 6. That rule also holds for a `Series` where you give a function first, as in `sum(abs, df["qty"])`, so that `count(ismissing, df["qty"])` works.
-
-| Python | Julia |
-|---|---|
-| `None` | `missing` |
-| `pl.col("a").is_null()` | `col("a") \|> is_null`. `ismissing(col("a"))` is `false`, as an expression is not `missing` |
-| `pl.col("a") == None` (always null) | `col("a") == missing` (always null) |
-| `pl.col("a").eq_missing(pl.col("b"))` | `eq_missing(col("a"), col("b"))`, where two nulls are equal |
-| `pl.col("a").is_in([1, 2])` | `col("a") \|> is_in([1, 2])`. `col("a") in [1, 2]` is an error |
-
-```@example python
-select(df, col("qty") |> is_null |> alias("null"), col("qty") |> fill_null(0) |> alias("filled"))
-```
-
-Conditions are combined with `&` and `|`, which bind more tightly than comparisons in Julia too, so each comparison needs its parentheses: `(col("qty") > 1) & (col("price") < 4)`. Without them Julia reports `non-boolean (Polars.Expr) used in boolean context`. `&&`, `||` and `and` don't work on expressions.
-
-## Positions: from 1 and from 0
-
-**Square brackets count from 1, as everywhere in Julia. Functions count from 0, as in Python, and -1 is the last.** The positions that polars returns count from 0 as well.
-
-| | Python | Julia |
-|---|---|---|
-| a value of a frame | `df[0, "qty"]` | `df[1, "qty"]` |
-| rows and columns of a frame | `df[1:3]`, `df[:, 0]` | `df[2:3, :]`, `df[:, 1]` |
-| an element of a `Series` | `s[0]` | `s[1]` |
-| the first column in a query | `pl.nth(0)`, `cs.by_index(0)` | `nth(0)`, `Selectors.by_index(0)` |
-| the last column | `pl.nth(-1)` | `nth(-1)` |
-| part of a frame | `df.slice(1, 2)` | `slice(df, 1, 2)`: from 0 |
-| the row index | `df.with_row_index()` starts at 0 | `with_row_index(df, "index")` starts at 0 |
-| an element of a column | `.get(0)`, `.gather([0, 1])` | `get(expr, 0)`, `gather(expr, [0, 1])`: from 0 |
-| an element of a list | `.list.get(0)`, `.list.slice(1, 2)` | `Lists.get(expr, 0)`, `Lists.slice(expr, 1, 2)`: from 0 |
-| part of a string | `.str.slice(1, 2)` | `Strings.slice(expr, 1, 2)`: from 0 |
-| a field of a struct | `.struct[0]` | `Structs.field_by_index(expr, 0)`: from 0 |
-| a range of integers | `pl.int_range(0, 3)` is 0, 1, 2 | `int_range(0, 3)` is 0, 1, 2 |
-| positions as results | `arg_sort`, `arg_min`, `arg_max`, `.str.find`, `rle_id` | the same numbers, from 0 |
-| the day of the week, the month | 1 is Monday, 1 is January | the same |
-| columns of a CSV file without a header | `column_1`, `column_2` | the same |
-
-```@example python
-df[1, "store"], collect(select(df, nth(0))[1])
-```
-
-```@example python
+```@example py
 select(
-    df,
-    col("store") |> Strings.slice(0, 2) |> alias("from 0"),
-    col("price") |> arg_sort |> alias("arg_sort"),
+    orders,
+    "store",
+    "price",
+    col("price") |> rank(; method = "dense", descending = true) |> over("store") |> alias("rank"),
+    round(col("price") / over(sum(col("price")), "store"), 3) |> alias("share"),
+    col("price") |> cum_sum |> over("store"; order_by = "day") |> alias("running"),
+    col("price") |> diff |> over("store") |> alias("change"),
 )
 ```
 
-So the result of `arg_sort` can be passed to `gather`, but in brackets it needs a 1 added. Polars returns positions as unsigned integers, and these are an error in brackets, so that they aren't taken for ones that count from 1:
+## Join
 
-```@example python
-i = select(df, arg_max(col("price")))[1, 1]
-i, df[Int(i) + 1, :]
+There is one function for each kind of join, as in DataFrames.jl and SQL:
+
+```python
+orders.join(stores, on="store", how="left", maintain_order="left").select("id", "store", "city")
 ```
 
-An expression has no brackets, as in Python: write `get(expr, 0)` or `gather(expr, [0, 2])`.
+```@example py
+@chain orders begin
+    leftjoin(stores, "store"; maintain_order = "left")
+    select("id", "store", "city")
+end
+```
 
-## Defaults that differ
+```python
+stores.join(orders, on="store", how="anti")
+```
 
-| | Python | Julia |
-|---|---|---|
-| `df.describe()` | a length of time as `1 day, 12:00:00` | `1d 12h` |
-| `df.corr()` | `NaN` for a column with a null | `cor(df)` leaves out the rows with a `missing` |
+```@example py
+antijoin(stores, orders, "store")
+```
 
-A number has no type of its own, as in Python: an `Int8` column plus `1` is `Int8`, and a `Float32` column times `2` is `Float32`. That is what an `Int64` or a `Float64` is, the types of numbers that you just write. Values of all other types keep theirs, as `pl.lit(1, dtype=pl.Int16)` does:
+`join_asof` finds the last row that isn't later, such as the rate of the day:
 
-```@example python
-select(
-    DataFrame((; n = Int8[1, 2])),
-    (col("n") + 1) |> alias("Int8"),
-    (col("n") + Int16(1)) |> alias("Int16"),
-    (col("n") + lit(1; dtype = Int64)) |> alias("Int64"),
+```python
+rates = pl.DataFrame({"since": [date(2024, 1, 1), date(2024, 3, 1)], "rate": [1.08, 1.1]})
+(
+    orders
+    .select("id", "day", "price")
+    .join_asof(rates, left_on="day", right_on="since")
+    .with_columns(usd=(pl.col("price") * pl.col("rate")).round(2))
 )
 ```
 
-## What other packages do
+```@example py
+rates = DataFrame((; since = [Date(2024, 1, 1), Date(2024, 3, 1)], rate = [1.08, 1.1]))
+@chain orders begin
+    select("id", "day", "price")
+    join_asof(rates; left_on = "day", right_on = "since")
+    with_columns(; usd = round(col("price") * col("rate"), 2))
+end
+```
 
-Polars.jl reads and writes Parquet, CSV, IPC (Arrow, Feather), JSON and NDJSON, from a path, from cloud storage, or from memory (a `Vector{UInt8}` or an `IO`). A `DataFrame` is a [Tables.jl](https://github.com/JuliaData/Tables.jl) table, and `DataFrame(table)` makes one from any other table. That is the way to everything else:
+## Text and dates
 
-| Python | Julia |
-|---|---|
-| `pl.read_excel`, `df.write_excel` | [XLSX.jl](https://github.com/felipenoris/XLSX.jl): `DataFrame(XLSX.readtable(path, sheet))` |
-| `pl.read_database`, `df.write_database` | a database package, such as [SQLite.jl](https://github.com/JuliaDatabases/SQLite.jl): `DataFrame(DBInterface.execute(db, sql))` |
-| `pl.sql`, `pl.SQLContext` | [DuckDB.jl](https://github.com/duckdb/duckdb/tree/main/tools/juliapkg), which queries Parquet and CSV files itself |
-| `pl.read_avro` | [Avro.jl](https://github.com/JuliaData/Avro.jl) |
-| `df.to_pandas()`, `df.to_numpy()` | `DataFrames.DataFrame(df)`, `Tables.matrix(df)`, or `collect(df["qty"])` for the vector of one column |
-| `df.plot` | any plotting package, with the columns as vectors: `collect(df["price"])` |
+```python
+people = pl.DataFrame({
+    "name": ["Ada Lovelace", "Alan Turing"],
+    "email": ["ada@example.org", "alan@example.com"],
+    "born": ["1815-12-10", "1912-06-23"],
+})
+people.select(
+    pl.col("name").str.split(" ").list.last().str.to_uppercase().alias("surname"),
+    pl.col("email").str.extract(r"@(.+)$", 1).alias("domain"),
+    pl.col("email").str.ends_with(".org").alias("is_org"),
+    pl.col("born").str.to_date("%Y-%m-%d").dt.year().alias("year"),
+    pl.col("born").str.to_date("%Y-%m-%d").dt.offset_by("1mo").dt.strftime("%d %B").alias("a month later"),
+)
+```
 
-There is no counterpart yet for Delta Lake and Iceberg tables, or for `pl.Config`. [Limitations](@ref) lists what else behaves differently.
+```@example py
+people = DataFrame((;
+    name = ["Ada Lovelace", "Alan Turing"],
+    email = ["ada@example.org", "alan@example.com"],
+    born = ["1815-12-10", "1912-06-23"],
+))
+born = col("born") |> Strings.to_date("%Y-%m-%d")
+select(
+    people,
+    col("name") |> Strings.split(" ") |> Lists.last |> Strings.uppercase |> alias("surname"),
+    col("email") |> Strings.extract(raw"@(.+)$", 1) |> alias("domain"),
+    col("email") |> Strings.ends_with(".org") |> alias("is_org"),
+    born |> Dt.year |> alias("year"),
+    born |> Dt.offset_by("1mo") |> Dt.strftime("%d %B") |> alias("a month later"),
+)
+```
+
+A pattern with a `$` is written as `raw"..."`, since `"$x"` inserts a variable in Julia.
+
+## Missing values
+
+```python
+readings = pl.DataFrame({"a": [1.0, None, None, 4.0], "b": [None, 2.0, None, 8.0]})
+readings.select(
+    "a",
+    pl.col("a").is_null().alias("missing"),
+    pl.col("a").fill_null(strategy="forward").alias("forward"),
+    pl.col("a").interpolate().alias("interpolated"),
+    pl.coalesce("a", "b", pl.lit(0.0)).alias("a, b or 0"),
+)
+```
+
+```@example py
+readings = DataFrame((; a = [1.0, missing, missing, 4.0], b = [missing, 2.0, missing, 8.0]))
+select(
+    readings,
+    "a",
+    col("a") |> is_null |> alias("missing"),
+    col("a") |> fill_null(; strategy = "forward") |> alias("forward"),
+    col("a") |> interpolate |> alias("interpolated"),
+    coalesce(col("a"), "b", 0.0) |> alias("a, b or 0"),
+)
+```
+
+## Reshape
+
+```python
+wide = orders.pivot("product", index="store", values="qty", aggregate_function="sum")
+wide
+```
+
+```@example py
+wide = pivot(orders, "product"; index = "store", values = "qty", agg = "sum")
+```
+
+```python
+wide.unpivot(["tea", "coffee"], index="store", variable_name="product", value_name="qty").drop_nulls().sort("store", "product")
+```
+
+```@example py
+@chain wide begin
+    unpivot(["tea", "coffee"]; index = "store", variable_name = "product", value_name = "qty")
+    drop_nulls
+    sort("store", "product")
+end
+```
+
+## Lists and structs
+
+```python
+baskets = pl.DataFrame({
+    "customer": ["ann", "bob"],
+    "items": [["tea", "milk"], ["coffee"]],
+    "prices": [[1.5, 0.75], [4.0]],
+    "address": [{"city": "Oslo", "zip": "0150"}, {"city": "Rome", "zip": "00118"}],
+})
+baskets.select(
+    "customer",
+    pl.col("items").list.join(", "),
+    pl.col("prices").list.sum().alias("total"),
+    pl.col("prices").list.eval(pl.element() * 2).alias("doubled"),
+    pl.col("address").struct.field("city"),
+)
+```
+
+```@example py
+baskets = DataFrame((;
+    customer = ["ann", "bob"],
+    items = [["tea", "milk"], ["coffee"]],
+    prices = [[1.5, 0.75], [4.0]],
+    address = [(city = "Oslo", zip = "0150"), (city = "Rome", zip = "00118")],
+))
+select(
+    baskets,
+    "customer",
+    col("items") |> Lists.join(", "),
+    col("prices") |> Lists.sum |> alias("total"),
+    col("prices") |> Lists.apply(element() * 2) |> alias("doubled"),
+    col("address") |> Structs.field_by_name("city"),
+)
+```
+
+```python
+baskets.explode("items", "prices").unnest("address")
+```
+
+```@example py
+@chain baskets begin
+    explode("items", "prices")
+    unnest("address")
+end
+```
+
+## Time windows
+
+```python
+(
+    orders
+    .sort("day")
+    .group_by_dynamic("day", every="1mo")
+    .agg(pl.len().alias("orders"), pl.col("qty").sum())
+)
+```
+
+```@example py
+@chain orders begin
+    sort("day")
+    group_by_dynamic("day"; every = "1mo")
+    agg(len() |> alias("orders"), col("qty") |> sum)
+end
+```
+
+A length of time can also be a period of Julia: `every = Month(1)`.
+
+```python
+orders.select(
+    "day",
+    pl.col("price").rolling_mean(window_size=3, min_samples=1).round(2).alias("last 3 orders"),
+    pl.col("price").rolling_sum_by("day", window_size="30d").alias("last 30 days"),
+)
+```
+
+```@example py
+select(
+    orders,
+    "day",
+    round(rolling_mean(col("price"); window_size = 3, min_samples = 1), 2) |> alias("last 3 orders"),
+    col("price") |> rolling_sum_by("day", Day(30)) |> alias("last 30 days"),
+)
+```
+
+## Many columns at once
+
+```python
+orders.group_by("product").agg(
+    (cs.numeric() - cs.by_name("id")).mean().name.suffix("_mean"),
+    cs.date().max(),
+).sort("product")
+```
+
+```@example py
+@chain orders begin
+    group_by("product")
+    agg(
+        (Selectors.numeric() - Selectors.by_name("id")) |> mean |> suffix("_mean"),
+        Selectors.date() |> maximum,
+    )
+    sort("product")
+end
+```
+
+## Functions of your own
+
+A function gets the values of Julia. With `return_type`, polars knows the type of the new column without calling it:
+
+```python
+orders.select(
+    "product",
+    pl.col("product").map_elements(lambda s: s[::-1], return_dtype=pl.String).alias("backwards"),
+)
+```
+
+```@example py
+select(
+    orders,
+    "product",
+    map_elements(reverse, col("product"); return_type = String) |> alias("backwards"),
+)
+```
+
+`map_batches` gives the function the whole column. As in Python, use an expression where there is one: it is faster, and runs in parallel.
+
+## Lazy queries
+
+`lazy(df)` or a function that starts with `scan_` makes a `LazyFrame`. The same functions work on it, and nothing is read before `collect`:
+
+```python
+orders.write_parquet("orders.parquet")
+
+query = (
+    pl.scan_parquet("orders.parquet")
+    .filter(pl.col("product") == "tea")
+    .group_by("store")
+    .agg(pl.col("qty").sum())
+    .sort("qty", descending=True)
+)
+print(query.explain())
+query.collect()
+```
+
+```@example py
+cd(mktempdir()) # hide
+write_parquet(orders, "orders.parquet")
+
+query = @chain scan_parquet("orders.parquet") begin
+    filter(col("product") == "tea")
+    group_by("store")
+    agg(col("qty") |> sum)
+    sort("qty"; descending = true)
+end
+print(explain(query))
+```
+
+```@example py
+collect(query)
+```
+
+For a result that doesn't fit into memory, `sink_parquet(query, "teas.parquet")` writes it while the query runs, and `collect(query; engine = "streaming")` uses the streaming engine.
+
+## Out of polars
+
+```python
+orders["qty"].to_list()
+orders["price"].to_numpy()
+orders[0, "store"]
+orders.rows(named=True)
+```
+
+`collect` makes a `Vector` of a column. A frame is a [Tables.jl](https://github.com/JuliaData/Tables.jl) table, so every package that takes tables takes it, such as those for plots and models, and `DataFrame(table)` goes the other way:
+
+```@example py
+collect(orders["qty"])
+```
+
+```@example py
+orders[1, "store"]
+```
+
+```@example py
+using Tables
+first(Tables.rowtable(orders))
+```

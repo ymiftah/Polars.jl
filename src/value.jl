@@ -46,33 +46,21 @@ Materializes the polars value as a Julia value of type `T`.
 !!! note
     This is an internal API.
 """
-function load_value(value::Value{T}) where {T <: PhysicalDType}
-    polars_value_type(value) == PolarsValueTypeNull && return missing
-
-    return _value_getter(T)(value)
-end
-
+load_value(value::Value) = polars_value_type(value) == PolarsValueTypeNull ? missing : _load_value(value)
 load_value(::Value{Missing}) = missing # the Null dtype, e.g. of a struct field
 
-load_value(value::Value{Float16}) =
-    polars_value_type(value) == PolarsValueTypeNull ? missing : Float16(polars_value_get_f32(value))
-function load_value(value::Value{T}) where {T <: Union{Int128, UInt128, Decimal}}
-    polars_value_type(value) == PolarsValueTypeNull && return missing
+# `_load_value` is for a value that isn't null. One that is can't be read, whatever its type.
+_load_value(value::Value{T}) where {T <: PhysicalDType} = _value_getter(T)(value)
+
+_load_value(value::Value{Float16}) = Float16(polars_value_get_f32(value))
+function _load_value(value::Value{T}) where {T <: Union{Int128, UInt128, Decimal}}
     x = polars_value_get_int128(value)
     return reinterpret(T, ((x.high % Int128) << 64) | x.low)
 end
 
-function load_value(value::Value{String})
-    polars_value_type(value) == PolarsValueTypeNull && return missing
+_load_value(value::Value{String}) = String(_written_bytes((user, callback) -> polars_value_string_get(value, user, callback)))
 
-    return String(_written_bytes((user, callback) -> polars_value_string_get(value, user, callback)))
-end
-
-function load_value(value::Value{Vector{UInt8}})
-    polars_value_type(value) == PolarsValueTypeNull && return missing
-
-    return _written_bytes((user, callback) -> polars_value_binary_get(value, user, callback))
-end
+_load_value(value::Value{Vector{UInt8}}) = _written_bytes((user, callback) -> polars_value_binary_get(value, user, callback))
 
 """List and Array elements materialize as a plain `Vector` (see `parse_format`'s `+l`/`+L` arm in
 arrow/schema.jl for why -- consistent with Struct elements
@@ -80,15 +68,9 @@ materializing as a plain `NamedTuple`, not a `Series`, just below). `polars_valu
 still returns a genuine one-off `polars_series_t` per element (this is the per-row fallback
 path -- the bulk `collect` path never reaches here), immediately `collect`ed into the `Vector`
 this returns."""
-function load_value(value::Value{V}) where {V <: Vector}
-    polars_value_type(value) == PolarsValueTypeNull && return missing
+_load_value(value::Value{V}) where {V <: Vector} = collect(Series(polars_value_list_get(value)))
 
-    return collect(Series(polars_value_list_get(value)))
-end
-
-function load_value(value::Value{NT}) where {NT <: NamedTuple}
-    polars_value_type(value) == PolarsValueTypeNull && return missing
-
+function _load_value(value::Value{NT}) where {NT <: NamedTuple}
     field_values = map(enumerate(fieldtypes(NT))) do (i, T)
         load_value(Value{nomissing(T)}(polars_value_struct_get(value, i - 1), value))
     end
@@ -96,21 +78,15 @@ function load_value(value::Value{NT}) where {NT <: NamedTuple}
     return NT(field_values)
 end
 
-function load_value(value::Value{TT}) where {TT <: Dates.Period}
-    polars_value_type(value) == PolarsValueTypeNull && return missing
+_load_value(value::Value{T}) where {T <: Dates.Period} = _period(value, polars_value_duration_get(value))
 
-    v = polars_value_duration_get(value)
-
-    tu = polars_value_time_unit(value)
-    if tu == API.PolarsTimeUnitNanosecond
-        return Dates.Nanosecond(v)
-    elseif tu == API.PolarsTimeUnitMicrosecond
-        return Dates.Microsecond(v)
-    elseif tu == API.PolarsTimeUnitMillisecond
-        return Dates.Millisecond(v)
-    end
-
-    error("invalid duration")
+"""`n` times the unit of the type of `value`."""
+function _period(value::Value, n)
+    unit = polars_value_time_unit(value)
+    unit == API.PolarsTimeUnitNanosecond && return Dates.Nanosecond(n)
+    unit == API.PolarsTimeUnitMicrosecond && return Dates.Microsecond(n)
+    unit == API.PolarsTimeUnitMillisecond && return Dates.Millisecond(n)
+    error("invalid time unit")
 end
 
 """
@@ -122,32 +98,11 @@ function _since_epoch(p::P) where {P <: Union{Dates.Nanosecond, Dates.Microsecon
     return DateTime(Dates.UTM(Dates.UNIXEPOCH + fld(Dates.value(p), per_ms)))
 end
 
-function load_value(value::Value{Dates.DateTime})
-    polars_value_type(value) == PolarsValueTypeNull && return missing
+_load_value(value::Value{Dates.DateTime}) = _since_epoch(_period(value, polars_value_datetime_get(value)))
 
-    v = polars_value_datetime_get(value)
+_load_value(value::Value{Date}) = Date(1970, 01, 01) + Dates.Day(polars_value_date_get(value))
 
-    tu = polars_value_time_unit(value)
-    if tu == API.PolarsTimeUnitNanosecond
-        return _since_epoch(Dates.Nanosecond(v))
-    elseif tu == API.PolarsTimeUnitMicrosecond
-        return _since_epoch(Dates.Microsecond(v))
-    elseif tu == API.PolarsTimeUnitMillisecond
-        return _since_epoch(Dates.Millisecond(v))
-    end
-
-    error("invalid datetime")
-end
-
-function load_value(value::Value{Date})
-    polars_value_type(value) == PolarsValueTypeNull && return missing
-
-    return Date(1970, 01, 01) + Dates.Day(polars_value_date_get(value))
-end
-
-function load_value(value::Value{Dates.Time})
-    polars_value_type(value) == PolarsValueTypeNull && return missing
-
+function _load_value(value::Value{Dates.Time})
     # polars' `Time` is always nanoseconds since midnight (it carries no TimeUnit, unlike
     # Datetime/Duration), and `Dates.Time` is nanosecond-resolution too, so this is exact.
     return Dates.Time(Dates.Nanosecond(polars_value_time_get(value)))

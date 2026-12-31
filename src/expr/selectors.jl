@@ -105,6 +105,7 @@ instead, use [`as_expr`](@ref Selectors.as_expr): `as_expr(integer()) - as_expr(
 """
 module Selectors
 
+    import ..Polars
     using ..Polars: API, ColId, Expr, Selector, _dtype_series, _str, _names, _plain_value_type_code, Nullable
     using DataDecimals: Decimal
     using Dates: DateTime, Period, Nanosecond, Microsecond, Millisecond
@@ -497,7 +498,7 @@ module Selectors
         x in ("*", :*) ? all() : _is_pattern(x) ? matches(String(x)) : by_name(x; strict)
     _selector(x::Type; strict = true) = by_dtype(x)
     _selector(x::Expr; strict = true) =
-        API.polars_expr_meta_is_column(x) ? by_name(parentmodule(@__MODULE__).Meta.output_name(x); strict) : Selector(x) | empty()
+        API.polars_expr_meta_is_column(x) ? by_name(Polars.Meta.output_name(x); strict) : Selector(x) | empty()
     _selector(xs::Union{Tuple, AbstractVector}; strict = true) =
         reduce(|, (_selector(x; strict) for x in xs); init = empty())
     _selector(x; strict = true) =

@@ -60,7 +60,7 @@ end
     @test only(collect(select(empty_df, len())[:len])) == 0
 end
 
-@testset "Polars.item: aggregation form, raises unless exactly one value (see plans/parity/gap_closure_scope.md)" begin
+@testset "Polars.item: aggregation form, raises unless exactly one value" begin
     # not exported -- collides with the (1,1)-shape DataFrame/Series accessor of the same name
     df = DataFrame((; a = [42]))
     r = select(df, alias(Polars.item(col("a")), "n"))
@@ -127,7 +127,7 @@ end
     @test collect(rev[:x]) == [3, 2, 1]
 end
 
-@testset "flatten: empty_as_null / keep_nulls kwargs (see plans/parity/gap_closure_scope.md)" begin
+@testset "flatten: empty_as_null / keep_nulls kwargs" begin
     df = DataFrame((; a = Union{Missing, Vector{Int}}[[1, 2], missing, Int[]]))
 
     # defaults (both true): both a whole-row-null list and an empty list produce one `missing`

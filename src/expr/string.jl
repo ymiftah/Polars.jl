@@ -1,5 +1,5 @@
 module Strings
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, CharLike, ColId, Expr, ExprLike, OptionName, _as_expr, _column_or_value, _str, implode,
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, CharLike, ColId, Expr, ExprLike, OptionName, _as_expr, _column_or_value, _dtype_series, _str, implode,
         _plain_value_type_code
 
     @wrap_simple_ops begin
@@ -215,7 +215,7 @@ module Strings
     Note: `dtype` is required, as the type of a column has to be known before the strings are read.
     """
     function json_decode(expr::ExprLike, dtype::Type)
-        return Expr(API.polars_expr_str_json_decode(expr, parentmodule(@__MODULE__)._dtype_series(dtype, "dtype"; option = "dtype")))
+        return Expr(API.polars_expr_str_json_decode(expr, _dtype_series(dtype, "dtype"; option = "dtype")))
     end
     @curry json_decode(dtype::Type)
 
@@ -398,7 +398,7 @@ module Strings
     """
     @wrap_expr_method split_exact(expr::Expr, by::Expr, n::Integer) polars_expr_str_split_exact curried = true
 
-    @wrap_expr_method join(expr::Expr, delimiter::AbstractString = ""; ignore_nulls::Bool = true) polars_expr_str_join "Aggregates every string value of `expr` (across *all* rows, or per group inside `agg`) into a single value, joined by `delimiter`. If `ignore_nulls` is `true` (default), `null` values are skipped; if `false`, any `null` poisons the whole result to `null`. Distinct from [`Lists.join`](@ref Polars.Lists.join) (joins each row's own list independently, not an aggregation across rows)."
+    @wrap_expr_method join(expr::Expr, delimiter::AbstractString = ""; ignore_nulls::Bool = true) polars_expr_str_join "Aggregates every string value of `expr` (across *all* rows, or per group inside `agg`) into a single value, joined by `delimiter`. If `ignore_nulls` is `true` (default), `null` values are skipped; if `false`, any `null` poisons the whole result to `null`. Distinct from [`Lists.join`](@ref Polars.Lists.join) (joins each row's own list independently, not an aggregation across rows)." curried = true
 
     """
         to_integer(expr::Polars.Expr; base=10, dtype::Type{<:Integer}=Int64, strict::Bool=true)::Polars.Expr

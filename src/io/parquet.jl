@@ -1,23 +1,4 @@
 """
-Builds a temporary `polars_cloud_options_t` handle from `storage_options` (`nothing` becomes a
-null pointer), invokes `f` with the raw handle, and always destroys the handle afterward -- unlike
-every other opaque handle in this package (`DataFrame`/`LazyFrame`/`Series`/`Expr`/`Value`), this
-one is never exposed to the caller, so its whole lifetime is scoped to one ccall and no persistent
-Julia wrapper struct with a finalizer is needed.
-"""
-function _with_cloud_options(f, storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}})
-    storage_options === nothing && return f(C_NULL)
-    names, name_lens, n = _names(collect(keys(storage_options)))
-    settings, setting_lens, _ = _names(collect(values(storage_options)))
-    handle = polars_cloud_options_new(names, name_lens, settings, setting_lens, n)
-    try
-        return f(handle)
-    finally
-        polars_cloud_options_destroy(handle)
-    end
-end
-
-"""
     scan_parquet(source;
                  n_rows::Union{Nothing,Integer}=nothing,
                  row_index_name::Union{Nothing,AbstractString}=nothing,
@@ -97,9 +78,9 @@ function scan_parquet(
         allow_extra_columns::Bool = false,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         hive_partitioning::Union{Nothing, Bool} = nothing,
-        hive_schema::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing, try_parse_hive_dates::Bool = true,
+        hive_schema::SchemaOption = nothing, try_parse_hive_dates::Bool = true,
         cast_policy::Union{Nothing, CastPolicy, AbstractDict} = nothing,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
     policy = cast_policy === nothing ? CastPolicy() :
         cast_policy isa CastPolicy ? cast_policy :
@@ -111,17 +92,10 @@ function scan_parquet(
     )
     _check_source(source, storage_options)
     out = _with_cloud_options(storage_options) do cloud_options
-        source isa AbstractString || return polars_lazy_frame_scan_parquet_sources(_sources(source)..., options..., cloud_options)
-        polars_lazy_frame_scan_parquet(_str(_path(source))..., options..., cloud_options)
+        polars_lazy_frame_scan_parquet_sources(_sources(source)..., options..., cloud_options)
     end
     return _set_hive_types(LazyFrame(out), hive_schema, try_parse_hive_dates)
 end
-
-"""The columns to read, by name or, counting from 0, by position."""
-_only_columns(lf::LazyFrame, ::Nothing) = lf
-_only_columns(lf::LazyFrame, column) = _only_columns(lf, [column])
-_only_columns(lf::LazyFrame, columns::AbstractVector) =
-    select(lf, (column isa Integer ? nth(column) : _as_expr(column) for column in columns)...)
 
 """
     read_parquet(source; columns=nothing, kwargs...)::DataFrame
@@ -234,17 +208,14 @@ function sink_parquet(
         data_page_size::Union{Nothing, Integer} = nothing,
         mkdir::Bool = false,
         maintain_order::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
     data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
-    return _overwriting(path) do path
-        out = _with_cloud_options(storage_options) do cloud_options
-            polars_lazy_frame_sink_parquet(
-                lf, _str(path)..., compression, Nullable(compression_level), statistics,
-                Nullable(row_group_size), Nullable(data_page_size), mkdir, maintain_order, cloud_options
-            )
-        end
-        collect(LazyFrame(out); engine = :streaming)
+    return _sink_file(path, storage_options) do path, cloud_options
+        polars_lazy_frame_sink_parquet(
+            lf, _str(path)..., compression, Nullable(compression_level), statistics,
+            Nullable(row_group_size), Nullable(data_page_size), mkdir, maintain_order, cloud_options
+        )
     end
 end
 
@@ -278,7 +249,7 @@ function sink_parquet(
         row_group_size::Union{Nothing, Integer} = nothing,
         data_page_size::Union{Nothing, Integer} = nothing,
         maintain_order::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
     data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
     return _sink_partitions(target, storage_options) do partitions, cloud_options

@@ -53,6 +53,7 @@ Prebuilt `libpolars` binaries are shipped as artifacts for `x86_64` Linux (glibc
 ## Documentation overview
 
 - **[User Guide](@ref Getting-started)** — learn Polars concepts, expressions, contexts, the lazy API, transformations, and I/O with runnable examples.
+- **[Coming from Python](@ref)** and **[Coming from DataFrames.jl](@ref)** — the same queries side by side.
 - **[Reference](@ref)** — API reference covering `DataFrame`, `LazyFrame`, `Series`, `Expr`, `Selectors`, expression namespaces, and I/O functions.
 - **[Limitations](@ref)** — known gaps, streaming differences, and sharp edges.
 - **[Developer](@ref)** — C ABI architecture, native library releases, and contributor notes.

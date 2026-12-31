@@ -1,6 +1,6 @@
 //! The result of a query in parts, one after the other, while the query is still running.
 //!
-//! The query runs on a thread of its own, as every query with Julia functions has to (see `udf.rs`). It
+//! The query runs on a thread of its own, as every query with Julia functions has to (see `query.rs`). It
 //! waits before it makes more of its result than one batch ahead. Whoever reads the batches may stop
 //! reading at any time. Then the query has to end too, or its threads would wait forever.
 use std::ffi::c_void;
@@ -11,9 +11,10 @@ use std::time::Duration;
 use polars::prelude::*;
 
 use crate::{
-    guard_error, make_error, polars_error_t,
+    guard_error, polars_error_t,
+    query::{start_batches, CollectNotify, INTERRUPTED},
     types::*,
-    udf::{start_batches, CollectNotify, INTERRUPTED},
+    Failed,
 };
 
 /// Wakes whoever waits for a batch, see [`CollectNotify`].
@@ -156,23 +157,23 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_batches(
 ) -> *const polars_error_t {
     guard_error(|| {
         let chunk_size = match chunk_size.as_ref() {
-            Some(n) => Some(tri!(
-                NonZeroUsize::new(*n).ok_or("the size of a batch has to be at least 1")
-            )),
+            Some(n) => {
+                Some(NonZeroUsize::new(*n).ok_or("the size of a batch has to be at least 1")?)
+            }
             None => None,
         };
         let batches = Arc::new(Batches::default());
         let sender = batches.clone();
         let send = PlanCallback::new(move |df| Ok(sender.send(df)));
         let lf = (*df).inner.clone();
-        let lf = tri!(lf.sink_batches(send, maintain_order, chunk_size));
+        let lf = lf.sink_batches(send, maintain_order, chunk_size)?;
         running().push(Arc::downgrade(&batches));
         if let Err(err) = start_batches(lf, engine, batches.clone()) {
             batches.end(std::ptr::null());
-            return make_error(err);
+            return Err(err.into());
         }
         *out = polars_batches_t { inner: batches }.into_handle();
-        std::ptr::null()
+        Ok(())
     })
 }
 
@@ -208,7 +209,7 @@ pub unsafe extern "C" fn polars_batches_next(
         while state.ready.is_none() && !state.over {
             if let Some(notify) = notify {
                 state.waiting = Some((notify, handle));
-                return std::ptr::null();
+                return Ok(());
             }
             state = batches.wait(state);
         }
@@ -216,16 +217,16 @@ pub unsafe extern "C" fn polars_batches_next(
             drop(state);
             batches.changed.notify_all();
             *out = make_dataframe(df);
-            return std::ptr::null();
+            return Ok(());
         }
         *over = true;
         if state.stopped {
-            return make_error(INTERRUPTED);
+            return Err(INTERRUPTED.into());
         }
-        state
-            .error
-            .take()
-            .map_or(std::ptr::null(), |err| Box::into_raw(err).cast_const())
+        match state.error.take() {
+            Some(err) => Err(Failed(Box::into_raw(err))),
+            None => Ok(()),
+        }
     })
 }
 

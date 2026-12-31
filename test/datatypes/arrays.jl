@@ -7,8 +7,6 @@ function ar_values(df, name = first(names(df)))
     @test isequal([df[name][i] for i in eachindex(df[name])], values)
     return values
 end
-# polars' name of the dtype of the first column
-ar_dtype(df) = String(strip(split(split(Polars.native_repr(df), "\n")[5], '┆')[1], ['│', ' ']))
 # the rows of polars' rendering, for values that hold Arrays inside another type
 ar_rows(df) = [String(strip(l, ['│', ' '])) for l in split(Polars.native_repr(df), "\n")[7:(end - 1)]]
 ar_array(values, width) = select(DataFrame((; a = values)), Lists.to_array(col("a"), width))
@@ -18,7 +16,7 @@ ar_array(values, width) = select(DataFrame((; a = values)), Lists.to_array(col("
 @testset "Lists.to_array of every inner dtype" begin
     payload = [[1, 2, 3], [4, 2, 3]]
     out = ar_array(payload, 3)
-    @test ar_dtype(out) == "array[i64, 3]" && ar_values(out) == payload
+    @test first_dtype(out) == "array[i64, 3]" && ar_values(out) == payload
     @test_throws PolarsError ar_array(payload, 2)
 
     nulls(a, b, c) = [a, missing, [c, missing], [missing, missing]]
@@ -39,13 +37,13 @@ ar_array(values, width) = select(DataFrame((; a = values)), Lists.to_array(col("
             ([[[1, 2], missing], missing, [[3], missing], [missing, missing]], "list[i64]"),
         )
         out = ar_array(data, 2)
-        @test ar_dtype(out) == "array[$inner, 2]"
+        @test first_dtype(out) == "array[$inner, 2]"
         @test isequal(ar_values(out), data)
     end
 
     data = [[[1, 2], [3, missing]], [[missing, missing], [4, missing]], missing]
     out = select(DataFrame((; a = data)), Lists.to_array(Lists.apply(col("a"), Lists.to_array(element(), 2)), 2))
-    @test ar_dtype(out) == "array[i64, (2, 2)]"
+    @test first_dtype(out) == "array[i64, (2, 2)]"
     @test isequal(ar_values(out), data)
 end
 
@@ -95,7 +93,7 @@ end
         DataFrame((; a = values)), Lists.to_array(Lists.apply(col("a"), cast(element(), Int32)), 2)
     )
     out = concat([int32([[0, 1], [1, 0]]), int32([[1, 1], [0, 0]])])
-    @test ar_dtype(out) == "array[i32, 2]"
+    @test first_dtype(out) == "array[i32, 2]"
     @test ar_values(out) == [[0, 1], [1, 0], [1, 1], [0, 0]]
     @test_throws PolarsError select(int32([[1, 2], [8, 9]]), sign(col("a")))
 
@@ -105,7 +103,7 @@ end
         )
         arr = ar_array(input, width)
         for out in (sort(arr, "a"), select(arr, sort(col("a"))))
-            @test ar_dtype(out) == "array[i64, $width]" && ar_values(out) == expected
+            @test first_dtype(out) == "array[i64, $width]" && ar_values(out) == expected
         end
     end
 end
@@ -129,7 +127,7 @@ end
 @testset "concat_arr: values, broadcasting and dtypes" begin
     a = [1, 3, 5]
     function check(out, dtype, expected)
-        @test ar_dtype(out) == dtype
+        @test first_dtype(out) == dtype
         @test isequal(ar_values(out), expected)
         return
     end
@@ -161,11 +159,11 @@ end
             ((-1, 1), [[1], [2], [3], [4]]), ((4, 1), [[1], [2], [3], [4]]),
         )
         out = select(df, reshape(col("a"), shape...))
-        @test ar_dtype(out) == "array[i64, $(shape[2])]" && ar_values(out) == expected
+        @test first_dtype(out) == "array[i64, $(shape[2])]" && ar_values(out) == expected
     end
     for shape in ((4,), (-1,))
         out = select(df, reshape(col("a"), shape...))
-        @test ar_dtype(out) == "i64" && collect(out["a"]) == [1, 2, 3, 4]
+        @test first_dtype(out) == "i64" && collect(out["a"]) == [1, 2, 3, 4]
     end
 
     out = select(df, reshape(lit(Series("a", [1, 2, 3, 4])), -1, 1))
@@ -187,13 +185,13 @@ end
         q = select(big, reshape(col("a"), shape...))
         @test collect_schema(q).names == (:a,)
         out = collect(q)
-        @test size(out) == (3, 1) && ar_dtype(out) == "array[i64, (5, 7, 2)]"
+        @test size(out) == (3, 1) && first_dtype(out) == "array[i64, (5, 7, 2)]"
     end
 
     empty = DataFrame((; a = Int[]))
     for shape in ((0,), (-1,), (-2,))
         out = select(empty, reshape(col("a"), shape...))
-        @test ar_dtype(out) == "i64" && isempty(out["a"])
+        @test first_dtype(out) == "i64" && isempty(out["a"])
     end
 
     lists = DataFrame((; values = [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11], [12, 13, 14, 15]]))
@@ -258,7 +256,7 @@ end
                     (-5, 2) => [[1], [10]], (1,) => [[2, 3, 4], [2, 1, 2]], (-2,) => [[3, 4], [1, 2]],
                 )
                 out = select(ar_array(data, 4), Arrays.slice(a, args...; as_array), alias(a |> Arrays.slice(args...; as_array), "b"))
-                @test ar_dtype(out) == (as_array ? "array[i64, $(length(expected[1]))]" : "list[i64]")
+                @test first_dtype(out) == (as_array ? "array[i64, $(length(expected[1]))]" : "list[i64]")
                 @test ar_values(out) == ar_values(out, "b") == expected
             end
             for (f, n, expected) in (
@@ -294,7 +292,7 @@ end
                 (a |> Arrays.shift(-2)) => [[1, missing, missing], [2, missing, missing], missing],
             )
             out = select(ar_array(data, 3), expr)
-            @test ar_dtype(out) == "array[i64, 3]"
+            @test first_dtype(out) == "array[i64, 3]"
             @test isequal(ar_values(out), expected)
         end
         df = with_columns(ar_array([[1, 2, 3], missing, [4, 5, 6], [7, 8, 9]], 3), alias(lit([missing, 1, 1, -2]), "n"))
@@ -356,7 +354,7 @@ end
     @testset "to_list and to_struct" begin
         df = ar_array([[1, 2, 3], [4, 5, missing]], 3)
         out = select(df, Arrays.to_list(a))
-        @test ar_dtype(out) == "list[i64]" && isequal(ar_values(out), [[1, 2, 3], [4, 5, missing]])
+        @test first_dtype(out) == "list[i64]" && isequal(ar_values(out), [[1, 2, 3], [4, 5, missing]])
         @test isequal(ar_values(select(df, Arrays.to_struct(a))), [(field_0 = 1, field_1 = 2, field_2 = 3), (field_0 = 4, field_1 = 5, field_2 = missing)])
         @test names(unnest(select(lazy(df), Arrays.to_struct(a, ["x", "é", "z"])), "a") |> collect) == ["x", "é", "z"]
         @test collect(select(df, flatten(a))["a"])[1:5] == collect(explode(df, "a")["a"])[1:5] == 1:5
@@ -366,9 +364,9 @@ end
     @testset "apply and agg" begin
         data = [[1, 4], [8, 5], missing]
         out = select(ar_array(data, 2), Arrays.apply(a, element() * 2))
-        @test ar_dtype(out) == "array[i64, 2]" && isequal(ar_values(out), [[2, 8], [16, 10], missing])
+        @test first_dtype(out) == "array[i64, 2]" && isequal(ar_values(out), [[2, 8], [16, 10], missing])
         out = select(ar_array([[1, missing], [8, 5]], 2), Arrays.apply(a, drop_nulls(element()); as_list = true))
-        @test ar_dtype(out) == "list[i64]" && ar_values(out) == [[1], [8, 5]]
+        @test first_dtype(out) == "list[i64]" && ar_values(out) == [[1], [8, 5]]
         @test_throws PolarsError ones_only(Arrays.apply(a, drop_nulls(element())), [[1, missing], [8, 5]])
         @test isequal(ones_only(Arrays.agg(a, max(element()) - min(element())), data), [3, 3, missing])
         @test isequal(ones_only(Arrays.agg(a, drop_nulls(element())), [[1, missing], [8, 5]]), [[1], [8, 5]])

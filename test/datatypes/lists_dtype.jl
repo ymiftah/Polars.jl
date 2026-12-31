@@ -1,4 +1,3 @@
-dvals(df, e) = collect(select(df, alias(e, "r"))["r"])
 # Categorical reads back as String, so the dtype is checked through the selector
 is_categorical_list(df, name) = size(select(explode(df, name), Selectors.categorical()), 2) > 0
 
@@ -48,7 +47,7 @@ end
     s = select(DataFrame((; a = values)), Lists.apply(col("a"), cast_categorical(element())))
     @test is_categorical_list(s, "a")
     @test isequal(collect(s["a"]), values)
-    @test dvals(s, flatten(col("a"); empty_as_null = false)) == ["a", "b", "c", "a", "d", "d"]
+    @test values_of(s, flatten(col("a"); empty_as_null = false)) == ["a", "b", "c", "a", "d", "d"]
 
     nested = select(DataFrame((; col = ["a", "b"])), implode(implode(cast_categorical(col("col")))))
     @test isequal(collect(nested["col"]), [[["a", "b"]]])

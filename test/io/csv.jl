@@ -1,4 +1,4 @@
-# read_csv / write_csv. Scanning options that only make sense lazily are in lazyframe/scan_csv.jl.
+# read_csv / write_csv. Scanning options that only make sense lazily are in scan_csv.jl.
 using CategoricalArrays: CategoricalValue
 using TimeZones
 

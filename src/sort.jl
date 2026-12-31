@@ -63,7 +63,7 @@ Base.sort(df::DataFrame, exprs...; options...) = sort(lazy(df), exprs...; option
 Base.sort(
     df::LazyFrame, exprs...; by = exprs, rev = false, descending = rev, stable::Bool = false, maintain_order::Bool = stable,
     nulls_last = false
-) = _sort!(clone(df), by isa Tuple ? Any[by...] : Any[by], descending, maintain_order, nulls_last)
+) = _sort(df, by isa Tuple ? Any[by...] : Any[by], descending, maintain_order, nulls_last)
 
 """
     _flags(rev, n_keys::Int, name = "rev")::Vector{Bool}
@@ -81,19 +81,10 @@ function _flags(rev, n_keys::Int, name = "rev")
     return flags
 end
 
-function _sort!(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
-    # `_expr_vector` flattens a vector argument, so the key count is only known after it runs --
-    # `nexprs` is also the array length handed to the ccall, and a stale one would silently sort
-    # by a prefix of the keys.
-    exprs = _expr_vector(exprs)
-    nexprs = length(exprs)
-    if nulls_last isa Bool
-        API.polars_lazy_frame_sort(df, exprs, nexprs, _flags(rev, nexprs), nulls_last, stable)
-    else
-        nulls_last = _flags(nulls_last, nexprs, "nulls_last")
-        API.polars_lazy_frame_sort_nulls_last(df, exprs, nexprs, _flags(rev, nexprs), nulls_last, stable)
-    end
-    return df
+function _sort(df::LazyFrame, exprs::Vector, rev, stable, nulls_last)
+    exprs = _expr_vector(exprs) # flattens vectors, so the number of keys is only known now
+    n = length(exprs)
+    return _apply(API.polars_lazy_frame_sort_nulls_last, df, exprs, n, _flags(rev, n), _flags(nulls_last, n, "nulls_last"), stable)
 end
 
 """
@@ -113,7 +104,7 @@ ignores.
 """
 top_k(df::DataFrame, k::Integer, exprs...; options...) = top_k(lazy(df), k, exprs...; options...) |> _collect_eager(df)
 top_k(df::LazyFrame, k::Integer, exprs...; by = exprs, rev = false, reverse = rev, stable::Bool = false) =
-    _top_or_bottom_k!(clone(df), k, by === exprs ? Any[exprs...] : Any[by], reverse, stable, false)
+    _k_rows(API.polars_lazy_frame_top_k, df, k, by === exprs ? Any[exprs...] : Any[by], reverse, stable)
 
 """
     bottom_k(df::LazyFrame, k::Integer, exprs...; rev=false, stable=false)::LazyFrame
@@ -124,16 +115,12 @@ The complement of [`top_k`](@ref): returns the `k` rows of `df` with the smalles
 """
 bottom_k(df::DataFrame, k::Integer, exprs...; options...) = bottom_k(lazy(df), k, exprs...; options...) |> _collect_eager(df)
 bottom_k(df::LazyFrame, k::Integer, exprs...; by = exprs, rev = false, reverse = rev, stable::Bool = false) =
-    _top_or_bottom_k!(clone(df), k, by === exprs ? Any[exprs...] : Any[by], reverse, stable, true)
+    _k_rows(API.polars_lazy_frame_bottom_k, df, k, by === exprs ? Any[exprs...] : Any[by], reverse, stable)
 
-function _top_or_bottom_k!(df::LazyFrame, k::Integer, exprs::Vector, rev, stable, bottom::Bool)
-    # See the identical comment in `_sort!`: the key count must come from the flattened list, not
-    # the pre-flattening argument count, since it is also the ccall's array length.
+function _k_rows(f!, df::LazyFrame, k::Integer, exprs::Vector, rev, stable)
     exprs = _expr_vector(exprs)
-    nexprs = length(exprs)
-    f = bottom ? API.polars_lazy_frame_bottom_k : API.polars_lazy_frame_top_k
-    f(df, k, exprs, nexprs, _flags(rev, nexprs), stable)
-    return df
+    n = length(exprs)
+    return _apply(f!, df, k, exprs, n, _flags(rev, n), stable)
 end
 
 export top_k, bottom_k
@@ -152,17 +139,14 @@ the last `-length` rows.
 Note: distinct from the `Expr`-level [`slice`](@ref), which slices one expression's own result,
 not the whole frame's rows.
 """
-slice(df::LazyFrame, offset::Integer, length::Union{Nothing, Integer} = nothing) = _slice!(clone(df), offset, length)
 function slice(df::DataFrame, offset::Integer, length::Union{Nothing, Integer} = nothing)
     length !== nothing && length < 0 && (length = max(size(df, 1) - offset + length, 0)) # as in Python
-    return _slice!(lazy(df), offset, length) |> _collect_eager(df)
+    return slice(lazy(df), offset, length) |> _collect_eager(df)
 end
-
-function _slice!(df::LazyFrame, offset::Integer, length::Union{Nothing, Integer})
+function slice(df::LazyFrame, offset::Integer, length::Union{Nothing, Integer} = nothing)
     length === nothing && (length = typemax(UInt32))
     length >= 0 || throw(ArgumentError("slice: length must not be negative for a LazyFrame, got $length"))
-    API.polars_lazy_frame_slice(df, offset, length)
-    return df
+    return _apply(API.polars_lazy_frame_slice, df, offset, length)
 end
 
 export slice

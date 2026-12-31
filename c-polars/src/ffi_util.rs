@@ -1,9 +1,11 @@
 use std::ffi::c_void;
+use std::num::NonZeroUsize;
 
 use polars::prelude::*;
 use polars_core::utils::arrow::ffi;
 
-use crate::types::{polars_expr_t, polars_series_t};
+use crate::types::{polars_dataframe_t, polars_expr_t, polars_series_t};
+use crate::Failed;
 
 /// The callback provided for display functions, returns -1 on error.
 pub(crate) type IOCallback =
@@ -49,9 +51,8 @@ pub(crate) fn export_field(field: ArrowField) -> ffi::ArrowSchema {
 
 /// Reads a `(ptr-array, n)` of borrowed `polars_series_t` handles into an owned `Vec<Column>`
 /// (each `Series` is cloned -- an `Arc`-refcount bump, not a data copy -- then converted via
-/// `.into_column()`; the handles remain owned by the caller). Modeled on `read_exprs` above, but
-/// yields `Vec<Column>` rather than `Vec<Series>` since `DataFrame::hstack` takes `&[Column]`, not
-/// `&[Series]` (confirmed, `polars-core-0.54.4/src/frame/mod.rs:514`).
+/// `.into_column()`; the handles remain owned by the caller). `Column`s,
+/// as that is what `DataFrame::hstack` takes.
 ///
 /// `n == 0` short-circuits without touching `series` (see `read_exprs` for why).
 pub(crate) unsafe fn read_series(series: *const *mut polars_series_t, n: usize) -> Vec<Column> {
@@ -143,6 +144,55 @@ pub(crate) unsafe fn read_opt_str(
         return Ok(None);
     }
     read_str(ptr, len).map(|s| Some(PlSmallStr::from_str(s)))
+}
+
+/// Reads a length of time, such as `"1d12h"`.
+pub(crate) unsafe fn read_duration(ptr: *const u8, len: usize) -> Result<Duration, Failed> {
+    Ok(Duration::try_parse(read_str(ptr, len)?)?)
+}
+
+/// Reads the name of a time zone, or null for none.
+pub(crate) unsafe fn read_time_zone(
+    ptr: *const u8,
+    len: usize,
+) -> Result<Option<TimeZone>, Failed> {
+    Ok(TimeZone::opt_try_new(read_opt_str(ptr, len)?)?)
+}
+
+/// Reads a schema, which is that of a frame whose rows don't matter, or null for none.
+pub(crate) unsafe fn read_schema(df: *const polars_dataframe_t) -> Option<SchemaRef> {
+    df.as_ref().map(|df| df.inner.schema().clone())
+}
+
+/// Reads how many rows to infer the schema of a JSON file from, or null for all of them.
+pub(crate) unsafe fn read_rows_to_infer(n: *const usize) -> Result<Option<NonZeroUsize>, Failed> {
+    match n.as_ref() {
+        Some(&n) => match NonZeroUsize::new(n) {
+            Some(n) => Ok(Some(n)),
+            None => Err("infer_schema_length must be positive".into()),
+        },
+        None => Ok(None),
+    }
+}
+
+/// A number of rows for polars. No frame has more of them than an `IdxSize`.
+pub(crate) fn row_count(n: usize) -> IdxSize {
+    IdxSize::try_from(n).unwrap_or(IdxSize::MAX)
+}
+
+/// How to sort by several expressions, with a value in `descending` and `nulls_last` for each.
+pub(crate) fn sort_options(
+    descending: Vec<bool>,
+    nulls_last: Vec<bool>,
+    maintain_order: bool,
+) -> SortMultipleOptions {
+    SortMultipleOptions {
+        descending,
+        nulls_last,
+        maintain_order,
+        multithreaded: true,
+        limit: None,
+    }
 }
 
 /// Builds a `Selector::ByName` from a name list (always `Some`, for methods that take a plain

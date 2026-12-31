@@ -1,6 +1,5 @@
 # The Struct dtype. The `struct` expression namespace and `as_struct` are in structs.jl.
 
-_st_eval(df, expr) = collect(select(df, alias(expr, "r"))["r"])
 _st_field(name, s = col("s")) = Structs.field_by_name(s, name)
 _st_with(s, exprs...) = Structs.with_fields(s, exprs...)
 _st_same(df, expected::NamedTuple) =
@@ -105,7 +104,7 @@ _st_same(df, expected::NamedTuple) =
     # py-polars: datatypes/test_struct.py::test_struct_out_nullability_from_arrow
     T = @NamedTuple{a::Float64, b::Missing}
     df = DataFrame((; abc = Union{Missing, T}[(a = 1.0, b = missing), missing]))
-    @test isequal(_st_eval(df, _st_field("a", col("abc"))), [1.0, missing])
+    @test isequal(values_of(df, _st_field("a", col("abc"))), [1.0, missing])
 end
 
 @testset "struct columns: unnest" begin
@@ -120,13 +119,13 @@ end
     df = DataFrame((; a = [(;)]))
     @test nonmissingtype(only(collect_schema(lazy(df)).types)) == @NamedTuple{}
     @test size(unnest(select(df, Structs.rename_fields(col("a"), String[])), "a")) == (1, 0)
-    @test _st_eval(df, Structs.json_encode(col("a"))) == ["{}"]
+    @test values_of(df, Structs.json_encode(col("a"))) == ["{}"]
 end
 
 @testset "struct columns: comparison, is_in and cast" begin
     function eq_ne(a, b)
         df = DataFrame((; a, b))
-        return _st_eval(df, col("a") == col("b")), _st_eval(df, col("a") != col("b"))
+        return values_of(df, col("a") == col("b")), values_of(df, col("a") != col("b"))
     end
     # py-polars: datatypes/test_struct.py::test_struct_equality
     s = [(x = "a", y = 0), (x = "b", y = 0)]
@@ -136,21 +135,21 @@ end
     s1 = select(DataFrame((; x = [4, 3, 4, 9], y = [0, 4, 6, 2])), as_struct(col("x"), col("y")))
     s2 = select(DataFrame((; x = [4, 3, 5, 9], y = [0, 7, 6, 2])), as_struct(col("x"), col("y")))
     both = hstack(s1, [get_column(rename(s2, "x" => "o"), "o")])
-    @test _st_eval(both, is_in(col("x"), implode(col("o")))) == [true, false, false, true]
+    @test values_of(both, is_in(col("x"), implode(col("o")))) == [true, false, false, true]
 
     # py-polars: datatypes/test_struct.py::test_leaf_list_eq_19613
     @test DataFrame((; a = [1])) != DataFrame((; a = [(a = 1,)]))
 
     # py-polars: datatypes/test_struct.py::test_struct_cast_string_multiple_chunks_21650
     df = DataFrame((; a = [(a = 1, b = 2)]))
-    @test _st_eval(concat([df, df]), cast(col("a"), String)) == ["{1,2}", "{1,2}"]
+    @test values_of(concat([df, df]), cast(col("a"), String)) == ["{1,2}", "{1,2}"]
 end
 
 @testset "struct columns: unique of a list of structs" begin
     s(a, b) = (a = a, b = b)
     # py-polars: datatypes/test_struct.py::test_list_of_struct_unique
     df = DataFrame((; l = [[s(1, 11), s(2, 12), s(1, 11)]]))
-    @test sort(only(_st_eval(df, Lists.unique(col("l"))))) == [s(1, 11), s(2, 12)]
+    @test sort(only(values_of(df, Lists.unique(col("l"))))) == [s(1, 11), s(2, 12)]
 end
 
 @testset "struct columns: group_by of zero-field structs" begin
@@ -170,14 +169,14 @@ end
     # `pl.field(name)` is the field of the struct being modified, spelled here through that struct.
     # py-polars: datatypes/test_struct.py::test_empty_struct_with_fields_21095
     df = DataFrame((; a = [(;), (;)]))
-    @test _st_eval(df, _st_with(col("a"), alias(lit(42), "a"))) == fill((a = 42,), 2)
-    @test isequal(_st_eval(df, _st_with(col("a"), alias(lit(missing), "a"))), fill((a = missing,), 2))
+    @test values_of(df, _st_with(col("a"), alias(lit(42), "a"))) == fill((a = 42,), 2)
+    @test isequal(values_of(df, _st_with(col("a"), alias(lit(missing), "a"))), fill((a = missing,), 2))
 
     # py-polars: datatypes/test_struct.py::test_struct_null_propagation_23955
     T = Union{Missing, @NamedTuple{b::Missing}}
     df = DataFrame((; a = T[(b = missing,), missing]))
     df = with_columns(df, alias(_st_with(col("a"), fill_null(_st_field("b", col("a")), lit(Int32(10)))), "c"))
-    d = _st_eval(df, _st_field("b", col("c")))
+    d = values_of(df, _st_field("b", col("c")))
     @test isequal(d, [10, missing])
     @test eltype(d) == Union{Missing, Int32}
 end

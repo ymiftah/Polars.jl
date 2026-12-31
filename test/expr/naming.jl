@@ -18,8 +18,7 @@ end
     r_upper = select(df, col("MixedCase") |> to_uppercase)
     @test Tables.columnnames(r_upper) == (:MIXEDCASE,)
 
-    # non-ASCII column name (this package's string-marshalling has a documented history of
-    # mishandling non-ASCII names elsewhere -- see CLAUDE.md -- so exercise it here too)
+    # non-ASCII column name
     r_nonascii = select(df, col("café") |> to_uppercase)
     @test Tables.columnnames(r_nonascii) == (:CAFÉ,)
 

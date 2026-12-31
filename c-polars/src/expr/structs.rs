@@ -1,0 +1,37 @@
+use super::*;
+
+try_expr_fn!(polars_expr_struct_field_by_name(a: Expr, name: *const u8, len: usize) => {
+    let name = read_str(name, len)?;
+    a.struct_().field_by_name(name)
+});
+
+expr_fn!(polars_expr_struct_field_by_index(a: Expr, fieldidx: i64) => {
+    a.struct_().field_by_index(fieldidx)
+});
+
+try_expr_fn!(polars_expr_struct_rename_fields(
+    a: Expr,
+    names: *const *const u8,
+    lens: *const usize,
+    num_names: usize,
+) => {
+    // `read_names` validates UTF-8 and returns the same error every peer function does;
+    // `from_utf8_unchecked` in its place is UB on invalid input.
+    let names = read_names(names, lens, num_names)?;
+    a.struct_().rename_fields(names)
+});
+
+expr_fn!(polars_expr_struct_json_encode(expr: Expr) => expr.struct_().json_encode());
+
+expr_fn!(
+    /// Applies each of `fields` to the struct's selected field(s) in place (via `pl.field("x")...`
+    /// inside each expression), leaving other fields untouched -- upstream `struct.with_fields`.
+    polars_expr_struct_with_fields(
+        a: Expr,
+        fields: *const *const polars_expr_t,
+        n_fields: usize,
+    ) => {
+        let fields = read_exprs(fields, n_fields);
+        a.struct_().with_fields(fields)
+    }
+);

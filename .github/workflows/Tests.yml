@@ -160,8 +160,7 @@ jobs:
     # The rest is push-only, deliberately. Artifacts.toml pins a fixed release tag, so a commit that
     # changes c-polars/ without a matching release will fail it. That is correct signal, but it must
     # not block merging the PR that makes the change -- the release can only be cut after it lands.
-    # Expect main to be briefly red between such a merge and the release; see
-    # plans/jll_distribution.md.
+    # Expect main to be briefly red between such a merge and the release.
     runs-on: "ubuntu-22.04"
 
     steps:

@@ -12,15 +12,8 @@ Extension hook: determines the Julia element type for a timezone-aware `Datetime
 Errors by default, since materializing a genuinely timezone-aware value needs
 `TimeZones.ZonedDateTime`, which this package does not depend on directly. Loading `TimeZones.jl`
 (`using TimeZones`) activates this package's `PolarsTimeZonesExt` extension, which adds the
-first-ever method for `_resolve_tz_aware_datetime_type` and makes this function return
-`TimeZones.ZonedDateTime` instead of erroring.
-
-!!! note
-    This delegates to `_resolve_tz_aware_datetime_type` (declared with zero methods, just below)
-    rather than being overridden directly, because Julia forbids an extension from *redefining*
-    an existing same-signature method during precompilation ("Method overwriting is not permitted
-    during Module precompilation") -- only adding a genuinely new method is allowed there. Leaving
-    the extension point as a zero-method stub sidesteps that restriction entirely.
+only method of `_resolve_tz_aware_datetime_type` and makes this function return
+`TimeZones.ZonedDateTime` instead of erroring. An extension can't replace a method, hence the second function.
 """
 function _tz_aware_datetime_type(tz::AbstractString)
     try
@@ -58,6 +51,18 @@ end
 """The `Symbol` for the name of a column. Those of Julia can't contain a NUL, so that a U+10FFFF stands for it."""
 _symbol(name::String) = Symbol('\0' in name ? replace(name, '\0' => '\U10ffff') : name)
 
+const _NUMERIC_FORMATS = Dict{String, DataType}(
+    "c" => Int8, "C" => UInt8,
+    "s" => Int16, "S" => UInt16,
+    "i" => Int32, "I" => UInt32,
+    "l" => Int64, "L" => UInt64,
+    "_pli128" => Int128, "_plu128" => UInt128, # polars' own, not Arrow's
+    "e" => Float16, "f" => Float32, "g" => Float64,
+)
+
+"""The type whose values a column of this format stores as they are, or `nothing`."""
+_plain_type(fmt::String) = startswith(fmt, "d:") ? _decimal_type(fmt) : get(_NUMERIC_FORMATS, fmt, nothing)
+
 function parse_format(schema)
     # Dictionary-encoded fields (e.g. low-cardinality strings) carry their
     # logical type in the referenced dictionary schema, not in `format`
@@ -70,26 +75,10 @@ function parse_format(schema)
 
     fmt == "n" && return Missing
     fmt == "b" && return MaybeMissing{Bool}
-    fmt == "c" && return MaybeMissing{Int8}
-    fmt == "C" && return MaybeMissing{UInt8}
-    fmt == "s" && return MaybeMissing{Int16}
-    fmt == "S" && return MaybeMissing{UInt16}
-    fmt == "i" && return MaybeMissing{Int32}
-    fmt == "I" && return MaybeMissing{UInt32}
-    fmt == "l" && return MaybeMissing{Int64}
-    fmt == "L" && return MaybeMissing{UInt64}
-    fmt == "_pli128" && return MaybeMissing{Int128} # these two are polars' own, not Arrow's
-    fmt == "_plu128" && return MaybeMissing{UInt128}
-    fmt == "e" && return MaybeMissing{Float16}
-    fmt == "f" && return MaybeMissing{Float32}
-    fmt == "g" && return MaybeMissing{Float64}
-    fmt == "U" && return MaybeMissing{String}
-    fmt == "u" && return MaybeMissing{String}
-    fmt == "vu" && return MaybeMissing{String}
-    fmt == "z" && return MaybeMissing{Vector{UInt8}}
-    fmt == "Z" && return MaybeMissing{Vector{UInt8}}
-    fmt == "vz" && return MaybeMissing{Vector{UInt8}}
-    startswith(fmt, "d:") && return MaybeMissing{_decimal_type(fmt)}
+    fmt in ("vu", "u", "U") && return MaybeMissing{String}
+    fmt in ("vz", "z", "Z") && return MaybeMissing{Vector{UInt8}}
+    plain = _plain_type(fmt)
+    plain === nothing || return MaybeMissing{plain}
 
     # All three resolutions collapse to the same real `Dates.DateTime` -- there's no
     # resolution-tagged DateTime type in the stdlib, and the actual resolution is re-derived at
@@ -237,6 +226,6 @@ pointer -- a segfault, not a catchable Julia error.
 """
 function _release_or_throw(release::Ptr{Cvoid}, structptr::Ptr)
     release == C_NULL && error("Arrow C Data Interface structure was already released")
-    @ccall $(release)(structptr::Ptr{Cvoid})::Cvoid
+    @ccall gc_safe = true $(release)(structptr::Ptr{Cvoid})::Cvoid
     return nothing
 end

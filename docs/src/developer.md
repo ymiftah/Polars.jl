@@ -40,6 +40,9 @@ has been released keeps its arguments, and what is new gets a new function: call
 with other arguments crashes Julia, while a missing one is an error that names it. CI checks this with
 `python3 c-polars/check_header_drift.py --released`, and runs `test/smoke.jl` with the released library.
 
+A function that another one replaces is still needed until the release that contains the new one. After it, call
+only the new one, and delete the old one from `c-polars/`.
+
 To publish a release:
 
 1. Bump `version` in `c-polars/Cargo.toml` — the single source of truth for the artifact version,
@@ -98,7 +101,7 @@ middle of a call that uses it, unless something keeps it alive: `@ccall` does th
 passed, but a raw pointer to one needs a `GC.@preserve` around the whole call.
 
 While a function given to `map_batches` is alive, `collect` runs the query on another thread and waits
-for it as a Julia task (`src/expr/udf.jl`, `c-polars/src/udf.rs`). polars calls the function on its own
+for it as a Julia task (`src/lazyframe.jl`, `c-polars/src/query.rs`). polars calls the function on its own
 threads, and it hangs if it prints, sleeps or waits for a lock while Julia's main thread is inside a call
 into Rust, since only that thread runs the event loop. So don't add another way to run a query that
 skips this. A query that a function runs itself, on a thread of polars', is the exception: it makes the
@@ -118,7 +121,7 @@ such waiting, and to Julia an iterator is a few bytes, so `collect_batches` coll
 
 polars also calls the function to find the schema, if there is no `return_type`. Upstream's
 `collect_schema` holds a lock meanwhile that all clones of a frame share, so it could block the thread
-that the function needs. Call it on `with_own_lock(...)` (`c-polars/src/dataframe.rs`).
+that the function needs. Call it on `with_own_lock(...)` (`c-polars/src/lazyframe.rs`).
 
 Julia never ends precompiling a package if a thread that it didn't start has run Julia code and lives on.
 That is why `map_batches` passes no callback then, and its queries fail. `collect_batches` collects the whole result at
@@ -187,13 +190,8 @@ ordering matters when relying on either option.
 through `UnifiedScanArgs` exactly like the existing `MissingColumnsPolicy` support. `scan_csv` has
 no equivalent for the same structural reason as its missing `hive_partitioning`: `LazyCsvReader::
 finish()` hardcodes `ExtraColumnsPolicy::Raise` internally with no builder method to override it.
-`scan_ipc` *does* thread the identical FFI parameter through `UnifiedScanArgs` — but verified live
-that polars' IPC multi-scan source (`polars-stream`'s `ForbidExtraColumns`) still raises even with
-`ExtraColumnsPolicy::Ignore` set, unlike parquet's identical plumbing, which works correctly. This
-looks like an upstream inconsistency between formats in polars 0.54.4, not something fixable from
-`c-polars` without patching vendored polars (which `CLAUDE.md` rules out) — the FFI parameter stays
-wired but is always passed `false` from `src/io/ipc.jl`, the same treatment `join`'s `slice` option
-gets in `src/join.jl`, so a future polars upgrade that fixes this needs only a Julia-side change.
+`scan_ipc` has none either, as polars 0.55 ignores the policy for IPC files and raises an error in any
+case. The C function has the parameter, so that Julia can use it once polars does.
 
 ## API design rationale
 
@@ -202,23 +200,30 @@ internal `Base` binding. The product aggregation faces the same collision under 
 `product`, so it is instead exposed as `prod` — an exported `Base` name — and resolves unqualified
 like `sum`/`mean`.
 
-Most binary `Expr` functions have a curried form for pipe-based composition, but five —
-`log`, `rem`, `replace`, `diff`, `round` — deliberately don't. These are `Base`-qualified names,
+Functions with more than one argument have a curried form for pipe-based composition, but some —
+`log`, `rem`, `replace`, `diff`, `round`, `tail`, `quantile`, `std`, `var`, `shuffle`, `dot` — deliberately
+don't. These are names of `Base` or a standard library,
 and a curry useful for plain numeric literals would need an untyped argument (e.g. a hypothetical
 `log(2)` curry accepting a bare `Int`). Julia always prefers `Base`'s own concrete-type methods
 over a package addition, so this wouldn't raise a dispatch *ambiguity* error — but it would still
 be real type piracy, claiming argument combinations `Base` currently leaves undefined and silently
 changing global `Base` behavior outside this package's own types. A curry typed narrowly to `Expr`
 would avoid the piracy but would then only accept already-constructed `Expr`s, defeating the
-ergonomic point of currying — so these five stay in their full, non-curried form.
+ergonomic point of currying — so these stay in their full, non-curried form.
 
 `Polars.Meta` is never exported from `Polars`, unlike `Lists`/`Strings`/`Dt`/`Structs`/`Selectors`
 — always reached fully qualified as `Polars.Meta.output_name(...)` etc. `Base.Meta` is itself an
 *exported* Base submodule, so exporting `Meta` from `Polars` would make plain `using Polars`
 immediately ambiguous-error on the bare name `Meta` in the importing module.
 
-## Test coverage
+## Tests
 
-The test suite has real gaps — some operations have shipped with zero automated coverage in the
-past. When adding or modifying a wrapped operation, verify it end-to-end in a live Julia session
-rather than assuming it works because it compiles and the happy path looks right.
+Each function is tested with the inputs of its tests in py-polars, and with nulls, NaN, empty frames and
+columns of the wrong type, as these are where a call goes wrong. That it compiles and gives the right result
+once says little: run a new function in a Julia session with all of these first.
+
+`test/smoke.jl` runs with the released library too, since users of `main` have that one until the next
+release. `cargo test` in `c-polars` checks the memory safety of the C functions.
+
+A comment with "polars 0.55" marks a workaround for a bug of that version, in the code and in its test. When
+upgrading polars, remove each and see whether its test still passes.

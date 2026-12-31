@@ -18,7 +18,7 @@ function _selected_names(df::Union{DataFrame, LazyFrame}, columns)
             append!(names, _selected_names(df, column))
         else
             selected = select(lazy(df), Selectors.as_expr(Selectors._selector(column)))
-            append!(names, first(_names_and_types(selected)))
+            append!(names, _column_names(selected))
         end
     end
     return unique!(names)
@@ -71,7 +71,7 @@ drop(df::DataFrame, columns...; strict::Bool = true) = drop(lazy(df), columns...
 drop(lf::LazyFrame, columns...; strict::Bool = true) =
     LazyFrame(polars_lazy_frame_drop(lf, _names(_selected_names(lf, columns))..., strict))
 
-import Base: rename
+using Base: rename # which `Base` doesn't export, but Polars does
 
 """
     rename(lf::LazyFrame, existing::Vector{String}, new::Vector{String}; strict::Bool=true)::LazyFrame
@@ -123,7 +123,7 @@ end
 Note: the names of a `LazyFrame` are those it has when `rename` is called, which resolves its schema.
 """
 function Base.rename(f::Base.Callable, df::Union{DataFrame, LazyFrame})
-    existing = first(_names_and_types(df))
+    existing = _column_names(df)
     new = map(existing) do name
         renamed = f(name)
         renamed isa ColId || throw(
@@ -143,12 +143,14 @@ selectors, or vectors of these (all columns if
 not provided). An empty `subset` drops nothing.
 """
 drop_nulls(df::DataFrame, columns...; options...) = drop_nulls(lazy(df), columns...; options...) |> _collect_eager(df)
-function drop_nulls(lf::LazyFrame, columns...; subset = isempty(columns) ? nothing : columns)
-    subset === nothing && return LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(String[])...))
+drop_nulls(lf::LazyFrame, columns...; subset = isempty(columns) ? nothing : columns) =
+    _drop_missing(polars_lazy_frame_drop_nulls, lf, subset)
+
+function _drop_missing(f::F, lf::LazyFrame, subset) where {F}
     subset isa Tuple || (subset = (subset,))
-    subset isa Tuple{Nothing} && return drop_nulls(lf)
+    subset isa Tuple{Nothing} && return LazyFrame(f(lf, _names(String[])...)) # all columns
     names = _selected_names(lf, subset)
-    return isempty(names) ? lf : LazyFrame(polars_lazy_frame_drop_nulls(lf, _names(names)...))
+    return isempty(names) ? lf : LazyFrame(f(lf, _names(names)...))
 end
 
 """
@@ -162,13 +164,8 @@ floating-point numbers if not provided). An empty `subset` drops nothing.
 Note: a row with a `missing` stays. Use [`drop_nulls`](@ref) for these.
 """
 drop_nans(df::DataFrame, columns...; options...) = drop_nans(lazy(df), columns...; options...) |> _collect_eager(df)
-function drop_nans(lf::LazyFrame, columns...; subset = isempty(columns) ? nothing : columns)
-    subset === nothing && return LazyFrame(polars_lazy_frame_drop_nans(lf, _names(String[])...))
-    subset isa Tuple || (subset = (subset,))
-    subset isa Tuple{Nothing} && return drop_nans(lf)
-    names = _selected_names(lf, subset)
-    return isempty(names) ? lf : LazyFrame(polars_lazy_frame_drop_nans(lf, _names(names)...))
-end
+drop_nans(lf::LazyFrame, columns...; subset = isempty(columns) ? nothing : columns) =
+    _drop_missing(polars_lazy_frame_drop_nans, lf, subset)
 
 """
     with_row_index(lf::LazyFrame, name::String="index"; offset::Integer=0)::LazyFrame
@@ -258,7 +255,7 @@ const _ALIGN = (:align, :align_full, :align_inner, :align_left, :align_right)
 function _concat_aligned(frames::Vector{LazyFrame}, how::Symbol)
     isempty(frames) && throw(ArgumentError("concat needs at least one frame"))
     length(frames) == 1 && return only(frames)
-    names = [first(_names_and_types(frame)) for frame in frames]
+    names = [_column_names(frame) for frame in frames]
     all_names = unique(reduce(vcat, names))
     common = filter(name -> all(frame -> name in frame, names), all_names)
     isempty(common) && throw(ArgumentError("`how = :$how` requires at least one column that all frames have"))
@@ -386,18 +383,6 @@ end
 cast(df::DataFrame, dtype::Type; strict::Bool = true) = cast(lazy(df), dtype; strict) |> _collect_eager(df)
 
 export fill_null, cast
-
-"""
-    _apply(f!, df, args...)
-
-What the C function `f!(df, args...)`, which changes the frame that it is given, makes of a copy of `df`.
-"""
-_apply(f!::F, df::DataFrame, args...) where {F} = _apply(f!, lazy(df), args...) |> _collect_eager(df)
-function _apply(f!::F, df::LazyFrame, args...) where {F}
-    out = clone(df)
-    f!(out, args...)
-    return out
-end
 
 """
     Base.sum(df::LazyFrame)::LazyFrame
@@ -683,12 +668,12 @@ Flag a column as sorted. This can speed up future operations.
 Note: a `DataFrame` takes a single column, as in Python: several would suggest that it is sorted by their
 values combined, which is not what the flag says.
 """
-set_sorted(df::DataFrame, column::ColId; options...) = _collect_eager(set_sorted(lazy(df), column; options...), df)
+set_sorted(df::DataFrame, column::ColId; options...) = set_sorted(lazy(df), column; options...) |> _collect_eager(df)
 function set_sorted(
         lf::LazyFrame, column::ColId, more_columns::ColId...; rev::Bool = false, descending::Bool = rev, nulls_last::Bool = false
     )
     columns = ColId[column, more_columns...]
-    missing_names = setdiff(String.(columns), first(_names_and_types(lf)))
+    missing_names = setdiff(String.(columns), _column_names(lf))
     isempty(missing_names) || throw(ArgumentError("set_sorted: no column called $(join(repr.(missing_names), ", "))"))
     return LazyFrame(polars_lazy_frame_set_sorted(lf, _names(columns)..., descending, nulls_last))
 end

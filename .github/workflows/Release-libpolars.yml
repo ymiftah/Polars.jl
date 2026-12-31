@@ -173,8 +173,6 @@ jobs:
           julia --project=. test/smoke.jl
 
       - name: Report artifact sizes
-        # Phase 1 exists partly to replace guesswork here: every size figure in the plan so far is
-        # extrapolated from the 240 MB *debug* build.
         run: |
           set -euo pipefail
           echo "--- stripped library ---"

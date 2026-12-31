@@ -25,7 +25,7 @@ const _FRAME_PROPERTIES = (
     throw(
         ArgumentError(
             "an expression has functions, not methods: write `$name(expr, ...)` or `expr |> $name` for `expr.$name(...)`. " *
-                "Some names differ from those of py-polars, see \"Coming from Python\" in the documentation"
+                "Some names differ from those of py-polars, see \"Differences from Python\" in the documentation"
         )
     )
 end
@@ -41,7 +41,7 @@ end
     throw(
         ArgumentError(
             "a $frame has functions, not methods: write `$name(df, ...)` for `df.$name(...)`. " *
-                "Some names differ from those of py-polars, see \"Coming from Python\" in the documentation"
+                "Some names differ from those of py-polars, see \"Differences from Python\" in the documentation"
         )
     )
 end
@@ -52,7 +52,7 @@ end
 @noinline _no_property(::Series, name::Symbol) = throw(
     ArgumentError(
         "a Series has functions, not methods: write `$name(series, ...)` for `series.$name(...)`. " *
-            "Some names differ from those of py-polars, see \"Coming from Python\" in the documentation"
+            "Some names differ from those of py-polars, see \"Differences from Python\" in the documentation"
     )
 )
 

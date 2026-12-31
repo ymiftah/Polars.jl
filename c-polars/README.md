@@ -1,117 +1,54 @@
-# c-polars: Rust/C ABI bridge to upstream polars
+# c-polars
 
-`c-polars/` is the hand-written C ABI layer wrapping the upstream Rust `polars` crate. It exports a minimal, safe set of `extern "C"` functions that Julia calls via `@ccall`. The workflow is: write/edit Rust code → regenerate the C header and Julia bindings → build the shared library → test.
+The C functions that Polars.jl calls: a thin layer in Rust over the `polars` crate, which is used as it is
+released. [`CLAUDE.md`](../CLAUDE.md) has a map of the files and the rules for these functions, and the comments
+at the top of [`src/lib.rs`](src/lib.rs) say who owns what.
 
-## When to regenerate
+## What you need
 
-Regenerate after any change to `c-polars/src/*.rs`:
-- Adding a new operation
-- Fixing a bug or panic path
-- Changing a function signature or ownership convention
+- **Rust, through [rustup](https://rustup.rs)**, which installs the nightly toolchain of `rust-toolchain` at the
+  first build. That is the one this release of polars is made for: stable doesn't build it, and another nightly
+  may not.
+- To change a C function: **cbindgen** 0.29.0 (`cargo install cbindgen --version 0.29.0 --locked`), `clang-format`,
+  Julia with [Runic](https://github.com/fredrikekre/Runic.jl), and Python 3 for the checks.
 
-**Do not** edit `c-polars/include/polars.h` or `src/api/generated.jl` by hand — they are generated; hand-edits will be overwritten and lost.
-
-## Prerequisites
-
-- **Rust, through [rustup](https://rustup.rs)**: rustup installs the nightly toolchain of `c-polars/rust-toolchain` at the first `cargo build`. It is the one that this release of polars is made for. Stable doesn't build it, and another nightly may not.
-- **cbindgen**: used to generate the C header from Rust (installed as a dev dependency in `c-polars/Cargo.toml`).
-- **Julia**: for binding generation (see `gen/` directory).
-- **Python 3**: for pre-checks (`check_header_drift.py`, `check_panic_guards.py`).
-
-## Regeneration workflow
-
-**1. Edit Rust code** in `c-polars/src/*.rs`, following FFI conventions in the project's [CLAUDE.md](../CLAUDE.md) (outparam + error-pointer for fallible functions, `guard_error` on every fallible entry point that returns `*const polars_error_t`, no `.unwrap()` on reachable-from-input operations). For a function that builds an `Expr`, use `try_expr_fn!`, and for an enum that mirrors one of polars `c_enum!`: see `src/lib.rs`.
-
-**2. Regenerate the header and bindings:**
+## Building
 
 ```bash
 cd c-polars
-bash regen_header.sh
+cargo build -j 1   # the first time, or after a change of Cargo.toml: the dependencies need a lot of memory
+cargo build -j 4   # afterwards
 ```
 
-This runs cbindgen to produce `include/polars.h` from Rust source (including any `///` doc comments).
+Julia uses `target/release` if it exists, then `target/debug`, then the released library. Restart Julia after
+each build, as the old library stays loaded.
 
-**3. Regenerate the Julia bindings:**
+## Changing a C function
 
-```bash
-julia --project=gen gen/generate.jl
-```
+1. Edit `src/`. For a function that makes an expression, use `expr_fn!`, or `try_expr_fn!` if it can fail, and for
+   an enum of polars `c_enum!`: see `src/lib.rs`. Don't change the arguments of a function that is in the released
+   library: add a new one, and remove the old one after the next release.
+2. Regenerate the header and the Julia bindings, which are never edited by hand:
 
-This reads `c-polars/include/polars.h` and produces `src/api/generated.jl` via Clang.jl.
+   ```bash
+   c-polars/regen_header.sh
+   julia --project=gen gen/generate.jl && runic -i src/api/generated.jl
+   ```
+3. Run the checks, as CI does:
 
-**4. Format the generated Julia bindings:**
+   ```bash
+   python3 c-polars/check_header_drift.py             # the header against the sources
+   python3 c-polars/check_header_drift.py --released  # and against the released library
+   python3 c-polars/check_panic_guards.py             # what can fail has to catch panics
+   cd c-polars && cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
+   ```
+4. Build the library, restart Julia and run the tests: `julia --project -e 'import Pkg; Pkg.test()'`.
 
-```bash
-runic -i src/api/generated.jl
-```
+## If it doesn't work
 
-**5. (Optional) Quick pre-check:**
-
-```bash
-python3 c-polars/check_header_drift.py
-```
-
-This verifies the header hasn't drifted from the Rust source (runs before full compilation).
-
-**6. Build the shared library:**
-
-```bash
-cd c-polars
-cargo build
-```
-
-**⚠️ Memory warning:** For any full dependency rebuild (fresh clone, `Cargo.toml` change, toolchain update), use:
-
-```bash
-cargo build -j 1
-```
-
-A 16-way or even 4-way parallel build of deps will OOM-kill this machine, taking the VS Code host with it. Single-threaded is slow (~5-8 min on first build) but stable. Once deps are cached, `-j 4` is safe for incremental builds.
-
-**7. Restart the Julia REPL:**
-
-The `.so` is memory-mapped; a running Julia session won't pick up the new binary. You must restart the REPL (in Kaimon: `manage_repl command="restart"`; in a plain session: close and reopen).
-
-**8. Verify:**
-
-```bash
-# In Julia
-using Polars
-df = read_parquet("some.parquet")  # or similar
-```
-
-Or run the test suite:
-
-```bash
-julia test/runtests.jl
-```
-
-## Panic safety check (CI automated)
-
-```bash
-python3 c-polars/check_panic_guards.py
-```
-
-This checks that every fallible entry point (returning `*const polars_error_t`) is wrapped in `guard_error`. Exits non-zero if any are missing. Runs in CI; recommended before pushing.
-
-## Troubleshooting
-
-**`cargo build` fails with "activate X feature"**
-  - A polars function you're calling requires a feature. Check `~/.cargo/registry/src/*/polars-*-<version>/src/` for the feature gating, and enable it in `c-polars/Cargo.toml`. Or check `cargo tree -e features -i <crate>` to see which features are actually enabled on the sub-crate involved.
-
-**`cargo build` succeeds but Julia tests crash or fail**
-  - Restart the Julia REPL — the old `.so` is still mapped.
-  - Check that `.unwrap()` / `.expect()` aren't on reachable operations. A panic here is uncatchable and kills the process.
-
-**`julia --project=gen gen/generate.jl` fails with "path not in Artifacts.toml"**
-  - The generated bindings expect the built `libpolars.so` to be in Artifacts; usually this is automatic, but if artifacts are missing or outdated, ensure `Artifacts.toml` matches a recent `cargo build` output.
-
-**"E0554 `#![feature]` may not be used on the stable release channel", or "E0658 use of unstable library feature"**
-  - `cargo` isn't using the toolchain of `c-polars/rust-toolchain`. `rustup show` in `c-polars/` says which one is active, and why. A `cargo` from a package manager instead of rustup ignores that file.
-
-## Deep dive
-
-- FFI conventions, error handling, ownership, memory safety, and Cargo-feature hazards: see [CLAUDE.md](../CLAUDE.md), section "C ABI conventions" and "Build environment".
-- Panic-safety incidents and `guard_error` design: [plans/ffi_panic_safety.md](../plans/ffi_panic_safety.md).
-- C ABI review checklist: use the `reviewing-rust-julia-abi` skill.
-- Generated-file guarantees: [plans/cbindgen_header_generation.md](../plans/cbindgen_header_generation.md).
+- **"activate 'X' feature", or "entered unreachable code"**: a function of polars needs a feature in
+  `Cargo.toml`. `cargo tree -e features -i <crate>` says which ones are on.
+- **"`#![feature]` may not be used on the stable release channel"**, or "use of unstable library feature": `cargo`
+  isn't using the toolchain of `rust-toolchain`. `rustup show` says which one is active. A `cargo` that isn't from
+  rustup ignores that file.
+- **A function is missing in Julia, or the old one runs**: restart Julia.

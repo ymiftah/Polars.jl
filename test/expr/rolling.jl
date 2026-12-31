@@ -65,7 +65,6 @@ end
 end
 
 # values of `e` as a vector, for the single-column cases below
-rolled(df, e) = collect(select(df, alias(e, "r"))["r"])
 
 @testset "rolling aggregations: integer dtypes" begin
     # py-polars: operations/rolling/test_rolling.py::test_rolling_ints
@@ -91,7 +90,7 @@ rolled(df, e) = collect(select(df, alias(e, "r"))["r"])
         @test r["std"][2] ≈ 0.7071067811865476
         @test r["var0"][2] ≈ 0.25
         for method in (:nearest, :lower, :higher)
-            q = rolled(df, rolling_quantile(col("a"), 3, 0; method))
+            q = values_of(df, rolling_quantile(col("a"), 3, 0; method))
             @test isequal(q, [missing, missing, 1.0, 2.0, 1.0])
         end
     end
@@ -182,9 +181,9 @@ end
 @testset "rolling aggregations: window_size 0 and negative" begin
     # py-polars: operations/test_rolling.py::test_rolling_window_size_zero_23434
     df = DataFrame((; a = [1.0, 2.0, 3.0]))
-    @test rolled(df, rolling_sum(col("a"), 0)) == [0.0, 0.0, 0.0]
+    @test values_of(df, rolling_sum(col("a"), 0)) == [0.0, 0.0, 0.0]
     for f in (rolling_mean, rolling_min, rolling_max, rolling_std, rolling_var, rolling_median)
-        r = rolled(df, f(col("a"), 0))
+        r = values_of(df, f(col("a"), 0))
         @test isequal(r, fill(missing, 3))
         @test nonmissingtype(eltype(r)) == Float64
     end
@@ -220,7 +219,7 @@ end
             # an even window has one more row before the label than after it
             (rolling_quantile(a, 4, 0.2; center = true), [missing, missing, 2.0, 3.0, 4.0, missing]),
         )
-        @test isequal(rolled(df, e), expected)
+        @test isequal(values_of(df, e), expected)
     end
 end
 
@@ -232,7 +231,7 @@ end
             x = [2, 1, 2, 4, 2],
         )
     )
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
     x = col("x")
 
     # py-polars: operations/rolling/test_rolling.py::test_rolling_by_date, ::test_rolling_kernels_and_rolling
@@ -306,7 +305,7 @@ end
             a = [3, 7, 5, 9, 2, 1],
         )
     )
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
     a = col("a")
 
     # py-polars: operations/rolling/test_rolling.py::test_rolling_kernels_and_rolling (quantile 0.2 there)
@@ -332,7 +331,7 @@ end
             x = [2, 1, 2, 4, 2],
         )
     )
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
     total = sum(col("x"))
 
     @test run(rolling(total, "d"; period = "2d")) == [2, 3, 3, 6, 2]

@@ -221,7 +221,7 @@ generates the function with its docstring, and exports it, unless `Base` exports
 itself, such a function is a method of the one in `Base`. In a submodule it is another function, called by its
 full name, such as `Lists.get`.
 
-An entry is the line that defines the C function in `c-polars/src/expr.rs`, plus a description:
+An entry is the line that defines the C function in `c-polars/src/expr/`, plus a description:
 
   - `_binary` makes it `f(a::Expr, b::Expr)`, where `b` can also be a plain value, instead of `f(expr::Expr)`.
   - `_list`, `_arr`, `_str`, `_cat` and `_dt` change nothing here. The module that the block is in is what counts.

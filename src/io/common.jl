@@ -1,0 +1,66 @@
+# What the functions for the different formats have in common.
+
+"""The settings of a cloud provider, such as `"aws_region"`."""
+const StorageOptions = Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}}
+"""Julia types by the names of the columns."""
+const SchemaOption = Union{Nothing, AbstractDict, AbstractVector{<:Pair}}
+
+"""
+`f` with a handle for `storage_options`, or a null pointer if there are none. It only lives for this call,
+so it has no type of its own with a finalizer, unlike all other handles.
+"""
+function _with_cloud_options(f, storage_options::StorageOptions)
+    storage_options === nothing && return f(C_NULL)
+    names, name_lens, n = _names(collect(keys(storage_options)))
+    settings, setting_lens, _ = _names(collect(values(storage_options)))
+    handle = polars_cloud_options_new(names, name_lens, settings, setting_lens, n)
+    try
+        return f(handle)
+    finally
+        polars_cloud_options_destroy(handle)
+    end
+end
+
+"""
+Runs the query that `sink(path, cloud_options)` makes, which writes to the file `path`. For a directory of
+files, see `_sink_partitions`.
+"""
+function _sink_file(sink::F, path::String, storage_options) where {F}
+    return _overwriting(path) do path
+        out = _with_cloud_options(cloud_options -> sink(path, cloud_options), storage_options)
+        collect(LazyFrame(out); engine = :streaming)
+    end
+end
+
+"""An error if `path` is in the cloud, where `writer` can't write. `instead` says what can."""
+_check_local(path, writer, instead) =
+    occursin("://", path) && error("$writer writes local files$instead")
+
+"""The columns to read, by name or, counting from 0, by position."""
+_only_columns(lf::LazyFrame, ::Nothing) = lf
+_only_columns(lf::LazyFrame, column) = _only_columns(lf, [column])
+_only_columns(lf::LazyFrame, columns::AbstractVector) =
+    select(lf, (column isa Integer ? nth(column) : _as_expr(column) for column in columns)...)
+
+"""
+    _schema_frame(schema, option)
+
+An empty frame with the columns and types of `schema`, a mapping from names to Julia types. It is how
+Rust learns the dtypes. `nothing` if there are none. `option` is what the caller calls `schema`.
+"""
+_schema_frame(::Nothing, option) = nothing
+function _schema_frame(schema::Union{AbstractDict, AbstractVector{<:Pair}}, option)
+    isempty(schema) && return nothing
+    return DataFrame(
+        Series[_schema_series(T, String(name); option = "$option[$(repr(name))]") for (name, T) in schema]
+    )
+end
+# The CategoricalArrays extension adds a method, for a Categorical column.
+_schema_series(T, name; option) = _dtype_series(T, name; option)
+
+"""The scan `lf` with these types for its partition columns, see `scan_parquet`."""
+function _set_hive_types(lf::LazyFrame, schema, try_parse_dates::Bool)
+    schema === nothing && try_parse_dates && return lf
+    schema = something(_schema_frame(schema, "hive_schema"), C_NULL)
+    return LazyFrame(polars_lazy_frame_scan_set_hive_types(lf, schema, try_parse_dates))
+end

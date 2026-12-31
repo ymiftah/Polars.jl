@@ -1,4 +1,5 @@
 module Lists
+    import ..Polars
     using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, element, implode, API, ColId, Expr, ExprLike, OptionName, _names
 
     @wrap_simple_ops begin
@@ -66,12 +67,12 @@ module Lists
     like `lit([0, -1])` still works but prints an upstream deprecation warning (`list.gather with a flat
     datatype is deprecated`).
     """
-    @wrap_expr_method gather(expr::Expr, index::ColumnOrValue; null_on_oob::Bool = false) polars_expr_list_gather
+    @wrap_expr_method gather(expr::Expr, index::ColumnOrValue; null_on_oob::Bool = false) polars_expr_list_gather curried = true
     gather(expr::ExprLike, index::AbstractVector{<:Union{Missing, Integer}}; kw...) =
         gather(expr, implode(convert(Expr, index)); kw...)
     gather(expr::ExprLike, index::Integer; kw...) = gather(expr, [index]; kw...)
 
-    @wrap_expr_method gather_every(expr::Expr, n::ColumnOrValue; offset::ColumnOrValue = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)."
+    @wrap_expr_method gather_every(expr::Expr, n::ColumnOrValue; offset::ColumnOrValue = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)." curried = true
     gather_every(expr::ExprLike, n, offset) = gather_every(expr, n; offset)
 
     """
@@ -83,7 +84,7 @@ module Lists
     @wrap_expr_method sample_n(
         expr::Expr, n::ColumnOrValue; with_replacement::Bool = false, shuffle::Bool = false,
         seed::Union{Nothing, Integer} = nothing
-    ) polars_expr_list_sample_n
+    ) polars_expr_list_sample_n curried = true
 
     """
         sample_fraction(expr::Polars.Expr, fraction; with_replacement::Bool=false, shuffle::Bool=false,
@@ -94,7 +95,7 @@ module Lists
     @wrap_expr_method sample_fraction(
         expr::Expr, fraction::ColumnOrValue; with_replacement::Bool = false, shuffle::Bool = false,
         seed::Union{Nothing, Integer} = nothing
-    ) polars_expr_list_sample_fraction
+    ) polars_expr_list_sample_fraction curried = true
     export sample_fraction
 
     @wrap_expr_method contains(expr::Expr, other::Expr; nulls_equal::Bool = true) polars_expr_list_contains "Check if the list array contains an element. If `nulls_equal` is `true` (default), `null` values are considered equal for the containment check." curried = true
@@ -131,9 +132,9 @@ module Lists
     # the block at the top of this file), so they are deliberately absent from the manual lists here;
     # `slice` is already exported above.
 
-    @wrap_expr_method any(expr::Expr; ignore_nulls::Bool = true) polars_expr_list_any "Whether any element within each list of `expr` is `true`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, three-valued (Kleene) logic applies: a list with no `true` element but at least one `null` gives `null` instead of `false`."
+    @wrap_expr_method any(expr::Expr; ignore_nulls::Bool = true) polars_expr_list_any "Whether any element within each list of `expr` is `true`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, three-valued (Kleene) logic applies: a list with no `true` element but at least one `null` gives `null` instead of `false`." curried = true
 
-    @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_list_all "Whether every element within each list of `expr` is `true`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, three-valued (Kleene) logic applies: a list with no `false` element but at least one `null` gives `null` instead of `true`."
+    @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_list_all "Whether every element within each list of `expr` is `true`. If `ignore_nulls` is `true` (default), `null` elements are skipped; if `false`, three-valued (Kleene) logic applies: a list with no `false` element but at least one `null` gives `null` instead of `true`." curried = true
 
     """
         unique(expr::Polars.Expr; maintain_order::Bool=false)::Polars.Expr
@@ -164,9 +165,9 @@ module Lists
     # Named `apply` rather than upstream's `eval` -- `eval`/`include` are reserved per-module names
     # in Julia and cannot be redefined. `reverse`/`unique`/`unique_stable` above are built from this
     # internally.
-    @wrap_expr_method apply(expr::Expr, evaluation::Expr) polars_expr_list_eval "Runs `evaluation` once per row, with [`element`](@ref) bound to that row's list values, staying list-shaped -- e.g. `Lists.apply(col(\"x\"), element() |> unique)`. For a per-row *reduction* to a single scalar, prefer a dedicated function ([`any`](@ref)/[`all`](@ref)/[`n_unique`](@ref)) or [`agg`](@ref Polars.Lists.agg) instead -- `apply` always keeps the list shape even when `evaluation` itself produces one value per row (e.g. `Lists.apply(x, element() |> all)` gives a length-1 list per row, not a bare `Bool`)."
+    @wrap_expr_method apply(expr::Expr, evaluation::Expr) polars_expr_list_eval "Runs `evaluation` once per row, with [`element`](@ref) bound to that row's list values, staying list-shaped -- e.g. `Lists.apply(col(\"x\"), element() |> unique)`. For a per-row *reduction* to a single scalar, prefer a dedicated function ([`any`](@ref)/[`all`](@ref)/[`n_unique`](@ref)) or [`agg`](@ref Polars.Lists.agg) instead -- `apply` always keeps the list shape even when `evaluation` itself produces one value per row (e.g. `Lists.apply(x, element() |> all)` gives a length-1 list per row, not a bare `Bool`)." curried = true
 
-    @wrap_expr_method agg(expr::Expr, evaluation::Expr) polars_expr_list_agg "Like [`apply`](@ref Polars.Lists.apply), but `evaluation` is expected to reduce to a single scalar per row and the result is unwrapped to that scalar. `any`/`all`/`n_unique` above are the dedicated form of this for their own reducers; `agg` is for anything else that doesn't have one."
+    @wrap_expr_method agg(expr::Expr, evaluation::Expr) polars_expr_list_agg "Like [`apply`](@ref Polars.Lists.apply), but `evaluation` is expected to reduce to a single scalar per row and the result is unwrapped to that scalar. `any`/`all`/`n_unique` above are the dedicated form of this for their own reducers; `agg` is for anything else that doesn't have one." curried = true
 
     """
         filter(expr::Polars.Expr, predicate::Polars.Expr)::Polars.Expr
@@ -183,7 +184,7 @@ module Lists
     Get the single value of each list. A list with several values is an error, and so is an empty one, unless
     `allow_empty` is `true`, which gives `null` for it.
     """
-    item(expr::ExprLike; allow_empty::Bool = false) = agg(expr, parentmodule(@__MODULE__).item(element(); allow_empty))
+    item(expr::ExprLike; allow_empty::Bool = false) = agg(expr, Polars.item(element(); allow_empty))
     item(; allow_empty::Bool = false) = expr -> item(expr; allow_empty)
 
     """
@@ -194,7 +195,7 @@ module Lists
 
     Note: each value of an `Array` column is read as a `Vector`, like that of a `List` column.
     """
-    @wrap_expr_method to_array(expr::Expr, width::Integer) polars_expr_list_to_array
+    @wrap_expr_method to_array(expr::Expr, width::Integer) polars_expr_list_to_array curried = true
     export to_array
 
     """

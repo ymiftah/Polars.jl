@@ -46,24 +46,18 @@ function scan_ipc(
         glob::Bool = true,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         hive_partitioning::Union{Nothing, Bool} = nothing,
-        hive_schema::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing, try_parse_hive_dates::Bool = true,
+        hive_schema::SchemaOption = nothing, try_parse_hive_dates::Bool = true,
         allow_missing_columns::Bool = false,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
-    # No `allow_extra_columns` keyword: verified live that polars' IPC multi-scan source ignores
-    # `extra_columns_policy` (it still raises with `ExtraColumnsPolicy::Ignore` set) in this
-    # polars version, unlike `scan_parquet`'s identical plumbing, which works correctly -- an
-    # upstream inconsistency between formats, not something fixable from `c-polars` without
-    # patching vendored polars. The FFI parameter stays (always `false` here) so a future polars
-    # upgrade that fixes this needs only a Julia-side change.
+    # The last one is `allow_extra_columns`, which polars 0.55 ignores for IPC files.
     options = (
         Nullable(n_rows), _str(row_index_name)..., row_index_offset, rechunk, cache, glob,
         _str(include_file_paths)..., Nullable(hive_partitioning), allow_missing_columns, false,
     )
     _check_source(source, storage_options)
     out = _with_cloud_options(storage_options) do cloud_options
-        source isa AbstractString || return polars_lazy_frame_scan_ipc_sources(_sources(source)..., options..., cloud_options)
-        polars_lazy_frame_scan_ipc(_str(_path(source))..., options..., cloud_options)
+        polars_lazy_frame_scan_ipc_sources(_sources(source)..., options..., cloud_options)
     end
     return _set_hive_types(LazyFrame(out), hive_schema, try_parse_hive_dates)
 end
@@ -116,7 +110,7 @@ function write_ipc(
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing
     )
-    occursin("://", p) && error("write_ipc writes local files; use sink_ipc for cloud URIs")
+    _check_local(p, "write_ipc", "; use sink_ipc for cloud URIs")
     return _overwriting(p) do p
         # A pipe or a device. The sink would hang on a pipe.
         ispath(p) && return open(io -> write_ipc(io, df; compression, compression_level, record_batch_size), p, "w")
@@ -157,16 +151,13 @@ function sink_ipc(
         record_batch_size::Union{Nothing, Integer} = nothing,
         mkdir::Bool = false,
         maintain_order::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
-    return _overwriting(path) do path
-        out = _with_cloud_options(storage_options) do cloud_options
-            polars_lazy_frame_sink_ipc(
-                lf, _str(path)..., compression, Nullable(compression_level), Nullable(record_batch_size), mkdir,
-                maintain_order, cloud_options
-            )
-        end
-        collect(LazyFrame(out); engine = :streaming)
+    return _sink_file(path, storage_options) do path, cloud_options
+        polars_lazy_frame_sink_ipc(
+            lf, _str(path)..., compression, Nullable(compression_level), Nullable(record_batch_size), mkdir,
+            maintain_order, cloud_options
+        )
     end
 end
 
@@ -187,7 +178,7 @@ function sink_ipc(
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing,
         maintain_order::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
     return _sink_partitions(target, storage_options) do partitions, cloud_options
         polars_lazy_frame_sink_ipc_partitioned(

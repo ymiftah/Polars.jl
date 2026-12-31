@@ -30,7 +30,7 @@ exist).
 function Base.show(io::IO, lf::LazyFrame)
     print(io, "LazyFrame(")
     try
-        print(io, join(first(_names_and_types(lf)), ", "))
+        print(io, join(_column_names(lf), ", "))
     catch
         print(io, "?")
     end
@@ -73,7 +73,8 @@ end
     _collect_eager(lf, df)
 
 Runs a query on `df` alone. If that is small, there is no point in letting another thread do it: that takes
-longer than such a query, which also needn't be interrupted.
+longer than such a query, which also needn't be interrupted. Not for what can make a large frame of a small one,
+such as a join or `explode`: these use `collect`.
 """
 function _collect_eager(lf::LazyFrame, df::DataFrame)
     small = size(df, 1) <= 10_000 && !_may_call_julia()
@@ -82,7 +83,7 @@ end
 _collect_eager(df::DataFrame) = Base.Fix2(_collect_eager, df)
 
 function _collect(lf::LazyFrame, engine::Symbol, waiting::Bool)
-    run = waiting ? _collect_waiting : polars_lazy_frame_collect # see expr/udf.jl
+    run = waiting ? _collect_waiting : polars_lazy_frame_collect
     result = DataFrame(run(lf, engine))
     _collect_garbage_if_memory_grew()
     return result
@@ -105,7 +106,6 @@ function collect_all(lazy_frames::AbstractVector; engine::OptionName = :default)
             throw(ArgumentError("collect_all takes LazyFrames, got a $(typeof(frame)): use `lazy(df)`"))
             for frame in lazy_frames
     ]
-    # See expr/udf.jl.
     array = _can_wait_as_task() ? _collect_waiting(frames, Symbol(engine)) :
         polars_lazy_frame_collect_all(frames, length(frames), engine)
     result = _take_frames(array, length(frames))
@@ -128,15 +128,24 @@ export collect_all
 """
     clone(lf::LazyFrame)::LazyFrame
 
-Returns a new `LazyFrame` wrapping a clone of `lf`'s underlying query plan. Mutating in-place
-operations (`select`, `filter`, etc.) always clone their input first, so this is only needed
-when you want an explicit, independent handle to the same plan -- e.g. to branch it into two
-different downstream queries without one affecting the other.
+Create a copy of this `LazyFrame`. This is a cheap operation that does not copy data.
+
+Note: no function of Polars.jl changes a `LazyFrame` that it is given, so this is rarely needed.
 """
-function clone(df::LazyFrame)
-    out = polars_lazy_frame_clone(df)
-    return LazyFrame(out)
+clone(df::LazyFrame) = LazyFrame(polars_lazy_frame_clone(df))
+
+"""
+    _apply(f!, df, args...)
+
+What the C function `f!(df, args...)`, which changes the frame that it is given, makes of a copy of `df`.
+"""
+_apply(f!::F, df::DataFrame, args...) where {F} = _apply(f!, lazy(df), args...) |> _collect_eager(df)
+function _apply(f!::F, df::LazyFrame, args...) where {F}
+    out = clone(df)
+    f!(out, args...)
+    return out
 end
+
 """
     collect_schema(lf::LazyFrame)::Tables.Schema
 
@@ -153,6 +162,7 @@ Note: the type of a column whose values cannot be read into Julia, such as a `Da
 function collect_schema(df::LazyFrame)
     return _tables_schema(_names_and_types(df)...)
 end
+_column_names(df::LazyFrame) = first(_names_and_types(df))
 _names_and_types(df::LazyFrame) = load_dataframe_schema(polars_lazy_frame_collect_schema(df))
 
 """
@@ -172,10 +182,115 @@ end
 Caches the result into a new `LazyFrame`. This should be used to prevent computations running
 multiple times.
 """
-function cache(df::LazyFrame)
-    out = clone(df)
-    API.polars_lazy_frame_cache(out)
-    return out
-end
+cache(df::LazyFrame) = _apply(API.polars_lazy_frame_cache, df)
 
 export explain, cache
+
+# How a query runs: `collect` waits for it as a Julia task, see the start of `expr/udf.jl` for why.
+
+# Leaving Julia while polars is calling a function can crash. So an exit hook waits for the queries that
+# `_collect_waiting` has started, and `EXITING` makes further calls fail, which ends them soon.
+const RUNNING_QUERIES = Threads.Atomic{Int}(0)
+const EXITING = Threads.Atomic{Bool}(false)
+
+function _wait_for_queries_at_exit(exitcode)
+    EXITING[] = true
+    try
+        # Here a function itself called `exit`, and its query can't end before the function does.
+        Threads.threadpool() === :foreign && return nothing
+        # Ctrl-C in a script, or another signal. Julia then calls this in the middle of whatever its main
+        # thread was doing, where any kind of waiting can hang.
+        exitcode == 128 && return nothing
+        # One that was read in batches, and left before its end, could go on for long.
+        _stop_all_batches() || polars_interrupt_queries()
+        # Not forever, since the function may be waiting for something that won't happen anymore.
+        timedwait(() -> _stop_all_batches() && RUNNING_QUERIES[] == 0, 10; pollint = 0.01)
+    finally
+        ENDING[] = true
+    end
+    return nothing
+end
+
+"""
+    _can_wait_as_task()
+
+Not on one of polars' own threads, where a function is running a query of its own: waiting as a task
+there can hang, and the event loop runs elsewhere. Nor in a finalizer.
+"""
+_can_wait_as_task() = !(Threads.threadpool() === :foreign || GC.in_finalizer())
+
+"""Whether a query may call a Julia function, so that Julia's event loop has to keep running meanwhile."""
+_may_call_julia() = @lock LIVE_UDFS_LOCK !isempty(LIVE_UDFS)
+
+"""
+    _collect_waiting(lf, engine)
+
+Does what `polars_lazy_frame_collect` does, but runs the query on a thread of Rust's, and lets other
+Julia tasks run until it is done.
+"""
+function _collect_waiting(lf::Union{LazyFrame, Vector{LazyFrame}}, engine::Symbol)
+    out = _result_ref(lf)
+    out_err = Ref{Ptr{polars_error_t}}(C_NULL)
+    try
+        # A Ctrl-C from meanwhile is raised at the end of `disable_sigint`.
+        interruption = disable_sigint(() -> _run_to_the_end(lf, engine, out, out_err))
+        interruption === nothing || throw(interruption)
+    catch
+        # Null pointers are fine here.
+        _destroy_result(lf, out[])
+        polars_error_destroy(out_err[])
+        rethrow()
+    end
+    polars_error(out_err[])
+    return out[]
+end
+
+# What a query, or several at once (`collect_all`), write their result to, and how they are started.
+_result_ref(::LazyFrame) = Ref{Ptr{polars_dataframe_t}}(C_NULL)
+_result_ref(::Vector{LazyFrame}) = Ref{Ptr{Ptr{polars_dataframe_t}}}(C_NULL)
+_destroy_result(::LazyFrame, out) = polars_dataframe_destroy(out)
+_destroy_result(frames::Vector{LazyFrame}, out) = (_take_frames(out, length(frames)); nothing)
+_start(lf::LazyFrame, engine, notify, handle, out, out_err) =
+    API.polars_lazy_frame_collect_async(lf, engine, notify, handle, out, out_err)
+_start(frames::Vector{LazyFrame}, engine, notify, handle, out, out_err) =
+    API.polars_lazy_frame_collect_all_async(frames, length(frames), engine, notify, handle, out, out_err)
+
+"""
+    _run_to_the_end(lf, engine, out, out_err)
+
+Runs the query and returns once Rust is done with `out` and `out_err`, whatever else happens. If an
+exception is thrown into this task meanwhile, returns it. Otherwise returns `nothing`. Ctrl-C also tells
+polars to stop, which ends the query soon.
+
+To be called with `disable_sigint`, so that Ctrl-C can't end anything but the waiting itself.
+"""
+function _run_to_the_end(lf, engine, out, out_err)
+    interruption = nothing
+    done = Base.AsyncCondition()
+    Threads.atomic_add!(RUNNING_QUERIES, 1)
+    # Julia runs finalizers in the middle of `wait` too, and only prints what is thrown there, so that a
+    # Ctrl-C would be lost. This is about the current task alone. Those of others go on.
+    GC.disable_finalizers()
+    try
+        GC.@preserve out out_err done begin
+            err = _start(lf, engine, cglobal(:uv_async_send), done.handle, out, out_err)
+            polars_error(err)
+            while true
+                try
+                    reenable_sigint(() -> wait(done))
+                    break
+                catch err
+                    err isa InterruptException && polars_interrupt_queries()
+                    interruption = something(interruption, err)
+                end
+            end
+        end
+        interruption isa InterruptException && _wait_for_stopped_batches()
+    finally
+        # First, as `close` waits too, and an exception thrown into this task would end that.
+        Threads.atomic_sub!(RUNNING_QUERIES, 1)
+        GC.enable_finalizers()
+        close(done)
+    end
+    return interruption
+end

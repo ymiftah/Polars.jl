@@ -71,43 +71,11 @@ end
     @test data_read[3] == "world"
 end
 
-# The rows of py-polars' foods1.ipc fixture.
-function _foods1_ipc_df()
-    rows = """
-    vegetables,45,0.5,2;seafood,150,5,0;meat,100,5,0;fruit,60,0,11;seafood,140,5,1;meat,120,10,1;
-    vegetables,20,0,2;fruit,30,0,5;seafood,130,5,0;fruit,50,4.5,0;meat,110,7,0;vegetables,25,0,2;
-    fruit,30,0,3;vegetables,22,0,3;vegetables,25,0,4;seafood,100,5,0;seafood,200,10,0;seafood,200,7,2;
-    fruit,60,0,11;meat,110,7,0;vegetables,25,0,3;seafood,200,7,2;seafood,130,1.5,0;fruit,130,0,25;
-    meat,100,7,0;vegetables,30,0,5;fruit,50,0,11"""
-    return _foods_frame(rows)
-end
-
-# The rows of foods2.ipc.
-function _foods2_ipc_df()
-    rows = """
-    meat,101,8,0;vegetables,44,0.3,3;seafood,129,4,1;fruit,49,4.4,0;meat,95,4,0;vegetables,24,0,1;
-    fruit,123,0,24;fruit,59,0,9;fruit,27,0,2;vegetables,21,0,3;fruit,61,0,12;vegetables,26,0,4;
-    seafood,146,6,2;vegetables,23,0,2;fruit,51,1,13;meat,111,8,2;seafood,104,4,1;meat,123,12,0;
-    seafood,201,8,4;vegetables,35,1,7;vegetables,21,1,3;seafood,133,1.6,1;meat,110,5,0;seafood,192,6,0;
-    seafood,142,4,0;fruit,31,0,4;seafood,194,12,1"""
-    return _foods_frame(rows)
-end
-
-function _foods_frame(rows)
-    fields = [split(strip(r), ",") for r in split(rows, ";")]
-    return DataFrame(
-        (;
-            category = [String(f[1]) for f in fields], calories = [parse(Int, f[2]) for f in fields],
-            fats_g = [parse(Float64, f[3]) for f in fields], sugars_g = [parse(Int, f[4]) for f in fields],
-        )
-    )
-end
-
 """A directory with foods1.ipc and foods2.ipc."""
 function _foods_ipc_dir()
     dir = mktempdir()
-    write_ipc(joinpath(dir, "foods1.ipc"), _foods1_ipc_df())
-    write_ipc(joinpath(dir, "foods2.ipc"), _foods2_ipc_df())
+    write_ipc(joinpath(dir, "foods1.ipc"), foods1())
+    write_ipc(joinpath(dir, "foods2.ipc"), foods2())
     return dir
 end
 
@@ -146,7 +114,7 @@ end
 
     out = collect(scan_ipc(dir))
     @test size(out) == (54, 4)
-    @test out == concat([_foods1_ipc_df(), _foods2_ipc_df()])
+    @test out == concat([foods1(), foods2()])
 end
 
 # `POLARS_FORCE_ASYNC`, which upstream sets, is an internal switch of polars and isn't varied.
@@ -154,7 +122,7 @@ end
 @testset "scan_ipc verbs agree with the eager frame" begin
     dir = _foods_ipc_dir()
     path = joinpath(dir, "foods1.ipc")
-    df = _foods1_ipc_df()
+    df = foods1()
     lf = scan_ipc(path)
     @test collect(head(lf, 1)) == DataFrame((; category = ["vegetables"], calories = [45], fats_g = [0.5], sugars_g = [2]))
     @test collect(select(lf, len())) == DataFrame((; len = [27]))
@@ -216,7 +184,7 @@ end
 
 @testset "scan_ipc: cache and rechunk don't change the result" begin
     dir = _foods_ipc_dir()
-    want = concat([_foods1_ipc_df(), _foods2_ipc_df()])
+    want = concat([foods1(), foods2()])
     for flag in (false, true), kw in ((; cache = flag), (; rechunk = flag))
         @test collect(scan_ipc(dir; kw...)) == want
     end

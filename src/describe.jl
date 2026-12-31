@@ -24,7 +24,7 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
         throw(ArgumentError("cannot describe a frame that has a column named \"statistic\", rename it first"))
     percentiles = sort!(vec(collect(Float64, something(percentiles, Float64[]))))
     all(p -> 0 <= p <= 1, percentiles) || throw(ArgumentError("percentiles must be between 0 and 1"))
-    text = _names_of(select(lf, Selectors.string())) # and no Categoricals or Enums, which are `String`s too in Julia
+    text = Set(_column_names(select(lf, Selectors.string()))) # and no Categoricals or Enums, which are `String`s too in Julia
     statistics = ["count"; "null_count"; "mean"; "std"; "min"; [_percent(p) for p in percentiles]; "max"]
 
     exprs, sorted = Expr[], Expr[]
@@ -63,7 +63,6 @@ describe(df::DataFrame; options...) = describe(lazy(df); options...)
 describe(series::Series; options...) =
     filter(describe(select(DataFrame([series]), alias(col("*"), "value")); options...), is_not_null(col("value")))
 
-_names_of(lf::LazyFrame) = Set{String}(String(name) for name in collect_schema(lf).names)
 _optional(f, ::Type{T}, values) where {T} = Union{Missing, T}[x === missing ? missing : f(x) for x in values]
 
 function _percent(p)

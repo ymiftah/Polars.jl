@@ -1,7 +1,6 @@
 # Ports of py-polars' operations/test_join_asof.py. `allow_exact_matches` is `allow_eq` here.
 
-_asof_cols(df) = NamedTuple{Tuple(Symbol.(Polars.names(df)))}(Tuple(collect(df[n]) for n in Polars.names(df)))
-_asof_same(df, expected::NamedTuple) = isequal(_asof_cols(df), expected)
+_asof_same(df, expected::NamedTuple) = isequal(columns_of(df), expected)
 
 # py-polars: operations/test_join_asof.py::test_join_asof_mismatched_dtypes
 @testset "asof join key dtype mismatch raises" begin
@@ -28,7 +27,7 @@ end
     by_list = join_asof(df1, df2, "n"; by = ["id1", "id2"])
     @test isequal(collect(by_list["y"]), [missing, "B", "C", "D", "E", "F"])
     by_lr = join_asof(df1, df2, "n"; by_left = ["id1", "id2"], by_right = ["id1", "id2"])
-    @test _asof_same(by_lr, _asof_cols(by_list))
+    @test _asof_same(by_lr, columns_of(by_list))
 end
 
 # py-polars: operations/test_join_asof.py::test_raise_invalid_by_arg_13020

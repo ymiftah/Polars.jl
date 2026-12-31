@@ -3,7 +3,7 @@
     @test v == v"0.55.2"
 end
 
-@testset "PolarsError (Julia-side P2.3)" begin
+@testset "PolarsError" begin
     # FFI errors (via `polars_error`) raise an exported `PolarsError` carrying the raw polars-side
     # message unmodified, so callers can `catch` a polars-originated failure (a bad column name, an
     # unencodable cast, ...) specifically, rather than a plain `ErrorException` indistinguishable

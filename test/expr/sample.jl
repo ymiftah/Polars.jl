@@ -47,7 +47,7 @@ end
 
 @testset "Polars.sample" begin
     df = DataFrame((; a = [1, 3, 8, 8, 2, 1, 3]))
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
     a = col("a")
 
     # It is `sample_n` or `sample_frac`, so the values are those of py-polars 1.43.2 with the same seed.
@@ -69,7 +69,7 @@ end
 @testset "the same sample as in Python" begin
     df = DataFrame((; a = 0:9))
     a = col("a")
-    column(e) = collect(select(df, alias(e, "r"))["r"])
+    column(e) = values_of(df, e)
     @test column(sample_n(a, 4; seed = 1)) == [9, 5, 0, 7] == column(a |> sample_n(4; seed = 1))
     @test column(sample_n(a, 4; seed = 1, shuffle = false)) == [0, 5, 7, 9]
     @test column(sample_n(a, 4; seed = 1, with_replacement = true)) == [8, 7, 1, 7]

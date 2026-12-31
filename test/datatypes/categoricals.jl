@@ -6,7 +6,6 @@ _cat_frame(cats...; rest...) = with_columns(
     DataFrame((; rest...)), [cast_categorical(col(String(c))) for c in cats]...
 )
 _cat_col(df, name) = collect(df[name])
-_cat_eval(df, expr) = collect(select(df, alias(expr, "r"))["r"])
 
 # Enum columns can only be made by `Polars.cut`, whose labels are the categories in order: the
 # integer `i` (from 0) becomes `labels[i + 1]`.
@@ -108,7 +107,7 @@ end
     # py-polars: datatypes/test_categorical.py::test_sort_categorical_retain_none
     df = _cat_frame(:e; e = ["foo", missing, "bar", "ham", missing])
     out = with_columns(df, sort(col("e")))
-    @test _cat_eval(out, null_count(col("e"))) == _cat_eval(df, null_count(col("e"))) == [2]
+    @test values_of(out, null_count(col("e"))) == values_of(df, null_count(col("e"))) == [2]
     @test isequal(_cat_col(out, "e"), [missing, missing, "bar", "foo", "ham"])
 
     # py-polars: datatypes/test_categorical.py::test_cat_append_lexical_sorted_flag
@@ -131,7 +130,7 @@ end
         @test _cat_names(out) == ["cats"]
     end
     s = _cat_frame(:s; s = ["a", "c", "a", "b", "a"])
-    @test _cat_eval(s, sort(col("s"))) == ["a", "a", "a", "b", "c"]
+    @test values_of(s, sort(col("s"))) == ["a", "a", "a", "b", "c"]
 
     # py-polars: operations/namespaces/test_categorical.py::test_categorical_lexical_ordering_after_concat
     ldf1 = lazy(_cat_frame(:key2; key1 = [8, 5], key2 = ["fox", "baz"]))
@@ -153,60 +152,60 @@ end
                 (:eq, [true, true, true, false, missing, missing]),
                 (:ne, [false, false, false, true, missing, missing]),
             ], rhs in (col("t"), cast(col("t"), String))
-        @test isequal(_cat_eval(df, _CAT_OPS[op](col("s"), rhs)), expected)
+        @test isequal(values_of(df, _CAT_OPS[op](col("s"), rhs)), expected)
     end
 
     # py-polars: datatypes/test_categorical.py::test_categorical_equality_global_fastpath
     d = cast_categorical(lit("d"))
     for (op, value) in [(:eq, false), (:ne, true)], rhs in (d, cast(d, String))
         @test isequal(
-            _cat_eval(df, _CAT_OPS[op](col("s"), rhs)),
+            values_of(df, _CAT_OPS[op](col("s"), rhs)),
             [value, value, value, value, missing, missing]
         )
     end
 
     # py-polars: datatypes/test_categorical.py::test_categorical_global_ordering
     df = _cat_frame(:s, :t; s = ["z", "b", "c", "c", "a"], t = ["a", "b", "c", "a", "c"])
-    @test _cat_eval(df, Base.lt(col("s"), col("t"))) == [false, false, false, false, true]
-    @test _cat_eval(df, Base.lt(cast_categorical(col("s")), cast_categorical(col("t")))) ==
+    @test values_of(df, Base.lt(col("s"), col("t"))) == [false, false, false, false, true]
+    @test values_of(df, Base.lt(cast_categorical(col("s")), cast_categorical(col("t")))) ==
         [false, false, false, false, true]
 
     # py-polars: datatypes/test_categorical.py::test_categorical_global_ordering_broadcast_rhs
     df = _cat_frame(:s; s = ["c", "a", "b"])
     a = cast_categorical(lit("a"))
     for rhs in (a, cast(a, String))
-        @test _cat_eval(df, col("s") <= rhs) == [false, true, false]
+        @test values_of(df, col("s") <= rhs) == [false, true, false]
     end
 
     # py-polars: datatypes/test_categorical.py::test_categorical_global_ordering_broadcast_lhs
     b = cast_categorical(lit("b"))
     for rhs in (col("s"), cast(col("s"), String))
-        @test _cat_eval(df, Base.lt(b, rhs)) == [true, false, false]
+        @test values_of(df, Base.lt(b, rhs)) == [true, false, false]
     end
 
     # py-polars: datatypes/test_categorical.py::test_categorical_ordering
     df = _cat_frame(
         :s, :t; s = ["a", "b", "c", "c", "a", "b"], t = ["a", "b", "c", "a", "c", "b"]
     )
-    @test _cat_eval(df, Base.lt(col("s"), col("t"))) == [false, false, false, false, true, false]
+    @test values_of(df, Base.lt(col("s"), col("t"))) == [false, false, false, false, true, false]
 
     df = _cat_frame(
         :s; s = [missing, "a", "b", "c", "b", "a"], t = [missing, "a", "b", "c", "c", "b"]
     )
     # py-polars: datatypes/test_categorical.py::test_compare_categorical
-    @test isequal(_cat_eval(df, Base.lt(col("s"), col("t"))), [missing, false, false, false, true, true])
+    @test isequal(values_of(df, Base.lt(col("s"), col("t"))), [missing, false, false, false, true, true])
 
     # py-polars: datatypes/test_categorical.py::test_compare_categorical_single
-    @test isequal(_cat_eval(df, Base.lt(col("s"), "b")), [missing, true, false, false, false, true])
+    @test isequal(values_of(df, Base.lt(col("s"), "b")), [missing, true, false, false, false, true])
 
     # py-polars: datatypes/test_categorical.py::test_compare_categorical_single_non_existent
     for (op, value) in [(:lt, true), (:eq, false)], rhs in (lit("d"), cast_categorical(lit("d")))
-        @test isequal(_cat_eval(df, _CAT_OPS[op](col("s"), rhs)), [missing; fill(value, 5)])
+        @test isequal(values_of(df, _CAT_OPS[op](col("s"), rhs)), [missing; fill(value, 5)])
     end
 
     # py-polars: datatypes/test_categorical.py::test_compare_categorical_single_none
     for rhs in (cast_categorical(lit(missing)), cast(lit(missing), String))
-        out = _cat_eval(df, col("s") == rhs)
+        out = values_of(df, col("s") == rhs)
         @test length(out) == 6 && all(ismissing, out)
     end
 
@@ -218,10 +217,10 @@ end
 
     # py-polars: datatypes/test_categorical.py::test_categorical_prefill
     a = _cat_frame(:a; a = ["a"])
-    @test _cat_eval(a, Base.lt(col("a"), "a")) == [false]
-    @test _cat_eval(a, unique(col("a"))) == ["a"]
+    @test values_of(a, Base.lt(col("a"), "a")) == [false]
+    @test values_of(a, unique(col("a"))) == ["a"]
     s = _cat_frame(:s; s = ["1", "2", "3"], m = [true, false, true])
-    @test _cat_eval(filter(s, col("m")), n_unique(col("s"))) == [2]
+    @test values_of(filter(s, col("m")), n_unique(col("s"))) == [2]
 end
 
 @testset "Categorical literals, nulls and fill_null" begin
@@ -267,12 +266,12 @@ end
 
     # py-polars: datatypes/test_categorical.py::test_categorical_cast_from_invalid_int
     # The codes are those of the global categories here, so the invalid ones are chosen far out.
-    code = only(_cat_eval(_cat_frame(:a; a = ["test"]), to_physical(col("a"))))
+    code = only(values_of(_cat_frame(:a; a = ["test"]), to_physical(col("a"))))
     codes = Int64[code, 3_000_000_000, 4_000_000_000, 4_100_000_000]
     @test_throws PolarsError select(DataFrame((; a = codes)), cast_categorical(col("a")))
     out = select(DataFrame((; a = codes)), cast_categorical(col("a"); strict = false))
     @test isequal(_cat_col(out, "a"), ["test", missing, missing, missing])
-    @test _cat_eval(out, null_count(col("a"))) == [3]
+    @test values_of(out, null_count(col("a"))) == [3]
     @test _cat_names(out) == ["a"]
 end
 
@@ -284,7 +283,7 @@ end
 
     # py-polars: datatypes/test_categorical.py::test_categorical_update_lengths
     out = concat([_cat_frame(:s; s = ["", ""]), _cat_frame(:s; s = [missing, "", ""])])
-    @test _cat_eval(out, null_count(col("s"))) == [1]
+    @test values_of(out, null_count(col("s"))) == [1]
     @test size(out) == (5, 1)
 
     # py-polars: datatypes/test_categorical.py::test_categorical_zip_append, ::test_categorical_zip_extend
@@ -308,7 +307,7 @@ end
     out = vstack(_cat_frame(:a; a = ["a", "b", "c"]), _cat_frame(:a; a = ["d", "e", "f"]))
     @test _cat_col(out, "a") == ["a", "b", "c", "d", "e", "f"]
     @test _cat_names(out) == ["a"]
-    @test _cat_eval(out, sort(unique(col("a")))) == ["a", "b", "c", "d", "e", "f"]
+    @test values_of(out, sort(unique(col("a")))) == ["a", "b", "c", "d", "e", "f"]
 
     # py-polars: datatypes/test_categorical.py::test_cat_preserve_lexical_ordering_on_clear
     out = slice(_cat_frame(:a; a = ["a", "b"]), 0, 0)
@@ -348,8 +347,8 @@ end
 
     # py-polars: datatypes/test_categorical.py::test_categorical_unique
     s = _cat_frame(:s; s = ["a", "b", missing])
-    @test _cat_eval(s, n_unique(col("s"))) == [3]
-    @test isequal(_cat_eval(s, sort(unique(col("s")))), [missing, "a", "b"])
+    @test values_of(s, n_unique(col("s"))) == [3]
+    @test isequal(values_of(s, sort(unique(col("s")))), [missing, "a", "b"])
 
     # py-polars: datatypes/test_categorical.py::test_categorical_unique_20539
     df = _cat_frame(:letter; number = [1, 1, 2, 2, 3], letter = ["a", "b", "b", "c", "c"])
@@ -369,7 +368,7 @@ end
         :colB; colB = ["1", "2", "3", "4", "5", "5", "5", "5"],
         m = [true, false, true, true, false, true, true, true],
     )
-    @test _cat_eval(filter(df, col("m")), n_unique(col("colB"))) == [4]
+    @test values_of(filter(df, col("m")), n_unique(col("colB"))) == [4]
 
     # py-polars: datatypes/test_categorical.py::test_categorical_min_max
     lf = lazy(_cat_frame(:b; b = ["foo", "bar"]))
@@ -489,11 +488,11 @@ end
     # py-polars: datatypes/test_categories.py::test_categories_lookup
     vals = ["foo", "bar", missing, "moo", "bar", "moo", "foo", missing]
     df = _cat_frame(:x; x = vals)
-    codes = _cat_eval(df, to_physical(col("x")))
-    @test isequal(codes, _cat_eval(df, cast(col("x"), UInt32)))
+    codes = values_of(df, to_physical(col("x")))
+    @test isequal(codes, values_of(df, cast(col("x"), UInt32)))
     @test isequal(codes[[2, 4, 7, 3]], [codes[5], codes[6], codes[1], missing])
     @test allunique(codes[[1, 2, 4]])
-    @test isequal(_cat_eval(df, cast(col("x"), String)), vals)
+    @test isequal(values_of(df, cast(col("x"), String)), vals)
 end
 
 @testset "to_physical of Categorical and Enum values" begin
@@ -501,13 +500,13 @@ end
 
     # py-polars: operations/namespaces/test_categorical.py::test_cat_to_from_physical
     df = _cat_frame(:a; a = values)
-    codes = _cat_eval(df, to_physical(col("a")))
+    codes = values_of(df, to_physical(col("a")))
     @test eltype(codes) == Union{Missing, UInt32}
-    @test isequal(codes, _cat_eval(df, cast(col("a"), UInt32)))
+    @test isequal(codes, values_of(df, cast(col("a"), UInt32)))
     @test codes[1] == codes[3] && allunique(codes[[1, 2, 4]]) && ismissing(codes[5])
     df = _enum_frame([1, 0, 1, 2, missing], ["barfoo", "foobar", "x"]; name = "a")
     @test isequal(_cat_col(df, "a"), values)
-    codes = _cat_eval(df, to_physical(col("a")))
+    codes = values_of(df, to_physical(col("a")))
     @test eltype(codes) == Union{Missing, UInt8}
     @test isequal(codes, [1, 0, 1, 2, missing])
 end
@@ -517,14 +516,14 @@ end
     enum = _enum_frame([missing, 0, 1, 2], abc)
 
     # py-polars: datatypes/test_enum.py::test_enum_creation
-    @test _cat_eval(enum, null_count(col("s"))) == [1]
+    @test values_of(enum, null_count(col("s"))) == [1]
     @test size(enum) == (4, 1)
 
     # py-polars: datatypes/test_enum.py::test_equality_of_two_separately_constructed_enums
     again = _enum_frame([missing, 0, 1, 2], abc)
     @test enum == again
     both = hstack(enum, [get_column(_enum_frame([missing, 0, 1, 2], abc; name = "t"), "t")])
-    @test isequal(_cat_eval(both, col("s") == col("t")), [missing, true, true, true])
+    @test isequal(values_of(both, col("s") == col("t")), [missing, true, true, true])
 
     # py-polars: datatypes/test_enum.py::test_casting_from_an_enum_to_local, ::test_casting_from_an_enum_to_global
     out = select(enum, cast_categorical(col("s")))
@@ -536,7 +535,7 @@ end
     other = _enum_frame([2, 0, 1, 2], abc)
     for out in (vstack(enum, other), concat([enum, other]))
         @test isequal(_cat_col(out, "s"), [missing, "a", "b", "c", "c", "a", "b", "c"])
-        @test _cat_eval(out, to_physical(col("s")))[2:end] == [0, 1, 2, 2, 0, 1, 2]
+        @test values_of(out, to_physical(col("s")))[2:end] == [0, 1, 2, 2, 0, 1, 2]
     end
 
     # py-polars: datatypes/test_enum.py::test_append_to_an_enum_with_new_category
@@ -556,7 +555,7 @@ end
         @test isequal(
             _cat_col(out, "s"), [[missing, "a"], ["b", "c"], ["c", "d"], ["a", missing]]
         )
-        codes = _cat_eval(explode(out, "s"), to_physical(col("s")))
+        codes = values_of(explode(out, "s"), to_physical(col("s")))
         @test isequal(codes, [missing, 0, 1, 2, 2, 3, 0, missing])
     end
 
@@ -567,20 +566,20 @@ end
     out = sort(agg(group_by(df, col("a")), col("c")), "a")
     @test _cat_col(out, "c") ==
         [[(b = "Y", a = 1), (b = "Z", a = 1)], [(b = "Z", a = 2), (b = "Y", a = 2)]]
-    codes = _cat_eval(explode(out, "c"), to_physical(Structs.field_by_name(col("c"), "b")))
+    codes = values_of(explode(out, "c"), to_physical(Structs.field_by_name(col("c"), "b")))
     @test codes == [1, 0, 0, 1]
 
     other = _enum_frame([missing, 2, 1, 2], abc; name = "t")
     df = hstack(enum, [get_column(other, "t")])
     # py-polars: datatypes/test_enum.py::test_equality_enum
     for (op, expected) in [(:lt, [missing, true, false, false]), (:eq, [missing, false, true, true])], rhs in (col("t"), cast(col("t"), String))
-        @test isequal(_cat_eval(df, _CAT_OPS[op](col("s"), rhs)), expected)
+        @test isequal(values_of(df, _CAT_OPS[op](col("s"), rhs)), expected)
     end
 
     # py-polars: datatypes/test_enum.py::test_compare_enum_str_single
     levels = _enum_frame([missing, 2, 1, 0], ["LOW", "MEDIUM", "HIGH"])
     for (op, expected) in [(:lt, [missing, false, false, true]), (:eq, [missing, false, true, false])]
-        @test isequal(_cat_eval(levels, _CAT_OPS[op](col("s"), "MEDIUM")), expected)
+        @test isequal(values_of(levels, _CAT_OPS[op](col("s"), "MEDIUM")), expected)
     end
 
     # py-polars: datatypes/test_enum.py::test_compare_enum_str_single_raise, ::test_compare_enum_str_raise
@@ -604,9 +603,9 @@ end
     out = agg(group_by(df, col("group"); maintain_order = true), col("test"))
     out = select(out, alias(Lists.max(col("test")), "a"), alias(Lists.min(col("test")), "b"))
     @test (_cat_col(out, "a"), _cat_col(out, "b")) == (["X", "Y"], ["X", "Z"])
-    @test _cat_eval(out, to_physical(col("a"))) == [0, 2]
-    @test _cat_eval(out, to_physical(col("b"))) == [0, 1]
-    @test eltype(_cat_eval(out, to_physical(col("a")))) <: Union{Missing, UInt8}
+    @test values_of(out, to_physical(col("a"))) == [0, 2]
+    @test values_of(out, to_physical(col("b"))) == [0, 1]
+    @test eltype(values_of(out, to_physical(col("a")))) <: Union{Missing, UInt8}
 
     # py-polars: datatypes/test_enum.py::test_roundtrip_enum_parquet
     path = joinpath(mktempdir(), "e.parquet")
@@ -625,40 +624,40 @@ end
 
 # py-polars: operations/namespaces/test_categorical.py
 @testset "Categoricals" begin
-    values_of(expr, values; kwargs...) = collect(select(select(DataFrame((; a = values)), cast_categorical(col("a"))), expr)["a"])
+    cut_of(expr, values; kwargs...) = collect(select(select(DataFrame((; a = values)), cast_categorical(col("a"))), expr)["a"])
     a = col("a")
 
     # ::test_cat_len_bytes, ::test_cat_len_chars
     words = ["Café", missing, "Café", "345", "東京"]
-    @test isequal(values_of(Categoricals.len_bytes(a), words), [5, missing, 5, 3, 6])
-    @test isequal(values_of(Categoricals.len_chars(a), words), [4, missing, 4, 3, 2])
+    @test isequal(cut_of(Categoricals.len_bytes(a), words), [5, missing, 5, 3, 6])
+    @test isequal(cut_of(Categoricals.len_chars(a), words), [4, missing, 4, 3, 2])
     df = with_columns(DataFrame((; key = repeat([1, 2]; inner = 5), a = [words; words])), cast_categorical(a))
     lengths = agg(group_by(df, "key"; maintain_order = true), Categoricals.len_bytes(a))
     @test isequal(collect(explode(lengths, "a")["a"]), repeat([5, missing, 5, 3, 6], 2))
 
     # ::test_starts_ends_with
     words = ["hamburger_with_tomatoes", "nuts", "nuts", "lollypop", missing]
-    @test isequal(values_of(Categoricals.ends_with(a, "pop"), words), [false, false, false, true, missing])
-    @test isequal(values_of(a |> Categoricals.ends_with("pop"), words), [false, false, false, true, missing])
-    @test isequal(values_of(Categoricals.starts_with(a, "nu"), words), [false, true, true, false, missing])
-    @test isequal(values_of(a |> Categoricals.starts_with("ham"), words), [true, false, false, false, missing])
+    @test isequal(cut_of(Categoricals.ends_with(a, "pop"), words), [false, false, false, true, missing])
+    @test isequal(cut_of(a |> Categoricals.ends_with("pop"), words), [false, false, false, true, missing])
+    @test isequal(cut_of(Categoricals.starts_with(a, "nu"), words), [false, true, true, false, missing])
+    @test isequal(cut_of(a |> Categoricals.starts_with("ham"), words), [true, false, false, false, missing])
 
     # ::test_cat_slice
     words = ["foobar", "barfoo", "foobar", "x", missing]
-    @test isequal(values_of(Categoricals.slice(a, -3), words), ["bar", "foo", "bar", "x", missing])
-    @test isequal(values_of(a |> Categoricals.slice(-3), words), ["bar", "foo", "bar", "x", missing])
-    @test isequal(values_of(Categoricals.slice(a, 2, 4), words), ["obar", "rfoo", "obar", "", missing])
-    @test isequal(values_of(a |> Categoricals.slice(2, 1), words), ["o", "r", "o", "", missing])
+    @test isequal(cut_of(Categoricals.slice(a, -3), words), ["bar", "foo", "bar", "x", missing])
+    @test isequal(cut_of(a |> Categoricals.slice(-3), words), ["bar", "foo", "bar", "x", missing])
+    @test isequal(cut_of(Categoricals.slice(a, 2, 4), words), ["obar", "rfoo", "obar", "", missing])
+    @test isequal(cut_of(a |> Categoricals.slice(2, 1), words), ["o", "r", "o", "", missing])
 
     # ::test_categorical_get_categories_deprecated: also those of other columns
-    @test values_of(Categoricals.get_categories(a), ["foo", "bar", "foo", "foo", "ham"]) ⊇ ["foo", "bar", "ham"]
+    @test cut_of(Categoricals.get_categories(a), ["foo", "bar", "foo", "foo", "ham"]) ⊇ ["foo", "bar", "ham"]
 
     # ::test_cat_to_from_physical
     enum = _enum_frame([1, 0, 1, 2], ["barfoo", "foobar", "x"]; name = "a")
     @test collect(select(enum, Categoricals.physical(a))["a"]) == [1, 0, 1, 2]
     @test collect(select(enum, Categoricals.len_chars(a))["a"]) == [6, 6, 6, 1]
     @test collect(select(enum, Categoricals.get_categories(a))["a"]) == ["barfoo", "foobar", "x"]
-    codes = values_of(Categoricals.physical(a), words)
+    codes = cut_of(Categoricals.physical(a), words)
     @test eltype(codes) == Union{Missing, UInt32}
     @test codes[1] == codes[3] != codes[2] && ismissing(codes[5])
 

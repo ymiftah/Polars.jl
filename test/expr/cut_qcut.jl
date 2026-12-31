@@ -68,10 +68,6 @@ end
 @testset "qcut: NaN dropped from breakpoint computation, propagates as missing (py-polars test_qcut_nan_input_values)" begin
     df = DataFrame((; a = [1.0, 2.0, 3.0, 4.0, NaN]))
 
-    # polars-ops 0.55.2 fixed the panic from the previous divergence noted here (a None-unwrap in
-    # cut.rs on NaN input, polars-ops-0.54.4 src/series/ops/cut.rs:206): NaN is now dropped before
-    # computing breakpoints and the NaN row comes back null, matching upstream's documented
-    # behavior.
     r = select(df, alias(qcut(col("a"), [0.5, 1.0]), "a"))
     @test isequal(collect(r[:a]), ["(-inf, 2.5]", "(-inf, 2.5]", "(2.5, 4]", "(2.5, 4]", missing])
 end

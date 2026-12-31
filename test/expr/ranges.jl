@@ -361,7 +361,7 @@ end
 
 @testset "int_ranges" begin
     df = DataFrame((; s = [0, 1, 5, missing, 3], e = [3, 1, 2, 4, missing], st = [1, 1, -1, 1, 2]))
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
 
     # py-polars: functions/range/test_int_range.py::test_int_ranges, ::test_int_ranges_broadcasting, with a
     # null, an empty range and a negative step

@@ -1,8 +1,7 @@
 # Queries that upstream's optimizer rewrites: common subexpressions, joins, order observability and
 # sort collapse.
 
-_opt_cols(df::DataFrame) = NamedTuple(Symbol(n) => collect(df[n]) for n in names(df))
-_opt_cols(lf::Polars.LazyFrame) = _opt_cols(collect(lf))
+columns_of(lf::Polars.LazyFrame) = columns_of(collect(lf))
 
 # Without these options the rows can come out in the same order all the same, but the plan tells.
 @testset "$name: the plan shows $option, by default $default" for (name, query, option, default) in (
@@ -32,7 +31,7 @@ end
     expr = map_elements(x -> 2x + 1, col("a"); return_type = Int64)
     q = with_columns(lazy(DataFrame((; a = [10], b = [10]))), alias(expr * 10, "a"), alias(expr * 100, "b"))
     @test occursin("__POLARS_CSER", explain(q))
-    @test _opt_cols(q) == (; a = [210], b = [2100])
+    @test columns_of(q) == (; a = [210], b = [2100])
 end
 
 @testset "joins made from cross joins and filters" begin
@@ -49,7 +48,7 @@ end
 @testset "slice of an expression with a missing length" begin
     # py-polars: lazyframe/test_optimizations.py::test_slice_pushdown_expr_create_ir_slice_offset_correction_26592
     lf = lazy(DataFrame((; a = [0, 1, 2, 3, 4])))
-    @test _opt_cols(select(lf, slice(col("a"), 2, missing))) == (; a = [2, 3, 4])
+    @test columns_of(select(lf, slice(col("a"), 2, missing))) == (; a = [2, 3, 4])
 end
 
 @testset "order sensitivity of group_by keys and sort keys" begin

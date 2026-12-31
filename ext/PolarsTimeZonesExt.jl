@@ -59,25 +59,8 @@ function Polars._result_ptr(values::Vector{T}) where {T <: Union{Missing, ZonedD
     return Polars._result_ptr(Series("result", copy(values)))
 end
 
-function Polars.load_value(value::Polars.Value{ZonedDateTime})
-    # Same guard every `load_value` method in src/value.jl carries, and required for the same
-    # reason (see the comment on the `Dates.Period` method there): a null in a schema-typed slot
-    # still reports its real dtype, so without this `polars_value_datetime_get` fails with
-    # "value is not of type datetime" instead of yielding `missing`.
-    Polars.polars_value_type(value) == Polars.PolarsValueTypeNull && return missing
-
-    v = Polars.polars_value_datetime_get(value)
-
-    tu = Polars.polars_value_time_unit(value)
-    naive_utc = if tu == Polars.PolarsTimeUnitNanosecond
-        Polars._since_epoch(Dates.Nanosecond(v))
-    elseif tu == Polars.PolarsTimeUnitMicrosecond
-        Polars._since_epoch(Dates.Microsecond(v))
-    elseif tu == Polars.PolarsTimeUnitMillisecond
-        Polars._since_epoch(Dates.Millisecond(v))
-    else
-        error("invalid datetime")
-    end
+function Polars._load_value(value::Polars.Value{ZonedDateTime})
+    naive_utc = Polars._since_epoch(Polars._period(value, Polars.polars_value_datetime_get(value)))
 
     # `polars_value_time_zone` returns a pointer into `value`'s Rust-owned memory; `unsafe_string`
     # is itself an allocating call (a GC point), so the whole borrow must stay inside one

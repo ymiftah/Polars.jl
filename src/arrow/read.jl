@@ -2,7 +2,7 @@
 #
 # The opposite direction of arrow/write.jl. Ownership flips here: Rust/Arrow
 # owns the exported buffers, so `ExportedArray` defers/guards the `release` callback instead of
-# eagerly building one. See plans/zero_copy_rust_to_julia.md for the full design rationale.
+# eagerly building one.
 
 using .API:
     ArrowArray as CArrowArray,
@@ -112,17 +112,25 @@ logical position `i` -- one bit per value, least significant bit first.
     return Bool((byte >> (i % 8)) & 0x01)
 end
 
-const _NUMERIC_FORMATS = Dict{String, DataType}(
-    "c" => Int8, "C" => UInt8,
-    "s" => Int16, "S" => UInt16,
-    "i" => Int32, "I" => UInt32,
-    "l" => Int64, "L" => UInt64,
-    "_pli128" => Int128, "_plu128" => UInt128,
-    "e" => Float16, "f" => Float32, "g" => Float64,
-)
+"""The validity bitmap of an array, null if every row is valid."""
+_validity(ca::CArrowArray) =
+    ca.null_count == 0 ? Ptr{UInt8}(C_NULL) : Ptr{UInt8}(unsafe_load(ca.buffers, 1))
 
-"""The type whose values a column of this format stores as they are, or `nothing`."""
-_plain_type(fmt::String) = startswith(fmt, "d:") ? _decimal_type(fmt) : get(_NUMERIC_FORMATS, fmt, nothing)
+"""
+    _read_rows(row, ::Type{T}, ca::CArrowArray)
+
+One `row(i)::T` for each logical row of `ca`, `i` being its 0-based position in `ca`. `missing` for
+null rows, for which `row` isn't called.
+"""
+function _read_rows(row::F, ::Type{T}, ca::CArrowArray) where {F, T}
+    n, offset, validity = Int(ca.length), Int(ca.offset), _validity(ca)
+    (n == 0 || validity == C_NULL) && return T[row(i) for i in 0:(n - 1)]
+    out = Vector{Union{T, Missing}}(undef, n)
+    for i in 0:(n - 1)
+        out[i + 1] = isvalid(validity, offset + i) ? row(i) : missing
+    end
+    return out
+end
 
 """Exports `series`' data via `polars_series_export_carray` and wraps the result as an
 `ExportedArray`."""
@@ -257,37 +265,12 @@ function _read_numeric(
         return out
     end
 
-    validity_ptr = Ptr{UInt8}(bufs[1])
-    offset = Int(ca.offset)
-    out = Vector{Union{T, Missing}}(undef, n)
-    for i in 0:(n - 1)
-        out[i + 1] = isvalid(validity_ptr, offset + i) ? unsafe_load(data_ptr, i + 1) : missing
-    end
-    return out
+    return _read_rows(i -> unsafe_load(data_ptr, i + 1), T, ca)
 end
 
 function _read_bool(ca::CArrowArray, bufs::Vector)
-    n = Int(ca.length)
-    offset = Int(ca.offset)
-
-    n == 0 && return Bool[]
-
-    data_ptr = Ptr{UInt8}(bufs[2])
-
-    if ca.null_count == 0
-        out = Vector{Bool}(undef, n)
-        for i in 0:(n - 1)
-            out[i + 1] = isvalid(data_ptr, offset + i)
-        end
-        return out
-    end
-
-    validity_ptr = Ptr{UInt8}(bufs[1])
-    out = Vector{Union{Bool, Missing}}(undef, n)
-    for i in 0:(n - 1)
-        out[i + 1] = isvalid(validity_ptr, offset + i) ? isvalid(data_ptr, offset + i) : missing
-    end
-    return out
+    data, offset = Ptr{UInt8}(bufs[2]), Int(ca.offset)
+    return _read_rows(i -> isvalid(data, offset + i), Bool, ca)
 end
 
 """
@@ -298,28 +281,9 @@ transform into the logical Julia type `OutT` -- e.g. Arrow's "days/ns since epoc
 `Date`/`DateTime`/`Period`. Always copies (no zero-copy variant: the logical and physical
 representations differ in width/shape).
 """
-function _read_transformed(::Type{OutT}, ::Type{RawT}, ca::CArrowArray, bufs::Vector, transform) where {OutT, RawT}
-    n = Int(ca.length)
-
-    n == 0 && return OutT[]
-
-    data_ptr = Ptr{RawT}(bufs[2]) + Int(ca.offset) * sizeof(RawT)
-
-    if ca.null_count == 0
-        out = Vector{OutT}(undef, n)
-        for i in 1:n
-            out[i] = transform(unsafe_load(data_ptr, i))
-        end
-        return out
-    end
-
-    validity_ptr = Ptr{UInt8}(bufs[1])
-    offset = Int(ca.offset)
-    out = Vector{Union{OutT, Missing}}(undef, n)
-    for i in 0:(n - 1)
-        out[i + 1] = isvalid(validity_ptr, offset + i) ? transform(unsafe_load(data_ptr, i + 1)) : missing
-    end
-    return out
+function _read_transformed(::Type{OutT}, ::Type{RawT}, ca::CArrowArray, bufs::Vector, transform::F) where {OutT, RawT, F}
+    data = Ptr{RawT}(bufs[2]) + Int(ca.offset) * sizeof(RawT)
+    return _read_rows(i -> transform(unsafe_load(data, i + 1)), OutT, ca)
 end
 
 """
@@ -373,35 +337,13 @@ doesn't need to consult -- each view's `(buffer_index, offset, length)` is self-
 never crosses a buffer boundary.
 """
 function _read_view(::Type{T}, ca::CArrowArray, bufs::Vector) where {T <: Union{String, Vector{UInt8}}}
-    n = Int(ca.length)
-
-    n == 0 && return T[]
-
-    views_ptr = Ptr{UInt8}(bufs[2])
+    views, offset = Ptr{UInt8}(bufs[2]), Int(ca.offset)
     n_data_buffers = Int(ca.n_buffers) - 3 # validity + views + the trailing sizes buffer
-    data_ptrs = Ptr{UInt8}[Ptr{UInt8}(bufs[2 + k]) for k in 1:n_data_buffers]
-    offset = Int(ca.offset)
-
-    if ca.null_count == 0
-        out = Vector{T}(undef, n)
-        for i in 0:(n - 1)
-            len, ptr = _view_bytes(views_ptr, offset + i, data_ptrs)
-            out[i + 1] = _materialize(T, ptr, len)
-        end
-        return out
+    data = Ptr{UInt8}[Ptr{UInt8}(bufs[2 + k]) for k in 1:n_data_buffers]
+    return _read_rows(T, ca) do i
+        len, ptr = _view_bytes(views, offset + i, data)
+        _materialize(T, ptr, len)
     end
-
-    validity_ptr = Ptr{UInt8}(bufs[1])
-    out = Vector{Union{T, Missing}}(undef, n)
-    for i in 0:(n - 1)
-        if isvalid(validity_ptr, offset + i)
-            len, ptr = _view_bytes(views_ptr, offset + i, data_ptrs)
-            out[i + 1] = _materialize(T, ptr, len)
-        else
-            out[i + 1] = missing
-        end
-    end
-    return out
 end
 
 """
@@ -414,36 +356,13 @@ formats `_read_view` handles -- see that docstring), but kept for robustness aga
 Arrow C Data Interface producer this path might one day see.
 """
 function _read_offset(::Type{T}, ::Type{OffT}, ca::CArrowArray, bufs::Vector) where {T <: Union{String, Vector{UInt8}}, OffT}
-    n = Int(ca.length)
-
-    n == 0 && return T[]
-
-    offsets_ptr = Ptr{OffT}(bufs[2]) + Int(ca.offset) * sizeof(OffT)
-    data_ptr = Ptr{UInt8}(bufs[3])
-
-    if ca.null_count == 0
-        out = Vector{T}(undef, n)
-        for i in 1:n
-            lo = unsafe_load(offsets_ptr, i)
-            hi = unsafe_load(offsets_ptr, i + 1)
-            out[i] = _materialize(T, data_ptr + lo, Int(hi - lo))
-        end
-        return out
+    ca.length == 0 && return T[] # it may come without any offsets
+    offsets = Ptr{OffT}(bufs[2]) + Int(ca.offset) * sizeof(OffT)
+    data = Ptr{UInt8}(bufs[3])
+    return _read_rows(T, ca) do i
+        start = unsafe_load(offsets, i + 1)
+        _materialize(T, data + start, Int(unsafe_load(offsets, i + 2) - start))
     end
-
-    validity_ptr = Ptr{UInt8}(bufs[1])
-    offset = Int(ca.offset)
-    out = Vector{Union{T, Missing}}(undef, n)
-    for i in 0:(n - 1)
-        if isvalid(validity_ptr, offset + i)
-            lo = unsafe_load(offsets_ptr, i + 1)
-            hi = unsafe_load(offsets_ptr, i + 2)
-            out[i + 1] = _materialize(T, data_ptr + lo, Int(hi - lo))
-        else
-            out[i + 1] = missing
-        end
-    end
-    return out
 end
 
 """
@@ -531,26 +450,6 @@ _rows(ca::CArrowArray, first::Int, n::Int) = CArrowArray(
     n, ca.null_count, ca.offset + first, ca.n_buffers, ca.n_children, ca.buffers, ca.children,
     ca.dictionary, ca.release, ca.private_data,
 )
-
-"""The validity bitmap of a List or Struct array, null if every row is valid."""
-_validity(ca::CArrowArray) =
-    ca.null_count == 0 ? Ptr{UInt8}(C_NULL) : Ptr{UInt8}(unsafe_load(ca.buffers, 1))
-
-"""
-    _read_rows(row, ::Type{T}, ca::CArrowArray)
-
-One `row(i)::T` for each logical row of `ca`, `i` being its 0-based position in `ca`. `missing` for
-null rows, for which `row` isn't called.
-"""
-function _read_rows(row::F, ::Type{T}, ca::CArrowArray) where {F, T}
-    n, offset, validity = Int(ca.length), Int(ca.offset), _validity(ca)
-    validity == C_NULL && return T[row(i) for i in 0:(n - 1)]
-    out = Vector{Union{T, Missing}}(undef, n)
-    for i in 0:(n - 1)
-        out[i + 1] = isvalid(validity, offset + i) ? row(i) : missing
-    end
-    return out
-end
 
 """Arrow's List/LargeList: row `i` is `data[offsets[i]:offsets[i + 1]]`, end excluded, 0-based."""
 function _read_list(::Type{OffT}, schema::CArrowSchema, ca::CArrowArray) where {OffT}

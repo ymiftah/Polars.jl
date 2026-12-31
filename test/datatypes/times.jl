@@ -41,7 +41,7 @@ end
     s = select(df, as_struct(col("t"), col("i")) |> alias("s"))
     @test collect(s[:s])[2].t == Time(1, 2, 3)
 
-    # list element -> polars_value_list_type reports Time
+    # element of a list
     l = select(df, implode(col("t")) |> alias("l"))
     @test collect(collect(l[:l])[1]) == times
 end

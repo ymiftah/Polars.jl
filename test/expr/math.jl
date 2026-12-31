@@ -14,7 +14,7 @@
     @test_throws ErrorException Base.round(col("x"); mode = :bogus)
 end
 
-@testset "clip_min / clip_max: single-sided clip, missing passes through (see plans/parity/gap_closure_scope.md)" begin
+@testset "clip_min / clip_max: single-sided clip, missing passes through" begin
     df = DataFrame((; a = Union{Missing, Int}[1, 5, 10, missing]))
 
     r_min = select(df, alias(clip_min(col("a"), 3), "n"))
@@ -136,9 +136,8 @@ end
     @test r_date[:p] == Int32[1, 0] # days since epoch
 
     # casting a categorical results in a UInt32 physical repr (upstream's exact assertion,
-    # `s.to_physical().dtype == pl.UInt32`, series/test_series.py::test_to_physical); this
-    # package has no `Enum` dtype (upstream's other to_physical case, Enum -> UInt8), so that half
-    # of the upstream test doesn't port -- see the parity note's Step 8 divergence entry
+    # `s.to_physical().dtype == pl.UInt32`, series/test_series.py::test_to_physical); the
+    # one of an Enum is in datatypes/enums.jl
     df_cat = DataFrame((; c = ["cat1", "cat2", "cat1"]))
     r_cat = select(df_cat, alias(cast_categorical(col("c")) |> to_physical, "p"))
     codes = collect(r_cat[:p])
@@ -237,7 +236,7 @@ end
     # py-polars docs: Expr.and_, Expr.or_
     df = DataFrame((; x = [5, 6, 7, 4, 8], y = [1.5, 2.5, 1.0, 4.0, -5.75], z = [-9, 2, -1, 4, 8]))
     x, y, z = col("x"), col("y"), col("z")
-    vals(e) = collect(select(df, alias(e, "r"))["r"])
+    vals(e) = values_of(df, e)
     all_of = reduce(and, [x >= z, y >= z, y == y, z <= x, y != x])
     @test vals(all_of) == [true, true, true, false, false]
     any_of = reduce(or, [x == y, x == y, y == z, cast(y, Int64) == z])
@@ -252,7 +251,7 @@ end
 
 @testset "names that Julia has for functions of polars" begin
     df = DataFrame((; x = [8.0, 1.0, 2.0]))
-    values(e) = collect(select(df, alias(e, "r"))["r"])
+    values(e) = values_of(df, e)
     @test values(maximum(col("x"))) == [8] && values(minimum(col("x"))) == [1]
     @test values(col("x") |> maximum) == [8]
     @test values(log2(col("x"))) == [3, 0, 1] == values(log(2, col("x")))

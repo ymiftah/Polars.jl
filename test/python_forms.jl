@@ -10,7 +10,7 @@
         )
     )
     a, b, n, l = col("a"), col("b"), col("n"), col("l")
-    result(e) = collect(select(df, alias(e, "r"))["r"])
+    result(e) = values_of(df, e)
     for (with_name, with_expr) in (
             a - "b" => a - b, a * "b" => a * b, "a" * b => a * b, a / "b" => a / b, fld(a, "b") => fld(a, b),
             mod(a, "b") => mod(a, b), a^"n" => a^n, col("flag") & "flag" => col("flag") & col("flag"),
@@ -33,7 +33,7 @@
     end
     # next to these, it is a value
     strings = DataFrame((; s = ["a", "b", missing], a = ["x", "x", "x"]))
-    text(e) = collect(select(strings, alias(e, "r"))["r"])
+    text(e) = values_of(strings, e)
     s = col("s")
     @test isequal(text(s + "a"), ["aa", "ba", missing])
     @test isequal(text(s == "a"), [true, false, missing])
@@ -145,7 +145,7 @@ end
 @testset "arguments by position" begin
     df = DataFrame((; s = ["a", "bcd"], t = [DateTime(2024), DateTime(2024, 1, 2)], day = ["01.02.2024", "x"]))
     s, t = col("s"), col("t")
-    column(e) = collect(select(df, alias(e, "r"))["r"])
+    column(e) = values_of(df, e)
     for fill in ("*", '*')
         @test column(Strings.pad_start(s, 3, fill)) == ["**a", "bcd"] == column(s |> Strings.pad_start(3, fill))
         @test column(Strings.pad_end(s, 3, fill)) == ["a**", "bcd"] == column(Strings.pad_end(s, 3; fill_char = fill))
@@ -248,7 +248,7 @@ end
 @testset "arguments in the order of Python" begin
     df = DataFrame((; x = [3, 1, 2], g = ["a", "b", "a"], l = [[1, 2, 2], [4], Int[]], s = ["aaa", "b", "aa"], n = [16, 2, 10]))
     x, l, s = col("x"), col("l"), col("s")
-    column(e) = collect(select(df, alias(e, "r"))["r"])
+    column(e) = values_of(df, e)
     @test column(datetime(2024, 5, x, 6, 7, 8, 9)) == column(datetime(2024, 5, x; hour = 6, minute = 7, second = 8, microsecond = 9))
     @test column(datetime(2024, 5, x, "x")) == DateTime.(2024, 5, [3, 1, 2], [3, 1, 2])
     @test column(map_batches(x, series -> series .+ 1)) == column(map_elements(x, value -> value + 1; return_type = Int64)) == [4, 2, 3]
