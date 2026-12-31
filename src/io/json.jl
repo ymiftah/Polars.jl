@@ -22,8 +22,8 @@ must be parsed before its shape is known. For a streamable, one-object-per-line 
 function read_json(
         source;
         infer_schema_length::Union{Nothing, Integer} = 100,
-        schema::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing,
-        schema_overrides::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing
+        schema::SchemaOption = nothing,
+        schema_overrides::SchemaOption = nothing
     )
     schema = _schema_frame(schema, "schema")
     overrides = _schema_frame(schema_overrides, "schema_overrides")
@@ -84,9 +84,9 @@ function scan_ndjson(
         low_memory::Bool = false,
         rechunk::Bool = false,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
-        schema::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing,
-        schema_overrides::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        schema::SchemaOption = nothing,
+        schema_overrides::SchemaOption = nothing,
+        storage_options::StorageOptions = nothing
     )
     schema = _schema_frame(schema, "schema")
     overrides = _schema_frame(schema_overrides, "schema_overrides")
@@ -124,7 +124,7 @@ function write_json(io::IO, df::DataFrame)
     return _write_through((user, callback) -> polars_dataframe_write_json(df, user, callback), io)
 end
 function write_json(p::String, df::DataFrame)
-    occursin("://", p) && error("write_json writes local files only; there is no cloud sink for plain JSON")
+    _check_local(p, "write_json", " only; there is no cloud sink for plain JSON")
     return _overwriting(p -> open(io -> write_json(io, df), p, "w"), p)
 end
 write_json(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_json(target, df; options...) # as in Python
@@ -142,7 +142,7 @@ function write_ndjson(io::IO, df::DataFrame)
     return _write_through((user, callback) -> polars_dataframe_write_ndjson(df, user, callback), io)
 end
 function write_ndjson(p::String, df::DataFrame)
-    occursin("://", p) && error("write_ndjson writes local files; use sink_ndjson for cloud URIs")
+    _check_local(p, "write_ndjson", "; use sink_ndjson for cloud URIs")
     return _overwriting(p -> open(io -> write_ndjson(io, df), p, "w"), p)
 end
 write_ndjson(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ndjson(target, df; options...) # as in Python
@@ -169,13 +169,10 @@ function sink_ndjson(
         lf::LazyFrame, path::String;
         mkdir::Bool = false,
         maintain_order::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
-    return _overwriting(path) do path
-        out = _with_cloud_options(storage_options) do cloud_options
-            polars_lazy_frame_sink_ndjson(lf, _str(path)..., mkdir, maintain_order, cloud_options)
-        end
-        collect(LazyFrame(out); engine = :streaming)
+    return _sink_file(path, storage_options) do path, cloud_options
+        polars_lazy_frame_sink_ndjson(lf, _str(path)..., mkdir, maintain_order, cloud_options)
     end
 end
 
@@ -193,7 +190,7 @@ sink_ndjson(df::DataFrame, target::PartitionByKey; kwargs...) = sink_ndjson(lazy
 function sink_ndjson(
         lf::LazyFrame, target::PartitionByKey;
         maintain_order::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
     return _sink_partitions(target, storage_options) do partitions, cloud_options
         polars_lazy_frame_sink_ndjson_partitioned(lf, partitions..., maintain_order, cloud_options)

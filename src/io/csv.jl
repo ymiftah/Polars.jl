@@ -15,29 +15,6 @@ function _csv_byte(c::CharLike, name::Symbol)
 end
 _csv_byte(::Nothing, ::Symbol) = nothing
 
-"""
-    _schema_frame(schema, option)
-
-An empty frame with the columns and types of `schema`, a mapping from names to Julia types. It is how
-Rust learns the dtypes. `nothing` if there are none. `option` is what the caller calls `schema`.
-"""
-_schema_frame(::Nothing, option) = nothing
-function _schema_frame(schema::Union{AbstractDict, AbstractVector{<:Pair}}, option)
-    isempty(schema) && return nothing
-    return DataFrame(
-        Series[_schema_series(T, String(name); option = "$option[$(repr(name))]") for (name, T) in schema]
-    )
-end
-# The CategoricalArrays extension adds a method, for a Categorical column.
-_schema_series(T, name; option) = _dtype_series(T, name; option)
-
-"""The scan `lf` with these types for its partition columns, see `scan_parquet`."""
-function _set_hive_types(lf::LazyFrame, schema, try_parse_dates::Bool)
-    schema === nothing && try_parse_dates && return lf
-    schema = something(_schema_frame(schema, "hive_schema"), C_NULL)
-    return LazyFrame(polars_lazy_frame_scan_set_hive_types(lf, schema, try_parse_dates))
-end
-
 const _NO_NAMES = (C_NULL, C_NULL, 0)
 
 """
@@ -185,13 +162,13 @@ function scan_csv(
         cache::Bool = true,
         glob::Bool = true,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
-        schema::Union{Nothing, AbstractDict, AbstractVector{<:Pair}} = nothing,
+        schema::SchemaOption = nothing,
         schema_overrides::Union{AbstractDict, AbstractVector{<:Pair}} = Dict{String, Type}(),
         allow_missing_columns::Bool = schema !== nothing && has_header,
         new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing,
         encoding::Union{Symbol, AbstractString} = :utf8,
         raise_if_empty::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
     overrides = something(_schema_frame(schema_overrides, "schema_overrides"), C_NULL)
     schema isa Dict && length(schema) > 1 && throw(
@@ -314,7 +291,7 @@ function write_csv(
     end
 end
 function write_csv(p::String, df::DataFrame; kwargs...)
-    occursin("://", p) && error("write_csv writes local files; use sink_csv for cloud URIs")
+    _check_local(p, "write_csv", "; use sink_csv for cloud URIs")
     return _overwriting(p -> open(io -> write_csv(io, df; kwargs...), p, "w"), p)
 end
 write_csv(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_csv(target, df; options...) # as in Python
@@ -360,18 +337,15 @@ function sink_csv(
         compression_level::Union{Nothing, Integer} = nothing,
         mkdir::Bool = false,
         maintain_order::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
-    return _overwriting(path) do path
-        out = _with_cloud_options(storage_options) do cloud_options
-            polars_lazy_frame_sink_csv(
-                lf, _str(path)..., include_header, include_bom, _csv_byte(separator, :separator),
-                _csv_byte(quote_char, :quote_char), _str(null_value)..., _str(line_terminator)..., quote_style,
-                _str(date_format)..., _str(time_format)..., _str(datetime_format)..., Nullable(float_precision),
-                decimal_comma, compression, Nullable(compression_level), mkdir, maintain_order, cloud_options
-            )
-        end
-        collect(LazyFrame(out); engine = :streaming)
+    return _sink_file(path, storage_options) do path, cloud_options
+        polars_lazy_frame_sink_csv(
+            lf, _str(path)..., include_header, include_bom, _csv_byte(separator, :separator),
+            _csv_byte(quote_char, :quote_char), _str(null_value)..., _str(line_terminator)..., quote_style,
+            _str(date_format)..., _str(time_format)..., _str(datetime_format)..., Nullable(float_precision),
+            decimal_comma, compression, Nullable(compression_level), mkdir, maintain_order, cloud_options
+        )
     end
 end
 
@@ -406,7 +380,7 @@ function sink_csv(
         compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         maintain_order::Bool = true,
-        storage_options::Union{Nothing, AbstractDict{<:AbstractString, <:AbstractString}} = nothing
+        storage_options::StorageOptions = nothing
     )
     return _sink_partitions(target, storage_options) do partitions, cloud_options
         polars_lazy_frame_sink_csv_partitioned(
