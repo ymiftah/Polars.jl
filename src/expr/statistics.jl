@@ -190,6 +190,7 @@ function sample(expr::ExprLike, count = nothing; n = count, fraction = nothing, 
     return fraction === nothing ? sample_n(expr, something(n, 1); options...) : sample_frac(expr, fraction; options...)
 end
 sample(; options...) = expr -> sample(expr; options...)
+sample(n::Integer; options...) = expr -> sample(expr, n; options...)
 
 """
     Polars.mode(expr::Polars.Expr; maintain_order::Bool=false)::Polars.Expr

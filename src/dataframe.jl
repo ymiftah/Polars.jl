@@ -333,7 +333,7 @@ end
 Base.unsafe_convert(::Type{Ptr{polars_dataframe_t}}, df::DataFrame) = _handle_ptr(df)
 Base.deepcopy_internal(df::DataFrame, ::IdDict) = df # see handles.jl
 Base.copy(df::DataFrame) = df # nothing changes a frame
-Base.Matrix(df::DataFrame) = Tables.matrix(df)
+Base.Matrix(df::DataFrame) = size(df, 2) == 0 ? Matrix{Any}(undef, 0, 0) : Tables.matrix(df)
 Base.summary(df::DataFrame) = join(size(df), '×') * " DataFrame"
 
 """

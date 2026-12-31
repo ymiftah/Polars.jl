@@ -373,23 +373,23 @@ lit(v, dtype) = lit(v; dtype)
     gen_impl_expr!(polars_expr_lower_bound, Expr::lower_bound, "A single-row column holding the smallest value `expr`'s dtype can represent.")
     gen_impl_expr!(polars_expr_upper_bound, Expr::upper_bound, "A single-row column holding the largest value `expr`'s dtype can represent.")
 
-    gen_impl_expr_binary!(polars_expr_eq, Expr::eq, "Elementwise equality between `a` and `b` -- the named-function form of `a .== b` (see [Named binary functions](@ref)). Comparing against `null` gives `null`, not `false` (three-valued logic).")
-    gen_impl_expr_binary!(polars_expr_gt, Expr::gt, "Elementwise `a > b` -- the named-function form of `a .> b`.")
-    gen_impl_expr_binary!(polars_expr_or, Expr::or, "Elementwise logical OR between two boolean expressions -- the named-function form of `a .| b`.")
+    gen_impl_expr_binary!(polars_expr_eq, Expr::eq, "Elementwise equality between `a` and `b` -- the named-function form of `a .== b` (see [Named binary functions](@ref)). Comparing against `null` gives `null`, not `false` (three-valued logic)."; curried = true)
+    gen_impl_expr_binary!(polars_expr_gt, Expr::gt, "Elementwise `a > b` -- the named-function form of `a .> b`."; curried = true)
+    gen_impl_expr_binary!(polars_expr_or, Expr::or, "Elementwise logical OR between two boolean expressions -- the named-function form of `a .| b`."; curried = true)
     gen_impl_expr_binary!(polars_expr_xor, Expr::xor, "Elementwise logical XOR between two boolean expressions -- the named-function form of `a .⊻ b`.")
-    gen_impl_expr_binary!(polars_expr_and, Expr::and, "Elementwise logical AND between two boolean expressions -- the named-function form of `a .& b`.")
+    gen_impl_expr_binary!(polars_expr_and, Expr::and, "Elementwise logical AND between two boolean expressions -- the named-function form of `a .& b`."; curried = true)
 
-    gen_impl_expr_binary!(polars_expr_pow, Expr::pow, "Elementwise `a ^ b` -- the named-function form of the `^` operator.")
-    gen_impl_expr_binary!(polars_expr_add, Expr::add, "Elementwise `a + b` -- the named-function form of the `+` operator.")
-    gen_impl_expr_binary!(polars_expr_sub, Expr::sub, "Elementwise `a - b` -- the named-function form of the `-` operator.")
-    gen_impl_expr_binary!(polars_expr_mul, Expr::mul, "Elementwise `a * b` -- the named-function form of the `*` operator.")
+    gen_impl_expr_binary!(polars_expr_pow, Expr::pow, "Elementwise `a ^ b` -- the named-function form of the `^` operator."; curried = true)
+    gen_impl_expr_binary!(polars_expr_add, Expr::add, "Elementwise `a + b` -- the named-function form of the `+` operator."; curried = true)
+    gen_impl_expr_binary!(polars_expr_sub, Expr::sub, "Elementwise `a - b` -- the named-function form of the `-` operator."; curried = true)
+    gen_impl_expr_binary!(polars_expr_mul, Expr::mul, "Elementwise `a * b` -- the named-function form of the `*` operator."; curried = true)
     # The divisions are in operators.jl.
 
     gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null, "Replaces every `null` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_null(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan, "Replaces every `NaN` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_nan(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_is_in, Expr::is_in, "Row-wise boolean flag: `true` where the value of `a` appears in `b`, a `Vector` or `Set` of values or a `List` expression.\n\n!!! note \"Has a curried form\"\n    `is_in(values)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
 
-    gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2, "Two-argument inverse tangent: `arctan2(y, x)` is the angle in radians between the positive x-axis and the point `(x, y)`, using both signs to pick the correct quadrant. Note the `y`-then-`x` argument order, matching upstream polars and C's `atan2`.")
+    gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2, "Two-argument inverse tangent: `arctan2(y, x)` is the angle in radians between the positive x-axis and the point `(x, y)`, using both signs to pick the correct quadrant. Note the `y`-then-`x` argument order, matching upstream polars and C's `atan2`."; curried = true)
     gen_impl_expr_binary!(polars_expr_dot, Expr::dot, "The dot product of two columns: the sum of their elementwise product, as a single row.")
 end
 
@@ -418,6 +418,8 @@ end
 for f in (:sub, :mul, :pow, :and, :or) # as their operators
     @eval $f(a::ExprLike, b::ColId) = $f(a, _as_expr(b))
 end
+# `dot` is a function of LinearAlgebra, so its piped form is only for our own types.
+dot(b::ExprLike) = Base.Fix2(dot, b)
 Base.xor(a::ExprLike, b::ColId) = xor(a, _as_expr(b))
 arctan2(a::Union{ColId, Real}, b::ExprLike) = arctan2(_column_or_value(a), b)
 arctan2(a::ColId, b::Union{ColId, Real}) = arctan2(_as_expr(a), _column_or_value(b))
@@ -790,6 +792,9 @@ Note: a string is the name of a column. Use [`lit`](@ref) for the string itself:
     expr::Expr, lower_bound::ColumnOrValue, upper_bound::ColumnOrValue; closed::OptionName = :both
 ) polars_expr_is_between curried = true
 is_between(expr::ExprLike, lower_bound, upper_bound, closed::OptionName) = is_between(expr, lower_bound, upper_bound; closed)
+# If `lower_bound` is an expression, this is a call with `closed` as the upper bound.
+is_between(lower_bound::Union{Real, ColId, Dates.TimeType, Dates.Period}, upper_bound, closed::OptionName) =
+    is_between(lower_bound, upper_bound; closed)
 
 export is_between
 
@@ -1081,6 +1086,7 @@ export gather
 
 @wrap_expr_method gather_every(expr::Expr, n::Integer; offset::Integer = 0) polars_expr_gather_every "Take every `n`th value. `offset` is the starting index, 0-based." curried = true
 gather_every(expr::ExprLike, n::Integer, offset::Integer) = gather_every(expr, n; offset)
+gather_every(n::Integer, offset::Integer) = gather_every(n; offset)
 
 export gather_every
 
@@ -1156,7 +1162,7 @@ from `head` on a `LazyFrame`/`DataFrame`, which takes the first `n` whole rows.
 Returns the last `n` values of `expr`'s result (default: polars' own default of 10). Distinct from
 `tail` on a `LazyFrame`/`DataFrame`, which takes the last `n` whole rows.
 """
-@wrap_expr_method Base.tail(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_tail
+@wrap_expr_method tail(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_tail curried = true
 
 """
     limit(expr::Polars.Expr, n::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -1237,6 +1243,7 @@ Fills `null`s by interpolating between the surrounding non-null values, using `m
 """
 @wrap_expr_method interpolate(expr::Expr; method::OptionName = :linear) polars_expr_interpolate curried = true
 interpolate(expr::ExprLike, method::OptionName) = interpolate(expr; method)
+interpolate(method::OptionName) = interpolate(; method)
 
 """
     interpolate_by(expr::Polars.Expr, by)::Polars.Expr

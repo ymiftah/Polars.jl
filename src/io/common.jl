@@ -25,7 +25,7 @@ end
 Runs the query that `sink(path, cloud_options)` makes, which writes to the file `path`. For a directory of
 files, see `_sink_partitions`.
 """
-function _sink_file(sink::F, path::String, storage_options) where {F}
+function _sink_file(sink::F, path::AbstractString, storage_options) where {F}
     return _overwriting(path) do path
         out = _with_cloud_options(cloud_options -> sink(path, cloud_options), storage_options)
         collect(LazyFrame(out); engine = :streaming)

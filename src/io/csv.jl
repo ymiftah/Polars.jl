@@ -244,7 +244,7 @@ end
               datetime_format::Union{Nothing,AbstractString}=nothing,
               float_precision::Union{Nothing,Integer}=nothing,
               decimal_comma::Bool=false)
-    write_csv(path::String, df::DataFrame; kwargs...)
+    write_csv(path::AbstractString, df::DataFrame; kwargs...)
 
 Writes a dataframe to a CSV file, or to an `IO`. The frame can also come first, as in `write_csv(df, path)`.
 
@@ -259,7 +259,7 @@ Writes a dataframe to a CSV file, or to an `IO`. The frame can also come first, 
 - `float_precision`: number of digits after the decimal point for floats.
 - `decimal_comma`: use a comma as the decimal separator instead of a period.
 
-For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.csv"`) is
+For the `path::AbstractString` method, a path containing `"://"` (e.g. `"s3://bucket/out.csv"`) is
 rejected with an error pointing at [`sink_csv`](@ref) instead of silently writing a local file.
 
 !!! note
@@ -290,17 +290,17 @@ function write_csv(
         )
     end
 end
-function write_csv(p::String, df::DataFrame; kwargs...)
+function write_csv(p::AbstractString, df::DataFrame; kwargs...)
     _check_local(p, "write_csv", "; use sink_csv for cloud URIs")
     return _overwriting(p -> open(io -> write_csv(io, df; kwargs...), p, "w"), p)
 end
 write_csv(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_csv(target, df; options...) # as in Python
 
 """
-    sink_csv(lf::LazyFrame, path::String; kwargs..., compression::Symbol=:uncompressed,
+    sink_csv(lf::LazyFrame, path::AbstractString; kwargs..., compression::Symbol=:uncompressed,
              compression_level::Union{Nothing,Integer}=nothing, mkdir::Bool=false,
              maintain_order::Bool=true)
-    sink_csv(df::DataFrame, path::String; kwargs...)
+    sink_csv(df::DataFrame, path::AbstractString; kwargs...)
 
 Executes the query and writes the result directly to a CSV file via the streaming engine, without
 materializing the full result in memory.
@@ -318,9 +318,9 @@ Accepts the same formatting keywords as [`write_csv`](@ref), plus:
 Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
 also be one that the query reads.
 """
-sink_csv(df::DataFrame, path::String; kwargs...) = sink_csv(lazy(df), path; kwargs...)
+sink_csv(df::DataFrame, path::AbstractString; kwargs...) = sink_csv(lazy(df), path; kwargs...)
 function sink_csv(
-        lf::LazyFrame, path::String;
+        lf::LazyFrame, path::AbstractString;
         include_header::Bool = true,
         include_bom::Bool = false,
         separator::CharLike = ',',

@@ -76,14 +76,14 @@ end
 @testset "tail" begin
     df = DataFrame((; x = collect(1:10)))
 
-    r = Base.tail(df, 3)
+    r = tail(df, 3)
     @test r[:x] == [8, 9, 10]
 
-    r_default = Base.tail(df)
+    r_default = tail(df)
     @test size(r_default) == (5, 1) # default n=5, matching head's default
 
-    @test Base.tail(df, -2)[:x] == 3:10 # all but the first two
-    @test_throws ArgumentError Base.tail(lazy(df), -2)
+    @test tail(df, -2)[:x] == 3:10 # all but the first two
+    @test_throws ArgumentError tail(lazy(df), -2)
 end
 
 @testset "upsample" begin

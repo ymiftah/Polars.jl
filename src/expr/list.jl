@@ -74,6 +74,7 @@ module Lists
 
     @wrap_expr_method gather_every(expr::Expr, n::ColumnOrValue; offset::ColumnOrValue = 0) polars_expr_list_gather_every "Within each list of `expr`, keeps every `n`-th element starting at `offset`. Distinct from the top-level [`gather_every`](@ref) (row-level, across the whole column)." curried = true
     gather_every(expr::ExprLike, n, offset) = gather_every(expr, n; offset)
+    gather_every(n::Union{Integer, ColId}, offset) = gather_every(n; offset)
 
     """
         sample_n(expr::Polars.Expr, n; with_replacement::Bool=false, shuffle::Bool=false,

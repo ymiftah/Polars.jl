@@ -288,3 +288,30 @@ end
     @test read(path, String) == read(sunk, String) == from_io
     @test read_parquet(codeunits(from_io)) == df
 end
+
+@testset "a path that is a part of another string" begin
+    df = DataFrame((; x = [1, 2], s = ["a", "b"]))
+    dir = mktempdir()
+    for (write, sink, read) in (
+            (write_csv, sink_csv, read_csv), (write_parquet, sink_parquet, read_parquet), (write_ipc, sink_ipc, read_ipc),
+            (write_ndjson, sink_ndjson, read_ndjson), (write_json, nothing, read_json),
+        )
+        file(name) = first(split(joinpath(dir, "$name.$write") * "|rest", '|'))::SubString
+        new, frame_first, old, sunk = file.(("new", "frame first", "old", "sunk"))
+        write(new, df)
+        write(df, frame_first)
+        write(old, head(df, 1))
+        write(old, df) # over the one that is there
+        for path in (new, frame_first, old)
+            @test read(path) == df
+        end
+        sink === nothing && continue
+        sink(lazy(df), sunk)
+        @test read(sunk) == df
+        sink(df, sunk)
+        @test read(sunk) == df
+    end
+    partitions = first(split(joinpath(dir, "parts") * "|rest", '|'))
+    sink_parquet(df, PartitionByKey(partitions; by = "s"))
+    @test sort(read_parquet(joinpath(partitions, "**", "*.parquet")), "x")["x"] == [1, 2]
+end

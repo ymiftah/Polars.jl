@@ -351,3 +351,49 @@ end
     @test values_of(df, col("x") |> gather([4, 0])) == [5, 1]
     @test values_of(df, col("x") |> top_k_by(2, col("x") * -1) |> sort) == [1, 2]
 end
+
+@testset "piped forms of the functions for operators" begin
+    df = DataFrame((; x = [1.0, 2.0, missing], y = [2.0, 1.0, 5.0], b = [true, false, true], s = ["x", "y", missing]))
+    x, y, b = col("x"), col("y"), col("b")
+    # With arguments that can't be swapped. A string is a column or a value, as next to the operator.
+    for (piped, direct) in (
+            (x |> add(1), x + 1), (x |> sub(1), x - 1), (x |> sub("y"), x - y), (x |> mul("y"), x * y), (x |> pow(2), x^2), (x |> pow(y), x^y),
+            (x |> eq(1), x == 1), (x |> eq(missing), x == missing), (col("s") |> eq("x"), col("s") == "x"), (x |> gt(1), x > 1), (x |> gt(y), x > y),
+            (b |> and(y > 1), b & (y > 1)), (b |> or("b"), b | b), (x |> arctan2("y"), arctan2(x, "y")), (x |> arctan2(1), arctan2(x, 1)),
+            (x |> dot(y), dot(x, y)), (Selectors.by_name("x") |> pow(2), x^2),
+        )
+        @test isequal(values_of(df, piped), values_of(df, direct))
+    end
+    @test isequal(values_of(df, x |> sub("y")), [-1.0, 1.0, missing]) && values_of(df, x |> dot(y)) == [4.0]
+    # `dot` is a function of LinearAlgebra: we only add to it what has our own types
+    @test_throws MethodError dot("y")
+end
+
+@testset "piped forms: tail, Dt.second, Structs.with_fields" begin
+    df = DataFrame((; x = 1:12, t = DateTime(2024) .+ Millisecond.(1500 .* (1:12)), s = [(a = i, b = 2i) for i in 1:12]))
+    @test values_of(df, col("x") |> tail(2)) == [11, 12] == values_of(df, col("x") |> tail |> tail(2))
+    @test columns_of(df |> tail(2)) == columns_of(tail(df, 2))
+    @test collect(lazy(df) |> tail(1))[:x] == [12]
+    @test values_of(df, col("t") |> Dt.second(; fractional = true) |> head(2)) == [1.5, 3.0]
+    @test values_of(df, col("t") |> Dt.second |> head(2)) == [1, 3]
+    double = Structs.field_by_name(col("s"), "a") * 2
+    @test values_of(df, col("s") |> Structs.with_fields(; c = double) |> head(1)) == [(a = 1, b = 2, c = 2)]
+end
+
+@testset "piped forms with an option by position, as in Python" begin
+    df = DataFrame((; x = [1.0, missing, 4.0, 5.0], l = [[i, 2i, 3i] for i in 1:4], t = [Date(2024, 1, i) for i in 1:4], n = [1, 1, 0, 0]))
+    x, l = col("x"), col("l")
+    @test values_of(df, x |> interpolate("nearest")) == [1.0, 4.0, 4.0, 5.0] == values_of(df, x |> interpolate(:nearest))
+    @test isequal(values_of(df, x |> gather_every(2, 1)), [missing, 5.0])
+    @test values_of(df, l |> Lists.gather_every(2, 1)) == [[2i] for i in 1:4]
+    @test values_of(df, l |> Lists.gather_every(2, "n")) == values_of(df, Lists.gather_every(l, 2; offset = "n"))
+    @test values_of(df, l |> Lists.gather_every(2, col("n"))) == values_of(df, Lists.gather_every(l, 2; offset = "n"))
+    @test isequal(values_of(df, x |> is_between(1, 4, "right")), [false, missing, true, false])
+    @test isequal(values_of(df, x |> is_between(1, 4, :left)), [true, missing, false, false])
+    @test values_of(df, col("t") |> is_between(Date(2024, 1, 2), Date(2024, 1, 3), "none")) == [false, false, false, false]
+    @test values_of(df, col("n") |> is_between("n", 1, "left")) == [false, false, true, true]
+    @test values_of(df, col("n") |> Polars.sample(3; seed = 1)) == values_of(df, Polars.sample(col("n"), 3; seed = 1))
+    @test size(df |> Polars.sample(3)) == (3, 4)
+    # With an expression first, it is the call for this column, and not the piped form.
+    @test values_of(df, is_between(col("n"), 0, "n")) == [true, true, true, true]
+end

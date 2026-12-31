@@ -115,9 +115,8 @@ end
 end
 
 @testset "tail/rename are reachable unqualified" begin
-    # Both names are unexported Base bindings (`Base.tail`/`Base.rename`). Extending them without
-    # a local binding to `export` would leave plain `tail(df, n)`/`rename(df, ...)` raising
-    # `UndefVarError` even though the `Base.`-qualified call works.
+    # Base has both names, but exports neither. `rename` is that of Base, which needs a local binding to export:
+    # without it, `rename(df, ...)` is an `UndefVarError`, though `Base.rename(df, ...)` works. `tail` is our own.
     df = DataFrame((; x = [1, 2, 3, 4, 5]))
     @test collect(tail(df, 2)[:x]) == [4, 5]
     @test Tables.columnnames(rename(df, ["x"], ["y"])) == (:y,)

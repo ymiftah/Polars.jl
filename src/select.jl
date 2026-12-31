@@ -85,15 +85,13 @@ head(df::Union{DataFrame, LazyFrame}, n = 5) = _apply(polars_lazy_frame_head, df
 _row_count(f, df::DataFrame, n) = n < 0 ? max(size(df, 1) + n, 0) : n
 _row_count(f, df, n) = n >= 0 ? n : throw(ArgumentError("$f: n must be non-negative, got $n"))
 
-import Base: tail
-
 """
     tail(lf::LazyFrame, n)::LazyFrame
     tail(df::DataFrame, n)::DataFrame
 
 Get the last `n` rows, like `slice(df, -n, n)`. For a `DataFrame`, a negative `n` is all rows but the first `-n`.
 """
-Base.tail(df::Union{DataFrame, LazyFrame}, n = 5) = _apply(polars_lazy_frame_tail, df, _row_count("tail", df, n))
+tail(df::Union{DataFrame, LazyFrame}, n = 5) = _apply(polars_lazy_frame_tail, df, _row_count("tail", df, n))
 
 """
     filter(lf::LazyFrame, exprs...)

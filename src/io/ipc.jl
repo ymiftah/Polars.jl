@@ -76,7 +76,7 @@ read_ipc(source; columns = nothing, kwargs...) = collect(_only_columns(scan_ipc(
               compression::Symbol=:uncompressed,
               compression_level::Union{Nothing,Integer}=nothing,
               record_batch_size::Union{Nothing,Integer}=nothing)
-    write_ipc(path::String, df::DataFrame; kwargs...)
+    write_ipc(path::AbstractString, df::DataFrame; kwargs...)
 
 Writes a dataframe to an Arrow IPC (Feather) file, or to an `IO`. The frame can also come first, as in `write_ipc(df, path)`.
 
@@ -84,7 +84,7 @@ Writes a dataframe to an Arrow IPC (Feather) file, or to an `IO`. The frame can 
   (ignored/rejected for the others).
 - `record_batch_size`: number of rows per record batch (default: polars' own default).
 
-For the `path::String` method, a path containing `"://"` (e.g. `"s3://bucket/out.arrow"`) is
+For the `path::AbstractString` method, a path containing `"://"` (e.g. `"s3://bucket/out.arrow"`) is
 rejected with an error pointing at [`sink_ipc`](@ref) instead of silently writing a local file.
 """
 function write_ipc(
@@ -105,7 +105,7 @@ function write_ipc(
     end
 end
 function write_ipc(
-        p::String, df::DataFrame;
+        p::AbstractString, df::DataFrame;
         compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing
@@ -125,8 +125,8 @@ end
 write_ipc(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ipc(target, df; options...) # as in Python
 
 """
-    sink_ipc(lf::LazyFrame, path::String; kwargs...)
-    sink_ipc(df::DataFrame, path::String; kwargs...)
+    sink_ipc(lf::LazyFrame, path::AbstractString; kwargs...)
+    sink_ipc(df::DataFrame, path::AbstractString; kwargs...)
 
 Executes the query and writes the result directly to an Arrow IPC (Feather) file via the streaming
 engine, without materializing the full result in memory.
@@ -143,9 +143,9 @@ Accepts the same `compression`/`compression_level`/`record_batch_size` keywords 
 Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
 also be one that the query reads.
 """
-sink_ipc(df::DataFrame, path::String; kwargs...) = sink_ipc(lazy(df), path; kwargs...)
+sink_ipc(df::DataFrame, path::AbstractString; kwargs...) = sink_ipc(lazy(df), path; kwargs...)
 function sink_ipc(
-        lf::LazyFrame, path::String;
+        lf::LazyFrame, path::AbstractString;
         compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing,

@@ -258,8 +258,8 @@ head(gb::LazyGroupBy, n::Integer = 5) = LazyFrame(polars_lazy_group_by_head(gb, 
 
 Return last `n` rows of each group.
 """
-Base.tail(gb::GroupBy, n::Integer = 5) = tail(_lazy(gb), n) |> _collect_eager(gb.df)
-Base.tail(gb::LazyGroupBy, n::Integer = 5) = LazyFrame(polars_lazy_group_by_tail(gb, _row_count("tail", gb, n)))
+tail(gb::GroupBy, n::Integer = 5) = tail(_lazy(gb), n) |> _collect_eager(gb.df)
+tail(gb::LazyGroupBy, n::Integer = 5) = LazyFrame(polars_lazy_group_by_tail(gb, _row_count("tail", gb, n)))
 
 """
     map_groups(f, gb::GroupBy)::DataFrame

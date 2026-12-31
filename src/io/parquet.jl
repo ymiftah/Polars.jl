@@ -133,7 +133,7 @@ _sink_page_options(row_group_size, data_page_size, statistics) =
                   statistics::Bool=true,
                   row_group_size::Union{Nothing,Integer}=nothing,
                   data_page_size::Union{Nothing,Integer}=nothing)
-    write_parquet(path::String, df::DataFrame; kwargs...)
+    write_parquet(path::AbstractString, df::DataFrame; kwargs...)
 
 Writes a dataframe to a parquet file, or to an `IO`. The frame can also come first, as in `write_parquet(df, path)`.
 
@@ -148,7 +148,7 @@ Writes a dataframe to a parquet file, or to an `IO`. The frame can also come fir
 Note: no statistics are written if `data_page_size` is too small, because polars would write wrong ones. It
 takes 5 bytes per row of a row group.
 
-The `path::String` method is the same as [`sink_parquet`](@ref), and has all of its keywords (including
+The `path::AbstractString` method is the same as [`sink_parquet`](@ref), and has all of its keywords (including
 `storage_options`, `mkdir`, `maintain_order`). The path can also be one in cloud storage, like
 `"s3://bucket/out.parquet"`.
 """
@@ -168,11 +168,11 @@ function write_parquet(
     end
     return nothing
 end
-write_parquet(path::String, df::DataFrame; kwargs...) = (sink_parquet(df, path; kwargs...); nothing)
+write_parquet(path::AbstractString, df::DataFrame; kwargs...) = (sink_parquet(df, path; kwargs...); nothing)
 write_parquet(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_parquet(target, df; options...) # as in Python
 
 """
-    sink_parquet(lf::LazyFrame, path::String;
+    sink_parquet(lf::LazyFrame, path::AbstractString;
                  compression::Symbol=:zstd,
                  compression_level::Union{Nothing,Integer}=nothing,
                  statistics::Bool=true,
@@ -180,7 +180,7 @@ write_parquet(df::DataFrame, target::Union{IO, AbstractString}; options...) = wr
                  data_page_size::Union{Nothing,Integer}=nothing,
                  mkdir::Bool=false,
                  maintain_order::Bool=true)
-    sink_parquet(df::DataFrame, path::String; kwargs...)
+    sink_parquet(df::DataFrame, path::AbstractString; kwargs...)
 
 Executes the query and writes the result directly to a parquet file via the streaming engine,
 without materializing the full result in memory — suitable for out-of-core processing of
@@ -198,9 +198,9 @@ keywords as [`write_parquet`](@ref), plus:
 Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
 also be one that the query reads.
 """
-sink_parquet(df::DataFrame, path::String; kwargs...) = sink_parquet(lazy(df), path; kwargs...)
+sink_parquet(df::DataFrame, path::AbstractString; kwargs...) = sink_parquet(lazy(df), path; kwargs...)
 function sink_parquet(
-        lf::LazyFrame, path::String;
+        lf::LazyFrame, path::AbstractString;
         compression::OptionName = :zstd,
         compression_level::Union{Nothing, Integer} = nothing,
         statistics::Bool = true,
