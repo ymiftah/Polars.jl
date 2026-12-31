@@ -2,6 +2,7 @@
 # instead of one that is built from this repository, as `main` is used with that library until the next
 # release. So whatever needs a function that isn't in the release of `Artifacts.toml` doesn't belong here.
 using Polars, Test, Dates
+import Arrow
 
 @testset "smoke test" begin
     same(df, expected) = names(df) == collect(String.(keys(expected))) && all(isequal(collect(df[name]), expected[name]) for name in keys(expected))
@@ -124,6 +125,22 @@ using Polars, Test, Dates
         rates = DataFrame((; time = DateTime(2024) .+ Minute.([30, 170]), rate = [1.1, 1.2]))
         @test isequal(collect(join_asof(sales, rates, "time")["rate"]), [missing, 1.1, 1.1, 1.2, 1.2])
         @test isequal(collect(join_asof(sales, rates, "time"; tolerance = "40m")["rate"]), [missing, 1.1, missing, 1.2, missing])
+    end
+
+    @testset "options, types and order as in Python" begin
+        @test collect(fill_null(sales; strategy = "forward")["amount"]) == [1.5, 2.5, 3.5, 3.5, 0.5]
+        wide = DataFrame((; x = Int128[1, 2]))
+        @test eltype(wide["x"]) == Int128 && collect(select(wide, sum(col("x")))["x"]) == [3]
+        @test eltype(select(sales, col("items") |> cast(UInt128))["items"]) == UInt128
+        @test collect(select(sales, max_by(col("items"), when(col("shop") == "c", 1, 0)))["items"]) == [4]
+        @test collect(select(sales, 2 < col("items"))["items"]) == [false, false, true, true, true]
+        @test collect(sort(sales, "shop"; stable = true)["items"]) == [1, 3, 2, 5, 4]
+        @test (sales |> head(2))["items"] == [1, 2]
+        mktempdir() do dir
+            path = joinpath(dir, "symbols.arrow")
+            Arrow.write(path, (; s = [:a, :b])) # an extension type
+            @test collect(read_ipc(path)["s"]) == ["a", "b"]
+        end
     end
 
     @testset "functions of Julia" begin
