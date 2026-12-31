@@ -463,7 +463,7 @@ The Shannon entropy of `expr`'s value distribution, as a single row. `base` is t
 Appends `n` copies of `value` to the end of `expr`. `value` and `n` may be expressions or plain
 scalars; `value` may be `missing`, which appends nulls.
 """
-@wrap_expr_method extend_constant(expr::Expr, value::Expr, n::ColumnOrValue) polars_expr_extend_constant
+@wrap_expr_method extend_constant(expr::Expr, value::Expr, n::ColumnOrValue) polars_expr_extend_constant curried = true
 
 """
     shuffle(expr::Polars.Expr; seed::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -503,7 +503,7 @@ more optimization but does not guarantee any particular order.
 Base.unique(expr::ExprLike; maintain_order::Bool = false) =
     Expr(maintain_order ? API.polars_expr_unique_stable(expr) : API.polars_expr_unique(expr))
 
-@wrap_expr_method flatten(expr::Expr; empty_as_null::Bool = true, keep_nulls::Bool = true) polars_expr_flatten "Explodes a `List`-typed `expr` back into one row per element -- the expression-level inverse of [`implode`](@ref). `empty_as_null`: an empty list produces one `null` row when `true` (default), rather than disappearing. `keep_nulls`: a `null` list entry produces one `null` row when `true` (default), rather than disappearing."
+@wrap_expr_method flatten(expr::Expr; empty_as_null::Bool = true, keep_nulls::Bool = true) polars_expr_flatten "Explodes a `List`-typed `expr` back into one row per element -- the expression-level inverse of [`implode`](@ref). `empty_as_null`: an empty list produces one `null` row when `true` (default), rather than disappearing. `keep_nulls`: a `null` list entry produces one `null` row when `true` (default), rather than disappearing." curried = true
 export flatten
 
 """
@@ -512,6 +512,7 @@ export flatten
 The same as [`flatten`](@ref).
 """
 explode(expr::ExprLike; empty_as_null::Bool = true, keep_nulls::Bool = true) = flatten(expr; empty_as_null, keep_nulls)
+@curry explode(; empty_as_null::Bool = true, keep_nulls::Bool = true)
 
 """
     all(expr::Polars.Expr; ignore_nulls::Bool=true)::Polars.Expr
@@ -675,7 +676,7 @@ backward_fill(limit::Integer) = backward_fill(; limit)
 
 export forward_fill, backward_fill
 
-@wrap_expr_method shift_and_fill(expr::Expr, n::ColumnOrValue, fill_value::Expr) polars_expr_shift_and_fill "Like [`shift`](@ref), but the positions vacated by the shift are filled with `fill_value` instead of `missing`."
+@wrap_expr_method shift_and_fill(expr::Expr, n::ColumnOrValue, fill_value::Expr) polars_expr_shift_and_fill "Like [`shift`](@ref), but the positions vacated by the shift are filled with `fill_value` instead of `missing`." curried = true
 export shift_and_fill
 
 """
@@ -1074,11 +1075,11 @@ end
 
 export index_of, arg_true, arg_where, search_sorted, repeat_by, hash_values
 
-@wrap_expr_method gather(expr::Expr, idx::ColumnOrValue; null_on_oob::Bool = false) polars_expr_gather "Take values by index. `idx` is an expression, or an integer vector promoted via [`lit`](@ref).\n\n`null_on_oob` sets the behaviour when an index is out of bounds: `true` gives `missing`, `false` (the default) raises a [`PolarsError`](@ref) when the result is collected.\n\n!!! note \"Indices are 0-based\"\n    `idx` is 0-based, and negative indices count from the end. So are the positions that [`arg_sort`](@ref), `arg_min` and `arg_max` return, which makes `gather(x, arg_sort(y))` work."
+@wrap_expr_method gather(expr::Expr, idx::ColumnOrValue; null_on_oob::Bool = false) polars_expr_gather "Take values by index. `idx` is an expression, or an integer vector promoted via [`lit`](@ref).\n\n`null_on_oob` sets the behaviour when an index is out of bounds: `true` gives `missing`, `false` (the default) raises a [`PolarsError`](@ref) when the result is collected.\n\n!!! note \"Indices are 0-based\"\n    `idx` is 0-based, and negative indices count from the end. So are the positions that [`arg_sort`](@ref), `arg_min` and `arg_max` return, which makes `gather(x, arg_sort(y))` work." curried = true
 
 export gather
 
-@wrap_expr_method gather_every(expr::Expr, n::Integer; offset::Integer = 0) polars_expr_gather_every "Take every `n`th value. `offset` is the starting index, 0-based."
+@wrap_expr_method gather_every(expr::Expr, n::Integer; offset::Integer = 0) polars_expr_gather_every "Take every `n`th value. `offset` is the starting index, 0-based." curried = true
 gather_every(expr::ExprLike, n::Integer, offset::Integer) = gather_every(expr, n; offset)
 
 export gather_every
@@ -1149,7 +1150,7 @@ end
 Returns the first `n` values of `expr`'s result (default: polars' own default of 10). Distinct
 from `head` on a `LazyFrame`/`DataFrame`, which takes the first `n` whole rows.
 """
-@wrap_expr_method head(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_head
+@wrap_expr_method head(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_head curried = true
 
 """
     tail(expr::Polars.Expr, n::Union{Nothing,Integer}=nothing)::Polars.Expr
@@ -1166,16 +1167,19 @@ Alias for [`head`](@ref) (matching upstream, where `Expr.limit` is itself just a
 `Expr.head`).
 """
 limit(expr::ExprLike, n::Union{Nothing, Integer} = nothing) = head(expr, n)
+@curry limit(n::Integer)
 
 export limit
 
 """
     slice(expr::Polars.Expr, offset, length=missing)::Polars.Expr
+    slice(offset::Integer, length=missing)::Base.Callable
 
 Slices `expr`'s own result: `length` values starting at `offset` (0-based; `offset` may be
 negative, counting from the end), or all from there on without a `length`. Both can be numbers or expressions.
 """
 @wrap_expr_method slice(expr::Expr, offset::Expr, length::Expr = missing) polars_expr_slice
+slice(offset::Integer, length...) = x -> slice(x, offset, length...)
 
 export slice
 
@@ -1192,6 +1196,7 @@ behaviour when `index` is out of bounds: `true` gives `missing`, `false` (the de
 """
     top_k_by(expr::Polars.Expr, k, by...; rev=false)::Polars.Expr
     top_k_by(expr::Polars.Expr, by, k::Integer; rev=false)::Polars.Expr
+    top_k_by(k::Integer, by...; rev=false)::Base.Callable
 
 Returns the `k` rows of `expr` with the largest values of `by` (columns or expressions) -- the
 `by`-key counterpart to [`top_k`](@ref), analogous to how [`sort_by`](@ref) relates to `sort`.
@@ -1205,22 +1210,25 @@ function _k_by(f::F, expr, k, by, rev) where {F}
     by = _expr_vector(by)
     return Expr(f(expr, _column_or_value(k), by, length(by), _flags(rev, length(by))))
 end
+top_k_by(k::Integer, by...; options...) = expr -> top_k_by(expr, k, by...; options...)
 
 export top_k_by
 
 """
     bottom_k_by(expr::Polars.Expr, k, by...; rev=false)::Polars.Expr
     bottom_k_by(expr::Polars.Expr, by, k::Integer; rev=false)::Polars.Expr
+    bottom_k_by(k::Integer, by...; rev=false)::Base.Callable
 
 Returns the `k` rows of `expr` with the smallest values of `by` (columns or expressions) -- the
 complement of [`top_k_by`](@ref).
 """
 bottom_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev) = _k_by(API.polars_expr_bottom_k_by, expr, k, by, reverse)
 bottom_k_by(expr::ExprLike, by::Union{ExprLike, ColId, AbstractVector}, k::Integer; options...) = bottom_k_by(expr, k, by; options...)
+bottom_k_by(k::Integer, by...; options...) = expr -> bottom_k_by(expr, k, by...; options...)
 
 export bottom_k_by
 
-@wrap_expr_method item(expr::Expr; allow_empty::Bool = false) polars_expr_item "The aggregation form of `item`: raises unless `expr` evaluates to exactly one value (per group, or overall). If `allow_empty` is `true`, zero values is also accepted and produces `missing` instead of raising -- more than one value always raises regardless. Distinct from `Polars.item` on a `DataFrame`/`Series` (a `(1,1)`-shape accessor, not an aggregation)."
+@wrap_expr_method item(expr::Expr; allow_empty::Bool = false) polars_expr_item "The aggregation form of `item`: raises unless `expr` evaluates to exactly one value (per group, or overall). If `allow_empty` is `true`, zero values is also accepted and produces `missing` instead of raising -- more than one value always raises regardless. Distinct from `Polars.item` on a `DataFrame`/`Series` (a `(1,1)`-shape accessor, not an aggregation)." curried = true
 
 """
     interpolate(expr::Polars.Expr; method::Symbol=:linear)::Polars.Expr

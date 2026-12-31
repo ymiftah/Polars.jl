@@ -71,6 +71,8 @@ drop(df::DataFrame, columns...; strict::Bool = true) = drop(lazy(df), columns...
 drop(lf::LazyFrame, columns...; strict::Bool = true) =
     LazyFrame(polars_lazy_frame_drop(lf, _names(_selected_names(lf, columns))..., strict))
 
+using Base: rename # which `Base` doesn't export, but Polars does
+
 """
     rename(lf::LazyFrame, existing::Vector{String}, new::Vector{String}; strict::Bool=true)::LazyFrame
     rename(df::DataFrame, existing::Vector{String}, new::Vector{String}; strict::Bool=true)::DataFrame

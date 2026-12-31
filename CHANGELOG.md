@@ -17,7 +17,7 @@ Where a call gave another result than the same one in Python, it now gives that 
 - **All options can be strings, as in Python:** `fill_null(df; strategy = "forward")`, `concat(frames; how = "vertical")`, `collect(lf; engine = "streaming")`, `read_csv(path; separator = ";")`. The values that only Python has work as well, such as `validate = "m:1"`, `engine = "in-memory"` and `label = "datapoint"`.
 - **`Int128` and `UInt128` columns** can be made from Julia vectors, and are types for `cast`, `lit`, `schema` and `schema_overrides`.
 - More calls can be written as in Python: `datetime(2024, 1, 31, 12, 30)`, `map_batches(expr, f)`, `map_elements(expr, f)`, `map_groups(groups, f)`, `Strings.replace(expr, "a", "b"; n = 2)`, `Lists.unique(expr; maintain_order = true)`, `Strings.to_integer(expr; base = "column")`, `Lists.to_struct(expr; fields, upper_bound)` and `Structs.with_fields(expr, a, b; c = d)`.
-- More functions have a piped form: `Lists.std`, `Lists.var`, `Lists.diff`, `Lists.to_struct`, `Dt.epoch` and `Strings.extract_groups`.
+- Nearly every function has a piped form now. New ones are `head(n)`, `slice(offset, length)`, `gather(idx)`, `gather_every(n)`, `top_k_by(k, by)`, `extend_constant(value, n)`, `shift_and_fill(n, value)`, `flatten(; ...)`, `Strings.join(delimiter)`, `Strings.extract_groups(pattern)`, `Dt.epoch(unit)`, and in `Lists`: `apply`, `agg`, `gather`, `gather_every`, `sample_n`, `sample_fraction`, `to_array`, `to_struct`, `std`, `var` and `diff`. `head(n)` and `slice(offset, length)` work for frames too: `df |> head(3)`.
 - `DataFrame(data; strict = false)` also makes one column of lists whose values have no common type.
 
 ### Fixed

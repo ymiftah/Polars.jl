@@ -314,3 +314,40 @@ end
     @test vals(Polars.sum(col("m")) |> over(["g", "h"])) == [1, 0, 3]
     @test isequal(vals(col("m") |> sort_by(["g", "h"]; rev = [true, false])), [3, 1, missing])
 end
+
+@testset "the piped form makes the same expression: $name" for (name, piped, direct) in (
+        ("head", head(2), x -> head(x, 2)), ("limit", limit(2), x -> limit(x, 2)),
+        ("slice", slice(1), x -> slice(x, 1)), ("slice with a length", slice(1, 2), x -> slice(x, 1, 2)),
+        ("gather", gather([2, 0]), x -> gather(x, [2, 0])), ("gather of a column", gather(col("i")), x -> gather(x, col("i"))),
+        ("gather_every", gather_every(2; offset = 1), x -> gather_every(x, 2; offset = 1)),
+        ("extend_constant", extend_constant(0, 2), x -> extend_constant(x, 0, 2)),
+        ("shift_and_fill", shift_and_fill(1, 0), x -> shift_and_fill(x, 1, 0)),
+        ("flatten", flatten(; keep_nulls = false), x -> flatten(x; keep_nulls = false)),
+        ("explode", explode(; empty_as_null = false), x -> explode(x; empty_as_null = false)),
+        ("item", Polars.item(; allow_empty = true), x -> Polars.item(x; allow_empty = true)),
+        ("top_k_by", top_k_by(2, "y", "z"; rev = [true, false]), x -> top_k_by(x, 2, "y", "z"; rev = [true, false])),
+        ("bottom_k_by", bottom_k_by(2, "y"), x -> bottom_k_by(x, 2, "y")),
+        ("Strings.join", Strings.join("-"; ignore_nulls = false), x -> Strings.join(x, "-"; ignore_nulls = false)),
+        ("Lists.apply", Lists.apply(element() * 2), x -> Lists.apply(x, element() * 2)), ("Lists.agg", Lists.agg(sum(element())), x -> Lists.agg(x, sum(element()))),
+        ("Lists.gather", Lists.gather([0, -1]; null_on_oob = true), x -> Lists.gather(x, [0, -1]; null_on_oob = true)),
+        ("Lists.gather_every", Lists.gather_every(2; offset = 1), x -> Lists.gather_every(x, 2; offset = 1)),
+        ("Lists.sample_n", Lists.sample_n(2; seed = 1), x -> Lists.sample_n(x, 2; seed = 1)),
+        ("Lists.sample_fraction", Lists.sample_fraction(0.5; seed = 1), x -> Lists.sample_fraction(x, 0.5; seed = 1)),
+        ("Lists.any", Lists.any(; ignore_nulls = false), x -> Lists.any(x; ignore_nulls = false)), ("Lists.all", Lists.all(; ignore_nulls = false), x -> Lists.all(x; ignore_nulls = false)),
+        ("Lists.to_array", Lists.to_array(2), x -> Lists.to_array(x, 2)),
+        ("Arrays.apply", Arrays.apply(element(); as_list = true), x -> Arrays.apply(x, element(); as_list = true)), ("Arrays.agg", Arrays.agg(sum(element())), x -> Arrays.agg(x, sum(element()))),
+        ("Arrays.any", Arrays.any(; ignore_nulls = false), x -> Arrays.any(x; ignore_nulls = false)), ("Arrays.all", Arrays.all(; ignore_nulls = false), x -> Arrays.all(x; ignore_nulls = false)),
+        ("Arrays.to_struct", Arrays.to_struct(["a", "b"]), x -> Arrays.to_struct(x, ["a", "b"])),
+    )
+    @test repr(col("x") |> piped) == repr(direct(col("x")))
+    @test repr(col("x") |> piped) != repr(col("x"))
+end
+
+@testset "piped forms on frames" begin
+    df = DataFrame((; x = 1:5, l = [[i, 2i] for i in 1:5]))
+    @test columns_of(df |> head(2)) == columns_of(df |> slice(0, 2)) == columns_of(head(df, 2))
+    @test collect(lazy(df) |> slice(3))[:x] == [4, 5]
+    @test values_of(df, col("l") |> Lists.apply(element() * 2)) == [[2i, 4i] for i in 1:5]
+    @test values_of(df, col("x") |> gather([4, 0])) == [5, 1]
+    @test values_of(df, col("x") |> top_k_by(2, col("x") * -1) |> sort) == [1, 2]
+end

@@ -398,7 +398,7 @@ module Strings
     """
     @wrap_expr_method split_exact(expr::Expr, by::Expr, n::Integer) polars_expr_str_split_exact curried = true
 
-    @wrap_expr_method join(expr::Expr, delimiter::AbstractString = ""; ignore_nulls::Bool = true) polars_expr_str_join "Aggregates every string value of `expr` (across *all* rows, or per group inside `agg`) into a single value, joined by `delimiter`. If `ignore_nulls` is `true` (default), `null` values are skipped; if `false`, any `null` poisons the whole result to `null`. Distinct from [`Lists.join`](@ref Polars.Lists.join) (joins each row's own list independently, not an aggregation across rows)."
+    @wrap_expr_method join(expr::Expr, delimiter::AbstractString = ""; ignore_nulls::Bool = true) polars_expr_str_join "Aggregates every string value of `expr` (across *all* rows, or per group inside `agg`) into a single value, joined by `delimiter`. If `ignore_nulls` is `true` (default), `null` values are skipped; if `false`, any `null` poisons the whole result to `null`. Distinct from [`Lists.join`](@ref Polars.Lists.join) (joins each row's own list independently, not an aggregation across rows)." curried = true
 
     """
         to_integer(expr::Polars.Expr; base=10, dtype::Type{<:Integer}=Int64, strict::Bool=true)::Polars.Expr

@@ -38,8 +38,8 @@ module Arrays
     @wrap_expr_method n_unique(expr::Expr) polars_expr_arr_n_unique "The number of unique items in every subarray."
     export unique_stable
 
-    @wrap_expr_method any(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_any "Whether any item of every subarray is `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `true` and one is null."
-    @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_all "Whether all items of every subarray are `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `false` and one is null."
+    @wrap_expr_method any(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_any "Whether any item of every subarray is `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `true` and one is null." curried = true
+    @wrap_expr_method all(expr::Expr; ignore_nulls::Bool = true) polars_expr_arr_all "Whether all items of every subarray are `true`. If `ignore_nulls` is `true` (default), nulls are skipped; if `false`, three-valued (Kleene) logic applies: the result is null if no item is `false` and one is null." curried = true
 
     """
         sort(expr::Polars.Expr; descending::Bool=false, nulls_last::Bool=false)::Polars.Expr
@@ -118,6 +118,7 @@ module Arrays
     to_struct(expr::ExprLike, names::AbstractVector{<:AbstractString}) =
         Expr(API.polars_expr_arr_to_struct(expr, _names(names)...))
     to_struct(expr::ExprLike, ::Nothing = nothing) = to_struct(expr, String[])
+    @curry to_struct(names::AbstractVector{<:AbstractString})
     export to_struct
 
     """
@@ -129,7 +130,7 @@ module Arrays
 
     Use [`Arrays.agg`](@ref Polars.Arrays.agg) if there is a single result for every subarray.
     """
-    @wrap_expr_method apply(expr::Expr, evaluation::Expr; as_list::Bool = false) polars_expr_arr_eval
+    @wrap_expr_method apply(expr::Expr, evaluation::Expr; as_list::Bool = false) polars_expr_arr_eval curried = true
 
     """
         agg(expr::Polars.Expr, evaluation)::Polars.Expr
@@ -137,7 +138,7 @@ module Arrays
     Run `evaluation` on the items of every subarray, which are [`element`](@ref Polars.element) in it, and
     give its single result as it is, or a list if there are several.
     """
-    @wrap_expr_method agg(expr::Expr, evaluation::Expr) polars_expr_arr_agg
+    @wrap_expr_method agg(expr::Expr, evaluation::Expr) polars_expr_arr_agg curried = true
 
     # What has the name of a function of `Base` or `Polars` isn't exported.
 end # module Arrays

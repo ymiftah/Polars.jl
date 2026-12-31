@@ -215,4 +215,4 @@ select(
 
 ## Curried forms
 
-All multi-argument and keyword `Strings` functions except `Strings.join` and `Strings.extract_groups` provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary operations (`uppercase`, `lowercase`, `titlecase`, `len_chars`, `len_bytes`, `reverse`, `escape_regex`) work with `|>` directly.
+All multi-argument and keyword `Strings` functions provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary operations (`uppercase`, `lowercase`, `titlecase`, `len_chars`, `len_bytes`, `reverse`, `escape_regex`) work with `|>` directly.

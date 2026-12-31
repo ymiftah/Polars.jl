@@ -89,4 +89,4 @@ end
 
 ## Curried forms
 
-`Lists.head`, `Lists.tail`, `Lists.shift`, `Lists.get`, `Lists.contains`, `Lists.count_matches`, `Lists.sort`, `Lists.join`, `Lists.slice`, `Lists.union`, `Lists.set_difference`, `Lists.set_intersection`, and `Lists.set_symmetric_difference` all provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary accessors (`Lists.lengths`, `Lists.sum`, `Lists.unique`, ...) work with `|>` directly.
+All multi-argument and keyword `Lists` functions provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary accessors (`Lists.lengths`, `Lists.sum`, `Lists.unique`, ...) work with `|>` directly.
