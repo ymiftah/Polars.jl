@@ -4,8 +4,7 @@ using TimeZones
 
 _dt_one() = DataFrame((; a = [1]))
 # The first column of `exprs` selected from `df`.
-_dt_values(df, expr) = collect(select(df, expr)[1])
-_dt_eval(expr) = _dt_values(_dt_one(), expr)
+_dt_eval(expr) = values_of(_dt_one(), expr)
 # `values` as column "d", in the given resolution and time zone.
 _dt_column(values; time_unit = :us, time_zone = nothing) = select(
     DataFrame((; d = values)),
@@ -67,11 +66,11 @@ end
     df = DataFrame((; d = [DateTime(2022, 1, 1, 23)]))
     for tz in (nothing, "Asia/Kathmandu")
         zoned = Dt.replace_time_zone(col("d"), tz)
-        @test _dt_values(df, Dt.date(zoned)) == [Date(2022, 1, 1)]
-        @test _dt_values(df, Dt.time(zoned)) == [Time(23)]
+        @test values_of(df, Dt.date(zoned)) == [Date(2022, 1, 1)]
+        @test values_of(df, Dt.time(zoned)) == [Time(23)]
     end
     before = DataFrame((; d = [DateTime(1969, 7, 21, 2, 56, 2, 123)]))
-    @test _dt_values(before, Dt.time(col("d"))) == [Time(2, 56, 2, 123)]
+    @test values_of(before, Dt.time(col("d"))) == [Time(2, 56, 2, 123)]
 end
 
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_offset_by_invalid_duration,
@@ -147,7 +146,7 @@ end
 @testset "Dt.cast_time_unit rescales the physical values" begin
     df = DataFrame((; d = [DateTime(2001, 1, 1), DateTime(2001, 2, 1, 10, 8, 9)]))
     for (tu, scale) in ((:ms, 1), (:us, 10^3), (:ns, 10^6))
-        @test _dt_values(df, _dt_int(Dt.cast_time_unit(col("d"); time_unit = tu))) ==
+        @test values_of(df, _dt_int(Dt.cast_time_unit(col("d"); time_unit = tu))) ==
             [978_307_200_000, 981_022_089_000] .* scale
     end
 end
@@ -180,7 +179,7 @@ end
         for (tz, T, seconds) in (("Asia/Kathmandu", ZonedDateTime, 1_577_819_823), (nothing, DateTime, 1_577_840_523))
             q = select(lazy(ts), Dt.combine(Dt.replace_time_zone(col("ts"), tz), lit(Time(1, 2, 3)); time_unit = tu))
             @test nonmissingtype.(collect_schema(q).types) == (T,)
-            physical = _dt_values(collect(q), _dt_int(col("ts")))
+            physical = values_of(collect(q), _dt_int(col("ts")))
             if tz === nothing
                 @test physical == [seconds * scale]
             else
@@ -192,7 +191,7 @@ end
     end
     q = select(lazy(day), Dt.combine(col("ts"), lit(Time(1, 2, 3)); time_unit = :us))
     @test nonmissingtype.(collect_schema(q).types) == (DateTime,)
-    @test _dt_values(collect(q), _dt_int(col("ts"))) == [1_577_840_523 * 10^6]
+    @test values_of(collect(q), _dt_int(col("ts"))) == [1_577_840_523 * 10^6]
 end
 
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_offset_by_expressions
@@ -251,7 +250,7 @@ end
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_is_leap_year
 @testset "Dt.is_leap_year" begin
     df = DataFrame((; a = Date.([1900, 2000, 2023, 2024])))
-    @test _dt_values(df, Dt.is_leap_year(col("a"))) == [false, true, false, true]
+    @test values_of(df, Dt.is_leap_year(col("a"))) == [false, true, false, true]
 end
 
 # py-polars: operations/namespaces/temporal/test_datetime.py::test_duration_extract_times
@@ -262,7 +261,7 @@ end
             (Dt.total_milliseconds, 86400 * 10^3), (Dt.total_microseconds, 86400 * 10^6),
             (Dt.total_nanoseconds, 86400 * 10^9),
         )
-        @test _dt_values(df, total(col("a") - col("b"))) == [expected]
+        @test values_of(df, total(col("a") - col("b"))) == [expected]
     end
 end
 
@@ -315,7 +314,7 @@ end
     for tz in ("Europe/London", "Asia/Kathmandu", nothing)
         x = _dt_column(inputs; time_zone = tz)
         expected = tz === nothing ? outputs : ZonedDateTime.(outputs, TimeZone(tz))
-        @test _dt_values(x, Dt.offset_by(col("d"), lit("1d"))) == expected
+        @test values_of(x, Dt.offset_by(col("d"), lit("1d"))) == expected
     end
 end
 
@@ -329,7 +328,7 @@ end
 # ::test_offset_by_rfc_5545_boundaries_non_existest
 @testset "Dt.offset_by onto ambiguous and non-existent times" begin
     zoned(c; kw...) = Dt.replace_time_zone(col(c), "Europe/Amsterdam"; kw...)
-    utc_int(df, e) = _dt_values(df, Dt.timestamp(e))
+    utc_int(df, e) = values_of(df, Dt.timestamp(e))
     for (start, by, ambiguous) in (
             (DateTime(2025, 10, 25, 2), "1d", "earliest"), (DateTime(2025, 10, 27, 2), "-1d", "latest"),
             (DateTime(2025, 10, 19, 2), "1w", "earliest"), (DateTime(2025, 11, 2, 2), "-1w", "latest"),
@@ -400,7 +399,7 @@ end
     micros(d, us) = Dates.value(d - DateTime(1970)) * 1000 + us
     df = DataFrame((; n = [micros(y1, 1), micros(y2, 2), micros(y3, 3), missing]))
     a = cast_datetime(col("n"))
-    replaced(; kw...) = _dt_values(df, Dt.timestamp(Dt.replace(a; kw...)))
+    replaced(; kw...) = values_of(df, Dt.timestamp(Dt.replace(a; kw...)))
     check(out, a, b, c) = isequal(out, [a, b, c, missing])
     @test check(replaced(), micros(y1, 1), micros(y2, 2), micros(y3, 3))
     for (component, period) in (
@@ -413,13 +412,13 @@ end
 
     dates = [Date(1, 1, 1), Date(2, 2, 2), Date(3, 3, 3), missing]
     d = DataFrame((; a = dates))
-    @test isequal(_dt_values(d, Dt.replace(col("a"))), dates)
+    @test isequal(values_of(d, Dt.replace(col("a"))), dates)
     for (component, expected) in (
             (:year, [Date(9, 1, 1), Date(9, 2, 2), Date(9, 3, 3), missing]),
             (:month, [Date(1, 9, 1), Date(2, 9, 2), Date(3, 9, 3), missing]),
             (:day, [Date(1, 1, 9), Date(2, 2, 9), Date(3, 3, 9), missing]),
         )
-        @test isequal(_dt_values(d, Dt.replace(col("a"); (component => 9,)...)), expected)
+        @test isequal(values_of(d, Dt.replace(col("a"); (component => 9,)...)), expected)
     end
 end
 
@@ -430,7 +429,7 @@ end
         expected = _dt_eval(
             Dt.timestamp(datetime(2020, 10, 25; hour = 1, time_zone = "Europe/London", ambiguous))
         )
-        @test isequal(_dt_values(value, Dt.timestamp(Dt.replace(col("v"); hour = 1, ambiguous))), expected)
+        @test isequal(values_of(value, Dt.timestamp(Dt.replace(col("v"); hour = 1, ambiguous))), expected)
     end
     @test_throws PolarsError select(value, Dt.replace(col("v"); hour = 1, ambiguous = "raise"))
 end
@@ -444,7 +443,7 @@ end
         wall = [DateTime(2000, 1, 1), DateTime(2000, 1, 2)]
         @test collect(out[1]) == (tz === nothing ? wall : ZonedDateTime.(wall, TimeZone(tz)))
         offset = tz === nothing ? Hour(0) : Hour(-3)
-        @test _dt_values(out, _dt_int(col("d"))) == [Dates.value(w + offset - DateTime(1970)) * per_ms for w in wall]
+        @test values_of(out, _dt_int(col("d"))) == [Dates.value(w + offset - DateTime(1970)) * per_ms for w in wall]
     end
 end
 
@@ -460,14 +459,14 @@ end
 @testset "Dt.round and Dt.truncate by a literal and a column" begin
     x = _dt_column([DateTime(2020, 1, 2, 6)])
     for f in (Dt.round, Dt.truncate)
-        @test _dt_values(x, f(col("d"), lit("1mo"))) == [DateTime(2020, 1, 1)]
-        @test _dt_values(x, f(col("d"), lit("1d"))) == [DateTime(2020, 1, 2)]
+        @test values_of(x, f(col("d"), lit("1mo"))) == [DateTime(2020, 1, 1)]
+        @test values_of(x, f(col("d"), lit("1d"))) == [DateTime(2020, 1, 2)]
     end
     for (f, second_value, expected) in (
             (Dt.round, DateTime(2020, 1, 20, 21), DateTime(2020, 1, 21)),
             (Dt.truncate, DateTime(2020, 1, 3, 7), DateTime(2020, 1, 3)),
         )
         df = DataFrame((; a = [DateTime(2020, 1, 2, 6), second_value], b = ["1mo", "1d"]))
-        @test _dt_values(df, f(col("a"), col("b"))) == [DateTime(2020, 1, 1), expected]
+        @test values_of(df, f(col("a"), col("b"))) == [DateTime(2020, 1, 1), expected]
     end
 end

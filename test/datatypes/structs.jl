@@ -119,7 +119,6 @@ end
     @test isequal(collect(df[:s]), [(a = DateTime(2024, 1, 1), b = 1), (a = missing, b = 2)])
 end
 
-_sn_values(df, expr) = collect(select(df, alias(expr, "r"))["r"])
 _sn_fields(df, name) = fieldnames(nonmissingtype(Tables.schema(df).types[findfirst(==(name), names(df))]))
 _sn_various() =
     DataFrame((; int = [1, 2], str = ["a", "b"], bool = [true, missing], list = [[1, 2], [3]]))
@@ -136,8 +135,8 @@ _sn_various() =
             (int = 2, str = "b", bool = missing, list = [3]),
         ]
     )
-    @test _sn_values(s, Structs.field_by_name(col("my_struct"), "list")) == [[1, 2], [3]]
-    @test _sn_values(s, Structs.field_by_name(col("my_struct"), "int")) == [1, 2]
+    @test values_of(s, Structs.field_by_name(col("my_struct"), "list")) == [[1, 2], [3]]
+    @test values_of(s, Structs.field_by_name(col("my_struct"), "int")) == [1, 2]
     for name in ("my_struct", "")
         out = unnest(select(df, alias(as_struct(col("*")), name)), name)
         @test names(out) == names(df)
@@ -157,7 +156,7 @@ _sn_various() =
 
     # py-polars: operations/namespaces/test_struct.py::test_struct_json_encode_logical_type
     row = (a = [Date(1997, 1, 1)], b = [DateTime(2000, 1, 29, 10, 30)], c = [Millisecond(86425000)])
-    @test _sn_values(DataFrame((; a = [row])), Structs.json_encode(col("a"))) ==
+    @test values_of(DataFrame((; a = [row])), Structs.json_encode(col("a"))) ==
         ["{\"a\":[\"1997-01-01\"],\"b\":[\"2000-01-29 10:30:00\"],\"c\":[\"PT86425S\"]}"]
 
     # py-polars: operations/namespaces/test_struct.py::test_json_encode_decimal_25881
@@ -165,7 +164,7 @@ _sn_various() =
         DataFrame((; a = [1.23, 4.56, missing, 30.13])),
         alias(as_struct(alias(cast_decimal(col("a"), 4, 2), "a")), "s"),
     )
-    @test _sn_values(decimals, Structs.json_encode(col("s"))) ==
+    @test values_of(decimals, Structs.json_encode(col("s"))) ==
         ["{\"a\":\"1.23\"}", "{\"a\":\"4.56\"}", "{\"a\":null}", "{\"a\":\"30.13\"}"]
 
     # py-polars: operations/namespaces/test_struct.py::test_field_by_index_18732
@@ -182,10 +181,10 @@ end
 @testset "as_struct" begin
     df = DataFrame((; a = [1, 2], b = [3, 4], c = ["a", "b"]))
     # py-polars: functions/as_datatype/test_struct.py::test_struct_args_kwargs
-    @test _sn_values(df, as_struct(alias(col("a") + col("b"), "p"))) == [(p = 4,), (p = 6,)]
+    @test values_of(df, as_struct(alias(col("a") + col("b"), "p"))) == [(p = 4,), (p = 6,)]
     p, q = alias(col("a"), "p"), alias(col("b"), "q")
     for expr in (as_struct([p, q]), as_struct(p, q))
-        @test _sn_values(df, expr) == [(p = 1, q = 3), (p = 2, q = 4)]
+        @test values_of(df, expr) == [(p = 1, q = 3), (p = 2, q = 4)]
     end
 
     # py-polars: functions/as_datatype/test_struct.py::test_struct_from_schema_only

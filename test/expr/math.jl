@@ -236,7 +236,7 @@ end
     # py-polars docs: Expr.and_, Expr.or_
     df = DataFrame((; x = [5, 6, 7, 4, 8], y = [1.5, 2.5, 1.0, 4.0, -5.75], z = [-9, 2, -1, 4, 8]))
     x, y, z = col("x"), col("y"), col("z")
-    vals(e) = collect(select(df, alias(e, "r"))["r"])
+    vals(e) = values_of(df, e)
     all_of = reduce(and, [x >= z, y >= z, y == y, z <= x, y != x])
     @test vals(all_of) == [true, true, true, false, false]
     any_of = reduce(or, [x == y, x == y, y == z, cast(y, Int64) == z])
@@ -251,7 +251,7 @@ end
 
 @testset "names that Julia has for functions of polars" begin
     df = DataFrame((; x = [8.0, 1.0, 2.0]))
-    values(e) = collect(select(df, alias(e, "r"))["r"])
+    values(e) = values_of(df, e)
     @test values(maximum(col("x"))) == [8] && values(minimum(col("x"))) == [1]
     @test values(col("x") |> maximum) == [8]
     @test values(log2(col("x"))) == [3, 0, 1] == values(log(2, col("x")))

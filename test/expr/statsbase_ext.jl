@@ -18,7 +18,7 @@ import StatsBase
         val(Polars.skew(col("x"); bias = false))
 
     # `mode` and `sample` are StatsBase's too, and keep their own methods.
-    column(e) = collect(select(df, alias(e, "r"))[:r])
+    column(e) = values_of(df, e)
     @test column(StatsBase.mode(col("x"); maintain_order = true)) == [2.0]
     @test column(StatsBase.sample(col("x"); n = 3, seed = 1)) == column(Polars.sample(col("x"); n = 3, seed = 1))
     @test StatsBase.mode([1, 2, 2]) == 2

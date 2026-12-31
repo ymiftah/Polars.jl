@@ -134,7 +134,7 @@ end
 
 @testset "curried forms" begin
     df = DataFrame((; x = [3, 1, 2], s = ["a-b", "c", "d-e"], y = [1.25, missing, 3.75]))
-    run(e) = collect(select(df, alias(e, "out"))[:out])
+    run(e) = values_of(df, e)
     x, s, y = col("x"), col("s"), col("y")
 
     # A single argument: a `Base.Fix2`, which holds what it was given.

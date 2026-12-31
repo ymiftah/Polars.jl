@@ -328,14 +328,13 @@ end
 end
 
 # Helpers for the ports below. Missing and NaN compare equal to themselves through `isequal`.
-_jt_cols(df) = NamedTuple{Tuple(Symbol.(Polars.names(df)))}(Tuple(collect(df[n]) for n in Polars.names(df)))
 # The same columns with the rows in a canonical order, for results whose row order is undefined.
 function _jt_sorted(t::NamedTuple)
     perm = sortperm([repr(map(c -> c[i], values(t))) for i in eachindex(first(values(t)))])
     return map(c -> c[perm], t)
 end
-_jt_sorted(df) = _jt_sorted(_jt_cols(df))
-_jt_same(df, expected::NamedTuple) = isequal(_jt_cols(df), expected)
+_jt_sorted(df) = _jt_sorted(columns_of(df))
+_jt_same(df, expected::NamedTuple) = isequal(columns_of(df), expected)
 _jt_same_unordered(df, expected::NamedTuple) = isequal(_jt_sorted(df), _jt_sorted(expected))
 # The join sides and filters of an optimized plan.
 _jt_plan(q) = [

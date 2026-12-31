@@ -1,7 +1,6 @@
 using TimeZones
 
-_column(df, expr) = collect(select(df, expr)[1])
-_us(df, expr) = _column(df, Dt.timestamp(expr))
+_us(df, expr) = values_of(df, Dt.timestamp(expr))
 _tz(name) = TimeZone(name, TimeZones.Class(:ALL))
 _london(e; kw...) = Dt.replace_time_zone(e, "Europe/London"; kw...)
 # a Datetime column of `unit` from the integers in `values`
@@ -13,11 +12,11 @@ _frame(; columns...) = DataFrame((; columns...))
 @testset "fill_null with temporal values" begin
     dtm = DateTime(2021, 1, 1)
     df = _frame(A = [dtm, missing])
-    @test _column(df, fill_null(col("A"), dtm)) == [dtm, dtm]
-    @test _column(df, fill_null(col("A"), lit(dtm))) == [dtm, dtm]
+    @test values_of(df, fill_null(col("A"), dtm)) == [dtm, dtm]
+    @test values_of(df, fill_null(col("A"), lit(dtm))) == [dtm, dtm]
     df = _frame(a = [Date(2001, 1, 1), Date(2001, 1, 2), Date(2001, 1, 3), missing])
     for v in (Date(2001, 1, 4), lit(Date(2001, 1, 4)))
-        @test _column(df, fill_null(col("a"), v)) == Date(2001, 1, 1):Day(1):Date(2001, 1, 4)
+        @test values_of(df, fill_null(col("a"), v)) == Date(2001, 1, 1):Day(1):Date(2001, 1, 4)
     end
 end
 
@@ -25,9 +24,9 @@ end
 @testset "temporal arithmetic" begin
     expected = [DateTime(2027, 5, 19), DateTime(2054, 10, 4), DateTime(2082, 2, 19)]
     df = _frame(a = [DateTime(2000, 1, 1), DateTime(2027, 5, 19), DateTime(2054, 10, 4)])
-    @test _column(df, col("a") + Day(10_000)) == expected
+    @test values_of(df, col("a") + Day(10_000)) == expected
     df = _frame(a = [Day(10_000), Day(20_000), Day(30_000)])
-    @test _column(df, col("a") + lit(DateTime(2000, 1, 1))) == expected
+    @test values_of(df, col("a") + lit(DateTime(2000, 1, 1))) == expected
 end
 
 # py-polars: datatypes/test_temporal.py::test_from_pydatetime, ::test_timelike_init,
@@ -90,7 +89,7 @@ end
     @test df[:c] == [Millisecond(100_001), Millisecond(200_002)]
     @test df[:e] == [Nanosecond(100_001), Nanosecond(200_002)]
     for name in ("c", "d", "e")
-        @test _column(df, cast(col(name), Int64)) == [100_001, 200_002]
+        @test values_of(df, cast(col(name), Int64)) == [100_001, 200_002]
     end
 
     now_ = DateTime(2026, 3, 4, 5, 6, 7, 891)
@@ -105,7 +104,7 @@ end
     @test eltype(df[:d]) == Nanosecond
 
     when = 1_641_009_600 # 2022-01-01 12:00 in Shanghai
-    z = _column(_frame(a = [when]), cast_datetime(col("a") * 1_000_000; time_zone = "Asia/Shanghai"))[1]
+    z = values_of(_frame(a = [when]), cast_datetime(col("a") * 1_000_000; time_zone = "Asia/Shanghai"))[1]
     @test z == ZonedDateTime(2022, 1, 1, 12, tz"Asia/Shanghai")
     @test TimeZones.zdt2unix(Int, z) == when
 end
@@ -118,13 +117,13 @@ end
             (Time(20, 10), Time(20, 10, 1)),
         )
         df = _frame(a = [one, two])
-        @test _column(df, col("a") == one) == [true, false]
-        @test _column(df, col("a") < two) == [true, false]
+        @test values_of(df, col("a") == one) == [true, false]
+        @test values_of(df, col("a") < two) == [true, false]
     end
 
     kath = "Asia/Kathmandu"
     df = select(_frame(a = [DateTime(2020, 1, 1), DateTime(2020, 1, 2)]), Dt.replace_time_zone(col("a"), kath))
-    @test _column(df, col("a") > Dt.replace_time_zone(lit(DateTime(2020, 1, 1)), kath)) == [false, true]
+    @test values_of(df, col("a") > Dt.replace_time_zone(lit(DateTime(2020, 1, 1)), kath)) == [false, true]
     @test_throws PolarsError select(df, col("a") > DateTime(2020, 1, 1))
 end
 
@@ -141,7 +140,7 @@ end
         ZonedDateTime(DateTime(2021, 11, 7), chi), ZonedDateTime(DateTime(2021, 11, 7, 1), chi, 1),
         ZonedDateTime(DateTime(2021, 11, 7, 1), chi, 2), ZonedDateTime(DateTime(2021, 11, 7, 2), chi),
     ]
-    @test _column(_frame(dtm = z), Dt.convert_time_zone(col("dtm"), "America/Chicago")) == z
+    @test values_of(_frame(dtm = z), Dt.convert_time_zone(col("dtm"), "America/Chicago")) == z
 end
 
 # py-polars: datatypes/test_temporal.py::test_temporal_dtypes_map_elements
@@ -210,7 +209,7 @@ end
 
     df = select(_frame(a = ["2021-03-28 02:30", "2021-03-28 03:30"]), Strings.to_datetime(col("a")))
     @test isequal(
-        _column(df, Dt.replace_time_zone(col("a"), "Europe/Warsaw"; non_existent = :null)),
+        values_of(df, Dt.replace_time_zone(col("a"), "Europe/Warsaw"; non_existent = :null)),
         [missing, ZonedDateTime(2021, 3, 28, 3, 30, tz"Europe/Warsaw")],
     )
     @test_throws ErrorException Dt.replace_time_zone(col("a"), "Europe/Warsaw"; non_existent = :cabbage)
@@ -218,7 +217,7 @@ end
     midnight = DateTime(2020, 1, 1)
     df = select(_frame(a = ["2020-01-01"]), Strings.to_datetime(col("a"); time_unit = :us))
     for from in ("Asia/Seoul", nothing), to in ("America/Barbados", nothing)
-        v = _column(df, Dt.replace_time_zone(Dt.replace_time_zone(col("a"), from), to))
+        v = values_of(df, Dt.replace_time_zone(Dt.replace_time_zone(col("a"), from), to))
         @test v == [to === nothing ? midnight : ZonedDateTime(midnight, TimeZone(to))]
     end
 end
@@ -229,7 +228,7 @@ end
     df = select(_frame(a = ["2018-10-28 02:30:00"]), Strings.to_datetime(col("a")))
     local_ = DateTime(2018, 10, 28, 2, 30)
     for (ambiguous, i) in (("earliest", 1), ("latest", 2))
-        @test _column(df, Dt.replace_time_zone(col("a"), "Europe/Brussels"; ambiguous)) ==
+        @test values_of(df, Dt.replace_time_zone(col("a"), "Europe/Brussels"; ambiguous)) ==
             [ZonedDateTime(local_, tz"Europe/Brussels", i)]
     end
     @test_throws PolarsError select(df, Dt.replace_time_zone(col("a"), "Europe/Brussels"))
@@ -243,23 +242,23 @@ end
     london = tz"Europe/London"
     both = [ZonedDateTime(one_am, london, 1), ZonedDateTime(one_am, london, 2)]
     df = _frame(a = [one_am, one_am, one_am, missing], b = ["earliest", "latest", "null", "raise"])
-    @test all(ismissing, _column(df, _london(col("a"); ambiguous = "null")))
+    @test all(ismissing, values_of(df, _london(col("a"); ambiguous = "null")))
 
-    @test isequal(_column(df, _london(col("a"); ambiguous = col("b"))), [both; missing; missing])
+    @test isequal(values_of(df, _london(col("a"); ambiguous = col("b"))), [both; missing; missing])
     bad = _frame(a = [one_am, one_am], b = ["earliest", "cabbage"])
     @test_throws PolarsError select(bad, _london(col("a"); ambiguous = col("b")))
     null = _frame(ts = [DateTime(2020, 10, 2, 1, 1)], ambiguous = Union{String, Missing}[missing])
-    @test isequal(_column(null, _london(col("ts"); ambiguous = col("ambiguous"))), [missing])
+    @test isequal(values_of(null, _london(col("ts"); ambiguous = col("ambiguous"))), [missing])
 
     two = _frame(ts = ["2020-10-25 01:00", "2020-10-25 01:00"], ambiguous = ["earliest", "latest"])
     parsed = Strings.to_datetime(col("ts"); format = "%Y-%m-%d %H:%M")
-    @test _column(two, _london(parsed; ambiguous = col("ambiguous"))) == both
+    @test values_of(two, _london(parsed; ambiguous = col("ambiguous"))) == both
     naive = _frame(ts = [one_am, one_am], ambiguous = ["earliest", "latest"])
-    @test _column(naive, Dt.truncate(_london(col("ts"); ambiguous = col("ambiguous")), "1h")) == both
-    @test _column(naive, _london(col("ts"); ambiguous = col("ambiguous"))) == both
+    @test values_of(naive, Dt.truncate(_london(col("ts"); ambiguous = col("ambiguous")), "1h")) == both
+    @test values_of(naive, _london(col("ts"); ambiguous = col("ambiguous"))) == both
     # broken: `datetime` takes only a String as `ambiguous`, and so does the C function
     parts = _frame(year = [2020, 2020], ambiguous = ["earliest", "latest"])
-    @test_broken _column(
+    @test_broken values_of(
         parts, datetime(col("year"), 10, 25; hour = 1, time_zone = "Europe/London", ambiguous = col("ambiguous"))
     ) == both
 end
@@ -270,7 +269,7 @@ end
 # ::test_convert_time_zone_lazy_schema, ::test_to_string_invalid_format
 @testset "parsing into and converting between time zones" begin
     df = _frame(a = ["2020-01-01 03:00:00"])
-    @test _column(df, Dt.replace_time_zone(Strings.to_datetime(col("a")), "Africa/Monrovia")) ==
+    @test values_of(df, Dt.replace_time_zone(Strings.to_datetime(col("a")), "Africa/Monrovia")) ==
         [ZonedDateTime(2020, 1, 1, 3, tz"Africa/Monrovia")]
 
     empty = _frame(a = Union{String, Missing}[missing])
@@ -283,8 +282,8 @@ end
     @test_throws PolarsError select(df, Dt.convert_time_zone(utc, "foo"))
     @test_throws PolarsError select(df, Dt.to_string(col("a"), "%z"))
     kathmandu = [ZonedDateTime(2020, 1, 1, 5, 45, tz"Asia/Kathmandu")]
-    @test _column(df, Dt.convert_time_zone(col("a"), "Asia/Kathmandu")) == kathmandu
-    @test _column(df, Dt.convert_time_zone(utc, "Asia/Kathmandu")) == kathmandu
+    @test values_of(df, Dt.convert_time_zone(col("a"), "Asia/Kathmandu")) == kathmandu
+    @test values_of(df, Dt.convert_time_zone(utc, "Asia/Kathmandu")) == kathmandu
 end
 
 # py-polars: datatypes/test_temporal.py::test_truncate_expr
@@ -293,9 +292,9 @@ end
         date = [DateTime(2022, 11, 14), DateTime(2023, 10, 11), DateTime(2022, 3, 20, 5, 7, 18), DateTime(2022, 4, 3, 13, 30, 32)],
         every = ["1y", "1mo", "1m", "1s"],
     )
-    @test _column(df, Dt.truncate(col("date"), col("every"))) ==
+    @test values_of(df, Dt.truncate(col("date"), col("every"))) ==
         [DateTime(2022, 1, 1), DateTime(2023, 10, 1), DateTime(2022, 3, 20, 5, 7), DateTime(2022, 4, 3, 13, 30, 32)]
-    @test _column(df, Dt.truncate(col("date"), lit("1mo"))) ==
+    @test values_of(df, Dt.truncate(col("date"), lit("1mo"))) ==
         [DateTime(2022, 11, 1), DateTime(2023, 10, 1), DateTime(2022, 3, 1), DateTime(2022, 4, 1)]
 end
 
@@ -344,11 +343,11 @@ end
     )
     @test eltype(df[:naive]) == DateTime
     @test eltype(df[:zoned]) == ZonedDateTime
-    @test _column(df, cast(col("naive"), Int64)) == _column(df, cast(col("zoned"), Int64)) == [1000, 2000]
+    @test values_of(df, cast(col("naive"), Int64)) == values_of(df, cast(col("zoned"), Int64)) == [1000, 2000]
 
     @test_throws PolarsError select(_frame(a = [DateTime(2025, 1, 1)]), cast_datetime(col("a"); time_zone = "non-existent"))
 
     us = [19_880_899_200_123_456, 26_192_246_400_456_789] # 2600-01-01 and 2800-01-01
     @test _us(_frame(t = us), cast_datetime(col("t"))) == us
-    @test _column(_frame(t = us), cast_datetime(col("t"))) == DateTime.([2600, 2800], 1, 1, 0, 0, 0, [123, 456])
+    @test values_of(_frame(t = us), cast_datetime(col("t"))) == DateTime.([2600, 2800], 1, 1, 0, 0, 0, [123, 456])
 end

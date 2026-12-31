@@ -6,8 +6,6 @@ function la_values(df, name, depth)
     empty = DataFrame(NamedTuple{(Symbol(name),)}((T[],)))
     return collect(concat([empty, select(df, col(name))]; how = :vertical_relaxed)[name])
 end
-# polars' name of the dtype of the only column
-la_dtype(df) = String(strip(split(Polars.native_repr(df), "\n")[5], ['│', ' ']))
 la_approx(a, b) =
 if ismissing(a) || ismissing(b)
     ismissing(a) && ismissing(b)
@@ -65,8 +63,8 @@ function la_check(kind, l, r, o, lT, rT, oT, op)
             kind === :list ? (os === :one ? "list[$s]" : "list[list[list[$s]]]") :
             (os === :one ? "array[$s, 3]" : "array[$s, (2, 2, 2)]")
         got = kind === :array && os !== :prim ? la_values(out, "o", os === :one ? 1 : 3) : collect(out["o"])
-        (la_dtype(out) == dtype && la_approx(got, repeat(la_column(os, oT, o), n))) ||
-            push!(failed, (; side, broadcast, dtype = la_dtype(out), got))
+        (first_dtype(out) == dtype && la_approx(got, repeat(la_column(os, oT, o), n))) ||
+            push!(failed, (; side, broadcast, dtype = first_dtype(out), got))
     end
     return failed
 end
@@ -92,9 +90,9 @@ end
     for (value, dtype) in ((1, "f32"), (1.0, "f32"), (1.0f0, "f32"), (lit(1.0; dtype = Float64), "f64"))
         lf = select(lazy(df), col("a") + value)
         @test nonmissingtype(only(collect_schema(lf).types)) == Vector{Union{Missing, julia_types[dtype]}}
-        @test la_dtype(collect(lf)) == "list[$dtype]"
+        @test first_dtype(collect(lf)) == "list[$dtype]"
         arr = select(df, Lists.to_array(col("a"), 1))
-        @test la_dtype(select(arr, col("a") + value)) == "array[$dtype, 1]"
+        @test first_dtype(select(arr, col("a") + value)) == "array[$dtype, 1]"
     end
 end
 

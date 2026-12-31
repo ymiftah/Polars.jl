@@ -155,7 +155,7 @@ end
 
 @testset "`^` with a literal negative exponent, `%` with a plain number" begin
     df = DataFrame((; f = [2.0, 4.0], i = [7, -7]))
-    vals(e) = collect(select(df, alias(e, "r"))[:r])
+    vals(e) = values_of(df, e)
     @test vals(col("f")^-1) == [0.5, 0.25]
     @test vals(col("f")^2) == [4.0, 16.0]
     @test vals(col("i") % 4) == [3, -3]
@@ -165,7 +165,7 @@ end
 
 @testset "Period and Float16 literals" begin
     df = DataFrame((; d = [Second(1), Second(3)], us = [Microsecond(1), Microsecond(2_000_001)]))
-    vals(e) = collect(select(df, alias(e, "r"))[1])
+    vals(e) = values_of(df, e)
     @test vals(col("d") > Second(2)) == [false, true]
     @test vals(col("us") > Second(2)) == [false, true] # not rounded to the seconds of the literal
     @test vals(col("d") + Minute(1)) == [Second(61), Second(63)]
@@ -176,7 +176,7 @@ end
     # All but a `Nanosecond` are in microseconds, as a `timedelta` is. Next to a column in nanoseconds, polars
     # rounds that to microseconds, except in `<` and the like. Use a `Nanosecond` for exact results.
     ns = DataFrame((; n = [Nanosecond(1500), Nanosecond(1000), missing]))
-    r(e) = collect(select(ns, alias(e, "r"))[1])
+    r(e) = values_of(ns, e)
     @test isequal(r(col("n") == Microsecond(1)), [true, true, missing])
     @test isequal(r(col("n") == Nanosecond(1000)), [false, true, missing])
     @test isequal(r(col("n") > Microsecond(1)), [true, false, missing])
@@ -197,7 +197,7 @@ end
     # Neighbours above 2^53, which are the same Float64
     big1, big2 = UInt64(2)^53, UInt64(2)^53 + 1
     df = DataFrame((; id = [big1, big2, UInt64(5), typemax(UInt64), missing], c = [true, false, true, false, true]))
-    vals(e) = collect(select(df, alias(e, "r"))[1])
+    vals(e) = values_of(df, e)
 
     @test isequal(vals(col("id") == Int(big1)), [true, false, false, false, missing])
     @test isequal(vals(col("id") != Int(big2)), [true, false, true, true, missing])
@@ -221,7 +221,7 @@ end
 
 @testset "The type of an integer literal" begin
     df = DataFrame((; a = Int8[1, 127], u = UInt32[1, 2], f = Float32[1, 2], c = [true, false], n = [missing, Int8(3)]))
-    r(e) = collect(select(df, alias(e, "r"))[1])
+    r(e) = values_of(df, e)
     # As in Python, a plain number has the type of the column that it is next to, or the smallest that holds it.
     for (v, by_itself, with_a) in ((1, Int32, Int8), (typemin(Int), Int64, Int64), (typemax(Int), Int64, Int64))
         @test r(lit(v)) == [v]

@@ -114,7 +114,7 @@ end
 # `filter(f)` of Base has the predicate and the values the other way round.
 @testset "curried filter" begin
     df = DataFrame((; paid = [true, true, false, false], vip = [true, true, true, missing], x = [4, 3, 2, 1]))
-    values(e) = collect(select(df, alias(e, "r"))["r"])
+    values(e) = values_of(df, e)
     @test values(col("paid") |> filter(col("vip"))) == values(filter(col("paid"), col("vip"))) == [true, true, false]
     @test values(col("x") |> filter(col("x") > 1) |> sum) == [9]
     @test values(Selectors.by_name("x") |> filter(Selectors.by_name("paid"))) == [4, 3]
@@ -210,7 +210,7 @@ end
     # change it -- asymmetric data is required to show `bias` having any effect
     df_skewed = DataFrame((; x = [1.0, 2.0, 3.0, 2.0, 2.0, 3.0, 0.0]))
     one_skewed(e) = only(select(df_skewed, alias(e, "r"))[:r])
-    vec(e) = collect(select(df, alias(e, "r"))[:r])
+    vec(e) = values_of(df, e)
     one(e) = only(select(df, alias(e, "r"))[:r])
 
     @testset "rolling: curried == direct, for every op and every keyword" begin
@@ -289,7 +289,7 @@ end
 
 @testset "two-argument functions take a plain value like their curried forms do" begin
     df = DataFrame((; m = [1, missing, 3], s = ["a-b", "b", "c"], g = [1, 1, 2], h = [1, 2, 2], l = [[1, 2, 3], [4], [5, 6]]))
-    vals(e) = collect(select(df, alias(e, "r"))[:r])
+    vals(e) = values_of(df, e)
     for (direct, curried) in (
             (fill_null(col("m"), 0), col("m") |> fill_null(0)),
             (Polars.shift(col("g"), 1), col("g") |> Polars.shift(1)),

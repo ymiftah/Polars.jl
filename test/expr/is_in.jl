@@ -1,9 +1,8 @@
 # Ported from py-polars operations/test_is_in.py. `is_in` has no `nulls_equal` keyword (py-polars'
 # default is `false`); a `true` case is written as `Lists.contains(..; nulls_equal = true)`.
 
-_in_values(df, e) = collect(select(df, alias(e, "r"))[:r])
-_is_in(df, set) = _in_values(df, is_in(col("a"), set))
-_is_in_nulls_equal(df, set) = _in_values(df, Lists.contains(implode(lit(set)), col("a"); nulls_equal = true))
+_is_in(df, set) = values_of(df, is_in(col("a"), set))
+_is_in_nulls_equal(df, set) = values_of(df, Lists.contains(implode(lit(set)), col("a"); nulls_equal = true))
 _categorical(v) = select(DataFrame((; a = v)), cast_categorical(col("a")))
 
 # py-polars: operations/test_is_in.py::test_struct_logical_is_in
@@ -16,7 +15,7 @@ _categorical(v) = select(DataFrame((; a = v)), cast_categorical(col("a")))
         )
     )
     others = implode(as_struct(alias(col("x2"), "x"), alias(col("y2"), "y")))
-    @test _in_values(df, is_in(as_struct(col("x"), col("y")), others)) == [false, false, true, true, true, true, true]
+    @test values_of(df, is_in(as_struct(col("x"), col("y")), others)) == [false, false, true, true, true, true, true]
 end
 
 # py-polars: operations/test_is_in.py::test_struct_logical_is_in_nonullpropagate
@@ -35,8 +34,8 @@ end
             (null_appended(s1), null_appended(s2), [false, true, false, true, missing], [false, true, false, true, true]),
         )
         set = implode(lit(right["a"]))
-        @test isequal(_in_values(left, is_in(col("a"), set)), expected)
-        @test _in_values(left, Lists.contains(set, col("a"); nulls_equal = true)) == nulls_equal
+        @test isequal(values_of(left, is_in(col("a"), set)), expected)
+        @test values_of(left, Lists.contains(set, col("a"); nulls_equal = true)) == nulls_equal
     end
 end
 
@@ -124,15 +123,15 @@ end
 # py-polars: operations/test_is_in.py::test_is_in_float_list_10764, ::test_is_in_df, ::test_is_in_float, ::test_is_in_int_range, ::test_is_in_date_range, ::test_is_in_with_wildcard_13809
 @testset "is_in: list column, floats, ranges, wildcard" begin
     df = DataFrame((; lst = [[1.0, 2.0, 3.0, 4.0, 5.0], [3.14, 5.28]], n = [3.0, 2.0]))
-    @test _in_values(df, is_in(col("n"), col("lst"))) == [true, false]
+    @test values_of(df, is_in(col("n"), col("lst"))) == [true, false]
     @test _is_in(DataFrame((; a = [1, 2, 3])), [1, 2]) == [true, true, false]
     for T in (Float32, Float64)
         @test _is_in(DataFrame((; a = T[NaN, 0])), T[-0.0, -NaN]) == [true, true]
     end
     one_row = DataFrame((; z = [1]))
-    @test _in_values(one_row, is_in(int_range(0, 3), [1, 2])) == [false, true, true]
+    @test values_of(one_row, is_in(int_range(0, 3), [1, 2])) == [false, true, true]
     days = date_range(Date(2023, 1, 1), Date(2023, 1, 3))
-    @test _in_values(one_row, is_in(days, [Date(2023, 1, 2), Date(2023, 1, 3)])) == [false, true, true]
+    @test values_of(one_row, is_in(days, [Date(2023, 1, 2), Date(2023, 1, 3)])) == [false, true, true]
     out = select(DataFrame((; A = ["B"])), is_in(col("*"), ["C"]))
     @test Tables.columnnames(out) == (:A,) && collect(out[:A]) == [false]
 end
@@ -144,12 +143,12 @@ end
     @test _is_in(s, String[]) == [false, false, false]
     @test _is_in(s, ["x", "y", "z"]) == [false, false, false]
     df = DataFrame((; a = [1.0, 2.0], b = [1, 4], c = ["e", "d"]))
-    @test _in_values(df, is_in(col("a"), col("b"))) == [true, false]
-    @test _in_values(df, is_in(col("b"), Int[])) == [false, false]
+    @test values_of(df, is_in(col("a"), col("b"))) == [true, false]
+    @test values_of(df, is_in(col("b"), Int[])) == [false, false]
     @test_throws PolarsError select(df, is_in(col("b"), ["x", "x"]))
     a = DataFrame((; a = [1, 2]))
     b = DataFrame((; b = [1, 3]))
-    @test _in_values(b, is_in(col("b"), implode(lit(a[:a])))) == [true, false]
+    @test values_of(b, is_in(col("b"), implode(lit(a[:a])))) == [true, false]
     @test collect(a[:a]) == [1, 2]
 
     @test_throws PolarsError select(DataFrame((; a = [1, 2, 3])), is_in(col("a"), [Int[], Int[]]))
@@ -157,7 +156,7 @@ end
     lists = DataFrame(
         (; a = [1, 2, 3, 4, 5], b = Union{Missing, Vector{Union{Missing, Int}}}[[1], [2, 9], [missing], missing, missing])
     )
-    @test isequal(_in_values(lists, is_in(col("a"), col("b"))), [true, true, false, missing, missing])
+    @test isequal(values_of(lists, is_in(col("a"), col("b"))), [true, true, false, missing, missing])
 
     people = DataFrame((; lbl = ["aa", "bb", "cc", "dd", "ee"], val = [0, 1, 2, 3, 4]))
     for values in ([3, 2, 1], Set([3, 2, 1]), Series("x", [3, 2, 1]))
@@ -175,9 +174,9 @@ end
         )
     )
     expected = [true, false, missing, missing, missing]
-    @test isequal(_in_values(bools, is_in(col("a"), col("b"))), expected)
-    @test isequal(_in_values(with_columns(bools, Lists.to_array(col("b"), 2)), is_in(col("a"), col("b"))), expected)
-    @test _in_values(bools, Lists.contains(col("b"), col("a"); nulls_equal = true)) == [true, false, true, false, false]
+    @test isequal(values_of(bools, is_in(col("a"), col("b"))), expected)
+    @test isequal(values_of(with_columns(bools, Lists.to_array(col("b"), 2)), is_in(col("a"), col("b"))), expected)
+    @test values_of(bools, Lists.contains(col("b"), col("a"); nulls_equal = true)) == [true, false, true, false, false]
 
     for a in (["1", "2"], [Date(2024, 1, 1), missing])
         df = DataFrame((; a, b = [[1, 2], [3, 4]]))
@@ -190,15 +189,15 @@ end
     s = _categorical(["a", "b", "c", missing])
     for (values, expected) in ((["b", "c"], [false, true, true]), (["d"], [false, false, false])),
             set in (implode(lit(_categorical(values)[:a])), implode(lit(values)))
-        @test isequal(_in_values(s, is_in(col("a"), set)), [expected; missing])
-        @test _in_values(s, Lists.contains(set, col("a"); nulls_equal = true)) == [expected; false]
+        @test isequal(values_of(s, is_in(col("a"), set)), [expected; missing])
+        @test values_of(s, Lists.contains(set, col("a"); nulls_equal = true)) == [expected; false]
     end
     _categorical(["c", "b", "a"])
     for v in ("a", "b", "c")
         @test _is_in(_categorical([v]), [v]) == [true]
     end
     set = implode(lit(_categorical(["c", "c", "b"])[:a]))
-    @test _in_values(DataFrame((; a = ["a", "d", "b"])), is_in(col("a"), set)) == [false, false, true]
+    @test values_of(DataFrame((; a = ["a", "d", "b"])), is_in(col("a"), set)) == [false, false, true]
 end
 
 # py-polars: operations/test_is_in.py::test_cat_list_is_in_from_cat, ::test_cat_list_is_in_from_cat_single, ::test_cat_list_is_in_from_str, ::test_cat_list_is_in_from_single_str
@@ -215,7 +214,7 @@ end
     )
     expected = [false, true, true, false, false]
     for needle in (cast_categorical(col("x")), col("x"))
-        @test _in_values(df, Lists.contains(col("li"), needle)) == expected
+        @test values_of(df, Lists.contains(col("li"), needle)) == expected
     end
 
     lists = select(
@@ -229,7 +228,7 @@ end
         )
         str = cast(lit(val), String)
         for needle in (cast_categorical(str), str)
-            @test isequal(_in_values(lists, Lists.contains(col("li"), needle)), expected)
+            @test isequal(values_of(lists, Lists.contains(col("li"), needle)), expected)
         end
     end
 end
@@ -239,7 +238,7 @@ end
     decimals(v) = select(DataFrame((; a = v)), cast_decimal(col("a"), 2, 1))
     df = decimals(["0.0", "0.2", "0.1"])
     @test _is_in(df, [0.0, 0.1]) == [true, false, true]
-    @test _in_values(df, is_in(col("a"), implode(cast_decimal(lit(["0.0", "0.1"]), 2, 1)))) == [true, false, true]
+    @test values_of(df, is_in(col("a"), implode(cast_decimal(lit(["0.0", "0.1"]), 2, 1)))) == [true, false, true]
     @test _is_in(df, [1, 0, 2]) == [true, false, false]
     nulls = decimals(["0.0", "0.2", missing])
     @test isequal(_is_in(nulls, [0.0, 0.1, missing]), [true, false, missing])

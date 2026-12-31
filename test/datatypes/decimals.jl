@@ -6,7 +6,7 @@ function decimal_strings(df, name)
     @test isequal(collect(select(df, cast(col(name), String))[name]), strings)
     return strings
 end
-decimal_dtype(df, name) = String(strip(split(Polars.native_repr(select(df, col(name))), '\n')[5], ['│', ' ']))
+decimal_dtype(df, name) = first_dtype(select(df, name))
 # the `keys` columns are left as they are, and come first
 function decimal_frame(precision, scale; keys = (;), columns...)
     df = DataFrame(merge(keys, (; columns...)))

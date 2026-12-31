@@ -220,27 +220,26 @@ end
     @test @allocated(collect(s[1500:1501])) < 10^6
 end
 
-lvals(df, e) = collect(select(df, alias(e, "r"))["r"])
 
 # py-polars: operations/namespaces/list/test_list.py::test_list_arr_get, ::test_list_arr_get_null_on_oob
 @testset "Lists.get/first/last: out of bounds with and without null_on_oob" begin
     a = DataFrame((; a = [[1, 2, 3], [4, 5], [6, 7, 8, 9]]))
     for oob in (false, true)
-        @test lvals(a, Lists.get(col("a"), 0; null_on_oob = oob)) == [1, 4, 6]
-        @test lvals(a, Lists.get(col("a"), -1; null_on_oob = oob)) == [3, 5, 9]
-        @test isequal(lvals(a, Lists.get(col("a"), lit(missing); null_on_oob = oob)), [missing, missing, missing])
+        @test values_of(a, Lists.get(col("a"), 0; null_on_oob = oob)) == [1, 4, 6]
+        @test values_of(a, Lists.get(col("a"), -1; null_on_oob = oob)) == [3, 5, 9]
+        @test isequal(values_of(a, Lists.get(col("a"), lit(missing); null_on_oob = oob)), [missing, missing, missing])
     end
-    @test lvals(a, Lists.first(col("a"))) == [1, 4, 6]
-    @test lvals(a, Lists.first(lit([[1, 2, 3], [4, 5], [6, 7, 8, 9]]))) == [1, 4, 6]
-    @test lvals(a, Lists.last(col("a"))) == [3, 5, 9]
-    @test lvals(a, Lists.last(lit([[1, 2, 3], [4, 5], [6, 7, 8, 9]]))) == [3, 5, 9]
-    @test eltype(lvals(a, Lists.get(col("a"), lit(missing)))) == Union{Missing, Int64}
-    @test isequal(lvals(a, Lists.get(col("a"), 3; null_on_oob = true)), [missing, missing, 9])
-    @test isequal(lvals(a, Lists.get(col("a"), -3; null_on_oob = true)), [1, missing, 7])
+    @test values_of(a, Lists.first(col("a"))) == [1, 4, 6]
+    @test values_of(a, Lists.first(lit([[1, 2, 3], [4, 5], [6, 7, 8, 9]]))) == [1, 4, 6]
+    @test values_of(a, Lists.last(col("a"))) == [3, 5, 9]
+    @test values_of(a, Lists.last(lit([[1, 2, 3], [4, 5], [6, 7, 8, 9]]))) == [3, 5, 9]
+    @test eltype(values_of(a, Lists.get(col("a"), lit(missing)))) == Union{Missing, Int64}
+    @test isequal(values_of(a, Lists.get(col("a"), 3; null_on_oob = true)), [missing, missing, 9])
+    @test isequal(values_of(a, Lists.get(col("a"), -3; null_on_oob = true)), [1, missing, 7])
     @test_throws PolarsError select(a, Lists.get(col("a"), 3))
     @test_throws PolarsError select(a, Lists.get(col("a"), -3))
     # py's list.item()
-    @test lvals(DataFrame((; a = [[1], [4], [6]])), Lists.agg(col("a"), Polars.item(element()))) == [1, 4, 6]
+    @test values_of(DataFrame((; a = [[1], [4], [6]])), Lists.agg(col("a"), Polars.item(element()))) == [1, 4, 6]
 
     b = DataFrame((; a = [[1], [2], [3], [4, 5, 6], [7, 8, 9], [missing, 11]]))
     @test_throws PolarsError select(b, [alias(Lists.get(col("a"), i), "get_$i") for i in 0:3]...)
@@ -274,16 +273,16 @@ end
     @test collect(r["datetime_col_element_1"]) == [DateTime(2023, 2, 2)]
 
     dates = DataFrame((; a = [[Date(1999, 1, 1), Date(2000, 1, 1)], [Date(2001, 10, 1), missing]]))
-    @test lvals(dates, Lists.get(col("a"), 0)) == [Date(1999, 1, 1), Date(2001, 10, 1)]
-    @test lvals(dates, Lists.get(col("a"), lit([1, -2]))) == [Date(2000, 1, 1), Date(2001, 10, 1)]
+    @test values_of(dates, Lists.get(col("a"), 0)) == [Date(1999, 1, 1), Date(2001, 10, 1)]
+    @test values_of(dates, Lists.get(col("a"), lit([1, -2]))) == [Date(2000, 1, 1), Date(2001, 10, 1)]
 
     null_list = DataFrame((; a = Union{Missing, Vector{Int}}[missing]))
-    @test isequal(lvals(null_list, Lists.get(col("a"), 0; null_on_oob = true)), [missing])
+    @test isequal(values_of(null_list, Lists.get(col("a"), 0; null_on_oob = true)), [missing])
 
     # the two layouts of a null list: built by when/then, and built from data
     df = DataFrame((; a = [missing, [1, 2]], b = [false, true]))
     for list in (when(col("b"), implode(lit([1, 2])), lit(missing)), col("a"))
-        @test isequal(lvals(df, Lists.get(list, 0; null_on_oob = true)), [missing, 1])
+        @test isequal(values_of(df, Lists.get(list, 0; null_on_oob = true)), [missing, 1])
     end
 end
 
@@ -293,22 +292,22 @@ end
     for T in (Int8, UInt64)
         # cast on the list's values: a Julia `Vector{UInt8}` would be a Binary value, not a list
         idx = Lists.apply(col("i"), cast(element(), T))
-        @test isequal(lvals(a, Lists.gather(col("a"), idx)), [[1, 2], [4], [6, 9]])
+        @test isequal(values_of(a, Lists.gather(col("a"), idx)), [[1, 2], [4], [6, 9]])
     end
     bad = DataFrame((; index = [["2"], ["2"], ["2"]], lists = [[3, 4, 5], [4, 5, 6], [7, 8, 9, 4]]))
     @test_throws PolarsError select(bad, Lists.gather(col("lists"), col("index")))
 
     s = DataFrame((; a = [[1, 2, 3], [4, 5], [6, 7, 8]], i = [[-1, 1], [-1, 1], [-1, -2]]))
-    @test isequal(lvals(s, Lists.gather(col("a"), lit(0))), [[1], [4], [6]])
-    @test isequal(lvals(s, Lists.gather(col("a"), implode(lit([0, 1])))), [[1, 2], [4, 5], [6, 7]])
-    @test isequal(lvals(s, Lists.gather(col("a"), implode(lit([-1, 1])))), [[3, 2], [5, 5], [8, 7]])
-    @test isequal(lvals(s, Lists.gather(col("a"), col("i"))), [[3, 2], [5, 5], [8, 7]])
+    @test isequal(values_of(s, Lists.gather(col("a"), lit(0))), [[1], [4], [6]])
+    @test isequal(values_of(s, Lists.gather(col("a"), implode(lit([0, 1])))), [[1, 2], [4, 5], [6, 7]])
+    @test isequal(values_of(s, Lists.gather(col("a"), implode(lit([-1, 1])))), [[3, 2], [5, 5], [8, 7]])
+    @test isequal(values_of(s, Lists.gather(col("a"), col("i"))), [[3, 2], [5, 5], [8, 7]])
     @test_throws PolarsError select(s, Lists.gather(col("a"), implode(lit([1, 2]))))
-    @test isequal(lvals(s, Lists.gather(col("a"), 0)), [[1], [4], [6]])
-    @test isequal(lvals(s, Lists.gather(col("a"), [0, 1])), [[1, 2], [4, 5], [6, 7]])
+    @test isequal(values_of(s, Lists.gather(col("a"), 0)), [[1], [4], [6]])
+    @test isequal(values_of(s, Lists.gather(col("a"), [0, 1])), [[1, 2], [4, 5], [6, 7]])
     @test_throws PolarsError select(s, Lists.gather(col("a"), [1, 2]))
     @test isequal(
-        lvals(s, Lists.gather(col("a"), [1, 2, missing]; null_on_oob = true)),
+        values_of(s, Lists.gather(col("a"), [1, 2, missing]; null_on_oob = true)),
         [[2, 3, missing], [5, missing, missing], [7, 8, missing]],
     )
 end
@@ -318,8 +317,8 @@ end
 # py-polars: operations/namespaces/list/test_list.py::test_arr_contains_categorical
 @testset "Lists.contains: nulls, categorical, wrong dtype" begin
     a = DataFrame((; a = [[1, 2, 3], [2, 5], [6, 7, 8, 9]]))
-    @test lvals(a, Lists.contains(col("a"), 2)) == [true, true, false]
-    @test lvals(a, Lists.contains(lit([[1, 2, 3], [2, 5], [6, 7, 8, 9]]), 2)) == [true, true, false]
+    @test values_of(a, Lists.contains(col("a"), 2)) == [true, true, false]
+    @test values_of(a, Lists.contains(lit([[1, 2, 3], [2, 5], [6, 7, 8, 9]]), 2)) == [true, true, false]
 
     arr = select(DataFrame((; a = [Int8[1, 2], Int8[3, 4]])), Lists.to_array(col("a"), 2))
     @test_throws PolarsError select(arr, Lists.contains(col("a"), 2))
@@ -329,7 +328,7 @@ end
             (missing, false, [missing, missing, missing]), (missing, true, [true, true, missing]),
             (1, false, [true, false, missing]), (1, true, [true, false, missing]),
         )
-        out = lvals(s, Lists.contains(col("a"), item; nulls_equal))
+        out = values_of(s, Lists.contains(col("a"), item; nulls_equal))
         @test isequal(out, expected)
         @test eltype(out) == Union{Missing, Bool}
     end
@@ -345,7 +344,7 @@ end
 # py-polars: operations/namespaces/list/test_list.py::test_list_count_matches_boolean_nulls_9141
 @testset "Lists.count_matches of booleans" begin
     b = DataFrame((; a = [[true, missing, false]]))
-    @test lvals(b, Lists.count_matches(col("a"), true)) == [1]
+    @test values_of(b, Lists.count_matches(col("a"), true)) == [1]
 end
 
 # py-polars: operations/namespaces/list/test_list.py::test_list_arr_empty, ::test_list_argminmax
@@ -354,35 +353,35 @@ end
 # py-polars: operations/namespaces/list/test_list.py::test_list_lengths
 @testset "Lists reductions on empty, null and string lists" begin
     s = DataFrame((; a = [[1, 2], [3, 2, 1]]))
-    @test lvals(s, Lists.arg_min(col("a"))) == [0, 2]
-    @test lvals(s, Lists.arg_max(col("a"))) == [1, 0]
-    @test eltype(lvals(s, Lists.arg_min(col("a")))) == UInt32
+    @test values_of(s, Lists.arg_min(col("a"))) == [0, 2]
+    @test values_of(s, Lists.arg_max(col("a"))) == [1, 0]
+    @test eltype(values_of(s, Lists.arg_min(col("a")))) == UInt32
 
     strs = DataFrame((; list = [["a"], String[]]))
-    @test isequal(lvals(strs, Lists.arg_min(col("list"))), [0, missing])
-    @test isequal(lvals(strs, Lists.arg_max(col("list"))), [0, missing])
+    @test isequal(values_of(strs, Lists.arg_min(col("list"))), [0, missing])
+    @test isequal(values_of(strs, Lists.arg_max(col("list"))), [0, missing])
 
     n = DataFrame((; a = Union{Missing, Vector{Int}}[missing, [1, 3], [0, -3], [1, 2, 2]]))
-    @test isequal(lvals(n, Lists.sum(col("a"))), [missing, 4, -3, 5])
-    @test isequal(lvals(n, Lists.min(col("a"))), [missing, 1, -3, 1])
-    @test isequal(lvals(n, Lists.max(col("a"))), [missing, 3, 0, 2])
-    @test isequal(lvals(n, Lists.arg_min(col("a"))), [missing, 0, 1, 0])
-    @test isequal(lvals(n, Lists.arg_max(col("a"))), [missing, 1, 0, 1])
+    @test isequal(values_of(n, Lists.sum(col("a"))), [missing, 4, -3, 5])
+    @test isequal(values_of(n, Lists.min(col("a"))), [missing, 1, -3, 1])
+    @test isequal(values_of(n, Lists.max(col("a"))), [missing, 3, 0, 2])
+    @test isequal(values_of(n, Lists.arg_min(col("a"))), [missing, 0, 1, 0])
+    @test isequal(values_of(n, Lists.arg_max(col("a"))), [missing, 1, 0, 1])
 
     t = DataFrame((; a = [[1, 2], [1, 2, 3]]))
-    @test lvals(t, Lists.sum(col("a"))) == [3, 6]
-    @test lvals(t, Lists.mean(col("a"))) == [1.5, 2.0]
-    @test lvals(t, Lists.max(col("a"))) == [2, 3]
-    @test lvals(t, Lists.min(col("a"))) == [1, 1]
-    @test lvals(t, Lists.lengths(col("a"))) == [2, 3]
-    @test eltype(lvals(t, Lists.lengths(col("a")))) == UInt32
-    @test lvals(DataFrame((; a = [[1, 2, missing], [5]])), Lists.lengths(col("a"))) == [3, 1]
+    @test values_of(t, Lists.sum(col("a"))) == [3, 6]
+    @test values_of(t, Lists.mean(col("a"))) == [1.5, 2.0]
+    @test values_of(t, Lists.max(col("a"))) == [2, 3]
+    @test values_of(t, Lists.min(col("a"))) == [1, 1]
+    @test values_of(t, Lists.lengths(col("a"))) == [2, 3]
+    @test eltype(values_of(t, Lists.lengths(col("a")))) == UInt32
+    @test values_of(DataFrame((; a = [[1, 2, missing], [5]])), Lists.lengths(col("a"))) == [3, 1]
 end
 
 # py-polars: operations/namespaces/list/test_list.py::test_list_shift
 @testset "Lists.shift by a number and by a column" begin
     s = DataFrame((; a = [[1, 2], [3, 2, 1]]))
-    @test isequal(lvals(s, Lists.shift(col("a"), 1)), [[missing, 1], [missing, 3, 2]])
+    @test isequal(values_of(s, Lists.shift(col("a"), 1)), [[missing, 1], [missing, 3, 2]])
     df = DataFrame(
         (;
             values = [[1, 2, missing], [1, 2, 3], [missing, 1, 2], [missing, missing, missing], [1, 2]],
@@ -390,7 +389,7 @@ end
         )
     )
     @test isequal(
-        lvals(df, Lists.shift(col("values"), col("by"))),
+        values_of(df, Lists.shift(col("values"), col("by"))),
         [[missing, 1, 2], [3, missing, missing], fill(missing, 3), fill(missing, 3), missing],
     )
 end
@@ -398,9 +397,9 @@ end
 # py-polars: operations/namespaces/list/test_list.py::test_list_drop_nulls_eager, ::test_list_drop_nulls_lazy
 @testset "Lists.drop_nulls of null, empty and null-holding lists" begin
     s = DataFrame((; values = [[1, missing, 2, missing], [missing, missing], [1, 2], missing]))
-    @test isequal(lvals(s, Lists.drop_nulls(col("values"))), [[1, 2], Int[], [1, 2], missing])
+    @test isequal(values_of(s, Lists.drop_nulls(col("values"))), [[1, 2], Int[], [1, 2], missing])
     d = DataFrame((; values = [[missing, 1, missing, 2], [missing], [3, 4]]))
-    @test isequal(lvals(d, Lists.drop_nulls(col("values"))), [[1, 2], Int[], [3, 4]])
+    @test isequal(values_of(d, Lists.drop_nulls(col("values"))), [[1, 2], Int[], [3, 4]])
 end
 
 # py-polars: operations/namespaces/list/test_list.py::test_slice, ::test_list_slice, ::test_list_slice_5866
@@ -417,10 +416,10 @@ end
             (Lists.slice(col("a"), -5, 2), [[1], Int[]]),
             (Lists.slice(col("a"), 1, missing), [[2, 3, 4], [2, 1]]),
         )
-        @test isequal(lvals(s, e), expected)
+        @test isequal(values_of(s, e), expected)
     end
     strs = DataFrame((; a = [["a", "b", "c"]]))
-    @test lvals(strs, Lists.tail(col("a"), lit(UInt32(1)))) == [["c"]]
+    @test values_of(strs, Lists.tail(col("a"), lit(UInt32(1)))) == [["c"]]
 
     one = DataFrame((; z = [0]))
     three = DataFrame((; a = fill([0, 1, 2], 3)))
@@ -429,23 +428,23 @@ end
             (lit([0, 1, 2]), 2, [[0, 1], [1, 2], [2]]),
             (lit([0, 1, 2]), lit([3, 2, 1]), [[0, 1, 2], [1, 2], [2]]),
         )
-        @test isequal(lvals(one, Lists.slice(lit([[0, 1, 2]]), offset, len)), expected)
-        @test isequal(lvals(three, Lists.slice(col("a"), offset, len)), expected)
+        @test isequal(values_of(one, Lists.slice(lit([[0, 1, 2]]), offset, len)), expected)
+        @test isequal(values_of(three, Lists.slice(col("a"), offset, len)), expected)
     end
 
     z = DataFrame((; a = [["a"], ["eb", "d"]]))
     # a Julia vector is a column of per-row values here; py-polars rejects it
-    @test isequal(lvals(z, Lists.slice(col("a"), 0, [0, 0])), [String[], String[]])
-    @test isequal(lvals(z, Lists.slice(col("a"), [0, 0], 1)), [["a"], ["eb"]])
+    @test isequal(values_of(z, Lists.slice(col("a"), 0, [0, 0])), [String[], String[]])
+    @test isequal(values_of(z, Lists.slice(col("a"), [0, 0], 1)), [["a"], ["eb"]])
 end
 
 # py-polars: operations/namespaces/list/test_list.py::test_list_unique, ::test_list_unique2
 # py-polars: operations/namespaces/list/test_unique.py::test_list_unique_boolean_22753
 @testset "Lists.unique / unique_stable" begin
     u = DataFrame((; a = [[1, 1, 2, 2, 3], [3, 3, 3, 2, 1, 2]]))
-    @test isequal(lvals(u, Lists.unique_stable(col("a"))), [[1, 2, 3], [3, 2, 1]])
+    @test isequal(values_of(u, Lists.unique_stable(col("a"))), [[1, 2, 3], [3, 2, 1]])
     u = DataFrame((; a = [[2, 1], [1, 2, 2]]))
-    @test isequal(sort.(lvals(u, Lists.unique(col("a")))), [[1, 2], [1, 2]])
+    @test isequal(sort.(values_of(u, Lists.unique(col("a")))), [[1, 2], [1, 2]])
 
     N = missing
     b = DataFrame(
@@ -459,19 +458,19 @@ end
     expected = [
         Bool[], [N], [N], [N], [N, false], [N, false], [N, false], [N, false], [N, false], [N, false, true],
     ]
-    @test isequal(lvals(b, Lists.sort(Lists.unique(col("a")))), expected)
+    @test isequal(values_of(b, Lists.sort(Lists.unique(col("a")))), expected)
 end
 
 # py-polars: operations/namespaces/list/test_list.py::test_list_to_struct, ::test_list_to_struct_all_null_12119
 @testset "Lists.to_struct with named fields" begin
     df = DataFrame((; n = [[0, 1, 2], [0, 1]]))
     @test isequal(
-        lvals(df, Lists.to_struct(col("n"), ["one", "two", "three"])),
+        values_of(df, Lists.to_struct(col("n"), ["one", "two", "three"])),
         [(one = 0, two = 1, three = 2), (one = 0, two = 1, three = missing)],
     )
 
     null = DataFrame((; n = Union{Missing, Vector{Int}}[missing]))
-    @test isequal(lvals(null, Lists.to_struct(col("n"), ["a", "b", "c"])), [(a = missing, b = missing, c = missing)])
+    @test isequal(values_of(null, Lists.to_struct(col("n"), ["a", "b", "c"])), [(a = missing, b = missing, c = missing)])
 end
 
 # py-polars: operations/namespaces/list/test_list.py::test_list_gather_every, ::test_gather_every_nzero_22027
@@ -489,7 +488,7 @@ end
             (Lists.gather_every(col("lst"), col("n"); offset = col("offset")), [missing, Int[], [4, 5], missing, missing, [11]]),
             (Lists.gather_every(col("lst"), 2; offset = 0), [[1, 3], Int[], [4], missing, [6, 8], [9, 11]]),
         )
-        @test isequal(lvals(df, e), expected)
+        @test isequal(values_of(df, e), expected)
     end
     z = DataFrame((; a = [["a"], ["eb", "d"]], n = [0, 0]))
     @test_throws PolarsError select(z, Lists.gather_every(col("a"), col("n")))
@@ -506,11 +505,11 @@ end
 @testset "Lists.sample_n / sample_fraction: per-row sizes, errors and seeds" begin
     s = DataFrame((; values = [[1, 2, 3, missing], [missing, missing], [1, 2], missing], n = [2, 1, 1, 1], f = [0.5, 0.5, 1.0, 0.3]))
     @test isequal(
-        lvals(s, Lists.sample_n(col("values"), col("n"); shuffle = false, seed = 1)),
+        values_of(s, Lists.sample_n(col("values"), col("n"); shuffle = false, seed = 1)),
         [[3, missing], [missing], [2], missing],
     )
     @test isequal(
-        lvals(s, Lists.sample_fraction(col("values"), col("f"); shuffle = false, seed = 1)),
+        values_of(s, Lists.sample_fraction(col("values"), col("f"); shuffle = false, seed = 1)),
         [[3, missing], [missing], [1, 2], missing],
     )
     d = DataFrame((; values = [[1, 2, 3, missing], [missing, missing], [3, 4]], n = [2, 1, 2], f = [0.5, 0.5, 1.0]))
@@ -518,25 +517,25 @@ end
             Lists.sample_n(col("values"), col("n"); shuffle = false, seed = 1),
             Lists.sample_fraction(col("values"), col("f"); shuffle = false, seed = 1),
         )
-        @test isequal(lvals(d, e), [[3, missing], [missing], [3, 4]])
+        @test isequal(values_of(d, e), [[3, missing], [missing], [3, 4]])
     end
 
     four = DataFrame((; a = [[1, 2, 3, 4]]))
-    @test length.(lvals(four, Lists.sample_n(col("a"), lit([1, 2, 3]); seed = 0))) == [1, 2, 3]
-    @test length.(lvals(four, Lists.sample_fraction(col("a"), lit([0.25, 0.5, 1.0]); seed = 0))) == [1, 2, 4]
-    @test lvals(four, Lists.sample_n(col("a"), 2; shuffle = false, seed = 0)) == [[1, 2]]
+    @test length.(values_of(four, Lists.sample_n(col("a"), lit([1, 2, 3]); seed = 0))) == [1, 2, 3]
+    @test length.(values_of(four, Lists.sample_fraction(col("a"), lit([0.25, 0.5, 1.0]); seed = 0))) == [1, 2, 4]
+    @test values_of(four, Lists.sample_n(col("a"), 2; shuffle = false, seed = 0)) == [[1, 2]]
     for shuffle in (false, true)
-        out = only(lvals(four, Lists.sample_n(col("a"), 2; shuffle, seed = 0)))
+        out = only(values_of(four, Lists.sample_n(col("a"), 2; shuffle, seed = 0)))
         @test length(out) == 2 && allunique(out) && issubset(out, 1:4)
     end
 
     for twice in (Lists.sample_n, Lists.sample_fraction)
-        @test lvals(DataFrame((; x = [[1]])), twice(col("x"), 2; with_replacement = true)) == [[1, 1]]
+        @test values_of(DataFrame((; x = [[1]])), twice(col("x"), 2; with_replacement = true)) == [[1, 1]]
     end
     twenty = DataFrame((; x = [collect(1:20)]))
     for (sample, n) in ((Lists.sample_n, 20), (Lists.sample_fraction, 1.0))
-        @test only(lvals(twenty, sample(col("x"), n; seed = 0))) == 1:20
-        shuffled = only(lvals(twenty, sample(col("x"), n; shuffle = true, seed = 0)))
+        @test only(values_of(twenty, sample(col("x"), n; seed = 0))) == 1:20
+        shuffled = only(values_of(twenty, sample(col("x"), n; shuffle = true, seed = 0)))
         @test shuffled != 1:20 && sort(shuffled) == 1:20
     end
 end
@@ -544,19 +543,19 @@ end
 # py-polars: operations/namespaces/list/test_set_operations.py::test_list_set_oob, ::test_list_set_operations
 @testset "Lists set operations: empty literal, ints, strings" begin
     a = DataFrame((; a = [[42], [23]]))
-    @test isequal(lvals(a, Lists.set_intersection(col("a"), implode(lit(Int64[])))), [Int[], Int[]])
+    @test isequal(values_of(a, Lists.set_intersection(col("a"), implode(lit(Int64[])))), [Int[], Int[]])
 
     lists = (; a = [[1, 2, 3], [1, 1, 1], [4]], b = [[4, 2, 1], [2, 1, 12], [4]])
     df = DataFrame(lists)
-    @test isequal(lvals(df, Lists.union(col("a"), col("b"))), [[1, 2, 3, 4], [1, 2, 12], [4]])
-    @test isequal(lvals(df, Lists.set_intersection(col("a"), col("b"))), [[1, 2], [1], [4]])
-    @test isequal(lvals(df, Lists.set_difference(col("a"), col("b"))), [[3], Int[], Int[]])
-    @test isequal(lvals(df, Lists.set_difference(col("b"), col("a"))), [[4], [2, 12], Int[]])
+    @test isequal(values_of(df, Lists.union(col("a"), col("b"))), [[1, 2, 3, 4], [1, 2, 12], [4]])
+    @test isequal(values_of(df, Lists.set_intersection(col("a"), col("b"))), [[1, 2], [1], [4]])
+    @test isequal(values_of(df, Lists.set_difference(col("a"), col("b"))), [[3], Int[], Int[]])
+    @test isequal(values_of(df, Lists.set_difference(col("b"), col("a"))), [[4], [2, 12], Int[]])
 
     e = DataFrame((; a = [["a"], String[]], b = [String[], ["a"]]))
     joined = filter(crossjoin(e, DataFrame((; c = [true]))), col("c"))
-    @test isequal(lvals(joined, Lists.set_intersection(col("a"), col("b"))), [String[], String[]])
-    @test isequal(lvals(joined, Lists.set_symmetric_difference(col("a"), col("b"))), [["a"], ["a"]])
+    @test isequal(values_of(joined, Lists.set_intersection(col("a"), col("b"))), [String[], String[]])
+    @test isequal(values_of(joined, Lists.set_symmetric_difference(col("a"), col("b"))), [["a"], ["a"]])
 end
 
 # py-polars: operations/namespaces/list/test_set_operations.py::test_list_set_operations_binary
@@ -569,10 +568,10 @@ end
             b = [bytes("4", "2", "1"), bytes("2", "1", "12"), bytes("4")],
         )
     )
-    @test isequal(lvals(b, Lists.union(col("a"), col("b"))), raw(["1", "2", "3", "4"], ["1", "2", "12"], ["4"]))
-    @test isequal(lvals(b, Lists.set_intersection(col("a"), col("b"))), raw(["1", "2"], ["1"], ["4"]))
-    @test isequal(lvals(b, Lists.set_difference(col("a"), col("b"))), raw(["3"], String[], String[]))
-    @test isequal(lvals(b, Lists.set_difference(col("b"), col("a"))), raw(["4"], ["2", "12"], String[]))
+    @test isequal(values_of(b, Lists.union(col("a"), col("b"))), raw(["1", "2", "3", "4"], ["1", "2", "12"], ["4"]))
+    @test isequal(values_of(b, Lists.set_intersection(col("a"), col("b"))), raw(["1", "2"], ["1"], ["4"]))
+    @test isequal(values_of(b, Lists.set_difference(col("a"), col("b"))), raw(["3"], String[], String[]))
+    @test isequal(values_of(b, Lists.set_difference(col("b"), col("a"))), raw(["4"], ["2", "12"], String[]))
 end
 
 # py-polars docs: Expr.list.var

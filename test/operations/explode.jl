@@ -1,8 +1,6 @@
 # `explode` (frames), `flatten` (py-polars' `Expr.explode` / `list.explode`) and `implode`.
 
 ex_cols(df) = [collect(df[n]) for n in names(df)]
-# polars' names of the dtypes of the columns
-ex_dtypes(df) = [String(strip(s)) for s in split(strip(split(Polars.native_repr(df), "\n")[5], '│'), '┆')]
 ex_flat(values; kw...) = collect(select(DataFrame((; a = values)), flatten(col("a"); kw...))["a"])
 
 # py-polars: operations/test_explode.py::test_explode_multiple, ::test_explode_empty_df_3402
@@ -19,7 +17,7 @@ ex_flat(values; kw...) = collect(select(DataFrame((; a = values)), flatten(col("
 
     for input in (Vector{Int32}[], [Int32[]])
         out = explode(DataFrame((; a = input)), "a"; empty_as_null = true)
-        @test ex_dtypes(out) == ["i32"]
+        @test dtype_names(out) == ["i32"]
         @test isequal(collect(out["a"]), fill(missing, length(input)))
     end
     df = DataFrame((; a = [[1], Int[]]))

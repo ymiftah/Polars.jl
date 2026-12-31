@@ -11,7 +11,7 @@
 //! over. Windows removes a file only when nobody has it open anymore, so without that, what a failed
 //! query has written would still be there after Julia has removed it.
 //!
-//! Tested in `test/dataframe/io.jl`.
+//! Tested in `test/io/write.jl`.
 
 use std::collections::HashMap;
 use std::fs::File;

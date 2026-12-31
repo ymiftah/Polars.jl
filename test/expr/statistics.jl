@@ -202,7 +202,7 @@ end
             f = [1.0, NaN, NaN, 2.0, missing, 2.0, 1.5], g = ["p", "p", "p", "q", "q", "q", "q"],
         )
     )
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
     by_group(e) = agg(group_by(df, "g"; maintain_order = true), alias(e, "r"))[:r]
 
     # py-polars: operations/test_statistics.py::test_mode, with a null and a NaN among the most frequent
@@ -228,7 +228,7 @@ end
 
 @testset "hist" begin
     df = DataFrame((; a = [1, 3, 8, 8, 2, 1, 3]))
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
     fields(e) = unnest(select(df, alias(e, "r")), "r")
     a = col("a")
 

@@ -7,12 +7,7 @@ function _pq_file(df; kwargs...)
     return path
 end
 
-"""Same names, dtypes and values. `native_repr` distinguishes dtypes that read as the same Julia type."""
-_pq_same(a, b) = Polars.names(a) == Polars.names(b) && size(a) == size(b) &&
-    native_repr(a) == native_repr(b) &&
-    all(n -> isequal(collect(a[n]), collect(b[n])), Polars.names(a))
-
-_pq_roundtrips(df; kwargs...) = _pq_same(read_parquet(_pq_file(df; kwargs...)), df)
+_pq_roundtrips(df; kwargs...) = same_frame(read_parquet(_pq_file(df; kwargs...)), df)
 
 _pq_json(df) = (io = IOBuffer(); write_json(io, df); String(take!(io)))
 
@@ -79,9 +74,9 @@ end
 @testset "parquet round trip of the fixture frame" begin
     df = _pq_fixture()
     path = _pq_file(df)
-    @test _pq_same(read_parquet(path), df)
-    @test _pq_same(collect(scan_parquet(path)), df)
-    @test _pq_same(collect(head(scan_parquet(path))), head(df, 5))
+    @test same_frame(read_parquet(path), df)
+    @test same_frame(collect(scan_parquet(path)), df)
+    @test same_frame(collect(head(scan_parquet(path))), head(df, 5))
 
     lists = select(df, col("list_str"))
     @test _pq_roundtrips(df; compression = :zstd)
@@ -90,7 +85,7 @@ end
     write_parquet(io, lists; compression = :zstd)
     copy_path = joinpath(mktempdir(), "buffer.parquet")
     write(copy_path, take!(io))
-    @test _pq_same(read_parquet(copy_path), lists)
+    @test same_frame(read_parquet(copy_path), lists)
 end
 
 # py-polars: io/test_parquet.py::test_tz_aware_parquet_9586
@@ -130,7 +125,7 @@ end
     )
     path = joinpath(mktempdir(), "sunk.parquet")
     sink_parquet(lazy(nested_cat), path)
-    @test _pq_same(read_parquet(path), nested_cat)
+    @test same_frame(read_parquet(path), nested_cat)
 end
 
 # py-polars: io/test_parquet.py::test_roundtrip_int128
@@ -194,7 +189,7 @@ end
         )
     )
     path = _pq_file(every)
-    @test _pq_same(read_parquet(path), every)
+    @test same_frame(read_parquet(path), every)
 end
 
 # py-polars: io/test_parquet.py::test_parquet_is_in_multiple_pages_25312

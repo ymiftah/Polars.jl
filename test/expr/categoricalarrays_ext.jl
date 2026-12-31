@@ -5,7 +5,7 @@ using Arrow, CategoricalArrays
 
     # upstream test_cut fixture
     df = DataFrame((; a = [-2.0, -1.0, 0.0, 1.0, 2.0]))
-    vals(e) = collect(select(df, alias(e, "r"))[:r])
+    vals(e) = values_of(df, e)
 
     # `cut` is unexported here, so with CategoricalArrays loaded the bare name is its generic --
     # this method dispatches an Expr back to this package, reaching the same implementation

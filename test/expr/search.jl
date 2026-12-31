@@ -3,7 +3,7 @@
 
 @testset "search_sorted" begin
     df = DataFrame((; v = [missing, 1, 2, 2, 3, 5]))
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
     v = col("v")
 
     # py-polars: operations/test_search_sorted.py::test_search_sorted
@@ -36,7 +36,7 @@ end
             f = [1.0, NaN, NaN, 2.0, missing, 2.0, 1.5], g = ["p", "p", "p", "q", "q", "q", "q"],
         )
     )
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
 
     # py-polars: operations/test_index_of.py::test_index_of, ::test_null, ::test_empty
     @test run(index_of(col("a"), 3)) == [3]
@@ -94,7 +94,7 @@ end
 
 @testset "peak_min and peak_max" begin
     df = DataFrame((; x = [1, 3, 2, 2, 5, missing, 4, 6, 1], f = [1.0, NaN, 0.5, 2.0, 2.0, 3.0, 1.0, missing, 0.0]))
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
     # py-polars: operations/test_peak_min_max.py (in series/test_series.py::test_peak_max_peak_min), with
     # nulls, a NaN and a plateau
     @test isequal(run(col("x") |> peak_max), [false, true, false, false, missing, missing, false, true, false])
@@ -108,7 +108,7 @@ end
 
 @testset "repeat_by" begin
     df = DataFrame((; v = ["a", "b", missing, "d"], n = [1, 0, 2, missing], x = [1.5, 2.5, 3.5, 4.5]))
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
 
     # py-polars: operations/test_repeat_by.py::test_repeat_by, with a null on either side
     @test isequal(run(repeat_by(col("v"), "n")), [["a"], String[], [missing, missing], missing])
@@ -124,7 +124,7 @@ end
 
 @testset "hash_values" begin
     df = DataFrame((; a = [1, 2, 2, missing], s = ["x", "y", "y", missing]))
-    run(e) = collect(select(df, alias(e, "r"))[:r])
+    run(e) = values_of(df, e)
 
     # The values of py-polars 1.43.2: `pl.col("a").hash()`, `.hash(42)`, and `.hash(10, 20, 30, 40)`, where
     # no two seeds can be swapped unnoticed.

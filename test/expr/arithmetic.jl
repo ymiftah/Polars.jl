@@ -73,7 +73,7 @@ end
 
 @testset "division: literals, nulls, names and other dtypes" begin
     df = DataFrame((; i = [7, -7, missing], u = UInt8[7, 8, 200], g = [1, 1, 2]))
-    vals(e) = collect(select(df, alias(e, "r"))[1])
+    vals(e) = values_of(df, e)
     @test isequal(vals(col("i") / 2), [3.5, -3.5, missing])
     @test isequal(vals(col("i") ÷ 2), [3, -3, missing])
     @test isequal(vals(col("i") % 4), [3, -3, missing])
@@ -105,7 +105,7 @@ end
 @testset "small integer columns: operations that need polars-ops' own dtype features" begin
     for T in (Int8, Int16)
         df = DataFrame((; x = T[3, -1, 2]))
-        vals(e) = collect(select(df, alias(e, "r"))[1])
+        vals(e) = values_of(df, e)
         @test vals(-col("x")) == [-3, 1, -2]
         @test vals(abs(col("x"))) == [3, 1, 2]
         @test vals(clip(col("x"), lit(T(0)), lit(T(2)))) == [2, 0, 2]

@@ -1,7 +1,6 @@
 # Ported from py-polars operations/test_cast.py. As there, a cast is strict by default.
 
-_cast_values(df, e) = collect(select(df, alias(e, "r"))[:r])
-_cast_column(v, dtype; kwargs...) = _cast_values(DataFrame((; a = v)), cast(col("a"), dtype; kwargs...))
+_cast_column(v, dtype; kwargs...) = values_of(DataFrame((; a = v)), cast(col("a"), dtype; kwargs...))
 # a length-1 frame cast through `select`, and the same value as a literal
 function _cast_both(df, literal, dtype; strict)
     a = select(df, alias(cast(col("a"), dtype; strict), "r"))
@@ -38,7 +37,7 @@ end
             (:us, "UTC", [DateTime(1996, 12, 19, 16, 39, 57), DateTime(2022, 12, 19, 0, 39, 57)]),
         )
         aware = cast(col("a"), DateTime; time_unit = unit, time_zone = zone)
-        @test _cast_values(df, Dt.replace_time_zone(aware, nothing)) == wall
+        @test values_of(df, Dt.replace_time_zone(aware, nothing)) == wall
     end
 end
 
@@ -111,11 +110,11 @@ end
 
 # py-polars: operations/test_cast.py::test_cast_integer_to_decimal, ::test_invalid_cast_float_to_decimal
 @testset "cast to and from Decimal" begin
-    @test _cast_values(DataFrame((; a = [1, 2, 3])), cast(cast_decimal(col("a"), 10, 2), String)) == ["1.00", "2.00", "3.00"]
+    @test values_of(DataFrame((; a = [1, 2, 3])), cast(cast_decimal(col("a"), 10, 2), String)) == ["1.00", "2.00", "3.00"]
     for v in (Inf, NaN)
         df = DataFrame((; a = [v]))
         @test_throws PolarsError select(df, cast_decimal(col("a"), 10, 2))
-        @test isequal(_cast_values(df, cast(cast_decimal(col("a"), 10, 2; strict = false), String)), [missing])
+        @test isequal(values_of(df, cast(cast_decimal(col("a"), 10, 2; strict = false), String)), [missing])
     end
 end
 
@@ -123,10 +122,10 @@ end
 @testset "cast List(UInt8) to Binary" begin
     # `Vector{Vector{UInt8}}` would be read as Binary already, so build the List with `implode`
     empty_list = select(DataFrame((; a = UInt8[])), implode(col("a")))
-    @test _cast_values(empty_list, cast(col("a"), Vector{UInt8})) == [UInt8[]]
+    @test values_of(empty_list, cast(col("a"), Vector{UInt8})) == [UInt8[]]
     lists = DataFrame((; g = [1, 1, 2, 2], a = UInt8[1, 2, 3, 4]))
     lists = sort(collect(agg(group_by(lazy(lists), "g"), col("a"))), "g")
-    @test _cast_values(lists, cast(col("a"), Vector{UInt8})) == [[0x01, 0x02], [0x03, 0x04]]
+    @test values_of(lists, cast(col("a"), Vector{UInt8})) == [[0x01, 0x02], [0x03, 0x04]]
 end
 
 @testset "a value that doesn't fit: an error by default, `missing` with `strict = false`" begin
@@ -157,7 +156,7 @@ end
     @test_throws PolarsError select(text, cast(col("a"), Nanosecond))
     @test isequal(_cast_column(["x"], Nanosecond; strict = false), [missing])
     @test_throws PolarsError select(DataFrame((; a = [1.5])), cast_categorical(col("a")))
-    @test isequal(_cast_values(DataFrame((; a = [1.5])), cast_categorical(col("a"); strict = false)), [missing])
+    @test isequal(values_of(DataFrame((; a = [1.5])), cast_categorical(col("a"); strict = false)), [missing])
 end
 
 # py-polars: operations/test_cast.py::test_invalid_bool_to_cat

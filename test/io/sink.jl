@@ -18,6 +18,16 @@ catch e
     true
 end
 
+@testset "$sink writes what the query gives" for (scan, sink) in _SINKS
+    df = DataFrame((; g = ["a", "a", "b", "b", "b"], x = [1, 2, 10, 20, 30]))
+    path = _tmpfile()
+    query = select(filter(lazy(df), col("x") > 1), "g", alias(col("x") * 2, "x2"))
+    sink(query, path)
+    @test collect(scan(path)) == collect(query) == DataFrame((; g = ["a", "b", "b", "b"], x2 = [4, 20, 40, 60]))
+    sink(df, path)
+    @test collect(scan(path)) == df
+end
+
 # py-polars: io/test_sink.py::test_mkdir
 @testset "sink mkdir" begin
     df = DataFrame((; a = [1, 2, 3]))

@@ -270,23 +270,6 @@ if get(ENV, "POLARS_JL_MINIO_TESTS", "") == "1"
     end
 end
 
-# The rows of py-polars' tests/unit/io/files/foods1.parquet and foods2.parquet.
-function _scan_foods(rows)
-    fields = split.(split(rows), ',')
-    return DataFrame(
-        (;
-            category = String[f[1] for f in fields], calories = parse.(Int, getindex.(fields, 2)),
-            fats_g = parse.(Float64, getindex.(fields, 3)), sugars_g = parse.(Int, getindex.(fields, 4)),
-        )
-    )
-end
-
-const _SCAN_FOODS1 = "vegetables,45,.5,2 seafood,150,5,0 meat,100,5,0 fruit,60,0,11 seafood,140,5,1 meat,120,10,1 " *
-    "vegetables,20,0,2 fruit,30,0,5 seafood,130,5,0 fruit,50,4.5,0 meat,110,7,0 vegetables,25,0,2 " *
-    "fruit,30,0,3 vegetables,22,0,3 vegetables,25,0,4 seafood,100,5,0 seafood,200,10,0 seafood,200,7,2 " *
-    "fruit,60,0,11 meat,110,7,0 vegetables,25,0,3 seafood,200,7,2 seafood,130,1.5,0 fruit,130,0,25 " *
-    "meat,100,7,0 vegetables,30,0,5 fruit,50,0,11"
-
 function _scan_file(df; name = "x.parquet", kwargs...)
     path = joinpath(mktempdir(), name)
     write_parquet(path, df; kwargs...)
@@ -307,7 +290,7 @@ _scan_values(df) = Tuple(collect(df[n]) for n in Polars.names(df))
 # ::test_row_index, ::test_row_index_len_16543, ::test_row_index_schema_parquet,
 # ::test_row_index_empty_file, ::test_io_struct_async_12500
 @testset "scan_parquet basics and row index" begin
-    path = _scan_file(_scan_foods(_SCAN_FOODS1))
+    path = _scan_file(foods1())
     @test size(collect(scan_parquet(path))) == (27, 4)
     cd(dirname(path)) do
         @test size(collect(head(scan_parquet(basename(path)), 1))) == (1, 4)

@@ -62,7 +62,7 @@ end
 # operations/test_replace_strict.py::test_replace_strict_mapping
 @testset "replace with pairs or a dictionary" begin
     df = DataFrame((; g = ["x", "y", missing, "x"], n = [1, 2, 3, 1]))
-    values(e) = collect(select(df, alias(e, "r"))["r"])
+    values(e) = values_of(df, e)
     for mapping in (("x" => "X", "y" => "Y"), (Dict("x" => "X", "y" => "Y"),))
         @test isequal(values(replace(col("g"), mapping...)), ["X", "Y", missing, "X"])
         @test values(replace_strict(col("g"), mapping...; default = "?")) == ["X", "Y", "?", "X"]

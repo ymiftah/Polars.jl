@@ -109,7 +109,7 @@ end
 
 @testset "coalesce with plain values and column names" begin
     df = DataFrame((; a = [1, missing, missing], b = [9, 8, missing], s = ["x", missing, "z"]))
-    vals(e) = collect(select(df, alias(e, "r"))[:r])
+    vals(e) = values_of(df, e)
     # used to fall through to Base's `coalesce`, which returned `col("a")` unchanged
     @test vals(coalesce(col("a"), 0)) == [1, 0, 0]
     @test vals(coalesce(col("a"), col("b"), 0)) == [1, 8, 0]
@@ -332,7 +332,7 @@ end
 
 @testset "fill_null with another column, in a pipe" begin
     df = DataFrame((; a = [1, missing, 5], b = [7, 8, 9]))
-    values(e) = collect(select(df, alias(e, "r"))["r"])
+    values(e) = values_of(df, e)
     @test values(col("a") |> fill_null(col("b"))) == [1, 8, 5]
     @test values(col("a") |> fill_null(mean(col("a")))) == [1.0, 3.0, 5.0]
     @test values(col("a") |> fill_null(; strategy = :forward)) == values(fill_null(col("a"); strategy = :forward)) == [1, 1, 5]
