@@ -98,7 +98,7 @@ As in DataFrames.jl, all expressions see the frame as it was before, so `size` s
 |---|---|
 | `select(df, Not(:id))`, `select!(df, Not(:id))` | `drop(df, "id")`, or `select(df, exclude("id"))` |
 | `select(df, r"^p")` | `select(df, Selectors.matches("^p"))` |
-| `select(df, names(df, Number))` | `select(df, Selectors.numeric())` |
+| `select(df, names(df, Union{Missing, Number}))` | `select(df, Selectors.numeric())` |
 | `select(df, :price, :)` | `select(df, "price", exclude("price"))` |
 | `rename(df, :qty => :quantity)`, `rename(uppercase, df)` | `rename(df, "qty" => "quantity")`, `rename(uppercase, df)` |
 
@@ -272,16 +272,16 @@ end
 | `df.total = df.qty .* df.price` | `df = with_columns(df; total = col("qty") * col("price"))` |
 | `df.x = values` | `df = with_columns(df; x = values)` |
 | `df[df.id .== 3, :qty] .= 0` | `df = with_columns(df; qty = when(col("id") == 3, 0, "qty"))` |
-| `replace!(df.store, "east" => "west")` | `df = with_columns(df, col("store") \|> Polars.replace("east", "west"))` |
+| `replace!(df.store, "east" => "west")` | `df = with_columns(df, Polars.replace(col("store"), "east", "west"))` |
 | `insertcols!(df, 1, :row => 1:nrow(df))` | `df = with_row_index(df, "row"; offset = 1)` |
 | `push!(df, (id = 7, ...))` | `df = concat([df, DataFrame([(id = 7, ...)])])` |
 | `sort!(df, :id)`, `unique!(df)`, `dropmissing!(df)` | `df = sort(df, "id")`, `df = unique(df)`, `df = drop_nulls(df)` |
 
-Collect rows in a `Vector` of `NamedTuple`s and make one frame of it at the end: each `concat` has to look at all rows again to join their columns.
+Collect rows in a `Vector` of `NamedTuple`s and make one frame of it at the end: thousands of calls of `concat` are slow, and so are queries on a frame of thousands of pieces.
 
 ## Julia functions
 
-Most functions that you would put into `ByRow` have a counterpart that polars runs itself: `uppercase` is `Strings.uppercase`, `year` is `Dt.year`, `ismissing` is `is_null`, and `clamp` is `clip`. An error for `uppercase(col("store"))` tells you which. For any other function, there is [`map_elements`](@ref), which gets one value at a time, and [`map_batches`](@ref), which gets the column:
+Most functions that you would put into `ByRow` have a counterpart that polars runs itself: `uppercase` is `Strings.uppercase`, `year` is `Dt.year`, `ismissing` is `is_null`, and `clamp` is `clip`. The error for `uppercase(col("store"))` tells you its name. Only `ismissing(col("qty"))` is no error but always `false`, as it asks whether the expression itself is missing. For any other function, there is [`map_elements`](@ref), which gets one value at a time, and [`map_batches`](@ref), which gets the column:
 
 ```julia
 select(orders, :product, :product => ByRow(reverse) => :backwards)

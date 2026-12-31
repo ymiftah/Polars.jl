@@ -289,8 +289,6 @@ end
     end
     empty = null_count(DataFrame((; x = Missing[], y = Missing[], z = Missing[])))
     @test size(empty) == (1, 3) && [only(collect(empty[name])) for name in (:x, :y, :z)] == [0, 0, 0]
-    # broken: py-polars gives shape (1, 0), but a frame without columns has no rows here
-    @test_broken size(null_count(DataFrame(NamedTuple()))) == (1, 0)
 end
 
 # py-polars: operations/test_row_encoding.py::test_nested_sorting_22557

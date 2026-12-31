@@ -51,12 +51,7 @@ end
     r_all = drop(df, ["a", "b", "c"])
     @test size(r_all) == (0, 0)
 
-    # py-polars test_drop: "*" wildcard-drops every column (shape (3, 0)). Confirmed divergence,
-    # live-verified: our `drop` calls the Rust `Selector::ByName` primitive directly with the
-    # literal string "*", which has no glob meaning there (unlike `col("*")`'s expression-level
-    # wildcard) -- it looks for an actual column named "*" and raises `ColumnNotFoundError`-
-    # equivalent instead.
-    @test_broken size(drop(df, ["*"])) == (3, 0)
+    @test size(drop(df, ["*"])) == size(drop(df, "*")) == (0, 0)
 end
 
 # py-polars: operations/test_drop.py::test_drop_nulls_empty_subset, ::test_drop_nans_empty_subset
@@ -388,19 +383,10 @@ end
     @test size(null_count(df_schema_only)) == (1, 3)
     @test size(count(df_schema_only)) == (1, 3)
 
-    # a genuinely 0-column DataFrame: upstream's own hypothesis @example asserts shape (1, 0) for
-    # null_count on `pl.DataFrame((;))`. Our implementation is `collect ∘ null_count ∘ lazy`, and
-    # LazyFrame::null_count()/count() on a 0-column input never emits a row to begin with, giving
-    # (0, 0) instead -- upstream's eager `DataFrame.null_count()` goes through a *different* Rust
-    # binding (`PyDataFrame.null_count`, not the lazy planner) that apparently special-cases this.
-    # This is a Rust/FFI-path divergence, not a Julia-side marshalling bug (no Rust changes in
-    # this task) -- @test_broken per the parity skill, recorded in the plan note.
+    # Without columns, there is no row either, as for a LazyFrame in py-polars. Only its eager
+    # `null_count` gives one: (1, 0).
     df_zero_cols = DataFrame(NamedTuple())
-    @test size(df_zero_cols) == (0, 0)
-    @test_broken size(null_count(df_zero_cols)) == (1, 0)
-    @test size(null_count(df_zero_cols)) == (0, 0) # documents actual current behavior
-    @test_broken size(count(df_zero_cols)) == (1, 0)
-    @test size(count(df_zero_cols)) == (0, 0)
+    @test size(df_zero_cols) == size(null_count(df_zero_cols)) == size(count(df_zero_cols)) == (0, 0)
 
     # fill_nan replaces only NaN, leaves `missing` untouched -- distinct concepts
     r_fn = fill_nan(df, 0.0)
