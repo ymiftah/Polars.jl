@@ -30,7 +30,7 @@ exist).
 function Base.show(io::IO, lf::LazyFrame)
     print(io, "LazyFrame(")
     try
-        print(io, join(first(_names_and_types(lf)), ", "))
+        print(io, join(_column_names(lf), ", "))
     catch
         print(io, "?")
     end
@@ -73,7 +73,8 @@ end
     _collect_eager(lf, df)
 
 Runs a query on `df` alone. If that is small, there is no point in letting another thread do it: that takes
-longer than such a query, which also needn't be interrupted.
+longer than such a query, which also needn't be interrupted. Not for what can make a large frame of a small one,
+such as a join or `explode`: these use `collect`.
 """
 function _collect_eager(lf::LazyFrame, df::DataFrame)
     small = size(df, 1) <= 10_000 && !_may_call_julia()
@@ -127,15 +128,24 @@ export collect_all
 """
     clone(lf::LazyFrame)::LazyFrame
 
-Returns a new `LazyFrame` wrapping a clone of `lf`'s underlying query plan. Mutating in-place
-operations (`select`, `filter`, etc.) always clone their input first, so this is only needed
-when you want an explicit, independent handle to the same plan -- e.g. to branch it into two
-different downstream queries without one affecting the other.
+Create a copy of this `LazyFrame`. This is a cheap operation that does not copy data.
+
+Note: no function of Polars.jl changes a `LazyFrame` that it is given, so this is rarely needed.
 """
-function clone(df::LazyFrame)
-    out = polars_lazy_frame_clone(df)
-    return LazyFrame(out)
+clone(df::LazyFrame) = LazyFrame(polars_lazy_frame_clone(df))
+
+"""
+    _apply(f!, df, args...)
+
+What the C function `f!(df, args...)`, which changes the frame that it is given, makes of a copy of `df`.
+"""
+_apply(f!::F, df::DataFrame, args...) where {F} = _apply(f!, lazy(df), args...) |> _collect_eager(df)
+function _apply(f!::F, df::LazyFrame, args...) where {F}
+    out = clone(df)
+    f!(out, args...)
+    return out
 end
+
 """
     collect_schema(lf::LazyFrame)::Tables.Schema
 
@@ -152,6 +162,7 @@ Note: the type of a column whose values cannot be read into Julia, such as a `Da
 function collect_schema(df::LazyFrame)
     return _tables_schema(_names_and_types(df)...)
 end
+_column_names(df::LazyFrame) = first(_names_and_types(df))
 _names_and_types(df::LazyFrame) = load_dataframe_schema(polars_lazy_frame_collect_schema(df))
 
 """
@@ -171,11 +182,7 @@ end
 Caches the result into a new `LazyFrame`. This should be used to prevent computations running
 multiple times.
 """
-function cache(df::LazyFrame)
-    out = clone(df)
-    API.polars_lazy_frame_cache(out)
-    return out
-end
+cache(df::LazyFrame) = _apply(API.polars_lazy_frame_cache, df)
 
 export explain, cache
 

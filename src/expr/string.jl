@@ -1,5 +1,5 @@
 module Strings
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, CharLike, ColId, Expr, ExprLike, OptionName, _as_expr, _column_or_value, _str, implode,
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, CharLike, ColId, Expr, ExprLike, OptionName, _as_expr, _column_or_value, _dtype_series, _str, implode,
         _plain_value_type_code
 
     @wrap_simple_ops begin
@@ -215,7 +215,7 @@ module Strings
     Note: `dtype` is required, as the type of a column has to be known before the strings are read.
     """
     function json_decode(expr::ExprLike, dtype::Type)
-        return Expr(API.polars_expr_str_json_decode(expr, parentmodule(@__MODULE__)._dtype_series(dtype, "dtype"; option = "dtype")))
+        return Expr(API.polars_expr_str_json_decode(expr, _dtype_series(dtype, "dtype"; option = "dtype")))
     end
     @curry json_decode(dtype::Type)
 

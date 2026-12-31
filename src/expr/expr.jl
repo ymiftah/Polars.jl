@@ -95,8 +95,7 @@ Base.convert(::Type{Expr}, c::AbstractChar) = convert(Expr, string(c)) # as a co
 Base.convert(::Type{Expr}, v::AbstractVector) = convert(Expr, DataFrame((; literal = collect(v)))[:literal])
 Base.convert(::Type{Expr}, series::Series) = Expr(API.polars_expr_lit_series(series))
 
-# Date/Time/DateTime literals: there is no dedicated `polars_expr_literal_date`/etc. FFI
-# primitive, so these compose the existing integer-literal + cast primitives instead, from the
+# Date/Time/DateTime literals: there is no C function for them, so these compose the existing integer-literal + cast primitives instead, from the
 # integers polars itself stores these types as.
 #
 # One consequence of building these as `cast(lit(integer), dtype)` rather than a genuine literal
@@ -384,9 +383,7 @@ lit(v, dtype) = lit(v; dtype)
     gen_impl_expr_binary!(polars_expr_add, Expr::add, "Elementwise `a + b` -- the named-function form of the `+` operator.")
     gen_impl_expr_binary!(polars_expr_sub, Expr::sub, "Elementwise `a - b` -- the named-function form of the `-` operator.")
     gen_impl_expr_binary!(polars_expr_mul, Expr::mul, "Elementwise `a * b` -- the named-function form of the `*` operator.")
-    # The division operations are hand-written (near the operator overload loop), not generated here --
-    # it needs literal-argument `convert` overloads the macro's plain `(Expr, Expr)` shape can't
-    # express (mirroring `is_in`/`fill_null`'s own curried forms further down).
+    # The divisions are in operators.jl.
 
     gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null, "Replaces every `null` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_null(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan, "Replaces every `NaN` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_nan(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
@@ -501,14 +498,7 @@ values are automatically collected into a `List` (see [List](@ref expr-list)) so
 still produces one row per group.
 
 `maintain_order` (default `false`) preserves the order values first appear in; the default allows
-more optimization but does not guarantee any particular order. This is a separate, hand-written
-method (not `@generate_expr_fns`-derived like most other `Expr` methods) precisely because it
-needs this extra keyword, dispatching between polars' own `Expr::unique`/`Expr::unique_stable`.
-
-!!! note
-    Extends `Base.unique` (which otherwise operates on collections); `unique` collides with an
-    exported `Base` name, so this is `Base.unique(...)`, not a plain `function unique(...)` -- see
-    the matching note on [`tail`](@ref)'s definition for why that distinction matters.
+more optimization but does not guarantee any particular order.
 """
 Base.unique(expr::ExprLike; maintain_order::Bool = false) =
     Expr(maintain_order ? API.polars_expr_unique_stable(expr) : API.polars_expr_unique(expr))
@@ -528,10 +518,9 @@ explode(expr::ExprLike; empty_as_null::Bool = true, keep_nulls::Bool = true) = f
 
 Whether every value of `expr` is `true`, one result per group (or a single overall value outside
 a `group_by`). If `ignore_nulls` is `false`, three-valued (Kleene) logic applies: a `null` present
-with no `false` value makes the result `null`. Extends `Base.all` (a Base-exported name) rather
-than being a plain function, so it's reachable unqualified -- see [`any`](@ref) for the
-complementary reduction, and the top-level [`all_horizontal`](@ref)/[`any_horizontal`](@ref) for
-the row-wise (not per-column) versions across multiple expressions.
+with no `false` value makes the result `null`. See [`any`](@ref) for the
+complementary reduction, and [`all_horizontal`](@ref)/[`any_horizontal`](@ref) for the versions across
+several expressions, row by row.
 """
 @wrap_expr_method Base.all(expr::Expr; ignore_nulls::Bool = true) polars_expr_all
 
@@ -1167,12 +1156,6 @@ from `head` on a `LazyFrame`/`DataFrame`, which takes the first `n` whole rows.
 
 Returns the last `n` values of `expr`'s result (default: polars' own default of 10). Distinct from
 `tail` on a `LazyFrame`/`DataFrame`, which takes the last `n` whole rows.
-
-!!! note
-    Extends `Base.tail` (which otherwise operates on `Tuple`/`NamedTuple`), matching the
-    `LazyFrame`/`DataFrame` method in `src/select.jl` -- a plain (non-`Base.`-qualified)
-    `function tail(...)` here would instead create a *new*, separate binding that shadows
-    `Base.tail` for the rest of the module, breaking `import Base: tail` wherever it runs next.
 """
 @wrap_expr_method Base.tail(expr::Expr, n::Union{Nothing, Integer} = nothing) polars_expr_tail
 
@@ -1185,8 +1168,6 @@ Alias for [`head`](@ref) (matching upstream, where `Expr.limit` is itself just a
 limit(expr::ExprLike, n::Union{Nothing, Integer} = nothing) = head(expr, n)
 
 export limit
-# `head`/`tail` are already exported centrally in src/Polars.jl (shared with the
-# LazyFrame/DataFrame methods in src/select.jl) -- no separate export needed here.
 
 """
     slice(expr::Polars.Expr, offset, length=missing)::Polars.Expr
@@ -1205,11 +1186,6 @@ The scalar counterpart to [`gather`](@ref) (which takes a vector of indices): re
 value of `expr` at `index` (0-based; negative counts from the end). `null_on_oob` sets the
 behaviour when `index` is out of bounds: `true` gives `missing`, `false` (the default) raises a
 [`PolarsError`](@ref) when the result is collected.
-
-!!! note
-    Extends `Base.get` -- already exported by `Base` itself, so no separate `export` is needed
-    (or possible) here; see the matching note on [`tail`](@ref) above for why this must be
-    `Base.get(...)`, not a plain `function get(...)`.
 """
 @wrap_expr_method Base.get(expr::Expr, index::ColumnOrValue; null_on_oob::Bool = false) polars_expr_get
 
@@ -1222,13 +1198,13 @@ Returns the `k` rows of `expr` with the largest values of `by` (columns or expre
 `rev`, which can also be called `reverse`, is either a single `Bool` (applied to every `by` expression) or a
 `Vector{Bool}` the same length as `by`.
 """
-function top_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev)
-    k = _column_or_value(k)
-    by = _expr_vector(by)
-    n_by = length(by)
-    return Expr(API.polars_expr_top_k_by(expr, k, by, n_by, _flags(reverse, n_by)))
-end
+top_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev) = _k_by(API.polars_expr_top_k_by, expr, k, by, reverse)
 top_k_by(expr::ExprLike, by::Union{ExprLike, ColId, AbstractVector}, k::Integer; options...) = top_k_by(expr, k, by; options...)
+
+function _k_by(f::F, expr, k, by, rev) where {F}
+    by = _expr_vector(by)
+    return Expr(f(expr, _column_or_value(k), by, length(by), _flags(rev, length(by))))
+end
 
 export top_k_by
 
@@ -1239,12 +1215,7 @@ export top_k_by
 Returns the `k` rows of `expr` with the smallest values of `by` (columns or expressions) -- the
 complement of [`top_k_by`](@ref).
 """
-function bottom_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev)
-    k = _column_or_value(k)
-    by = _expr_vector(by)
-    n_by = length(by)
-    return Expr(API.polars_expr_bottom_k_by(expr, k, by, n_by, _flags(reverse, n_by)))
-end
+bottom_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev) = _k_by(API.polars_expr_bottom_k_by, expr, k, by, reverse)
 bottom_k_by(expr::ExprLike, by::Union{ExprLike, ColId, AbstractVector}, k::Integer; options...) = bottom_k_by(expr, k, by; options...)
 
 export bottom_k_by

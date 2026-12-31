@@ -365,10 +365,13 @@ with_columns(df, col("x") |> sum |> rolling("date"; period = Day(2)) |> alias("s
 """
 function rolling(expr::ExprLike, index_column; period::DurationLike, offset = nothing, closed::OptionName = :right)
     period = _duration_string(period)
-    offset = offset !== nothing ? _duration_string(offset) :
-        startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period"
+    offset = _window_offset(offset, period)
     return Expr(API.polars_expr_rolling(expr, _as_expr(index_column), _str(period)..., _str(offset)..., closed))
 end
+
+"""Where a rolling window starts: `offset`, or `period` before the row."""
+_window_offset(offset, period::String) = _duration_string(offset)
+_window_offset(::Nothing, period::String) = startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period"
 
 """
     rolling(index_column; period, offset=nothing, closed::Symbol=:right)::Base.Callable

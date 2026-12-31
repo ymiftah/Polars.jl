@@ -87,11 +87,6 @@ function _release_udf(udf::Ptr{Cvoid})::Cvoid
     return nothing
 end
 
-# What `polars_series_new_primitive` takes.
-const COPIED_TYPES = (
-    Bool, Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float32, Float64,
-)
-
 """
     _result_ptr(result)
 
@@ -106,8 +101,7 @@ then change its earlier results, so this copies. For the short vectors of an agg
 _result_ptr(series::Series) = polars_series_slice(series, 0, length(series))
 function _result_ptr(values::Vector)
     T = nonmissingtype(eltype(values))
-    # Not `T <: Union{COPIED_TYPES...}`, as that includes `Union{Int64, Float64}`.
-    T in COPIED_TYPES && return _copy_to_series(T, values)
+    isconcretetype(T) && T <: PhysicalDType && return _copy_to_series(T, values)
     return _result_ptr(Series("result", copy(values)))
 end
 _result_ptr(::Vector{Union{}}) = _result_ptr(Missing[])

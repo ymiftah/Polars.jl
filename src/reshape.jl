@@ -124,7 +124,7 @@ function pivot(
     index === nothing || (index = _selected_names(lf, index))
     values === nothing || (values = _selected_names(lf, values))
     if index === nothing || values === nothing
-        others = setdiff(first(_names_and_types(lf)), on, something(index, values))
+        others = setdiff(_column_names(lf), on, something(index, values))
         index, values = something(index, others), something(values, others)
     end
     on_columns = on_columns isa DataFrame ? on_columns :
@@ -182,9 +182,7 @@ result.
 Only these two `new_col_names` modes are supported: omitted, or an explicit name per row. Using an
 existing column's *values* as the new names is not available.
 
-!!! note
-    Eager-only (no `LazyFrame` method) — transposing needs the whole frame materialized first.
-    Extends `Base.transpose`; call it bare (`transpose(df)`), no qualification needed.
+Note: there is no method for a `LazyFrame`, since transposing needs the whole frame.
 """
 function Base.transpose(
         df::DataFrame; keep_names_as::Union{Nothing, AbstractString} = nothing,

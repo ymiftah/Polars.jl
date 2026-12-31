@@ -5,6 +5,7 @@ using Arrow: ArrowTypes
 using DataDecimals: Decimal
 
 const MaybeMissing{T} = Union{T, Missing}
+# The types that polars and Julia store in the same way, and `polars_series_new_primitive` takes.
 const PhysicalDType = Union{
     Bool, Int8, Int16, Int32, Int64, UInt8,
     UInt16, UInt32, UInt64, Float32, Float64,
@@ -201,7 +202,7 @@ include("./io/csv.jl")
 include("./io/ipc.jl")
 include("./io/json.jl")
 
-# The files in `expr/`, and some others, export their functions themselves, next to their definitions.
+# Most functions are exported next to their definitions.
 export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
     read_series, names, dtype, native_repr,
     select, with_columns, head, tail, collect_schema,

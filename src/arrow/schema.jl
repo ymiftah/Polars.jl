@@ -12,15 +12,8 @@ Extension hook: determines the Julia element type for a timezone-aware `Datetime
 Errors by default, since materializing a genuinely timezone-aware value needs
 `TimeZones.ZonedDateTime`, which this package does not depend on directly. Loading `TimeZones.jl`
 (`using TimeZones`) activates this package's `PolarsTimeZonesExt` extension, which adds the
-first-ever method for `_resolve_tz_aware_datetime_type` and makes this function return
-`TimeZones.ZonedDateTime` instead of erroring.
-
-!!! note
-    This delegates to `_resolve_tz_aware_datetime_type` (declared with zero methods, just below)
-    rather than being overridden directly, because Julia forbids an extension from *redefining*
-    an existing same-signature method during precompilation ("Method overwriting is not permitted
-    during Module precompilation") -- only adding a genuinely new method is allowed there. Leaving
-    the extension point as a zero-method stub sidesteps that restriction entirely.
+only method of `_resolve_tz_aware_datetime_type` and makes this function return
+`TimeZones.ZonedDateTime` instead of erroring. An extension can't replace a method, hence the second function.
 """
 function _tz_aware_datetime_type(tz::AbstractString)
     try
@@ -233,6 +226,6 @@ pointer -- a segfault, not a catchable Julia error.
 """
 function _release_or_throw(release::Ptr{Cvoid}, structptr::Ptr)
     release == C_NULL && error("Arrow C Data Interface structure was already released")
-    @ccall $(release)(structptr::Ptr{Cvoid})::Cvoid
+    @ccall gc_safe = true $(release)(structptr::Ptr{Cvoid})::Cvoid
     return nothing
 end

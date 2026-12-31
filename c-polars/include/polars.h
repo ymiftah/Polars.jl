@@ -971,8 +971,6 @@ const struct polars_error_t *polars_expr_cols(const uint8_t *const *names,
 
 /**
  * `pl.concat_arr`: horizontally concatenates `exprs` into a single fixed-size `Array` column.
- * Gated on `dtype-array` inside `concat_arr` itself (`feature_gated!`), already enabled for
- * `Expr::reshape` (Task 2 of this same plan).
  */
 const struct polars_error_t *polars_expr_concat_arr(const struct polars_expr_t *const *exprs,
                                                     uintptr_t n,
@@ -984,10 +982,7 @@ const struct polars_error_t *polars_expr_concat_list(const struct polars_expr_t 
 
 /**
  * `pl.concat_str`: row-wise (horizontal) string concatenation across `exprs`, joined by
- * `separator`. Unlike the `_horizontal` reductions above, upstream's `concat_str` is infallible
- * (it just builds a `Function` plan node -- see `polars-plan-0.54.4/src/dsl/functions/concat.rs`,
- * no `polars_ensure!` anywhere in it), but we keep the same fallible ABI shape as its siblings
- * for uniformity rather than special-casing the one exception.
+ * `separator`.
  */
 const struct polars_error_t *polars_expr_concat_str(const struct polars_expr_t *const *exprs,
                                                     uintptr_t n,
@@ -1450,8 +1445,7 @@ const struct polars_expr_t *polars_expr_floor_div(const struct polars_expr_t *a,
 
 /**
  * `pl.format`: fills a `{}`-templated format string with `exprs`, one per placeholder, in order.
- * Fallible: a mismatched placeholder/argument count raises rather than panicking (see
- * `polars-plan-0.54.4/src/dsl/functions/concat.rs::format_str`).
+ * Another number of placeholders than of expressions is an error.
  */
 const struct polars_error_t *polars_expr_format(const uint8_t *fmt,
                                                 uintptr_t fmt_len,
@@ -1577,8 +1571,7 @@ const struct polars_expr_t *polars_expr_is_unique(const struct polars_expr_t *ex
  * The aggregation form of `item()`: errors if the expression evaluates to `!= 1` values, unless
  * `allow_empty` is set, in which case zero values also succeeds (producing `null`). Distinct from
  * `DataFrame`/`Series` `item()`, which is a `(1,1)`-shape accessor, not an aggregation -- the two
- * share a name upstream but are different functions (see `plans/parity/batch-2-aggregation-
- * statistics.md`'s Step-9 finding).
+ * share a name upstream but are different functions.
  */
 const struct polars_expr_t *polars_expr_item(const struct polars_expr_t *expr, bool allow_empty);
 
@@ -1592,8 +1585,7 @@ const struct polars_expr_t *polars_expr_last(const struct polars_expr_t *expr);
 
 /**
  * `pl.len()`: the number of rows in the current context (a whole frame, or the current group
- * inside `agg`) -- infallible, just `Expr::Len` (`polars-plan-0.54.4/src/dsl/functions/mod.rs`),
- * ungated by any Cargo feature.
+ * inside `agg`).
  */
 const struct polars_expr_t *polars_expr_len(void);
 
@@ -1640,11 +1632,7 @@ const struct polars_expr_t *polars_expr_list_drop_nulls(const struct polars_expr
 
 /**
  * `Lists.eval`: runs `evaluation` once per row, with `element()` bound to that row's list values
- * -- the same primitive the crate already uses internally for `reverse`/`unique`/`unique_stable`
- * above, exposed directly. This is the multiplier for the "most of the list namespace is
- * missing" finding (`plans/parity/batch-9-lists-structs.md`): `all`/`any` have no dedicated
- * `ListNameSpace` method in this polars version at all and are *only* reachable this way
- * (`eval(element().all(ignore_nulls))`), and `n_unique`/`filter` compose the same way.
+ * -- the same that `reverse` and `unique` above are made from.
  */
 const struct polars_expr_t *polars_expr_list_eval(const struct polars_expr_t *a,
                                                   const struct polars_expr_t *evaluation);
@@ -3432,15 +3420,8 @@ void polars_lazy_frame_sort_nulls_last(struct polars_lazy_frame_t *df,
 void polars_lazy_frame_std(struct polars_lazy_frame_t *df, uint8_t ddof);
 
 /**
- * Whole-frame reductions -- `LazyFrame::sum`/`mean`/`min`/`max`/`median`/`std`/`var`/`quantile`
- * (`polars-lazy-0.54.4/src/frame/mod.rs`) are genuine methods on the Rust `LazyFrame` itself, not
- * something this crate composes from `with_columns` + a wildcard selector: unlike the naive
- * `select(lf, wildcard.sum())` composition, they are null-tolerant per column rather than
- * erroring the whole frame on the first unsupported dtype (e.g. a `String` column sums to `None`,
- * per each method's own doc comment) -- verified live before choosing this shape over the
- * wildcard one. Aggregated columns keep their original names. All eight are infallible plan-build
- * operations (validated at `collect`, not here), so -- like `polars_lazy_frame_sort`/`slice`
- * above -- they mutate through `mem::take` and return void rather than threading an error out.
+ * Reductions of a whole frame. Unlike `select(all().sum())`, these methods of polars give a null
+ * for a column whose dtype has no sum, such as `String`, instead of an error for the whole frame.
  */
 void polars_lazy_frame_sum(struct polars_lazy_frame_t *df);
 

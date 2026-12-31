@@ -1,4 +1,5 @@
 module Lists
+    import ..Polars
     using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, element, implode, API, ColId, Expr, ExprLike, OptionName, _names
 
     @wrap_simple_ops begin
@@ -183,7 +184,7 @@ module Lists
     Get the single value of each list. A list with several values is an error, and so is an empty one, unless
     `allow_empty` is `true`, which gives `null` for it.
     """
-    item(expr::ExprLike; allow_empty::Bool = false) = agg(expr, parentmodule(@__MODULE__).item(element(); allow_empty))
+    item(expr::ExprLike; allow_empty::Bool = false) = agg(expr, Polars.item(element(); allow_empty))
     item(; allow_empty::Bool = false) = expr -> item(expr; allow_empty)
 
     """

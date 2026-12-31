@@ -1,8 +1,7 @@
-_select!(df::LazyFrame, exprs...) = _select!(df, collect(exprs)::Vector)
-function _select!(df::LazyFrame, exprs::Vector)
-    exprs = _expr_vector(exprs, _verb_operand)
-    polars_lazy_frame_select(df, exprs, length(exprs))
-    return df
+"""What the C function `f!`, `select` or `with_columns`, does with these expressions."""
+function _apply_exprs(f!::F, df::LazyFrame, exprs, named_exprs) where {F}
+    exprs = _expr_vector(Any[exprs..., _named_exprs(named_exprs)], _verb_operand)
+    return _apply(f!, df, exprs, length(exprs))
 end
 
 """
@@ -31,8 +30,8 @@ Note: as a keyword, a string or a `Symbol` is the name of a column, as it is in 
 value is a literal: `select(df; y = "x", one = 1)` has the column `x` under the name `y`, and a column
 `one` with the value 1.
 """
-select(df::LazyFrame, exprs...; named_exprs...) = _select!(clone(df), exprs..., _named_exprs(named_exprs))
-select(df::DataFrame, exprs...; named_exprs...) = _collect_eager(select(lazy(df), exprs...; named_exprs...), df)
+select(df::LazyFrame, exprs...; named_exprs...) = _apply_exprs(polars_lazy_frame_select, df, exprs, named_exprs)
+select(df::DataFrame, exprs...; named_exprs...) = select(lazy(df), exprs...; named_exprs...) |> _collect_eager(df)
 
 """
     with_columns(lf::LazyFrame, exprs...; named_exprs...)::LazyFrame
@@ -71,14 +70,8 @@ value is a literal: `with_columns(df; y = "x", one = 1)` adds a copy of the colu
 `y`, and a column `one` with the value 1.
 """
 with_columns(df::LazyFrame, exprs...; named_exprs...) =
-    _with_columns!(clone(df), Any[exprs..., _named_exprs(named_exprs)])
-with_columns(df::DataFrame, exprs...; named_exprs...) = _collect_eager(with_columns(lazy(df), exprs...; named_exprs...), df)
-
-function _with_columns!(df::LazyFrame, exprs::Vector)
-    exprs = _expr_vector(exprs, _verb_operand)
-    polars_lazy_frame_with_columns(df, exprs, length(exprs))
-    return df
-end
+    _apply_exprs(polars_lazy_frame_with_columns, df, exprs, named_exprs)
+with_columns(df::DataFrame, exprs...; named_exprs...) = with_columns(lazy(df), exprs...; named_exprs...) |> _collect_eager(df)
 
 """
     head(lf::LazyFrame, n)::LazyFrame
@@ -86,18 +79,11 @@ end
 
 Limit the frame to the first `n` rows. For a `DataFrame`, a negative `n` is all rows but the last `-n`.
 """
-head(df::LazyFrame, n = 5) = _head!(clone(df), n)
-head(df::DataFrame, n = 5) = _head!(lazy(df), _without(df, n)) |> _collect_eager(df)
+head(df::Union{DataFrame, LazyFrame}, n = 5) = _apply(polars_lazy_frame_head, df, _row_count("head", df, n))
 
-"""The number of rows that a negative `n` stands for: all of them but `-n`."""
-_without(df::DataFrame, n) = n < 0 ? max(size(df, 1) + n, 0) : n
-
-
-function _head!(df::LazyFrame, n)
-    n >= 0 || throw(ArgumentError("head: n must be non-negative, got $n"))
-    polars_lazy_frame_head(df, n)
-    return df
-end
+"""The number of rows that `f(df, n)` takes. A negative `n` is all but `-n`, which only a `DataFrame` can count."""
+_row_count(f, df::DataFrame, n) = n < 0 ? max(size(df, 1) + n, 0) : n
+_row_count(f, df, n) = n >= 0 ? n : throw(ArgumentError("$f: n must be non-negative, got $n"))
 
 import Base: tail
 
@@ -106,25 +92,8 @@ import Base: tail
     tail(df::DataFrame, n)::DataFrame
 
 Get the last `n` rows, like `slice(df, -n, n)`. For a `DataFrame`, a negative `n` is all rows but the first `-n`.
-
-!!! note
-    Extends `Base.tail` (which otherwise operates on `Tuple`/`NamedTuple`); `Base` does not
-    export this name, so `import Base: tail` is required for it to work unqualified.
 """
-Base.tail(df::LazyFrame, n = 5) = _tail!(clone(df), n)
-Base.tail(df::DataFrame, n = 5) = _tail!(lazy(df), _without(df, n)) |> _collect_eager(df)
-
-function _tail!(df::LazyFrame, n)
-    n >= 0 || throw(ArgumentError("tail: n must be non-negative, got $n"))
-    polars_lazy_frame_tail(df, n)
-    return df
-end
-function _filter!(df::LazyFrame, expr)
-    _check_not_mask(expr)
-    expr = _as_expr(expr)
-    polars_lazy_frame_filter(df, expr)
-    return df
-end
+Base.tail(df::Union{DataFrame, LazyFrame}, n = 5) = _apply(polars_lazy_frame_tail, df, _row_count("tail", df, n))
 
 """
     filter(lf::LazyFrame, exprs...)
@@ -138,23 +107,16 @@ rows where it resolves to `missing` are not included in the result.
 Given several expressions, also as a single vector, only the rows where all of them are `true` are
 included: `filter(df, col("x") > 1, col("y") == "a")`.
 """
-Base.filter(df::LazyFrame, expr) = _filter!(clone(df), expr)
-Base.filter(df::DataFrame, expr) = _filter!(lazy(df), expr) |> _collect_eager(df)
+Base.filter(df::Union{DataFrame, LazyFrame}, expr) = _filter(df, expr)
+function _filter(df, expr)
+    _check_not_mask(expr)
+    return _apply(polars_lazy_frame_filter, df, _as_expr(expr))
+end
 
-# `Base.filter(f, s::Union{SubString{String},String})` (character-filtering a string) is also a
-# valid dispatch target for a bare `String` second argument, since the generic `expr` parameter
-# above matches anything -- genuinely ambiguous for the exact combination `(LazyFrame/DataFrame,
-# String)` (neither method's signature is a subtype of the other's). Disambiguate with an
-# exact-signature overload matching Julia's own suggested fix for this shape of ambiguity, rather
-# than widening/narrowing the generic method above (which would still leave the ambiguity for the
-# `SubString{String}` half of Base's `Union`).
-Base.filter(df::LazyFrame, expr::Union{SubString{String}, String}) = _filter!(clone(df), expr)
-Base.filter(df::DataFrame, expr::Union{SubString{String}, String}) = _filter!(lazy(df), expr) |> _collect_eager(df)
-
-# The same goes for each kind of array that Base has a method for.
+# `Base` has methods for a string and for some arrays as the second argument, of which these would be ambiguous.
+Base.filter(df::Union{DataFrame, LazyFrame}, expr::Union{SubString{String}, String}) = _filter(df, expr)
 for T in (:AbstractVector, :Vector, :BitVector)
-    @eval Base.filter(df::LazyFrame, exprs::$T) = _filter!(clone(df), _all_of(exprs))
-    @eval Base.filter(df::DataFrame, exprs::$T) = _filter!(lazy(df), _all_of(exprs)) |> _collect_eager(df)
+    @eval Base.filter(df::Union{DataFrame, LazyFrame}, exprs::$T) = _filter(df, _all_of(exprs))
 end
 Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) = filter(df, Any[first, second, rest...])
 
@@ -190,8 +152,7 @@ Note: `filter(df, !(predicate))` isn't the same, as it also leaves out the rows 
 remove(df, col("status") == "deleted")
 ```
 """
-remove(df::DataFrame, exprs...) = remove(lazy(df), exprs...) |> _collect_eager(df)
-remove(df::LazyFrame, exprs...) = _filter!(clone(df), ne_missing(_all_of(_expr_args(exprs); name = "remove"), true))
+remove(df::Union{DataFrame, LazyFrame}, exprs...) = _filter(df, ne_missing(_all_of(_expr_args(exprs); name = "remove"), true))
 remove(predicate::Union{ExprLike, ColId, AbstractVector}, more...) = df -> remove(df, predicate, more...)
 
 _expr_args(exprs::Tuple) = length(exprs) == 1 && only(exprs) isa AbstractVector ? _not_mask(only(exprs)) : collect(Any, exprs)

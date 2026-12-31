@@ -58,7 +58,7 @@ Base.eltype(::Type{<:GroupBy}) = Pair{<:NamedTuple, DataFrame}
 function Base.iterate(gb::GroupBy)
     # The number of each row is a column next to the keys, not one of the frame, where a key like
     # `Selectors.integer()` would pick it up. The schema has the names without computing the keys.
-    key_names = String.(first(_names_and_types(select(lazy(gb.df), gb.by...))))
+    key_names = String.(_column_names(select(lazy(gb.df), gb.by...)))
     row = _unused_name(key_names)
     numbered = select(lazy(gb.df), gb.by..., alias(int_range(0, len()), row))
     by = Expr[_plain_col(name) for name in key_names]
@@ -120,10 +120,10 @@ subsequently be aggregated with [`agg`](@ref). Takes a list of expressions to gr
 `agg`'s output (default `false`, which allows more optimizations).
 """
 group_by(df::DataFrame, exprs...; maintain_order::Bool = false) =
-    GroupBy(df, _expr_vector(exprs), (lf, by) -> groupby(lf, by; maintain_order))
+    GroupBy(df, _expr_vector(exprs), (lf, by) -> _group_by(lf, by, maintain_order))
 group_by(df::LazyFrame, exprs...; maintain_order::Bool = false) =
-    groupby(df, collect(exprs)::Vector; maintain_order)
-function groupby(df::LazyFrame, exprs::Vector; maintain_order::Bool = false)
+    _group_by(df, exprs, maintain_order)
+function _group_by(df::LazyFrame, exprs, maintain_order)
     exprs = _expr_vector(exprs)
     return LazyGroupBy(polars_lazy_frame_group_by(df, exprs, length(exprs), maintain_order))
 end
@@ -163,7 +163,7 @@ same as `agg(group_by(df, "g"), col("x") |> sum |> alias("total"))`. As a keywor
 `Symbol` is the name of a column, and any other value is a literal.
 """
 agg(gb::GroupBy, exprs...; named_exprs...) =
-    _collect_eager(agg(_lazy(gb), exprs...; named_exprs...), gb.df)
+    agg(_lazy(gb), exprs...; named_exprs...) |> _collect_eager(gb.df)
 agg(gb::LazyGroupBy, exprs...; named_exprs...) = _agg(gb, Any[exprs..., _named_exprs(named_exprs)])
 function _agg(gb::LazyGroupBy, exprs::Vector)
     exprs = _expr_vector(exprs, _verb_operand)
@@ -249,11 +249,8 @@ Base.count(gb::_AnyGroupBy) = len(gb; name = "count")
 
 Return first `n` rows of each group.
 """
-head(gb::GroupBy, n::Integer = 5) = collect(head(_lazy(gb), n))
-function head(gb::LazyGroupBy, n::Integer = 5)
-    n >= 0 || throw(ArgumentError("head: n must be non-negative, got $n"))
-    return LazyFrame(polars_lazy_group_by_head(gb, n))
-end
+head(gb::GroupBy, n::Integer = 5) = head(_lazy(gb), n) |> _collect_eager(gb.df)
+head(gb::LazyGroupBy, n::Integer = 5) = LazyFrame(polars_lazy_group_by_head(gb, _row_count("head", gb, n)))
 
 """
     tail(gb::LazyGroupBy, n::Integer=5)::LazyFrame
@@ -261,11 +258,8 @@ end
 
 Return last `n` rows of each group.
 """
-Base.tail(gb::GroupBy, n::Integer = 5) = collect(tail(_lazy(gb), n))
-function Base.tail(gb::LazyGroupBy, n::Integer = 5)
-    n >= 0 || throw(ArgumentError("tail: n must be non-negative, got $n"))
-    return LazyFrame(polars_lazy_group_by_tail(gb, n))
-end
+Base.tail(gb::GroupBy, n::Integer = 5) = tail(_lazy(gb), n) |> _collect_eager(gb.df)
+Base.tail(gb::LazyGroupBy, n::Integer = 5) = LazyFrame(polars_lazy_group_by_tail(gb, _row_count("tail", gb, n)))
 
 """
     map_groups(f, gb::GroupBy)::DataFrame
@@ -382,8 +376,7 @@ function rolling(
     index_expr = _as_expr(index_column)
     group_by = _expr_vector((group_by,))
     period = _duration_string(period)
-    offset = offset !== nothing ? _duration_string(offset) :
-        startswith(period, '-') ? String(chopprefix(period, "-")) : "-$period"
+    offset = _window_offset(offset, period)
     out = polars_lazy_frame_rolling(
         df, index_expr, group_by, length(group_by), _str(period)..., _str(offset)..., closed
     )
@@ -407,9 +400,5 @@ function partition_by(df::DataFrame, columns...; include_key::Bool = true, maint
     isempty(columns) && throw(ArgumentError("partition_by needs at least one column"))
     out, n = Ref{Ptr{Ptr{polars_dataframe_t}}}(), Ref{Csize_t}()
     polars_error(polars_dataframe_partition_by(df, _names(columns)..., maintain_order, include_key, out, n))
-    return try
-        DataFrame[DataFrame(unsafe_load(out[], i)) for i in 1:n[]]
-    finally
-        polars_dataframe_array_free(out[], n[])
-    end
+    return _take_frames(out[], n[])
 end
