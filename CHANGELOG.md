@@ -1,12 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 ### Breaking
 
 - **`tail` is a function of Polars, as `head` is,** and no longer that of `Base`, which isn't exported. `tail(df, 3)` works as before. Only `Base.tail(df, 3)` has to become `tail(df, 3)`.
 - **`rank` is a function of Polars,** and no longer that of LinearAlgebra. If you load both packages with `using`, Julia asks which one you mean: write `Polars.rank`, or `using Polars: rank` once.
 - **`time` without any expression is `Polars.time`,** as `time` belongs to Julia: write `Polars.time(9, 30)` in place of `time(9, 30)`, and `Polars.time("h", "m")` in place of `time("h", "m")`. With an expression, as in `time(col("h"), 30)`, nothing changes.
+- **`n_unique(df; subset = "*")` counts rows,** as it does with any other expression that stands for several columns, such as `col("a", "b")`, and as Python does since polars 2.0. It was the number of different values in the first of them: name only that one to get it. Without any columns, as in `subset = String[]`, it is 1 instead of an error.
 
 ### Added
 
@@ -25,7 +26,6 @@
 
 - **128-bit integers in the fields of a Julia struct, or in a dictionary, were stored as their bytes.** They are an error now, as they were in lists and named tuples: polars only has them as columns of their own.
 - Rows that are dictionaries whose keys aren't names, as in `DataFrame([Dict(1 => 2)])`, are an error. They gave a frame of what a `Dict` consists of inside.
-- `n_unique(df; subset = "*")`, and with any other expression that stands for several columns, counted the values of the first one. It now counts the rows, as Python does since polars 2.0. Without any columns, as in `subset = String[]`, it is 1.
 - `finalize(batches)` of `collect_batches`, while another task was reading them, could crash Julia.
 - `exit()`, while a task was collecting a query, waited ten seconds for it if Julia knew of a function for polars.
 - A program that read hundreds of results of `collect_batches` at once, and left many of them before their end, could hang.
