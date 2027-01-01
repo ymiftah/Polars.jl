@@ -53,6 +53,8 @@ import Arrow
         @test isequal(collect(select(df, cast(col("n"), Int64; strict = false))["n"]), [1, missing])
         @test collect(select(df, cast(col("day"), DateTime))["day"]) == [DateTime(2024, 1, 31), DateTime(2024, 2, 1)]
         @test collect(select(sales, Categoricals.starts_with(cast_categorical(col("shop")), "a"))["shop"]) == [true, false, true, false, false]
+        @test eltype(cast(df[:, ["day"]], DateTime)["day"]) == DateTime
+        @test only(DataFrame((; a = [Dict("x" => 1)]))["a"]) == (; x = 1)
         pairs = select(sales, alias(Lists.to_array(concat_list(col("items"), col("items") * 2), 2), "pair"))
         @test collect(select(pairs, Arrays.sum(col("pair")))["pair"]) == 3:3:15
     end
@@ -85,6 +87,11 @@ import Arrow
         sink_batches(df -> (append!(seen, df["items"]); nothing), query)
         @test seen == 1:5
         @test [size(part, 1) for part in iter_slices(sales, 3)] == [3, 2]
+        # Another task stops them, before it starts reading or while it waits.
+        batches = collect_batches(query; chunk_size = 1)
+        reader = @async collect(batches)
+        finalize(batches)
+        @test timedwait(() -> istaskdone(reader), 30) === :ok
 
         typed = DataFrame([[1, 2], ["x", "y"]]; schema = ["a" => Int8, "b" => String])
         @test names(typed) == ["a", "b"] && eltype(typed["a"]) == Int8
