@@ -12,19 +12,19 @@ mutable struct Batches
     # How Rust tells it. One for all batches, because opening and closing it takes locks of Julia's, and a script that
     # Ctrl-C ends while it has one of them can hang.
     news::Union{Nothing, Base.AsyncCondition}
-    # Whether a task waits for `news`
+    # Whether a task waits for `news`, which is open then
     waiting::Bool
-    # Whether a task is using `ptr`, which another one that calls `finalize` must then leave to it
-    reading::Bool
-    # For `ptr`, `waiting` and `reading`. Only held for a moment, and without waiting for anything.
+    # How many tasks are using what `ptr` pointed to when they started. After `finalize`, which makes `ptr` null, the last
+    # of them frees it.
+    users::Int
+    # For `ptr`, `news`, `waiting` and `users`. Only held for a moment, and without waiting for anything.
     const guard::Threads.SpinLock
     # The batches themselves, while a package is precompiled
     slices::Union{Nothing, Iterators.Stateful}
 
-    Batches(start) = new(C_NULL, start, ReentrantLock(), nothing, false, false, Threads.SpinLock(), nothing)
+    Batches(start) = new(C_NULL, start, ReentrantLock(), nothing, false, 0, Threads.SpinLock(), nothing)
 end
 
-Base.unsafe_convert(::Type{Ptr{polars_batches_t}}, batches::Batches) = _handle_ptr(batches)
 Base.deepcopy_internal(batches::Batches, ::IdDict) = batches # see handles.jl
 Base.IteratorSize(::Type{Batches}) = Base.SizeUnknown()
 Base.eltype(::Type{Batches}) = DataFrame
@@ -47,6 +47,8 @@ end
 
 # With this many queries that are being read, it is worth a look whether some of them are garbage.
 const MANY_BATCHES = Threads.Atomic{Int}(16)
+# Whether a task is looking, as in `handles.jl`. The others needn't do the same at once.
+const CHECKING_BATCHES = Threads.Atomic{Bool}(false)
 
 """
 Stops queries whose batches nobody reads any more, if there are many. Each of them has a thread that waits, and there
@@ -54,13 +56,18 @@ can only be 512, but to Julia's garbage collector it is a few bytes.
 """
 function _stop_unread_batches()
     BATCHES_USED[] && _can_wait_as_task() || return nothing
-    many = MANY_BATCHES[]
-    polars_batches_running(false) < many && return nothing
-    _collect_garbage(; full = false)
-    # What has survived a few of those takes a full collection.
-    polars_batches_running(false) > many ÷ 2 && _collect_garbage(; full = true)
-    # Rare for a program that reads that many at once, but before there are too many.
-    MANY_BATCHES[] = clamp(2 * polars_batches_running(false), 16, 400)
+    Threads.atomic_xchg!(CHECKING_BATCHES, true) && return nothing
+    try
+        many = MANY_BATCHES[]
+        polars_batches_running(false) < many && return nothing
+        _collect_garbage(; full = false)
+        # What has survived a few of those takes a full collection.
+        polars_batches_running(false) > many ÷ 2 && _collect_garbage(; full = true)
+        # Rare for a program that reads that many at once, but before there are too many.
+        MANY_BATCHES[] = clamp(2 * polars_batches_running(false), 16, 400)
+    finally
+        CHECKING_BATCHES[] = false
+    end
     return nothing
 end
 
@@ -130,49 +137,65 @@ function _start(batches::Batches)
     return nothing
 end
 
-"""The finalizer, which another task than the one that reads can call."""
-function _stop_reading(batches::Batches)
-    ENDING[] && return nothing
-    ptr, reading = @lock batches.guard begin
-        ptr = batches.ptr
-        batches.ptr = C_NULL
-        if batches.reading
-            # That task frees it. If it waits, it has to be told, and then finds that there is nothing to read.
-            polars_batches_stop(ptr)
-            news = batches.news
-            batches.waiting && news !== nothing && !EXITING[] &&
-                GC.@preserve news ccall(:uv_async_send, Cint, (Ptr{Cvoid},), news.handle)
-        end
-        ptr, batches.reading
+"""
+    _use(batches)
+
+What `batches.ptr` points to, which stays until `_release`. Null, without any need for that, if the query isn't
+started, or after `finalize(batches)`.
+"""
+function _use(batches::Batches)
+    return @lock batches.guard begin
+        batches.ptr == C_NULL || (batches.users += 1)
+        batches.ptr
     end
-    reading || _free(batches, ptr)
-    return nothing
 end
 
-function _free(batches::Batches, ptr)
+"""Ends the use of `ptr`, and frees it if `batches` is finalized and nobody else uses it."""
+function _release(batches::Batches, ptr)
+    is_last, news = @lock batches.guard begin
+        batches.users -= 1
+        is_last = batches.users == 0 && batches.ptr == C_NULL
+        news = batches.news
+        is_last && (batches.news = nothing)
+        is_last, news
+    end
+    is_last || return nothing
+    # Before `news` is closed, as Rust forgets it here.
     polars_batches_destroy(ptr)
-    news = batches.news
     # The garbage collector finds this as well.
     news === nothing || GC.in_finalizer() || close(news)
     return nothing
 end
 
-"""Calls `f`, during which the finalizer doesn't free what `batches.ptr` points to."""
-function _while_reading(f, batches::Batches)
-    ptr = @lock batches.guard begin
-        ptr = _handle_ptr(batches)
-        batches.reading = true
-        ptr
+"""The finalizer, which can also be called while another task reads."""
+function _stop_reading(batches::Batches)
+    ENDING[] && return nothing
+    ptr, is_used = @lock batches.guard begin
+        ptr = batches.ptr
+        batches.ptr = C_NULL
+        batches.users += 1
+        ptr, batches.users > 1
     end
-    try
-        return f()
-    finally
-        finalized = @lock batches.guard begin
-            batches.reading = false
-            batches.ptr == C_NULL
+    if is_used
+        polars_batches_stop(ptr)
+        # If that task waits, it has to be told. It then finds that there is nothing to read.
+        @lock batches.guard begin
+            news = batches.news
+            batches.waiting && news !== nothing && !EXITING[] &&
+                GC.@preserve news ccall(:uv_async_send, Cint, (Ptr{Cvoid},), news.handle)
         end
-        finalized && _free(batches, ptr)
     end
+    _release(batches, ptr)
+    return nothing
+end
+
+"""Ends the query, if there is one. Whoever goes on reading gets an error."""
+function _stop_query(batches::Batches)
+    ptr = _use(batches)
+    ptr == C_NULL && return nothing
+    polars_batches_stop(ptr)
+    _release(batches, ptr)
+    return nothing
 end
 
 function Base.iterate(batches::Batches, ::Nothing = nothing)
@@ -185,7 +208,7 @@ function Base.iterate(batches::Batches, ::Nothing = nothing)
     catch err
         # The query itself failed, or was stopped. Otherwise, a batch could be lost, so whoever goes on reading has to
         # get an error.
-        err isa PolarsError || batches.ptr == C_NULL || polars_batches_stop(batches)
+        err isa PolarsError || _stop_query(batches)
         rethrow()
     finally
         unlock(batches.lock)
@@ -201,22 +224,29 @@ function _next_batch(batches)
         next = iterate(slices)
         return next === nothing ? nothing : first(next)::DataFrame
     end
-    return _while_reading(() -> _read_batch(batches), batches)
+    ptr = _use(batches)
+    ptr == C_NULL && _throw_empty_handle(batches)
+    return try
+        _read_batch(batches, ptr)
+    finally
+        _release(batches, ptr)
+    end
 end
-function _read_batch(batches)
+
+function _read_batch(batches, ptr)
     out = Ref{Ptr{polars_dataframe_t}}(C_NULL)
     over = Ref(false)
     if _can_wait_as_task()
         # A Ctrl-C from meanwhile is raised at the end of `disable_sigint`.
         try
-            interruption = disable_sigint(() -> _wait_for_batch(batches, out, over))
+            interruption = disable_sigint(() -> _wait_for_batch(batches, ptr, out, over))
             interruption === nothing || throw(interruption)
         catch
             polars_dataframe_destroy(out[]) # null is fine here
             rethrow()
         end
     else
-        polars_error(polars_batches_next(batches, C_NULL, C_NULL, out, over))
+        polars_error(polars_batches_next(ptr, C_NULL, C_NULL, out, over))
     end
     return over[] ? nothing : DataFrame(out[])
 end
@@ -226,22 +256,26 @@ Waits until there is a batch in `out`, or `over`. If an exception is thrown into
 to stop, and returns the exception. Ctrl-C stops all queries, as in `collect`, and this waits for the end of this one:
 polars doesn't start another one before.
 """
-function _wait_for_batch(batches, out, over)
+function _wait_for_batch(batches, ptr, out, over)
     interruption = nothing
-    batches.news === nothing && (batches.news = Base.AsyncCondition())
-    news = batches.news::Base.AsyncCondition
+    news = @something batches.news Base.AsyncCondition()
     GC.disable_finalizers() # see `_run_to_the_end`
-    @lock batches.guard batches.waiting = true
+    @lock batches.guard (batches.news = news; batches.waiting = true)
     try
         while true
-            err = polars_batches_next(batches, cglobal(:uv_async_send), news.handle, out, over)
+            if @lock(batches.guard, batches.ptr) == C_NULL
+                polars_batches_stop(ptr) # so that Rust has forgotten `news`
+                interruption === nothing && _throw_empty_handle(batches)
+                break
+            end
+            err = polars_batches_next(ptr, cglobal(:uv_async_send), news.handle, out, over)
             # That the query was stopped is no news then.
             interruption === nothing ? polars_error(err) : polars_error_destroy(err)
             (over[] || out[] != C_NULL) && break
             try
                 reenable_sigint(() -> wait(news))
             catch err
-                batches.ptr == C_NULL || polars_batches_stop(batches)
+                polars_batches_stop(ptr)
                 interruption = something(interruption, err)
                 err isa InterruptException || break
                 polars_interrupt_queries()
@@ -251,7 +285,7 @@ function _wait_for_batch(batches, out, over)
     finally
         # From here on, `finalize` doesn't use `news` any more. Nor does Rust: it only keeps the handle while there is
         # neither a batch nor an end, and until it is told to stop.
-        @lock batches.guard batches.waiting = false
+        @lock batches.guard (batches.waiting = false; over[] && (batches.news = nothing))
         GC.enable_finalizers()
         over[] && close(news)
     end

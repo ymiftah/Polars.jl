@@ -609,22 +609,15 @@ values.
 `null` counts as a value of its own. To count the unique values of each column instead, use
 `select(df, col("*") |> n_unique)`.
 
-Note: a `Selector` counts the rows that differ in the columns it selects, like a vector of their names.
+Note: for several columns, this is the number of rows that differ in any of them, however they are chosen. That is so in
+Python since polars 2.0. Before, `"*"`, `col("a", "b")` and a selector only counted the values of the first column.
 """
 function n_unique(df::DataFrame; subset = nothing)
-    expr = if subset === nothing
-        as_struct(col("*"))
-    elseif subset isa Selector
-        as_struct(subset)
-    elseif subset isa AbstractVector
-        length(subset) == 1 && !(only(subset) isa Selector) ? _as_expr(only(subset)) : as_struct(subset)
-    else
-        _as_expr(subset)
-    end
-    # A frame without columns has no rows.
-    size(df, 2) == 0 && subset === nothing && return 0
-    counted = select(df, n_unique(expr))
-    return size(counted, 1) == 0 ? 0 : Int(counted[1][1])
+    counted = subset === nothing ? df : select(df, subset)
+    # Without any columns to compare, all rows are the same.
+    size(counted, 2) == 0 && return min(size(df, 1), 1)
+    expr = size(counted, 2) == 1 ? nth(0) : as_struct(col("*"))
+    return Int(select(counted, n_unique(expr))[1][1])
 end
 
 n_unique(df::DataFrame, subset) = n_unique(df; subset)

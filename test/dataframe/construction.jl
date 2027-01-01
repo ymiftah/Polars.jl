@@ -535,6 +535,7 @@ end
 @testset "128-bit integers inside of a struct" begin # polars took their bytes for the values
     for value in ((; a = Int128(1)), WideInside(1, 2), WideFurtherInside(WideInside(1, missing)), [WideInside(1, 2)])
         @test_throws "can't have `Int128` values" DataFrame((; a = [value]))
+        @test_throws "can't have `Int128` values" DataFrame((; a = [Dict(1 => value)]))
     end
     df = DataFrame((; a = [NotWide(dec"1.25", DateTime(2024))]))
     @test only(df["a"]) == (; price = dec"1.25", at = DateTime(2024))

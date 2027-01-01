@@ -23,8 +23,9 @@
 
 ### Fixed
 
-- **128-bit integers in the fields of a Julia struct were stored as their bytes.** They are an error now, as they were in lists and named tuples: polars only has them as columns of their own.
+- **128-bit integers in the fields of a Julia struct, or in a dictionary, were stored as their bytes.** They are an error now, as they were in lists and named tuples: polars only has them as columns of their own.
 - Rows that are dictionaries whose keys aren't names, as in `DataFrame([Dict(1 => 2)])`, are an error. They gave a frame of what a `Dict` consists of inside.
+- `n_unique(df; subset = "*")`, and with any other expression that stands for several columns, counted the values of the first one. It now counts the rows, as Python does since polars 2.0. Without any columns, as in `subset = String[]`, it is 1.
 - `finalize(batches)` of `collect_batches`, while another task was reading them, could crash Julia.
 - `exit()`, while a task was collecting a query, waited ten seconds for it if Julia knew of a function for polars.
 - A program that read hundreds of results of `collect_batches` at once, and left many of them before their end, could hang.

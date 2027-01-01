@@ -66,7 +66,7 @@ end
 
 ## Computing with dates
 
-The difference of two dates is a length of time, and a period of Julia can be added to a column. Months and years have no fixed length, so `Dt.offset_by` adds these. `Dt.add_business_days` and [`business_day_count`](@ref) leave out weekends, and `holidays` if you name them:
+The difference of two dates is a length of time, and a period of Julia can be added to a column, also `Month(1)` or `Year(1)`. `Dt.offset_by` takes a length of time as text, or from another column. `Dt.add_business_days` and [`business_day_count`](@ref) leave out weekends, and `holidays` if you name them:
 
 ```@example time-series
 invoices = DataFrame((; sent = [Date(2024, 1, 31), Date(2024, 3, 28)], paid = [Date(2024, 2, 5), Date(2024, 4, 3)]))
@@ -75,7 +75,8 @@ select(
     (col("paid") - col("sent")) |> Dt.total_days |> alias("days"),
     business_day_count("sent", "paid") |> alias("business days"),
     (col("sent") + Day(14)) |> alias("due"),
-    col("sent") |> Dt.offset_by("1mo") |> alias("a month later"),
+    (col("sent") + Month(1)) |> alias("a month later"),
+    col("sent") |> Dt.offset_by("1mo2d") |> alias("and two days"),
     col("sent") |> Dt.add_business_days(3) |> alias("reminder"),
 )
 ```

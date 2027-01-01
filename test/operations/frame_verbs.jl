@@ -875,6 +875,14 @@ end
     # By position, as in Python
     @test n_unique(df, "a") == 3
     @test n_unique(df, ["a", "b"]) == 4
+    # Rows, also if one expression stands for several columns. Python counted the first one before polars 2.0.
+    for subset in ("*", col("*"), ["*"], col("a", "b"), [col("a", "b")], raw"^[ab]$", col(raw"^[ab]$"), [Selectors.all()])
+        @test n_unique(df, subset) == 4
+        @test n_unique(head(df, 0), subset) == 0
+    end
+    # Without any columns to compare, all rows are the same.
+    @test n_unique(df, String[]) == n_unique(df, Selectors.boolean()) == 1
+    @test n_unique(head(df, 0), String[]) == 0
     foo = DataFrame((; foo = [1, 2, 2], bar = [6, 7, 7]))
     @test collect(is_unique(foo)) == [true, false, false]
     @test n_unique(foo) == 2

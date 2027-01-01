@@ -110,11 +110,11 @@ join_where(orders, discounts, col("amount") >= col("from"))
 
 ### Updating a frame
 
-`Polars.update` replaces the values of a frame with those that another one has for the same key. Where the other one has a `missing`, the old value stays:
+`update` replaces the values of a frame with those that another one has for the same key. Where the other one has a `missing`, the old value stays:
 
 ```@example joins-concat
 corrections = DataFrame((; order_id = [102, 104], amount = [9.5, missing]))
-Polars.update(orders, corrections, "order_id")
+update(orders, corrections, "order_id")
 ```
 
 ## Concatenation

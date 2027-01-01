@@ -432,11 +432,13 @@ end
             end
             try
                 run_with(interrupted; engine = :in_memory)
+                println(stderr, "not interrupted, after ", calls[], " calls")
             catch err
                 before = calls[]
                 sleep(0.2)
                 # Not before the query is over, since Rust writes its result to memory of Julia's.
-                err isa InterruptException && calls[] == before <= 100 && print("done")
+                err isa InterruptException && calls[] == before <= 100 ? print("done") :
+                    println(stderr, err, " after ", before, " calls, and then ", calls[])
             end
             """,
         "exceptions thrown into the waiting task" => """

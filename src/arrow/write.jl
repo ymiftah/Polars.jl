@@ -216,6 +216,8 @@ function _check_values(::Type{W}, outer::Tuple) where {W}
     isconcretetype(W) && !(W in outer) || return nothing
     if W <: AbstractVector
         _check_value(nonmissingtype(eltype(W)), (outer..., W))
+    elseif W <: AbstractDict
+        foreach(F -> _check_value(nonmissingtype(F), (outer..., W)), (keytype(W), valtype(W)))
     elseif W <: NamedTuple || _is_plain_struct(W) && !(W <: Decimal)
         foreach(F -> _check_value(nonmissingtype(F), (outer..., W)), fieldtypes(W))
     end
@@ -329,8 +331,7 @@ _first_value(xs) = (
 )
 
 """The struct for all of `records`, with the fields of each of them."""
-function _wiretypeof_records(records)
-    names = _field_names(records)
+function _wiretypeof_records(records, names = _field_names(records))
     types = map(names) do name
         text = String(name)
         values = Any[_field(record, name, text) for record in records if record !== missing]
@@ -425,7 +426,7 @@ _are_records(rows::AbstractVector) =
 from the first row."""
 function _records_table(rows; strict::Bool = true)
     names = _field_names(rows)
-    W = _wiretypeof_records(rows)
+    W = _wiretypeof_records(rows, names)
     column(name) = (text = String(name); [_field(row, name, text) for row in Iterators.map(row -> coalesce(row, (;)), rows)])
     # With a type for all of them. Without one, `_wirecolumn` says which column doesn't have any.
     W === Any && return WireTable(names, AbstractVector[_wirecolumn(column(name), strict) for name in names])

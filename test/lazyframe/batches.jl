@@ -132,7 +132,24 @@ end
         @test timedwait(() -> istaskdone(reader), 30) === :ok
         result = fetch(reader)
         @test i == 1 ? result == 200 : result == 200 || contains(result, "no longer holds") || contains(result, "interrupted")
-        @test !batches.reading && (batches.news === nothing || !isopen(batches.news))
+        @test batches.users == 0 && batches.news === nothing
+    end
+
+    # And while others read on after the end. That called a function of libuv with a null pointer.
+    read_on(batches) = try
+        while true
+            iterate(batches)
+        end
+    catch err
+        sprint(showerror, err)
+    end
+    for _ in 1:200
+        batches = collect_batches(lf)
+        @test length(collect(batches)) >= 1 && batches.news === nothing
+        readers = [Threads.@spawn(read_on(batches)) for _ in 1:2]
+        yield()
+        finalize(batches)
+        @test all(contains(r"no longer holds|interrupted"), fetch.(readers)) && batches.users == 0 && batches.news === nothing
     end
 end
 
