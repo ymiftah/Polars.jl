@@ -32,6 +32,9 @@ end
     @test isempty(rows(head(df, -5))) && isempty(rows(tail(df, -9)))
     @test rows(slice(df, 1, -1)) == 2:4 && rows(slice(df, 0, -2)) == 1:3
     @test isempty(rows(slice(df, 3, -4)))
+    # Python returns all rows from the offset on here.
+    @test rows(slice(df, -3, -1)) == 3:4 && rows(slice(df, -4, -2)) == 2:3 && rows(slice(df, -9, -2)) == 1:3
+    @test isempty(rows(slice(df, -2, -2))) && isempty(rows(slice(df, -1, -3))) && isempty(rows(slice(df, 7, -1)))
     @test rows(slice(df, 2)) == 3:5 && rows(slice(df, -2)) == 4:5 && rows(collect(slice(lazy(df), 2))) == 3:5
     @test_throws ArgumentError head(lazy(df), -1)
     @test_throws ArgumentError tail(lazy(df), -1)

@@ -14,6 +14,10 @@ end
 # Keeps every function alive that an expression or a query plan still refers to. Rust says when the
 # last of them is gone, from any thread and also from inside a finalizer, so this must not be a lock
 # that waits by switching tasks.
+#
+# Nothing needs to be done about garbage collection while the lock is held, though `LIVE_UDFS` allocates
+# when it grows: Julia runs no finalizer on a thread that holds a lock, so none can ask for this one again,
+# and a thread that waits for a `SpinLock` lets the others collect garbage meanwhile.
 const LIVE_UDFS = IdDict{UDF, Nothing}()
 const LIVE_UDFS_LOCK = Threads.SpinLock()
 

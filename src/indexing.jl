@@ -20,7 +20,11 @@ vector of `Bool`s, and allows it to be `missing`.
 """
 Base.getindex(df::DataFrame, ::Colon) = df
 Base.getindex(df::DataFrame, columns::Selector) = select(df, columns)
-Base.getindex(df::DataFrame, columns::AbstractVector) = select(df, _exact_col.(names(df)[columns]))
+function Base.getindex(df::DataFrame, columns::AbstractVector)
+    # The type of `["a", :b]` doesn't say that these are names.
+    !isempty(columns) && all(column -> column isa ColId, columns) && return select(df, _exact_col.(columns))
+    return select(df, _exact_col.(names(df)[columns]))
+end
 Base.getindex(df::DataFrame, columns::AbstractVector{<:ColId}) = select(df, _exact_col.(columns))
 Base.getindex(df::DataFrame, rows, columns::_Columns) = _rows(df, rows, columns)
 # `Bool <: Integer`, but a single one is no position, as for an `Array`.
@@ -28,7 +32,7 @@ Base.getindex(df::DataFrame, row::Bool, columns::_Columns) = _rows(df, row, colu
 function Base.getindex(df::DataFrame, row::Integer, columns::_Columns)
     1 <= row <= size(df, 1) || throw(BoundsError(df, (row, :)))
     df = df[columns]
-    return NamedTuple(Symbol(name) => df[name][row] for name in names(df))
+    return NamedTuple(_symbol(name) => df[name][row] for name in names(df))
 end
 
 _rows(df, ::Colon, columns) = df[columns]

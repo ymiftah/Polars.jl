@@ -20,10 +20,12 @@
     @test (firstindex(df, 1), lastindex(df, 1), lastindex(df, 2), lastindex(df)) == (1, 4, 3, 3)
     @test axes(df) == (Base.OneTo(4), Base.OneTo(3)) && axes(df, 1) == Base.OneTo(4)
 
-    for c in (["a", "c"], [:a, :c], [1, 3], 1:2:3, [true, false, true], Selectors.numeric())
+    for c in (["a", "c"], [:a, :c], ["a", :c], [1, 3], 1:2:3, [true, false, true], Selectors.numeric())
         @test names(df[:, c]) == names(df[c]) == ["a", "c"]
         @test isequal(rows(df[:, c]), table[(:a, :c)])
     end
+    @test isequal(df[Int32(2)], df[2]) && isequal(df[0x02], df[2]) && df[3, Int8(1)] == 3
+    @test_throws ArgumentError df[true]
     @test names(df[:, :]) == names(df[:]) == ["a", "b", "c"]
     @test names(df[:, [3, 1]]) == ["c", "a"]
     @test size(df[:, String[]], 2) == 0

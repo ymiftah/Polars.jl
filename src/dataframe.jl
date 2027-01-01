@@ -207,7 +207,9 @@ end
 
 """A frame of these columns under these names, whatever the names of the `Series` themselves."""
 function _from_series(names::Vector{String}, columns::Vector{Series})
-    if !allunique(map(name, columns))
+    own = map(name, columns)
+    # Rust calls a column without a name "column_<i>", which can be the name of another one.
+    if !allunique(own) || (length(own) > 1 && any(isempty, own))
         columns = Series[_from_series([string(i)], Series[column])[1] for (i, column) in enumerate(columns)]
     end
     df = DataFrame(columns)
@@ -278,14 +280,17 @@ end
 item(df::DataFrame, row::Integer, col) = getindex(df, row, col)
 
 Base.getindex(df::DataFrame, row_index, col_index) = getindex(getindex(df, col_index), row_index)
-Base.getindex(df::DataFrame, idx::Int) = Tables.getcolumn(df, idx)
+function Base.getindex(df::DataFrame, idx::Integer)
+    idx isa Bool && throw(ArgumentError("a `Bool` is not the position of a column"))
+    return Tables.getcolumn(df, Int(idx))
+end
 # The string form is the primitive one -- it's what the ccall needs. The `Symbol` method routes
 # through it (rather than the reverse) so the common `df["a"]` path allocates one `String`, not a
 # `Symbol` plus a second `String` converted back out of it.
 function Base.getindex(df::DataFrame, name::AbstractString)
     return Series(polars_dataframe_get(df, _str(name)...))
 end
-Base.getindex(df::DataFrame, s::Symbol) = getindex(df, String(s))
+Base.getindex(df::DataFrame, s::Symbol) = getindex(df, _name(s))
 
 struct _NoDefault end
 # Sentinel rather than a `default = nothing` default value: `nothing` is itself a valid `default`
@@ -379,12 +384,12 @@ Base.print(io::IO, df::DataFrame) = show(io, MIME"text/plain"(), df)
 text polars casts each value to, if it can."""
 struct _TextColumn <: AbstractVector{Any}
     df::DataFrame
-    name::Symbol
+    name::String
 end
 Base.size(column::_TextColumn) = (size(column.df, 1),)
 function Base.getindex(column::_TextColumn, i::Int)
     checkbounds(column, i)
-    text = cast(_as_expr(Selectors.by_name(String(column.name))), String)
+    text = cast(_as_expr(Selectors.by_name(column.name)), String)
     return try
         _select_column(slice(column.df, i - 1, 1), text)[1]
     catch e
@@ -437,7 +442,7 @@ Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolu
 
 _TextTable(df::DataFrame) = _TextTable(df, _names_and_types(df)...)
 function _TextTable(df::DataFrame, names, types)
-    columns = AbstractVector[T === Any ? _TextColumn(df, Symbol(name)) : df[name] for (name, T) in zip(names, types)]
+    columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(names, types)]
     names = map(_symbol, names)
     return _TextTable(names, Tables.Schema(names, types; stored = true), columns)
 end

@@ -36,6 +36,11 @@ function _name(schema)
 end
 """The `Symbol` for the name of a column. Those of Julia can't contain a NUL, so that a U+10FFFF stands for it."""
 _symbol(name::String) = Symbol('\0' in name ? replace(name, '\0' => '\U10ffff') : name)
+"""The name of the column that `_symbol` has made this `Symbol` for."""
+function _name(symbol::Symbol)
+    name = String(symbol)
+    return '\U10ffff' in name ? replace(name, '\U10ffff' => '\0') : name
+end
 
 const _NUMERIC_FORMATS = Dict{String, DataType}(
     "c" => Int8, "C" => UInt8,
