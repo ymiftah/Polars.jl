@@ -136,11 +136,17 @@ frame, the portion between `offset` and the end is returned, so the result has f
 rows. Without `length`, it is all rows from `offset` on. For a `DataFrame`, a negative `length` leaves out
 the last `-length` rows.
 
+Note: that also holds for a negative `offset`: `slice(df, -5, -2)` is three rows. Python returns all five there.
+
 Note: distinct from the `Expr`-level [`slice`](@ref), which slices one expression's own result,
 not the whole frame's rows.
 """
 function slice(df::DataFrame, offset::Integer, length::Union{Nothing, Integer} = nothing)
-    length !== nothing && length < 0 && (length = max(size(df, 1) - offset + length, 0)) # as in Python
+    if length !== nothing && length < 0
+        # Python subtracts a negative `offset` as it is, which gives more rows than there are after it.
+        offset < 0 && (offset = max(size(df, 1) + offset, 0))
+        length = max(size(df, 1) - offset + length, 0)
+    end
     return slice(lazy(df), offset, length) |> _collect_eager(df)
 end
 function slice(df::LazyFrame, offset::Integer, length::Union{Nothing, Integer} = nothing)
