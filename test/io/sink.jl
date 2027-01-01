@@ -191,6 +191,18 @@ end
     write_parquet(uri, df)
     @test read_parquet(uri) == df
     @test Polars._exists(Polars._local_path(uri))
+    if !Sys.iswindows()
+        # polars 0.55 puts a new file in place of what is at a URI, such as a link.
+        link = _tmpfile("link")
+        symlink(path * ".to", link)
+        for (scan, sink) in scans
+            sink(df, file_uri(link))
+            @test islink(link) && collect(scan(path * ".to")) == df
+            sink(DataFrame((; x = [2])), file_uri(link))
+            @test islink(link) && collect(collect(scan(path * ".to"))["x"]) == [2]
+            rm(path * ".to")
+        end
+    end
     # As for a path, a write that fails leaves the old file as it was.
     @test_throws PolarsError write_parquet(uri, DataFrame((; x = [1])); compression = :zstd, compression_level = 1000)
     @test read_parquet(uri) == df
