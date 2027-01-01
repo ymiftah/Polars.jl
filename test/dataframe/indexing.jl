@@ -24,8 +24,11 @@
         @test names(df[:, c]) == names(df[c]) == ["a", "c"]
         @test isequal(rows(df[:, c]), table[(:a, :c)])
     end
-    @test isequal(df[Int32(2)], df[2]) && isequal(df[0x02], df[2]) && df[3, Int8(1)] == 3
-    @test_throws ArgumentError df[true]
+    @test isequal(df[Int32(2)], df[2]) && df[3, Int8(1)] == 3
+    for i in (true, 0x02, [0x02], UInt32[1, 2])
+        @test_throws ArgumentError df[i]
+        @test_throws ArgumentError df[:, i]
+    end
     @test names(df[:, :]) == names(df[:]) == ["a", "b", "c"]
     @test names(df[:, [3, 1]]) == ["c", "a"]
     @test size(df[:, String[]], 2) == 0

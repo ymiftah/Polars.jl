@@ -57,6 +57,8 @@ const _UnsignedVector = Union{
 Base.getindex(::Series, i::Unsigned) = _unsigned_index(i)
 Base.getindex(::Series, i::_UnsignedVector) = _unsigned_index(i)
 Base.getindex(::Series, i::UnitRange{<:Unsigned}) = _unsigned_index(i)
+Base.getindex(::DataFrame, i::Unsigned) = _unsigned_index(i)
+Base.getindex(::DataFrame, i::_UnsignedVector) = _unsigned_index(i)
 Base.getindex(::DataFrame, row::Unsigned, ::_Columns) = _unsigned_index(row)
 _rows(_, rows::_UnsignedVector, _) = _unsigned_index(rows)
 @noinline function _unsigned_index(i)

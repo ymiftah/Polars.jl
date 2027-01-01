@@ -17,6 +17,8 @@ Where a call gave another result than the same one in Python, it now gives that 
 - **`DataFrame(a = [1, 2], strict = false)` takes `strict` for the option,** if it is a single `Bool`, and not for a column. Write `strict = [false, false]` for a column.
 - **A column of named tuples whose fields don't have the same type, such as `[(a = 1,), (a = "x",)]`, is an error.** The numbers silently became text. Write `strict = false` for that. As rows, they are read as before.
 - **`read_csv` and `read_ipc` with `columns` and `row_index_name`** count the columns without the one of the index, which they always include. In `read_csv`, `new_columns` are the names of the columns of the result, where the index comes first, and not those of the first columns in the file.
+- **`slice(df, -5, -2)` leaves out the last 2 of these 5 rows,** as `slice(df, 5, -2)` does. It gave all 5, as Python does.
+- **An empty `labels` of `cut`, `qcut` and `qcut_uniform` is an error.** Leave it out for the intervals as labels.
 - **`remove(df)` without a condition gives no rows,** and `filter(df)` all of them. They were an error and a function.
 - `quantile(series, 0.9; method = :linear)` of decimals is a `Float64`, and no longer rounded to the digits of the column.
 
@@ -39,6 +41,7 @@ Where a call gave another result than the same one in Python, it now gives that 
 - **The library uses another memory allocator, as Python's does.** This makes queries with large results faster, such as `unpivot` and `int_ranges` by about a third.
 - **A `Series` is read about as fast as a vector.** `series .* 2` for a million values takes 2 ms instead of 90, and so do loops, `map`, `vcat`, `cumsum` and the like. `series[1]` and `df[1]` are 10 times as fast.
 - `col("x") % 10` is about 5 times as fast, `write_csv` and `write_ndjson` to a path twice, and `df1 == df2` about 10 times.
+- Small lists and structs are read up to 13 times as fast, such as those that a function gets in `agg`.
 - The first `unpivot`, `pivot` and `df[rows, :]` of a session are faster.
 
 ### Fixed
@@ -48,6 +51,10 @@ Where a call gave another result than the same one in Python, it now gives that 
 - `%` of a negative `Float32` or `Float64` and a much larger divisor lost digits.
 - `DataFrame(Pair{String, Any}["a" => [1, 2], "b" => ["x", "y"]])` failed, or gave the columns `first` and `second`.
 - A column `Union{}[]` was one of dates with a time zone. It has the type `Null`.
+- **`sink_*` and `write_parquet` to a `file:///` URI replaced a link, a pipe or a device with a new file.** They write to it, as with a path.
+- A frame of an unnamed `Series` and one called `column_0` was an error.
+- A column whose name has a NUL can be read as a row, as in `df[1, :]`, and through Tables.jl.
+- `df[Int32(1)]` is the first column, and `df[["a", :b]]` these two. Both were a `MethodError`.
 - `describe` shows the minimum and maximum of a `Binary` column.
 - `Selectors.exclude("*")` and `Selectors.exclude("^a$")` leave out the column with that name.
 - A join with both `on` and `left_on` is an error. It ignored `on`.
