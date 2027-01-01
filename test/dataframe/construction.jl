@@ -25,6 +25,10 @@ end
     unnamed = Series("", [true, false])
     df_unnamed = DataFrame([unnamed])
     @test Polars.names(df_unnamed) == ["column_0"]
+    # Under the name it is given, the made-up one is in nobody's way.
+    @test columns_of(DataFrame((; x = unnamed, column_0 = [2, 3]))) == (x = [true, false], column_0 = [2, 3])
+    @test columns_of(DataFrame("column_1" => [2, 3], "x" => unnamed)) == (column_1 = [2, 3], x = [true, false])
+    @test columns_of(DataFrame((; a = unnamed, b = unnamed))) == (a = [true, false], b = [true, false])
 end
 
 @testset "native_repr(df::DataFrame) -- polars' own Rust Display formatting" begin

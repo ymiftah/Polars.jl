@@ -205,7 +205,9 @@ end
 
 """A frame of these columns under these names, whatever the names of the `Series` themselves."""
 function _from_series(names::Vector{String}, columns::Vector{Series})
-    if !allunique(map(name, columns))
+    own = map(name, columns)
+    # Rust calls a column without a name "column_<i>", which can be the name of another one.
+    if !allunique(own) || (length(own) > 1 && any(isempty, own))
         columns = Series[_from_series([string(i)], Series[column])[1] for (i, column) in enumerate(columns)]
     end
     df = DataFrame(columns)
