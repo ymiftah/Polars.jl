@@ -337,6 +337,12 @@ end
     # an expression after the pipe
     @test_throws "x |> over(\"g\")" col("x") |> sum |> over(col("g"))
     @test_throws "x |> over(\"g\")" col("x") |> sort_by(col("o"))
+    for (f, call) in (
+            (() -> col("x") |> get(col("o"))) => "get(expr, col(...))", (() -> col("x") |> rolling(col("o"); period = "2d")) => "rolling(expr, col(...); period = ...)",
+            (() -> col("x") |> Strings.pad_end(col("o"))) => "pad_end(expr, col(...))",
+        )
+        @test contains(error_text(f), "write `$call`")
+    end
     @test contains(error_text(() -> col("x") |> Polars.replace(1 => 100)), "replace(expr, old => new)")
     @test contains(error_text(() -> maximum(df)), "select(df, col(\"*\") |> maximum)")
     windows = group_by_dynamic(DataFrame((; t = [DateTime(2024)])), "t"; every = "1d")

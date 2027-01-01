@@ -245,6 +245,15 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
         )
     elseif f === col && any(T -> T isa Type && T <: Integer, argtypes)
         push!(hints, "`nth(0)` is the first column.")
+    elseif is_expr(1) && f isa Function && _is_for_an_expression(f, argtypes, first.(collect(kwargs))) &&
+            !hasmethod(f, Tuple{Nothing, argtypes...}) # `join_asof` takes anything, to say what is wrong itself
+        name, options = nameof(f), join(("$keyword = ..." for (keyword, _) in kwargs), ", ")
+        options = isempty(options) ? "" : "; $options"
+        arguments = join((is_expr(i) ? "col(...)" : "..." for i in eachindex(argtypes)), ", ")
+        push!(
+            hints, "After `|>`, a function can't take expressions as its arguments: write `$name(expr, $arguments$options)`, " *
+                "not `expr |> $name($arguments$options)`, or give the name of the column there."
+        )
     elseif f === len
         push!(hints, "`len()` is the number of rows, and `count(expr)` the number of values of a column that aren't null.")
     end
