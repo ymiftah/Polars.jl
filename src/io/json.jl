@@ -142,7 +142,9 @@ function write_ndjson(io::IO, df::DataFrame)
     return _write_through((user, callback) -> polars_dataframe_write_ndjson(df, user, callback), io)
 end
 write_ndjson(path::AbstractString, df::DataFrame; kwargs...) = _write_file(write_ndjson, sink_ndjson, path, df; kwargs...)
-write_ndjson(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ndjson(target, df; options...) # as in Python
+# As in Python
+write_ndjson(df::DataFrame, io::IO) = write_ndjson(io, df)
+write_ndjson(df::DataFrame, path::AbstractString; options...) = write_ndjson(path, df; options...)
 
 """
     sink_ndjson(lf::LazyFrame, path::AbstractString; kwargs...)

@@ -171,10 +171,10 @@ function scan_csv(
         storage_options::StorageOptions = nothing
     )
     _check_source(source, storage_options)
-    source isa IO && (source = read(source))
+    data = source isa IO ? read(source) : source
     if schema_overrides isa AbstractVector{<:Type}
         header = scan_csv(
-            source; has_header, separator, quote_char, comment_prefix, skip_rows, skip_lines, eol_char, glob, new_columns,
+            data; has_header, separator, quote_char, comment_prefix, skip_rows, skip_lines, eol_char, glob, new_columns,
             encoding, truncate_ragged_lines, raise_if_empty, storage_options, infer_schema = false,
         )
         schema_overrides = _by_name(schema_overrides, _column_names(header))
@@ -196,7 +196,7 @@ function scan_csv(
     utf8 isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
     out = _with_cloud_options(storage_options) do cloud_options
         polars_lazy_frame_scan_csv_with_format(
-            _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
+            _sources(data)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
             _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_for_all)..., missing_is_null,
             truncate_ragged_lines, try_parse_dates, rows_to_infer, ignore_errors, low_memory,

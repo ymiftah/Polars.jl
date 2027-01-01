@@ -250,8 +250,8 @@ both frames must be equal.
 Note: rows whose key is `missing` have to come first, which is where [`sort`](@ref) puts them. If they come
 last, which the documentation of polars asks for, polars 0.55 puts them between the others.
 """
-merge_sorted(a::F, b::F; key, maintain_order::Bool = false) where {F <: Union{DataFrame, LazyFrame}} =
-    merge_sorted(a, b, key; maintain_order)
+merge_sorted(a::DataFrame, b::DataFrame; key, maintain_order::Bool = false) = merge_sorted(a, b, key; maintain_order)
+merge_sorted(a::LazyFrame, b::LazyFrame; key, maintain_order::Bool = false) = merge_sorted(a, b, key; maintain_order)
 merge_sorted(a::DataFrame, b::DataFrame, key; maintain_order::Bool = false) =
     merge_sorted(lazy(a), lazy(b), key; maintain_order) |> collect
 merge_sorted(a::LazyFrame, b::LazyFrame, key::Union{ColId, Vector{<:ColId}}; maintain_order::Bool = false) =
