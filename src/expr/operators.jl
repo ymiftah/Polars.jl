@@ -140,9 +140,7 @@ The quotient of `a` and `b`, rounded toward zero. Also spelled `a ÷ b`.
 
 Note: an integer divided by zero is `missing`, not an error. A `Decimal` or a `Duration` can only be divided with `/`.
 """
-Base.div(a::Expr, b::Expr) =
-    # a `Bool` leaves the type as it is, `1` doesn't
-    _in_library(:polars_expr_trunc_div) ? Expr(API.polars_expr_trunc_div(a, b)) : fld(a, b) + _rounded_away(a, b)
+Base.div(a::Expr, b::Expr) = Expr(API.polars_expr_trunc_div(a, b))
 
 """
     rem(a::Polars.Expr, b)::Polars.Expr
@@ -153,15 +151,7 @@ Remainder of `div(a, b)`, see [`div`](@ref): it has the sign of `a`. Also spelle
 Note: the `%` of Python is [`mod`](@ref), which gives the same if no value is negative. The remainder of an integer and
 zero is `missing`, not an error.
 """
-Base.rem(a::Expr, b::Expr) =
-    _in_library(:polars_expr_trunc_rem) ? Expr(API.polars_expr_trunc_rem(a, b)) : when(_rounded_away(a, b), mod(a, b) - b, mod(a, b))
-
-# TODO: only for the library of 0.16.0. Delete it with `_in_library` once `Artifacts.toml` has 0.17.0.
-"""Whether rounding `a / b` down took it further from zero: it is negative and not a whole number."""
-function _rounded_away(a::Expr, b::Expr)
-    m = mod(a, b) # has the sign of `b`
-    return (m != 0) & ((m < 0) != (a < 0))
-end
+Base.rem(a::Expr, b::Expr) = Expr(API.polars_expr_trunc_rem(a, b))
 
 for f in (:fld, :mod, :div, :rem)
     @eval Base.$f(a::ExprLike, b) = $f(convert(Expr, a), _column_or_value(b))

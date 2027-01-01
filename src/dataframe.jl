@@ -535,18 +535,7 @@ end
 Whether two frames have the same column names, in the same order, and the same values. It is the `equals` of Python: two
 `missing`s are equal, and so are two `NaN`s, and `1` and `1.0`. The same moment in two time zones is not.
 """
-function Base.:(==)(a::DataFrame, b::DataFrame)
-    _in_library(:polars_dataframe_equals) && return API.polars_dataframe_equals(a, b)
-    na, nb = names(a), names(b)
-    na == nb && size(a) == size(b) || return false
-    return all(_same_values(collect(a[n]), collect(b[n])) for n in na)
-end
-# TODO: only for the library of 0.16.0, as the rest of the function above.
-# As `isequal`, but `0.0` and `-0.0` are the same, as in Python.
-_same_values(a, b) = isequal(a, b)
-_same_values(a::Real, b::Real) = a == b || isequal(a, b)
-_same_values(a::AbstractVector, b::AbstractVector) = axes(a) == axes(b) && all(splat(_same_values), zip(a, b))
-_same_values(a::NamedTuple, b::NamedTuple) = keys(a) == keys(b) && all(splat(_same_values), zip(a, b))
+Base.:(==)(a::DataFrame, b::DataFrame) = API.polars_dataframe_equals(a, b)
 # Without `-0.0`, which has another hash than `0.0`.
 _hashed(x) = x
 _hashed(x::AbstractFloat) = iszero(x) ? zero(x) : x
