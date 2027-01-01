@@ -477,3 +477,67 @@ end
         @test collect(head(df, 0)[name]) == String[]
     end
 end
+
+@testset "the correlation and covariance of two Series leave out nulls in pairs" begin
+    # the results of Python
+    a, b = Series("a", [1, 2, missing, 4, 5]), Series("b", [5, missing, 3, 2, 4])
+    @test cor(a, b) ≈ -0.5765566601970552
+    @test cov(a, b) ≈ -1.8333333333333337
+    @test cov(a, b; ddof = 0) ≈ -1.2222222222222225
+    @test cor(a, a) ≈ 1
+    @test ismissing(cov(collect(a), collect(b))) # the rule of Julia
+    # with the keywords of Julia, its function
+    x, y = Series("x", [1.0, 2.0, 4.0]), Series("y", [1.0, 3.0, 2.0])
+    @test cov(x, y; corrected = false) ≈ cov([1.0, 2.0, 4.0], [1.0, 3.0, 2.0]; corrected = false)
+end
+
+@testset "functions of expressions that take a Series as well" begin
+    s = Series("a", [3, 1, missing, 2])
+    for (result, expected) in (
+            shift(s) => [missing, 3, 1, missing], shift(s, -1) => [1, missing, 2, missing], shift(s, 2; fill_value = 0) => [0, 0, 3, 1],
+            pct_change(s) => [missing, -0.6666666666666666, missing, missing], top_k(s, 2) => [3, 2], bottom_k(s, 1) => [1],
+            rank(s, :min) => [3, 1, missing, 2],
+        )
+        @test result isa Series && Polars.name(result) == "a" && isequal(collect(result), expected)
+    end
+    @test sort(collect(top_k(s))) |> isequal([1, 2, 3, missing])
+    @test isequal(collect(s |> shift(1)), collect(shift(s, 1)))
+end
+
+@testset "quantiles of decimals aren't rounded to the digits of the column" begin
+    s = Series("x", [dec"1.00", dec"80.28", dec"80.06", dec"100.00"])
+    @test quantile(s, 0.9; method = :linear) ≈ 94.084
+    @test quantile(s, [0.1, 0.9]; method = :linear) ≈ [24.718, 94.084]
+    @test quantile(s, (0.1, 0.9)) == [1.0, 100.0]
+end
+
+@testset "what reads a Series as a whole gives the results of a vector: $(eltype(v))" for v in (
+        [3, 1, 2], [3, missing, 1], [1.5, NaN, -0.0], ["b", "a", "c"], ["b", missing, "a"], [true, false, true], Int[],
+        [Date(2024), Date(2023)], [[1, 2], [3]],
+    )
+    s = Series("s", v)
+    @test isequal([x for x in s], v) && isequal(collect(s), v) && isequal(s[:], v)
+    @test isequal(reverse(s), reverse(v)) && isequal(vcat(s, s), vcat(v, v)) && isequal(vcat(s, v), vcat(v, v))
+    @test isequal(map(x -> (x,), s), map(x -> (x,), v)) && isequal(tuple.(s, 1), tuple.(v, 1))
+    @test isequal(filter(x -> !ismissing(x) && x == x, s), filter(x -> !ismissing(x) && x == x, v))
+    @test findfirst(ismissing, s) == findfirst(ismissing, v) && findlast(ismissing, s) == findlast(ismissing, v)
+    @test isequal(s[trues(length(v))], v) && isempty(s[falses(length(v))])
+    isempty(v) || @test isequal(s[[end, 1]], v[[end, 1]])
+    @test isequal(copyto!(similar(v), s), v)
+    eltype(v) <: AbstractVector || @test sortperm(s) == sortperm(v)
+    if nonmissingtype(eltype(v)) <: Number
+        @test isequal(s .* 2, v .* 2) && isequal(s .+ s, v .+ v) && isequal(cumsum(s), cumsum(v)) && isequal(cumprod(s), cumprod(v))
+        @test isequal(diff(s), diff(v)) && isequal(accumulate(+, s), accumulate(+, v))
+        @test isequal(mapreduce(x -> x, +, s; init = 0), mapreduce(x -> x, +, v; init = 0))
+        dot = Polars.LinearAlgebra.dot
+        Missing <: eltype(v) || @test isequal(dot(s, s), dot(v, v)) && isequal(dot(s, v), dot(v, v)) && isequal(dot(v, s), dot(v, v))
+    end
+end
+
+@testset "a Series longer than the blocks it is read in" begin
+    v = [i % 1000 == 0 ? missing : i for i in 1:40_000]
+    s = Series("s", v)
+    @test isequal([x for x in s], v) && count(ismissing, s) == 40
+    @test sum(x -> x === missing ? 0 : x, s) == sum(skipmissing(v)) && isequal(s .+ 1, v .+ 1)
+    @test isequal(first(Iterators.drop(s, 16_384)), 16_385) && isequal(collect(Iterators.take(s, 3)), v[1:3])
+end

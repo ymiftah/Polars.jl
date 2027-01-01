@@ -872,3 +872,18 @@ end
     @test contains(sprint(showerror, raised(() -> out(xy, fold(add, Selectors.string(), Selectors.string())))), "no column to call")
     @test raised(() -> out(xy, fold((acc, x) -> error("no such thing"), 0, "x"; return_type = Int64))) isa Exception
 end
+
+@testset "nulls inside of the values that a function returns" begin
+    df = DataFrame((; n = [1, missing, 2], g = ["a", "b", "a"]))
+    inside = [[1, 1], [missing, 1], [2, 1]]
+    @test isequal(values_of(df, map_elements(x -> [x, 1], col("n"); return_type = Vector{Int64}, skip_nulls = false)), inside)
+    @test isequal(values_of(df, map_elements(x -> [x, 1], col("n"); skip_nulls = false)), inside)
+    for options in ((; return_type = @NamedTuple{a::Int64, b::String}), (;))
+        structs = map_elements(x -> (a = x, b = "s"), col("n"); skip_nulls = false, options...)
+        @test isequal(values_of(df, structs), [(a = 1, b = "s"), (a = missing, b = "s"), (a = 2, b = "s")])
+    end
+    # bytes are one value
+    bytes(; options...) = agg(group_by(df, "g"; maintain_order = true), col("n") |> map_batches(s -> b"ab"; returns_scalar = true, options...))
+    @test collect(bytes()["n"]) == collect(bytes(return_type = Vector{UInt8})["n"]) == [b"ab", b"ab"]
+    @test values_of(df, map_elements(x -> b"ab", col("n"); skip_nulls = false)) == fill(b"ab", 3)
+end

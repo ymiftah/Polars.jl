@@ -614,3 +614,8 @@ end
     kinds = select(DataFrame((; s = ["x"])), cast_enum(col("s"), ["x", "y"]) |> alias("e"), cast_categorical(col("s")) |> alias("c"), col("s"))
     @test selected(Selectors.enum(); df = kinds) == ["e"]
 end
+
+@testset "exclude: a column whose name is a pattern" begin
+    @test names(select(DataFrame("*" => [1], "a" => [2]), Selectors.exclude("*"))) == ["a"]
+    @test names(select(DataFrame("^a\$" => [1], "a" => [2]), Selectors.exclude("^a\$"))) == ["^a\$"]
+end

@@ -549,3 +549,22 @@ end
         @test_throws "convert it to a type that polars has first" DataFrame((; a = Any[value, missing]))
     end
 end
+
+@testset "columns of no type, and of structs that don't fit together" begin
+    @test eltype(DataFrame((; a = Union{}[]))["a"]) == Missing
+    mixed = [(a = 1,), (a = "x",)]
+    for column in (mixed, [[value] for value in mixed], [Dict("a" => 1), Dict("a" => "x")])
+        @test_throws ArgumentError DataFrame((; column))
+    end
+    # As rows, or if asked for, numbers become text, as in Python.
+    @test collect(DataFrame(mixed)["a"]) == ["1", "x"]
+    @test collect(DataFrame((; column = mixed); strict = false)["column"]) == [(a = "1",), (a = "x",)]
+    @test collect(DataFrame([(a = (b = 1,),), (a = (b = "x",),)])["a"]) == [(b = "1",), (b = "x",)]
+    @test collect(DataFrame([(a = (b = 1,),), (a = (b = 2.5,),)])["a"]) == [(b = 1.0,), (b = 2.5,)]
+end
+
+@testset "pairs in a vector of another type" begin
+    for T in (Pair{String, Any}, Pair{String}, Pair, Any)
+        @test columns_of(DataFrame(T["a" => [1, 2], "b" => ["x", "y"]])) == (a = [1, 2], b = ["x", "y"])
+    end
+end

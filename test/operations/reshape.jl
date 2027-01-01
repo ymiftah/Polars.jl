@@ -357,3 +357,21 @@ end
     @test_throws ArgumentError unstack(df; step = 4, fill_values = [0])
     @test_throws ArgumentError unstack(head(df, 0); step = 3)
 end
+
+@testset "unpivot: a column twice, and the results of Python" begin
+    df = DataFrame((; a = [1, 2], b = [3, 4]))
+    @test columns_of(unpivot(df, ["a", "a"])) == (variable = fill("a", 4), value = [1, 2, 1, 2])
+    @test columns_of(unpivot(df, ["a", "a"]; index = "b")) == (b = [3, 4, 3, 4], variable = fill("a", 4), value = [1, 2, 1, 2])
+end
+
+@testset "pivot and transpose with the names of Python" begin
+    df = DataFrame((; g = ["a", "b"], x = [1, 2], o = [3, 1]))
+    @test pivot(df; on = "g", index = "o", values = "x") == pivot(df, "g"; index = "o", values = "x")
+    numbers = select(df, "x", "o")
+    @test columns_of(transpose(numbers; include_header = true, header_name = "h", column_names = ["p", "q"])) ==
+        (h = ["x", "o"], p = [1, 3], q = [2, 1])
+    @test columns_of(transpose(df; include_header = true, column_names = "g")) == (column = ["x", "o"], a = [1, 3], b = [2, 1])
+    @test names(transpose(numbers; column_names = ("c$i" for i in 1:9))) == ["c1", "c2"]
+    @test names(transpose(numbers; header_name = "unused")) == ["column_0", "column_1"]
+    @test_throws Exception transpose(df; column_names = "x") # not a column of strings
+end

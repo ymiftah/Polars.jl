@@ -75,3 +75,15 @@ end
     @test_throws PolarsError values(replace_strict(col("n"), Dict(1 => "one")))
     @test_throws ArgumentError replace_strict(col("n"), Dict{Int, Int}())
 end
+
+@testset "replace_strict: lists, structs and bytes" begin
+    # the results of Python
+    df = DataFrame((; g = ["a", "b", "a"], l = [[1, 2], [3], missing]))
+    @test values_of(df, replace_strict(col("g"), "a" => [1, 2], "b" => [3])) == [[1, 2], [3], [1, 2]]
+    @test values_of(df, replace_strict(col("g"), ["a", "b"], [[1, 2], [3]])) == [[1, 2], [3], [1, 2]]
+    @test values_of(df, replace_strict(col("l"), [1, 2] => 1, [3] => 2; default = 0)) == [1, 2, 0]
+    @test isequal(values_of(df, replace_strict(col("l"), [[1, 2], [3]], [[9], [8]]; default = missing)), [[9], [8], missing])
+    @test values_of(df, replace_strict(col("g"), "a" => (p = 1,), "b" => (p = 2,))) == [(p = 1,), (p = 2,), (p = 1,)]
+    @test values_of(df, replace_strict(col("g"), "a" => b"x", "b" => b"y")) == [b"x", b"y", b"x"]
+    @test isequal(values_of(df, Polars.replace(col("l"), [1, 2] => [9])), [[9], [3], missing])
+end

@@ -98,6 +98,13 @@ end
     for piped in (remove("t"), remove(col("t")), remove(col("t"), "t"), remove(["t", col("t")]))
         @test isequal(left(piped(df)), [3, missing])
     end
-    @test_throws "remove needs" remove(df)
     @test_throws "remove takes" remove(df, true)
+end
+
+@testset "no condition at all" begin
+    df = DataFrame((; a = [1, missing]))
+    for frame in (df, lazy(df))
+        @test collect(lazy(filter(frame))) == df && collect(lazy(filter(frame, Any[]...))) == df
+        @test size(collect(lazy(remove(frame)))) == (0, 1) # in Python too: no condition is false
+    end
 end

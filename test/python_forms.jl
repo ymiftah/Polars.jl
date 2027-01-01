@@ -278,3 +278,67 @@ end
     fields = unnest(select(DataFrame((; s = [(; a = 1)])), Structs.with_fields(col("s"), lit(2) |> alias("b"); c = lit(3))), "s")
     @test names(fields) == ["a", "b", "c"]
 end
+
+@testset "a method of Python with its option as a keyword" begin
+    df = DataFrame((; g = ["a", "b", "a"], x = [1, 2, 3], o = [3, 1, 2], n = [1, missing, 2]))
+    @test columns_of(agg(group_by(df; maintain_order = true, k = col("x") % 2), sum(col("x")))) == (k = [1, 0], x = [4, 2])
+    @test columns_of(agg(group_by(df, "g"; maintain_order = true, k = col("x") % 2), sum(col("x")))) == (g = ["a", "b"], k = [1, 0], x = [4, 2])
+    @test names(collect(agg(group_by(lazy(df); k = "g"), len()))) == ["k", "len"]
+    for by in ("g", :g, ["g"], col("g"), ("g",))
+        @test values_of(df, over(sum(col("x")); partition_by = by)) == [4, 2, 4]
+    end
+    @test_throws "not both" over(sum(col("x")), "g"; partition_by = "g")
+    @test [size(part, 1) for part in partition_by(df; by = "g")] == [2, 1]
+    @test values_of(fill_null(df; value = 0), col("n")) == [1, 0, 2]
+    @test estimated_size(df; unit = :kb) ≈ estimated_size(df) / 1024 && estimated_size(df; unit = "mb") ≈ estimated_size(df) / 1024^2
+    @test_throws "expected one of" estimated_size(df; unit = :pages)
+
+    # k = 5
+    @test sort(values_of(df, top_k_by(col("x"), "o"))) == [1, 2, 3] && values_of(df, top_k_by(col("x"), "o", 2)) == [1, 3]
+    @test values_of(df, top_k_by(col("x"), 2, "o")) == [1, 3] && values_of(df, col("x") |> top_k_by("o", 1)) == [1]
+    @test values_of(df, bottom_k_by(col("x"), "o", 1)) == [2] && values_of(df, col("x") |> bottom_k_by(1, "o")) == [2]
+    @test length(values_of(DataFrame((; x = 1:9)), col("x") |> bottom_k_by("x"))) == 5
+end
+
+@testset "positions and names that don't exist, with strict or require_all" begin
+    df = DataFrame((; a = [1], b = [2]))
+    @test names(select(df, nth(0, 9; strict = false))) == ["a"] && names(select(df, nth(9; strict = false))) == []
+    @test names(select(df, Selectors.by_name("a", "z"; require_all = false))) == ["a"]
+    @test names(select(df, Selectors.by_index(1, 7; require_all = false))) == ["b"]
+    @test_throws PolarsError select(df, nth(9))
+    @test_throws PolarsError select(df, Selectors.by_name("z"))
+    @test_throws PolarsError select(df, Selectors.by_index(7))
+end
+
+@testset "joins: coalesce = nothing, and the names of the keys given once" begin
+    a, b = DataFrame((; t = [1, 2], x = [1, 2])), DataFrame((; t = [2, 3], x = [missing, 30], y = [20, 30]))
+    for join in (innerjoin, leftjoin, outerjoin)
+        @test join(a, b, "t"; coalesce = nothing) == join(a, b, "t")
+        @test_throws Exception join(a, b; on = "t", left_on = "t", right_on = "t")
+    end
+    @test names(innerjoin(a, b, "t"; coalesce = true)) == ["t", "x", "x_right", "y"]
+    @test names(innerjoin(a, b, "t"; coalesce = false)) == ["t", "x", "t_right", "x_right", "y"]
+    @test names(join_asof(a, b; on = "t", coalesce = false)) == ["t", "x", "t_right", "x_right", "y"]
+    @test names(join_asof(a, b; on = "t")) == names(join_asof(a, b; on = "t", coalesce = nothing)) == ["t", "x", "x_right", "y"]
+    @test update(a, select(b, "t", "x"); on = "t") == update(a, select(b, "t", "x"), "t")
+    other = rename(select(b, "t", "x"), "t" => "u")
+    @test columns_of(update(a, other; left_on = "t", right_on = "u")) == (t = [1, 2], x = [1, 2])
+    @test merge_sorted(a, select(b, "t", "x"); key = "t") == merge_sorted(a, select(b, "t", "x"), "t")
+end
+
+@testset "a name of Python that we have no function for" begin
+    df = DataFrame((; a = [1]))
+    for (f, text) in (
+            (() -> df.pipe) => "x |> f", (() -> df.map_rows) => "map_elements(f)", (() -> lazy(df).profile) => "has no function `profile`",
+            (() -> df.rechunk) => "Differences from Python", (() -> df["a"].to_list()) => "collect(series)",
+        )
+        @test_throws text f()
+    end
+    # an expression after the pipe
+    @test_throws "x |> over(\"g\")" col("x") |> sum |> over(col("g"))
+    @test_throws "x |> over(\"g\")" col("x") |> sort_by(col("o"))
+    @test contains(error_text(() -> col("x") |> Polars.replace(1 => 100)), "replace(expr, old => new)")
+    @test contains(error_text(() -> maximum(df)), "select(df, col(\"*\") |> maximum)")
+    windows = group_by_dynamic(DataFrame((; t = [DateTime(2024)])), "t"; every = "1d")
+    @test_throws "col(\"*\") |> head(n)" head(windows, 1)
+end

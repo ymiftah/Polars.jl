@@ -604,3 +604,21 @@ end
     @test_throws PolarsError select(df[2:2, :], Lists.item(col("l")))
     @test_throws PolarsError select(df, Lists.item(col("l"); allow_empty = true))
 end
+
+@testset "set operations keep the type of the list" begin
+    df = DataFrame((; u = [UInt64[9007199254740993]], s = [Int8[1, 2]], a = [["x"]], b = [["y"]], i = [[1, 2, missing]]))
+    for f in (Lists.union, Lists.set_difference, Lists.set_intersection, Lists.set_symmetric_difference)
+        out = select(df, f(col("u"), [1]), f(col("s"), [1]))
+        @test eltype(eltype(out["u"])) == Union{Missing, UInt64} && eltype(eltype(out["s"])) == Union{Missing, Int8}
+    end
+    @test values_of(df, col("u") |> Lists.union([1]) |> Lists.sort) == [UInt64[1, 9007199254740993]]
+    @test values_of(df, col("s") |> Lists.set_difference([1])) == [[2]]
+    @test isequal(values_of(df, col("i") |> Lists.set_intersection([2, missing, 5])), [[2, missing]])
+    sizes = select(DataFrame((; l = [["S"], ["L", "S"]])), cast(col("l"), Vector{String}) |> Lists.apply(element() |> cast_enum(["S", "L"])))
+    out = select(sizes, col("l") |> Lists.set_difference(["S"]))
+    @test first_dtype(out) == first_dtype(sizes) && collect(out["l"]) == [[], ["L"]]
+    # a name is a column, as in Python
+    @test values_of(df, Lists.union(col("a"), "b")) == values_of(df, col("a") |> Lists.union("b")) == [["x", "y"]]
+    @test values_of(df, Lists.set_intersection(col("a"), "b")) == [[]]
+    @test values_of(df, col("a") |> Lists.set_symmetric_difference(:b)) == [["x", "y"]]
+end

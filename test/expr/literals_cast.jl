@@ -274,3 +274,40 @@ end
     @test collect(filter(df, col("g") == 'a')[:x]) == [1]
     @test collect(select(df, lit('é'))[1]) == ["é"]
 end
+
+@testset "structs as values" begin
+    df = DataFrame((; s = [(a = 1, b = "x"), (a = 2, b = "y"), missing]))
+    @test isequal(values_of(df, col("s") == (a = 1, b = "x")), [true, false, missing])
+    @test values_of(df, fill_null(col("s"), (a = 0, b = ""))) == [(a = 1, b = "x"), (a = 2, b = "y"), (a = 0, b = "")]
+    @test values_of(df, lit((a = 1, b = "x"))) == [(a = 1, b = "x")]
+end
+
+@testset "Polars.Datetime, for dates with another unit or a time zone" begin
+    Datetime = Polars.Datetime
+    dtype(T) = first_dtype(DataFrame(; schema = ["t" => T]))
+    @test dtype(DateTime) == dtype(Datetime()) == dtype(Datetime(:us)) == "datetime[μs]"
+    @test dtype(Datetime(:ms)) == "datetime[ms]" && dtype(Datetime(time_unit = "ns")) == "datetime[ns]"
+    @test_throws ArgumentError Datetime(:s)
+
+    df = DataFrame((; t = [DateTime(2024, 7, 1), missing], i = [1, 2]))
+    @test first_dtype(DataFrame((; t = df["t"]); schema_overrides = Dict("t" => Datetime(:ns)))) == "datetime[ns]"
+    @test first_dtype(select(df, cast(col("t"), Datetime(:ms)))) == "datetime[ms]"
+    @test isequal(values_of(df, cast(col("t"), Datetime(:ms))), [DateTime(2024, 7, 1), missing])
+    @test values_of(df, cast(col("i"), Datetime(:ms))) == unix2datetime.([0.001, 0.002])
+    path = joinpath(mktempdir(), "t.csv")
+    write(path, "t\n2024-07-01T10:00:00\n")
+    @test first_dtype(read_csv(path; schema_overrides = ["t" => Datetime(:ms)])) == "datetime[ms]"
+
+    units = with_columns(df, cast(col("t"), Datetime(:ms)) |> alias("ms"))
+    @test names(select(units, Selectors.by_dtype(Datetime(:ms)))) == ["ms"] && names(select(units, Selectors.by_dtype(Datetime()))) == ["t"]
+    later = col("i") |> map_elements(i -> DateTime(2024) + Day(i); return_type = Datetime(:ms))
+    @test first_dtype(select(df, later)) == "datetime[ms]" && values_of(df, later) == [DateTime(2024, 1, 2), DateTime(2024, 1, 3)]
+end
+
+@testset "a Bool as condition, null as a number of repeats and Int128" begin
+    df = DataFrame((; x = [1, 2], s = ["1", "2"]))
+    @test values_of(df, when(true, 1)) == [1] && isequal(values_of(df, when(false, 1)), [missing])
+    @test values_of(df, when(col("x") == 1, true, false)) == [true, false]
+    @test isequal(values_of(df, repeat_by(col("x"), missing)), [missing, missing])
+    @test values_of(df, int_range(0, 3; dtype = Int128)) == Int128[0, 1, 2]
+end
