@@ -278,7 +278,10 @@ end
 item(df::DataFrame, row::Integer, col) = getindex(df, row, col)
 
 Base.getindex(df::DataFrame, row_index, col_index) = getindex(getindex(df, col_index), row_index)
-Base.getindex(df::DataFrame, idx::Int) = Tables.getcolumn(df, idx)
+function Base.getindex(df::DataFrame, idx::Integer)
+    idx isa Bool && throw(ArgumentError("a `Bool` is not the position of a column"))
+    return Tables.getcolumn(df, Int(idx))
+end
 # The string form is the primitive one -- it's what the ccall needs. The `Symbol` method routes
 # through it (rather than the reverse) so the common `df["a"]` path allocates one `String`, not a
 # `Symbol` plus a second `String` converted back out of it.
