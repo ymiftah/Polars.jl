@@ -3,13 +3,7 @@
 # would also truncate the input of a query that writes to a file it reads: polars maps its input files
 # into memory, so that means no rows at best, and a crash of the whole process at worst.
 
-"""
-The file system path that polars writes to for `path`, or `nothing` if it isn't a local one.
-
-It is also what polars gets instead of a "file://" URI. Given the URI, polars 0.55 writes as it does to cloud
-storage: to a new file that is then moved to the path, and so in place of a link, a pipe or a device that is
-there. Nor does it use the files of `io/sink_file.rs` then.
-"""
+"""The file system path that polars writes to for `path`, or `nothing` if it isn't a local one."""
 function _local_path(path::String)
     if startswith(path, "file://")
         path = chopprefix(path, "file://")
@@ -19,6 +13,15 @@ function _local_path(path::String)
     occursin("://", path) && return nothing
     return path
 end
+
+"""
+What polars gets to write to `path`, whose `_local_path` is `target`: for a "file:///" URI, the path. Given the
+URI, polars 0.55 writes as it does to cloud storage: to a new file that is then moved to the path, and so in
+place of a link, a pipe or a device that is there. Nor does it use the files of `io/sink_file.rs` then.
+
+A URI that names a host is left to polars.
+"""
+_path_for_polars(path::String, target) = target !== nothing && startswith(path, "file:///") ? target : path
 
 """Whether something is at `path`. On Windows, `ispath(path)` doesn't look where a link points to."""
 _exists(path::String) = ispath(stat(path))
@@ -33,7 +36,7 @@ failed `write` has created is removed.
 function _overwriting(write::F, path::AbstractString) where {F}
     path = _path(path)
     target = _local_path(path)
-    target === nothing || (path = target) # see `_local_path`
+    path = _path_for_polars(path, target)
     if target !== nothing && !_exists(target)
         dangling = islink(target) # the new file is where the link points to
         try
@@ -77,7 +80,7 @@ function _overwriting_directory(write::F, path::AbstractString) where {F}
     path = _path(path)
     target = _local_path(path)
     if target !== nothing
-        path = target # see `_local_path`
+        path = _path_for_polars(path, target)
         target = _exists(target) ? realpath(target) : abspath(target)
     end
     parent = target === nothing ? "" : _existing_parent(target)
