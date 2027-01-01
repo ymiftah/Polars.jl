@@ -400,8 +400,12 @@ end
 
 export ewm_sum
 
-# Without labels, polars makes them up from the intervals.
-_cut_labels(labels::Union{Nothing, Vector{String}}) = _names(something(labels, String[]))
+# Without labels, polars makes them up from the intervals. No label at all is how Rust is told that.
+function _cut_labels(labels::Union{Nothing, Vector{String}})
+    labels !== nothing && isempty(labels) &&
+        throw(ArgumentError("`labels` is empty, but each category needs one. Leave `labels` out for the intervals as labels"))
+    return _names(something(labels, String[]))
+end
 
 """
     cut(expr::Polars.Expr, breaks::AbstractVector{<:Real}; labels::Union{Nothing,Vector{String}}=nothing,
