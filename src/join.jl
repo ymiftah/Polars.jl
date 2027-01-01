@@ -221,14 +221,11 @@ function join_asof(
     duration, int, float = tolerance === nothing ? (nothing, nothing, nothing) :
         tolerance isa Integer ? (nothing, tolerance, nothing) :
         tolerance isa Real ? (nothing, nothing, tolerance) : (_duration_string(tolerance), nothing, nothing)
-    arguments = (
-        a, b, on_a, on_b, _names(by_left)..., _names(by_right)..., strategy, _str(duration)..., Nullable(int), Nullable(float),
-        allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal,
-    )
-    # TODO: always the second one, once `Artifacts.toml` has 0.17.0.
     return LazyFrame(
-        coalesce === nothing ? polars_lazy_frame_join_asof_with_tolerance(arguments..., maintain_order) :
-            polars_lazy_frame_join_asof_with_coalesce(arguments..., _coalesce(coalesce), maintain_order)
+        polars_lazy_frame_join_asof_with_coalesce(
+            a, b, on_a, on_b, _names(by_left)..., _names(by_right)..., strategy, _str(duration)..., Nullable(int), Nullable(float),
+            allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal, _coalesce(coalesce), maintain_order
+        )
     )
 end
 

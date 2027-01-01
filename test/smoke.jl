@@ -150,6 +150,20 @@ import Arrow
         end
     end
 
+    @testset "values, rounding and files as in Python" begin
+        @test sales == DataFrame(sales) && sales != with_columns(sales, col("items") + 1)
+        signs = select(DataFrame((; x = [-7, 7])), col("x") ÷ 2 |> alias("div"), col("x") % 2 |> alias("rem"))
+        @test same(signs, (; div = [-3, 3], rem = [-1, 1]))
+        @test collect(select(DataFrame((; x = [b"a", b"b"])), col("x") == b"a")["x"]) == [true, false]
+        rates = DataFrame((; at = DateTime(2024) .+ Minute.([30, 170]), rate = [1.1, 1.2]))
+        @test "at" in names(join_asof(sales, rates, "time", "at"; coalesce = false))
+        mktempdir() do dir
+            path = joinpath(dir, "sales.csv.gz")
+            write_csv(path, sales; compression = :gzip)
+            @test read(path, 2) == [0x1f, 0x8b] && size(read_csv(path)) == size(sales)
+        end
+    end
+
     @testset "functions of Julia" begin
         @test collect(select(sales, map_elements(x -> x^2, col("items"); return_type = Int64))["items"]) == [1, 4, 9, 16, 25]
     end

@@ -1,25 +1,25 @@
 [[libpolars]]
 arch = "aarch64"
-git-tree-sha1 = "fec27237b2e9f850529797b9edd755f465ae062d"
+git-tree-sha1 = "008cd354a160ac6ee1df66552ee7a75280ff4b87"
 os = "macos"
 
     [[libpolars.download]]
-    sha256 = "794a3934114b195c9e83dd45d8138770622ea6040bb18df7b1cafa607c6681de"
-    url = "https://github.com/ymiftah/Polars.jl/releases/download/libpolars-v0.16.0/libpolars.v0.16.0.aarch64-apple-darwin.tar.gz"
+    sha256 = "2e488da46b30dcd6184c7f9f68d78b3e976613660f0cbc34841b2d7f49ea558a"
+    url = "https://github.com/ymiftah/Polars.jl/releases/download/libpolars-v0.17.0/libpolars.v0.17.0.aarch64-apple-darwin.tar.gz"
 [[libpolars]]
 arch = "x86_64"
-git-tree-sha1 = "e2156af01eed5baa42852c89b67779ee7ab61cb7"
+git-tree-sha1 = "c27ade2a1d334d3e587696b702e48bba6605cd73"
 libc = "glibc"
 os = "linux"
 
     [[libpolars.download]]
-    sha256 = "1c2b805a030d2d5ffb4a2c44bd158be0dac114768627b1df5b168e423d2d9479"
-    url = "https://github.com/ymiftah/Polars.jl/releases/download/libpolars-v0.16.0/libpolars.v0.16.0.x86_64-linux-gnu.tar.gz"
+    sha256 = "84a4abb6e07424d0e616807b2bb5928fc8376cd17a2e67ed11a81ed9d2938b9e"
+    url = "https://github.com/ymiftah/Polars.jl/releases/download/libpolars-v0.17.0/libpolars.v0.17.0.x86_64-linux-gnu.tar.gz"
 [[libpolars]]
 arch = "x86_64"
-git-tree-sha1 = "6b41b15badba2e891093dfc13e29c6c41385bf06"
+git-tree-sha1 = "50ba94c6617ab77058273c5002bb9321914dfe5e"
 os = "windows"
 
     [[libpolars.download]]
-    sha256 = "5a3bcb39945b924647b2e4ca99ccd98f73cc320bc41370cb3ead697e0bb9b8bc"
-    url = "https://github.com/ymiftah/Polars.jl/releases/download/libpolars-v0.16.0/libpolars.v0.16.0.x86_64-w64-mingw32.tar.gz"
+    sha256 = "ca1d44988d7d0b94ba0c4f140b16c5083b57fd4798d7dcdd52fc54baae595a56"
+    url = "https://github.com/ymiftah/Polars.jl/releases/download/libpolars-v0.17.0/libpolars.v0.17.0.x86_64-w64-mingw32.tar.gz"
