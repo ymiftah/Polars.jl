@@ -201,8 +201,8 @@ function _wait_for_queries_at_exit(exitcode)
         # Ctrl-C in a script, or another signal. Julia then calls this in the middle of whatever its main
         # thread was doing, where any kind of waiting can hang.
         exitcode == 128 && return nothing
-        # One that was read in batches, and left before its end, could go on for long.
-        _stop_all_batches() || polars_interrupt_queries()
+        # Any of them could go on for long. So could one that was read in batches, and left before its end.
+        (_stop_all_batches() && RUNNING_QUERIES[] == 0) || polars_interrupt_queries()
         # Not forever, since the function may be waiting for something that won't happen anymore.
         timedwait(() -> _stop_all_batches() && RUNNING_QUERIES[] == 0, 10; pollint = 0.01)
     finally

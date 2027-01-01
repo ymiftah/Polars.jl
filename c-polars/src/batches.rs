@@ -98,7 +98,12 @@ impl Batches {
     }
 
     /// The same, for a reader that doesn't want to hear of it.
-    pub(crate) fn stop(&self) {
+    fn stop(&self) {
+        self.stop_locked(self.lock());
+    }
+
+    /// The same, for a finalizer.
+    pub(crate) fn stop_if_possible(&self) {
         // If a signal ends Julia, it may leave the code of its main thread anywhere, and run the finalizers there. So
         // this thread may hold the lock itself, in a `polars_batches_next` that never goes on. Nobody else has
         // it for long.
@@ -110,11 +115,14 @@ impl Batches {
             std::thread::sleep(Duration::from_millis(1));
             state = self.state.try_lock();
         }
-        let mut state = match state {
-            Ok(state) => state,
-            Err(TryLockError::Poisoned(err)) => err.into_inner(),
-            Err(TryLockError::WouldBlock) => return,
-        };
+        match state {
+            Ok(state) => self.stop_locked(state),
+            Err(TryLockError::Poisoned(err)) => self.stop_locked(err.into_inner()),
+            Err(TryLockError::WouldBlock) => {}
+        }
+    }
+
+    fn stop_locked(&self, mut state: MutexGuard<'_, State>) {
         state.stopped = true;
         state.waiting = None;
         let unread = state.ready.take();
@@ -140,7 +148,7 @@ impl Opaque for polars_batches_t {}
 
 impl Drop for polars_batches_t {
     fn drop(&mut self) {
-        self.inner.stop();
+        self.inner.stop_if_possible();
     }
 }
 

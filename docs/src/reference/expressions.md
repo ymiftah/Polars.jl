@@ -91,6 +91,12 @@ select(
 )
 ```
 
+`maximum` and `minimum` are the same as `max` and `min`, for those who are used to Julia's names. `any` and `all` reduce a column of `Bool`s, or a condition:
+
+```@example expressions
+select(df, (col("x") > 3) |> any |> alias("any"), (col("x") > 0) |> all |> alias("all"))
+```
+
 Pairwise reductions (`cov`, `cor`, `spearman_rank_corr`) take two expressions:
 
 ```@example expressions
@@ -375,7 +381,7 @@ select(
 )
 ```
 
-Missing values, `NaN`, and value replacement:
+Missing values, `NaN`, and value replacement. `drop_nulls` and `drop_nans` leave out the missing values and the `NaN`s of an expression, and whole rows of a frame:
 
 ```@example expressions
 df_null = DataFrame((; x = Union{Float64, Missing}[1.0, NaN, Inf, missing]))
@@ -635,7 +641,7 @@ cast_enum
 Base.reinterpret
 ```
 
-`cast` handles all plain Julia types as well as `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, and `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)). Use `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, and `cast_enum` when passing explicit Polars dtype parameters:
+`cast` handles numbers (`Int128` and `UInt128` too), `Bool`, `String`, `Vector{UInt8}`, `Date`, `Time`, `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)), and vectors and named tuples of these, for lists and structs. Use `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, and `cast_enum` when passing explicit Polars dtype parameters:
 
 A value that can't be cast raises an error. With `strict = false`, it becomes `missing`:
 
@@ -662,7 +668,7 @@ Every arithmetic, comparison, and logical operator also has a named-function equ
 | `xor(a, b)` | `a ⊻ b` |
 | `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `pow(a, b)` | `+`, `-`, `*`, `^` |
 | `div(a, b)`, `rem(a, b)` | `÷`, `%` |
-| `fld(a, b)`, `mod(a, b)` | *(floor division and remainder)* |
+| `fld(a, b)` or `floor_div(a, b)`, `mod(a, b)` | *(floor division and remainder, `//` and `%` in Python)* |
 | `/` | `/` |
 
 ```@example expressions
@@ -694,12 +700,13 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `eq`, `gt`, `and`, `or`, `add`, `sub`, `mul`, `pow`, `arctan2`, `dot` | `eq(other)`, `gt(other)`, `pow(exponent)`, ..., `dot(other)` (an expression only) |
 | `is_in(expr, values)` | `is_in(values)` (vectors/sets are auto-wrapped) |
 | `fill_null(expr, value)` / `fill_null(expr; strategy, limit)` | `fill_null(value)` / `fill_null(; strategy, limit)` |
-| `forward_fill`, `backward_fill`, `fill_nan` | `forward_fill(; limit)`, `backward_fill(; limit)`, `fill_nan(value)` |
-| `shift`, `pct_change`, `interpolate` | `shift(n)`, `pct_change(n)`, `interpolate(; method)` |
-| `clip`, `clip_min`, `clip_max` | `clip(min, max)`, `clip_min(min)`, `clip_max(max)` |
-| `replace_strict` | `replace_strict(old, new; default)` |
-| `is_between`, `is_close` | `is_between(lower, upper; closed)`, `is_close(other; abs_tol, rel_tol, nans_equal)` |
-| `head`, `tail`, `limit`, `slice`, `gather`, `gather_every` | `head(n)`, `tail(n)`, `limit(n)`, `slice(offset, length)`, `gather(idx)`, `gather_every(n; offset)` |
+| `forward_fill`, `backward_fill`, `fill_nan` | `forward_fill(limit)`, `backward_fill(limit)`, `fill_nan(value)` |
+| `filter(expr, predicates...)` | `filter(predicate)` |
+| `shift`, `pct_change`, `interpolate` | `shift(n)`, `pct_change(n)`, `interpolate(method)` |
+| `clip`, `clip_min`, `clip_max` | `clip(min, max)`, `clip(; lower_bound, upper_bound)`, `clip_min(min)`, `clip_max(max)` |
+| `replace_strict` | `replace_strict(old, new; default)`, `replace_strict(old => new, ...; default)` |
+| `is_between`, `is_close` | `is_between(lower, upper, closed)`, `is_close(other; abs_tol, rel_tol, nans_equal)` |
+| `head`, `tail`, `limit`, `slice`, `gather`, `gather_every` | `head(n)`, `tail(n)`, `limit(n)`, `slice(offset, length)`, `gather(idx)`, `gather_every(n, offset)` |
 | `extend_constant`, `shift_and_fill` | `extend_constant(value, n)`, `shift_and_fill(n, fill_value)` |
 | `flatten`, `explode`, `Polars.item` | `flatten(; empty_as_null, keep_nulls)`, `explode(; ...)`, `Polars.item(; allow_empty)` |
 | `is_sorted`, `round_sig_figs` | `is_sorted(; rev, nulls_last)`, `round_sig_figs(digits)` |
@@ -711,7 +718,7 @@ Every unary `Expr` function (`sum`, `mean`, `abs`, `Dt.year`, `Strings.lowercase
 | `Polars.mode`, `hist`, `hash_values` | `Polars.mode(; maintain_order)`, `hist(; bins, bin_count, ...)`, `hash_values(; seed, ...)` |
 | `rolling_mean`/`sum`/`min`/`max`/`std`/`var`/`median`/`quantile`/`rank`/`skew`/`kurtosis` | `rolling_mean(window_size; ...)`, `rolling_quantile(window_size, q; ...)`, ... |
 | `ewm_mean_by`, `ewm_sum_by`, `interpolate_by` | `ewm_mean_by(by; half_life)`, `ewm_sum_by(by; half_life)`, `interpolate_by(by)` (`by` is a column name) |
-| `ewm_mean`, `ewm_sum`, `ewm_std`, `ewm_var` | `ewm_mean(; alpha, ...)`, `ewm_std(; alpha, ...)`, `ewm_var(; alpha, ...)` |
+| `ewm_mean`, `ewm_sum`, `ewm_std`, `ewm_var` | `ewm_mean(; alpha, ...)`, ... |
 | `Polars.cut`, `qcut`, `qcut_uniform` | `Polars.cut(breaks; ...)`, `qcut(probs; ...)`, `qcut_uniform(n_bins; ...)` |
 | `skew`, `Polars.kurtosis`, `entropy` | `skew(; bias)`, `Polars.kurtosis(; fisher, bias)`, `entropy(; base, normalize)` |
 | `over(expr, partition_by...; ...)` | `over(partition_by...; ...)` (column names / vectors of names only) |
@@ -735,7 +742,7 @@ df_order = DataFrame((; g = ["a", "a", "b"], x = [3, 1, 2]))
 select(
     df_order,
     col("x") |> arg_sort(; descending = true) |> alias("order"),
-    col("x") |> cum_max() |> alias("running_max"),
+    col("x") |> cum_max |> alias("running_max"),
 )
 ```
 

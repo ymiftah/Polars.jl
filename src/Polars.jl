@@ -116,7 +116,7 @@ end
 
 Raised when the underlying Rust polars library reports a failure -- an unexecutable query, a
 malformed argument to a fallible operation (e.g. an invalid duration string), and the like.
-`message` is polars' own (Rust-side) error text, unmodified.
+`message` is polars' own error text, in which the functions and options have their names in Julia.
 """
 struct PolarsError <: Exception
     message::String

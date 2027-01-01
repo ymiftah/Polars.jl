@@ -121,7 +121,10 @@ for (f, position, find, value) in (
     )
     @eval function Base.$f(series::Series; options...)
         isempty(options) || return $f(collect(series); options...)
-        _in_lists(series) && return $f(skipmissing(collect(series)))
+        if _in_lists(series)
+            values = skipmissing(collect(series))
+            return isempty(values) ? missing : $f(values)
+        end
         found = _aggregate($position, series)
         return ismissing(found) ? missing : Int(found) + 1
     end

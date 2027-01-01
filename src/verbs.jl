@@ -364,23 +364,16 @@ cast(df::DataFrame, dtypes::Pair...; strict::Bool = true) = cast(lazy(df), dtype
 cast(df::LazyFrame; strict::Bool = true) = df
 
 """
-    cast(df::LazyFrame, dtype::Type; strict::Bool=true)::LazyFrame
-    cast(df::DataFrame, dtype::Type; strict::Bool=true)::DataFrame
+    cast(df::LazyFrame, dtype::Type; strict::Bool=true, options...)::LazyFrame
+    cast(df::DataFrame, dtype::Type; strict::Bool=true, options...)::DataFrame
 
 Cast all frame columns of `df` to `dtype`, resulting in a new frame. If `strict` is `true` (default), a
 value that can't be cast raises a `PolarsError`. If `false`, it becomes `missing`.
 
-Note: only plain (parameter-free) dtypes are reachable through this whole-frame form, the same
-restriction as the single-`Expr` [`Polars.cast`](@ref) — a `DateTime`/duration `Period` subtype
-with its own `time_unit`/`time_zone` needs the `AbstractDict` form instead (per-column, going
-through `Polars.cast` itself).
+The types and the other options, such as `time_unit` for a `DateTime`, are those of [`cast`](@ref) for an expression.
 """
-function cast(df::LazyFrame, dtype::Type; strict::Bool = true)
-    value_type = _plain_value_type_code(dtype)
-    value_type === nothing && error("could not cast to type $dtype")
-    return LazyFrame(polars_lazy_frame_cast_all(df, value_type, strict))
-end
-cast(df::DataFrame, dtype::Type; strict::Bool = true) = cast(lazy(df), dtype; strict) |> _collect_eager(df)
+cast(df::LazyFrame, dtype::Type; options...) = with_columns(df, col("*") |> cast(dtype; options...))
+cast(df::DataFrame, dtype::Type; options...) = cast(lazy(df), dtype; options...) |> _collect_eager(df)
 
 export fill_null, cast
 
@@ -604,6 +597,7 @@ is_unique(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, true))
 
 """
     n_unique(df::DataFrame; subset=nothing)::Int
+    n_unique(df::DataFrame, subset)::Int
     n_unique(series::Series)::Int
 
 Return the number of unique rows, or the number of unique row-subsets. For a `Series`, it is the number of its unique
@@ -615,24 +609,18 @@ values.
 `null` counts as a value of its own. To count the unique values of each column instead, use
 `select(df, col("*") |> n_unique)`.
 
-Note: a `Selector` counts the rows that differ in the columns it selects, like a vector of their names.
+Note: for several columns, this is the number of rows that differ in any of them, however they are chosen. That is so in
+Python since polars 2.0. Before, `"*"`, `col("a", "b")` and a selector only counted the values of the first column.
 """
 function n_unique(df::DataFrame; subset = nothing)
-    expr = if subset === nothing
-        as_struct(col("*"))
-    elseif subset isa Selector
-        as_struct(subset)
-    elseif subset isa AbstractVector
-        length(subset) == 1 && !(only(subset) isa Selector) ? _as_expr(only(subset)) : as_struct(subset)
-    else
-        _as_expr(subset)
-    end
-    # A frame without columns has no rows.
-    size(df, 2) == 0 && subset === nothing && return 0
-    counted = select(df, n_unique(expr))
-    return size(counted, 1) == 0 ? 0 : Int(counted[1][1])
+    counted = subset === nothing ? df : select(df, subset)
+    # Without any columns to compare, all rows are the same.
+    size(counted, 2) == 0 && return min(size(df, 1), 1)
+    expr = size(counted, 2) == 1 ? nth(0) : as_struct(col("*"))
+    return Int(select(counted, n_unique(expr))[1][1])
 end
 
+n_unique(df::DataFrame, subset) = n_unique(df; subset)
 n_unique(series::Series) = n_unique(DataFrame([series]))
 
 """

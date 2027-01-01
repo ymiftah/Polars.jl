@@ -99,6 +99,24 @@ join_asof(trades, quotes, "time"; by = ["ticker"], strategy = :backward)
 
 With `strategy = :backward` (the default), each trade matches the most recent quote at or before its timestamp. See [Joins](@ref) in the API reference for `strategy`, `tolerance`, `validate`, and `coalesce` options.
 
+### Joins on other conditions
+
+`join_where` keeps every pair of rows that meets a condition, which can be any comparison between columns of both frames:
+
+```@example joins-concat
+discounts = DataFrame((; from = [10, 20], percent = [5, 10]))
+join_where(orders, discounts, col("amount") >= col("from"))
+```
+
+### Updating a frame
+
+`update` replaces the values of a frame with those that another one has for the same key. Where the other one has a `missing`, the old value stays:
+
+```@example joins-concat
+corrections = DataFrame((; order_id = [102, 104], amount = [9.5, missing]))
+update(orders, corrections, "order_id")
+```
+
 ## Concatenation
 
 ### Vertical concatenation (`concat` and `vstack`)
@@ -112,7 +130,13 @@ batch2 = filter(orders, col("order_id") > 102)
 concat([batch1, batch2])
 ```
 
-For eager `DataFrame`s, `vstack(df1, df2)` also appends rows vertically.
+For eager `DataFrame`s, `vstack(df1, df2)`, `vcat(df1, df2)` and `[df1; df2]` do the same.
+
+Two frames that are both sorted by a column stay sorted with `merge_sorted`, which is faster than sorting them again:
+
+```@example joins-concat
+merge_sorted(batch1, batch2, "order_id")
+```
 
 ### Horizontal stacking (`hstack`)
 

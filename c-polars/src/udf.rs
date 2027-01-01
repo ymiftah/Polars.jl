@@ -161,6 +161,9 @@ impl ColumnsUdf for JuliaUdf {
             returned {}", out.len());
 
         // polars relies on this being the type it was told.
+        if self.return_type.as_ref() == Some(out.dtype()) {
+            return Ok(out);
+        }
         let fields: Vec<_> = inputs.iter().map(|c| c.field().into_owned()).collect();
         let expected = self.output_type(&fields)?;
         if *out.dtype() == expected {

@@ -118,6 +118,12 @@ end
     @test_throws ArgumentError glimpse(devnull, df; max_colname_length = 0)
 end
 
+@testset "describe: text that looks like a time or a number" begin
+    d = describe(DataFrame((; s = ["1.000000", "2.000000"], t = [Time(1), Time(3)])))
+    @test (d["s"][5], d["s"][9]) == ("1.000000", "2.000000")
+    @test (d["t"][5], d["t"][9]) == ("01:00:00", "03:00:00")
+end
+
 @testset "describe: dates that are all missing" begin # their quantile is a panic of polars 0.55
     for dates in (Union{Missing, Date}[missing, missing], Date[])
         d = describe(DataFrame((; d = dates, x = dates .|> _ -> 1)))

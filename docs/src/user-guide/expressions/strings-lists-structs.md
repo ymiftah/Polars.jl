@@ -79,6 +79,35 @@ explode(select(per_store, "store", "items"), "items")
 
 See [List](@ref expr-list) in the API reference for set operations, slicing, sorting, and `Lists.apply` / `Lists.agg`.
 
+### Arrays
+
+If all lists have the same number of items, such as the coordinates of a point, the column can be an `Array`, which takes less memory and is faster. `Lists.to_array` or `concat_arr` make one, and the `Arrays` namespace (matching Python's `.arr`) has nearly the same functions as `Lists`:
+
+```@example str-list-struct
+points = DataFrame((; xyz = [[3, 1, 4], [1, 5, 9]]))
+select(
+    points,
+    col("xyz") |> Lists.to_array(3) |> Arrays.sum |> alias("sum"),
+    col("xyz") |> Lists.to_array(3) |> Arrays.get(0) |> alias("x"),
+)
+```
+
+See [Array](@ref expr-array) in the API reference.
+
+## Categories
+
+A column of text that has few different values, each of them many times, is smaller and faster as a `Categorical` or an `Enum`. For an `Enum`, the values are known in advance, any other one is an error, and it is sorted in their order. [`cast_categorical`](@ref) and [`cast_enum`](@ref) convert a column, and a vector of the values of an `@enum` of Julia makes an `Enum` as well:
+
+```@example str-list-struct
+shirts = DataFrame((; id = 1:4, size = ["M", "S", "L", "S"]))
+@chain shirts begin
+    with_columns(col("size") |> cast_enum(["S", "M", "L"]))
+    sort("size", "id")
+end
+```
+
+The `Categoricals` namespace (matching Python's `.cat`) has some functions of `Strings` for them, which compute the result only once for each category. See [Categorical](@ref expr-categorical) in the API reference.
+
 ## Structs
 
 A `Struct` column groups multiple named fields into a single column (represented in Julia as a `Vector{<:NamedTuple}`). Struct columns can be constructed directly from `NamedTuple`s, built from existing columns with `as_struct`, or produced by expressions like `value_counts` and `rle`.

@@ -433,6 +433,7 @@ end
         @test argmax(series([NaN, 1.0, 2.0])) == 3
         @test ismissing(argmax(series(Int[]))) && isequal(findmin(series(Int[])), (missing, missing))
         @test argmax(series([[1], missing, [2]])) == 3
+        @test ismissing(argmax(series(Vector{Int}[]))) && ismissing(argmin(series(Union{Missing, Vector{Int}}[missing])))
     end
     @testset "options" begin
         s = series([1, 2, missing, 4])

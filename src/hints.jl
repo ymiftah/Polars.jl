@@ -4,7 +4,7 @@
 
 const _NAMESPACES = (
     str = "Strings", dt = "Dt", list = "Lists", var"struct" = "Structs", meta = "Polars.Meta", name = nothing,
-    arr = nothing, cat = nothing, bin = nothing,
+    arr = "Arrays", cat = "Categoricals", bin = nothing,
 )
 
 const _FRAME_PROPERTIES = (

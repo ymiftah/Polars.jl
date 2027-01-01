@@ -22,6 +22,10 @@ import StatsBase
     @test column(StatsBase.mode(col("x"); maintain_order = true)) == [2.0]
     @test column(StatsBase.sample(col("x"); n = 3, seed = 1)) == column(Polars.sample(col("x"); n = 3, seed = 1))
     @test StatsBase.mode([1, 2, 2]) == 2
+    # A selector is as good as an expression.
+    x = Selectors.by_name("x")
+    @test column(StatsBase.mode(x)) == [2.0] && val(StatsBase.kurtosis(x)) == val(Polars.kurtosis(x)) && val(StatsBase.skewness(x)) == val(Polars.skew(x))
+    @test column(StatsBase.sample(x; n = 3, seed = 1)) == column(StatsBase.sample(x, 3; seed = 1)) == column(Polars.sample(x; n = 3, seed = 1))
     @test !Base.isexported(Polars, :mode) && !Base.isexported(Polars, :sample)
 end
 

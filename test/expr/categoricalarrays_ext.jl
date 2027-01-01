@@ -10,6 +10,7 @@ using Arrow, CategoricalArrays
     # `cut` is unexported here, so with CategoricalArrays loaded the bare name is its generic --
     # this method dispatches an Expr back to this package, reaching the same implementation
     @test vals(cut(col("a"), [-1.0, 1.0])) == vals(Polars.cut(col("a"), [-1.0, 1.0]))
+    @test vals(cut(Selectors.float(), [-1.0, 1.0])) == vals(Polars.cut(col("a"), [-1.0, 1.0]))
 
     # keywords pass through
     @test vals(cut(col("a"), [-1.0, 1.0]; labels = ["lo", "mid", "hi"])) ==

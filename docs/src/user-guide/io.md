@@ -98,7 +98,12 @@ sink_parquet(df, PartitionByKey("/tmp/out"; by = ["year", "month"]))
 
 ## Cloud storage
 
-The `read_*`, `scan_*`, `write_*`, and `sink_*` functions for Parquet, CSV, and IPC accept `s3://`, `gs://` / `gcs://`, `az://` / `abfs://`, `hf://`, and `http(s)://` URIs directly. Credentials are picked up from ambient environment variables or passed explicitly via `storage_options`:
+These functions accept `s3://`, `gs://` / `gcs://`, `az://` / `abfs://`, `hf://`, and `http(s)://` URIs directly:
+
+- Reading: every `read_*` and `scan_*` function for Parquet, CSV, IPC and NDJSON.
+- Writing: `sink_parquet`, `sink_csv`, `sink_ipc` and `sink_ndjson`, for a `DataFrame` as well as a `LazyFrame`, and `write_parquet`. The other `write_*` functions write local files only.
+
+Credentials are picked up from ambient environment variables or passed explicitly via `storage_options`:
 
 ```julia
 storage_options = Dict(

@@ -496,8 +496,49 @@ end
     for (a, b) in ([0.0, 1.0] => [-0.0, 1.0], [0.0, missing] => [-0.0, missing], [[0.0]] => [[-0.0]], [(; x = 0.0)] => [(; x = -0.0)])
         @test DataFrame((; a)) == DataFrame((; a = b)) && hash(DataFrame((; a))) == hash(DataFrame((; a = b)))
     end
+    # Also next to whole numbers
+    zeros = [DataFrame((; a = [zero])) for zero in (0, 0.0, -0.0, Int8(0), -0.0f0)]
+    @test all(a == b for a in zeros for b in zeros) && allequal(hash.(zeros))
     @test DataFrame((; a = [NaN, missing])) == DataFrame((; a = [NaN, missing]))
     @test DataFrame((; a = [[1.0]])) != DataFrame((; a = [[1.0, 2.0]])) && DataFrame((; a = [0.0])) != DataFrame((; a = [missing]))
+end
+
+struct WideInside
+    a::Int
+    b::Union{Missing, Int128}
+end
+struct WideFurtherInside
+    inside::WideInside
+end
+struct NotWide
+    price::Decimal{10, 2, Int64}
+    at::DateTime
+end
+
+@testset "dictionaries as rows and as values" begin
+    # A type and a set of names that change from row to row
+    rows = [Dict{String, Any}("b" => 1, "a" => 2), missing, Dict{String, Any}("c" => "x", "a" => 2.5), Dict{String, Any}()]
+    df = DataFrame(rows)
+    @test same_frame(df, DataFrame((; a = [2, missing, 2.5, missing], b = [1, missing, missing, missing], c = [missing, missing, "x", missing])))
+    values = collect(DataFrame((; r = rows))["r"])
+    @test isequal(values, [(; a = 2.0, b = 1, c = missing), missing, (; a = 2.5, b = missing, c = "x"), (; a = missing, b = missing, c = missing)])
+    # The keys of several types at once
+    mixed = Any[Dict(:a => 1), Dict("a" => 2, "b" => 3), Dict{Any, Any}("a" => 4, :b => 5), (; a = 6)]
+    @test same_frame(DataFrame(mixed), DataFrame((; a = [1, 2, 4, 6], b = [missing, 3, 5, missing])))
+    # Without names, they are no rows, but pairs for a column of lists.
+    for rows in ([Dict(1 => 2)], [Dict("a" => 1), Dict(1 => 2)], Any[(; a = 1), Dict(1 => 2)])
+        @test_throws "its keys are names" DataFrame(rows)
+    end
+    @test only(DataFrame((; a = [Dict(1 => 2)]))["a"]) == [(; key = 1, value = 2)]
+end
+
+@testset "128-bit integers inside of a struct" begin # polars took their bytes for the values
+    for value in ((; a = Int128(1)), WideInside(1, 2), WideFurtherInside(WideInside(1, missing)), [WideInside(1, 2)])
+        @test_throws "can't have `Int128` values" DataFrame((; a = [value]))
+        @test_throws "can't have `Int128` values" DataFrame((; a = [Dict(1 => value)]))
+    end
+    df = DataFrame((; a = [NotWide(dec"1.25", DateTime(2024))]))
+    @test only(df["a"]) == (; price = dec"1.25", at = DateTime(2024))
 end
 
 @testset "values that Arrow.jl would send as an extension type" begin

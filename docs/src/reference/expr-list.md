@@ -13,27 +13,41 @@ Polars.Lists.min
 Polars.Lists.sum
 Polars.Lists.mean
 Polars.Lists.median
+Polars.Lists.std
+Polars.Lists.var
+Polars.Lists.any
+Polars.Lists.all
 Polars.Lists.first
 Polars.Lists.last
 Polars.Lists.reverse
+Polars.Lists.sort
+Polars.Lists.shift
+Polars.Lists.diff
 Polars.Lists.unique
 Polars.Lists.unique_stable
 Polars.Lists.n_unique
 Polars.Lists.arg_max
 Polars.Lists.arg_min
 Polars.Lists.head
+Polars.Lists.tail
 Polars.Lists.slice
 Polars.Lists.get
+Polars.Lists.gather
+Polars.Lists.gather_every
 Polars.Lists.contains
 Polars.Lists.count_matches
 Polars.Lists.drop_nulls
 Polars.Lists.filter
 Polars.Lists.item
+Polars.Lists.sample_n
 Polars.Lists.sample_fraction
+Polars.Lists.union
 Polars.Lists.set_difference
 Polars.Lists.set_intersection
 Polars.Lists.set_symmetric_difference
 Polars.Lists.join
+Polars.Lists.apply
+Polars.Lists.agg
 Polars.Lists.to_array
 Polars.Lists.to_struct
 ```
@@ -68,6 +82,16 @@ select(
     df_dup,
     col("xs") |> Lists.unique |> alias("unique"),
     col("xs") |> Lists.unique_stable |> alias("unique_stable"),
+)
+```
+
+`Lists.apply` runs any expression on the items of each list, and `Lists.agg` one that gives a single result:
+
+```@example lists
+select(
+    df,
+    col("xs") |> Lists.apply(element() * 10) |> alias("times 10"),
+    col("xs") |> Lists.agg((element() |> max) - (element() |> min)) |> alias("range"),
 )
 ```
 

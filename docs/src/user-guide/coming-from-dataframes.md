@@ -123,7 +123,7 @@ filter(orders, (col("price") > 2) | (col("store") == "east"))
 | `dropmissing(df)`, `dropmissing(df, :qty)` | `drop_nulls(df)`, `drop_nulls(df, "qty")` |
 | `df[in.(df.store, Ref(["north", "east"])), :]` | `filter(df, col("store") \|> is_in(["north", "east"]))` |
 | `df[startswith.(df.store, "n"), :]` | `filter(df, col("store") \|> Strings.starts_with("n"))` |
-| `unique(df, :store)` | `unique(df, "store"; keep = :first)` |
+| `unique(df, :store)` | `unique(df, "store"; keep = :first, maintain_order = true)` |
 
 ## Sort
 
@@ -147,7 +147,7 @@ Missing values come first, also with `rev = true`, where DataFrames.jl takes the
         :qty => (q -> sum(skipmissing(q))) => :qty,
         :price => mean => :mean_price,
         [:qty, :product] => ((q, p) -> sum(skipmissing(q[p .== "tea"]); init = 0)) => :tea,
-        [:price, :product] => ((x, p) -> p[argmax(x)]) => :dearest,
+        [:price, :product] => ((x, p) -> p[argmax(x)]) => :most_expensive,
     )
     sort(:store)
 end
@@ -161,7 +161,7 @@ end
         col("qty") |> sum,
         col("price") |> mean |> alias("mean_price"),
         col("qty") |> filter(col("product") == "tea") |> sum |> alias("tea"),
-        col("product") |> max_by("price") |> alias("dearest"),
+        col("product") |> max_by("price") |> alias("most_expensive"),
     )
     sort("store")
 end
@@ -231,7 +231,7 @@ end
 | DataFrames.jl | Polars.jl |
 |---|---|
 | `innerjoin(a, b; on = :store => :name)` | `innerjoin(a, b, "store", "name")` |
-| `innerjoin(a, b; on = [:store, :day])` | `innerjoin(a, b, ["store", "day"], ["store", "day"])` |
+| `innerjoin(a, b; on = [:store, :day])` | `innerjoin(a, b, ["store", "day"])` |
 | `makeunique = true`, which gives `x_1` | the second column `x` is called `x_right`, or see `suffix` |
 | `validate = (true, true)` | `validate = "1:1"` |
 | `matchmissing = :equal` | `nulls_equal = true`. By default, a missing key matches nothing, which is `matchmissing = :notequal` |
@@ -263,7 +263,7 @@ sort(dropmissing(stack(wide, [:tea, :coffee], :store; variable_name = :product, 
 end
 ```
 
-`flatten(df, :items)`, which makes a row of each element of a vector, is `explode(df, "items")`. `vcat(a, b)` is `concat([a, b])`, and `hcat(a, b)` is `hstack(a, b)`.
+`flatten(df, :items)`, which makes a row of each element of a vector, is `explode(df, "items")`. `vcat(a, b)` and `hcat(a, b)` are the same as there, and [`concat`](@ref) puts together a vector of frames.
 
 ## Instead of changing a frame
 
@@ -281,7 +281,7 @@ Collect rows in a `Vector` of `NamedTuple`s and make one frame of it at the end:
 
 ## Julia functions
 
-Most functions that you would put into `ByRow` have a counterpart that polars runs itself: `uppercase` is `Strings.uppercase`, `year` is `Dt.year`, `ismissing` is `is_null`, and `clamp` is `clip`. The error for `col("store") |> uppercase` tells you its name. Only `col("qty") |> ismissing` is no error but always `false`, as it asks whether the expression itself is missing. For any other function, there is [`map_elements`](@ref), which gets one value at a time, and [`map_batches`](@ref), which gets the column:
+Most functions that you would put into `ByRow` have a counterpart that polars runs itself: `uppercase` is `Strings.uppercase`, `year` is `Dt.year`, and `ismissing` is `is_null`, while `round`, `clamp`, `log` and the like have the same name. The error for `col("store") |> uppercase` tells you its name. Only `col("qty") |> ismissing` is no error but always `false`, as it asks whether the expression itself is missing. For any other function, there is [`map_elements`](@ref), which gets one value at a time, and [`map_batches`](@ref), which gets the column:
 
 ```julia
 select(orders, :product, :product => ByRow(reverse) => :backwards)

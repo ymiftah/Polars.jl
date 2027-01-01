@@ -22,7 +22,7 @@ Polars._wirenonmissing(::Type{W}, x::ZonedDateTime) where {W <: WireZonedDateTim
 
 function Polars._wirecolumn(v::AbstractVector{T}) where {T <: Union{Missing, ZonedDateTime}}
     # One read per element, since `v` may be a `Series`.
-    values = collect(v)
+    values = v isa Vector ? v : collect(v)
     T === Missing && return values
     i = findfirst(!ismissing, values)
     W = i === nothing ? Durations.ZonedTimestamp{Dates.Microsecond, :UTC} : _wirezoned(values[i])
@@ -52,7 +52,7 @@ Polars._empty_nullable_series(::Type{ZonedDateTime}, name, option) = throw(
 function Polars._result_ptr(values::Vector{T}) where {T <: Union{Missing, ZonedDateTime}}
     # Without a value there is no zone, and Arrow.jl would pick UTC. Nulls fit any column.
     all(ismissing, values) && return Polars._result_ptr(Series("result", fill(missing, length(values))))
-    return Polars._result_ptr(Series("result", copy(values)))
+    return Polars._result_ptr(Series("result", values))
 end
 
 function Polars._load_value(value::Polars.Value{ZonedDateTime})

@@ -42,6 +42,6 @@ select(
 )
 ```
 
-- `Structs.field_by_name`, `Structs.field_by_index`, and `Structs.rename_fields` all provide curried forms for `|>` pipelines.
+- `Structs.field_by_name`, `Structs.field_by_index`, `Structs.rename_fields`, and `Structs.with_fields` all provide curried forms for `|>` pipelines.
 - To add a common prefix or suffix to all struct field names, see [`prefix_fields`](@ref) and [`suffix_fields`](@ref).
 - To unpack a `Struct` column into top-level dataframe columns, use [`unnest`](@ref).

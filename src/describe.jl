@@ -53,8 +53,9 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
     for (i, name) in enumerate(columns)
         T = nomissing(types[i])
         values = [row[(i - 1) * length(statistics) + j][1] for j in eachindex(statistics)]
-        is_text = T <: Union{AbstractString, Dates.AbstractTime}
-        push!(result, name => is_text ? _optional(x -> replace(string(x), ".000000" => ""), String, values) : _optional(Float64, Float64, values))
+        described = T <: Dates.AbstractTime ? _optional(x -> replace(string(x), ".000000" => ""), String, values) :
+            T <: AbstractString ? _optional(string, String, values) : _optional(Float64, Float64, values)
+        push!(result, name => described)
     end
     return DataFrame(result)
 end

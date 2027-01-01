@@ -92,7 +92,7 @@ fn stop_the_query_when_nobody_reads_them() {
 fn can_be_stopped_by_the_thread_that_has_their_lock() {
     let batches = Batches::default();
     let _held = batches.lock();
-    batches.stop();
+    batches.stop_if_possible();
 }
 
 #[test]

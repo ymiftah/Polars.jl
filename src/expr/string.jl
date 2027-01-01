@@ -170,7 +170,7 @@ module Strings
             ambiguous = "raise"
         )
         unit = something(time_unit, _unit_of_format(format))
-        time_zone === nothing && ambiguous == "raise" &&
+        time_zone === nothing && ambiguous isa AbstractString && ambiguous == "raise" &&
             return Expr(API.polars_expr_str_to_datetime(expr, _str(format)..., unit, strict, exact))
         return Expr(
             API.polars_expr_str_to_datetime_in_zone(

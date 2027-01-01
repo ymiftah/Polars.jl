@@ -432,11 +432,13 @@ end
             end
             try
                 run_with(interrupted; engine = :in_memory)
+                println(stderr, "not interrupted, after ", calls[], " calls")
             catch err
                 before = calls[]
                 sleep(0.2)
                 # Not before the query is over, since Rust writes its result to memory of Julia's.
-                err isa InterruptException && calls[] == before <= 100 && print("done")
+                err isa InterruptException && calls[] == before <= 100 ? print("done") :
+                    println(stderr, err, " after ", before, " calls, and then ", calls[])
             end
             """,
         "exceptions thrown into the waiting task" => """
@@ -618,6 +620,19 @@ end
     """
     r = run_udf_script(script)
     @test r.ok && r.out == "soon" && !occursin("signal", r.err)
+
+    # Nor does one that a task collects. That Julia knows of a function makes `collect` wait as a task.
+    script = """
+    keep = map_batches(identity, col("x"))
+    numbers = lazy(DataFrame((; a = 1:1_000_000)))
+    @async collect(select(crossjoin(numbers, rename(numbers, "a" => "b")), sum(col("a") - col("b"))); engine = :streaming)
+    sleep(0.5)
+    print(Polars.RUNNING_QUERIES[], ", ")
+    start = time()
+    atexit(() -> (Polars._wait_for_queries_at_exit(0); print(time() - start < 8 ? "soon" : "late")))
+    """
+    r = run_udf_script(script)
+    @test r.ok && r.out == "1, soon" && !occursin("signal", r.err)
 
     # An exit hook of the user's can still run a query.
     script = """

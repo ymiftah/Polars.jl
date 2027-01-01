@@ -39,7 +39,7 @@ module Structs
     overwritten in place (count/order unchanged); an alias with no matching field is appended as a
     new field instead.
 
-    A keyword gives its name to a field: `x |> with_fields(; double = field_by_name(x, "a") * 2)`.
+    A keyword gives its name to a field: `x |> with_fields(; double = (x |> field_by_name("a")) * 2)`.
 
     Note: with `|>`, there are only keywords. What comes first in `with_fields(x, y)` is the struct.
     """

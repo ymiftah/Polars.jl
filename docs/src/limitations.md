@@ -80,7 +80,7 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `item` | `Polars.item(...)` | Generic, collision-prone name |
 | `version` | `Polars.version()` | Generic, collision-prone name |
 | `kurtosis` | `Polars.kurtosis(...)` | Left open for StatsBase.jl |
-| `sample` | `Polars.sample(df; ...)` | Left open for StatsBase.jl |
+| `sample`, `mode` | `Polars.sample(df; ...)`, `Polars.mode(expr)` | Left open for StatsBase.jl |
 | `cut` | `Polars.cut(...)` | Left open for CategoricalArrays.jl |
 | `time` | `Polars.time("h", 30)` | `Base.time` is the clock. It works for expressions, as in `time(col("h"), 30)` |
 | `lt` | `Base.lt(...)` | Collides with unexported `Base.lt` |
@@ -89,7 +89,8 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `Lists.head`, `tail`, `shift`, `gather`, `gather_every`, `sample_n`, `union`, `std`, `var`, `agg`, `get`, `contains`, `filter`, `item`, `apply` | `Lists.foo(...)` | Collide with `Base` or top-level `Polars` names (and `apply` is qualified-only) |
 | `Arrays.head`, `tail`, `slice`, `shift`, `get`, `contains`, `mean`, `std`, `var`, `agg`, `apply`, `unique`, ... | `Arrays.foo(...)` | As for `Lists` |
 | `Categoricals.slice` | `Categoricals.slice(...)` | Collides with the top-level `slice` |
-| `Selectors.all`, `float`, `string`, `time`, `contains`, `empty`, `first`, `last`, `enum` | `Selectors.foo(...)` | Collide with `Base` names |
+| `Selectors.all`, `float`, `string`, `time`, `contains`, `empty`, `first`, `last` | `Selectors.foo(...)` | Collide with `Base` names |
+| `Selectors.enum`, `exclude`, `as_expr` | `Selectors.foo(...)` | Only have the qualified form. The [`exclude`](@ref) that is exported is for expressions |
 | `Meta` | `Polars.Meta.foo(...)` | Collides with exported `Base.Meta` |
 
 Some names are shared with other packages, so that they work for the types of both: the joins and `describe` with DataFrames.jl, `shuffle` with Random, and `dot` with LinearAlgebra. These are still exported by two packages, and Julia reports them as not defined when both are loaded with `using`:
@@ -105,7 +106,7 @@ Load one of the two with `import`, as in `using Polars; import DataFrames`, and 
 ## Feature coverage
 
 - Some optional Cargo features of upstream Polars are not enabled in the default build. If you hit an `"activate 'X' feature"` error, please open an issue.
-- No Julia value makes an `Enum` or an `Array` (fixed-size list) column directly: use [`cast_enum`](@ref), and `Lists.to_array` or `concat_arr`. The values of an `Enum` column are `String`s in Julia.
+- No Julia value makes an `Array` (fixed-size list) column directly: use `Lists.to_array` or `concat_arr`. A vector of the values of an `@enum` makes an `Enum` column, and so does [`cast_enum`](@ref). Its values are `String`s when they are read into Julia.
 - The `schema` of a [`DataFrame`](@ref) takes Julia types, which can't say the time zone or the unit of a `Datetime`. Cast these columns afterwards, with [`cast_datetime`](@ref) or `Dt.replace_time_zone`.
 
 ## Performance notes

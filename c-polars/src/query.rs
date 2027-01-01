@@ -92,6 +92,9 @@ impl Query {
             caller,
             interruptions,
         } = self;
+        // Whatever happens, also if the query doesn't even start: the files of its sink are closed then.
+        let sink = frame.sink.clone();
+        let stop = sink.as_ref().map(|sink| sink.stop_on_drop());
         // The frame is dropped in here too, before anyone hears that the query is done.
         let run = AssertUnwindSafe(move || {
             // From here on, polars notices an interruption. The fence is for one that comes right now:
@@ -116,6 +119,7 @@ impl Query {
                 "the query wasn't started, as another that was interrupted isn't over yet".into(),
             ),
         });
+        drop(stop);
         // First, or the caller's next query might find no idle thread.
         idle_threads().push(thread.clone());
         caller.tell(err);

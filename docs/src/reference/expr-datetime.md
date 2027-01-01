@@ -101,7 +101,7 @@ Polars.Dt.replace
 ```@example dt
 select(
     DataFrame((; d = [Date(2024, 3, 15)])),
-    col("d") |> Dt.combine(lit(Time(9, 30))) |> alias("combined"),
+    col("d") |> Dt.combine(Time(9, 30)) |> alias("combined"),
 )
 ```
 
@@ -189,4 +189,4 @@ select(
 
 ## Curried forms
 
-`truncate`, `round`, `offset_by`, `strftime`, `to_string`, `timestamp`, all `total_*` functions, `replace_time_zone`, `convert_time_zone`, `combine`, `replace`, `cast_time_unit`, `with_time_unit`, `add_business_days`, and `is_business_day` all provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary accessors (`year`, `month`, `weekday`, ...) work with `|>` directly.
+`truncate`, `round`, `offset_by`, `strftime`, `to_string`, `timestamp`, all `total_*` functions, `replace_time_zone`, `convert_time_zone`, `combine`, `replace`, `cast_time_unit`, `with_time_unit`, `add_business_days`, `is_business_day`, `epoch`, and `second(; fractional = true)` all provide curried forms for `|>` pipelines (see [Curried forms for pipe-based composition](@ref)). Unary accessors (`year`, `month`, `weekday`, ...) work with `|>` directly.
