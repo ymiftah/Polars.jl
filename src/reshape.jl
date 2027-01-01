@@ -263,7 +263,7 @@ function unstack(df::DataFrame; step::Integer, how::OptionName = :vertical, colu
     end
     if how === :horizontal
         order = _unused_name(column_names)
-        df = drop(sort(with_columns(df, alias(int_range(0, n_cols * n_rows) % n_cols, order)), _exact_col(order)), order)
+        df = drop(sort(with_columns(df, alias(int_range(0, n_cols * n_rows) % n_cols, order)), _exact_col(order); stable = true), order)
     end
     slices = Expr[
         alias(slice(_exact_col(name), i * n_rows, n_rows), string(name, '_', lpad(i, ndigits(n_cols), '0')))
