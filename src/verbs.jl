@@ -597,6 +597,7 @@ is_unique(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, true))
 
 """
     n_unique(df::DataFrame; subset=nothing)::Int
+    n_unique(df::DataFrame, subset)::Int
     n_unique(series::Series)::Int
 
 Return the number of unique rows, or the number of unique row-subsets. For a `Series`, it is the number of its unique
@@ -626,6 +627,7 @@ function n_unique(df::DataFrame; subset = nothing)
     return size(counted, 1) == 0 ? 0 : Int(counted[1][1])
 end
 
+n_unique(df::DataFrame, subset) = n_unique(df; subset)
 n_unique(series::Series) = n_unique(DataFrame([series]))
 
 """

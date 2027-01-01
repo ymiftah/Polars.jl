@@ -11,6 +11,7 @@
 ### Added
 
 - `cast(df, T)` for a whole frame takes all the types that `cast(expr, T)` takes, such as `Int128`, `Decimal{10, 2}` and `DateTime`, and its options, such as `time_unit = :ms`.
+- `n_unique(df, "a")` and `n_unique(df, ["a", "b"])` take the columns by position, as in Python.
 - More functions have a piped form: `add`, `sub`, `mul`, `pow`, `eq`, `gt`, `and`, `or` and `arctan2`, as in `col("x") |> pow(2)`, `tail(n)`, `dot(expr)`, `Dt.second(; fractional = true)` and `Structs.with_fields(; name = expr)`.
 - In the piped form too, these options can be given by position, as in Python: `interpolate("nearest")`, `gather_every(2, 1)`, `Lists.gather_every(2, 1)`, `is_between(1, 2, "left")` and `Polars.sample(3)`.
 - `filter(expr, a, b)` and `filter(expr, [a, b])` take several conditions, as in Python and as `filter` of a frame does. The conditions can also be a tuple, for both.

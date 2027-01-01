@@ -872,6 +872,9 @@ end
     @test n_unique(df; subset = [fld(col("a"), 2), col("b")]) == 4
     @test n_unique(df; subset = Selectors.numeric()) == 3
     @test n_unique(df; subset = Selectors.all()) == 4
+    # By position, as in Python
+    @test n_unique(df, "a") == 3
+    @test n_unique(df, ["a", "b"]) == 4
     foo = DataFrame((; foo = [1, 2, 2], bar = [6, 7, 7]))
     @test collect(is_unique(foo)) == [true, false, false]
     @test n_unique(foo) == 2
