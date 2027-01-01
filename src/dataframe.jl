@@ -285,7 +285,7 @@ Base.getindex(df::DataFrame, idx::Int) = Tables.getcolumn(df, idx)
 function Base.getindex(df::DataFrame, name::AbstractString)
     return Series(polars_dataframe_get(df, _str(name)...))
 end
-Base.getindex(df::DataFrame, s::Symbol) = getindex(df, String(s))
+Base.getindex(df::DataFrame, s::Symbol) = getindex(df, _name(s))
 
 struct _NoDefault end
 # Sentinel rather than a `default = nothing` default value: `nothing` is itself a valid `default`
@@ -379,12 +379,12 @@ Base.print(io::IO, df::DataFrame) = show(io, MIME"text/plain"(), df)
 text polars casts each value to, if it can."""
 struct _TextColumn <: AbstractVector{Any}
     df::DataFrame
-    name::Symbol
+    name::String
 end
 Base.size(column::_TextColumn) = (size(column.df, 1),)
 function Base.getindex(column::_TextColumn, i::Int)
     checkbounds(column, i)
-    text = cast(_as_expr(Selectors.by_name(String(column.name))), String)
+    text = cast(_as_expr(Selectors.by_name(column.name)), String)
     return try
         _select_column(slice(column.df, i - 1, 1), text)[1]
     catch e
@@ -437,7 +437,7 @@ Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolu
 
 _TextTable(df::DataFrame) = _TextTable(df, _names_and_types(df)...)
 function _TextTable(df::DataFrame, names, types)
-    columns = AbstractVector[T === Any ? _TextColumn(df, Symbol(name)) : df[name] for (name, T) in zip(names, types)]
+    columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(names, types)]
     names = map(_symbol, names)
     return _TextTable(names, Tables.Schema(names, types; stored = true), columns)
 end

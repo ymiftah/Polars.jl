@@ -28,7 +28,7 @@ Base.getindex(df::DataFrame, row::Bool, columns::_Columns) = _rows(df, row, colu
 function Base.getindex(df::DataFrame, row::Integer, columns::_Columns)
     1 <= row <= size(df, 1) || throw(BoundsError(df, (row, :)))
     df = df[columns]
-    return NamedTuple(Symbol(name) => df[name][row] for name in names(df))
+    return NamedTuple(_symbol(name) => df[name][row] for name in names(df))
 end
 
 _rows(df, ::Colon, columns) = df[columns]

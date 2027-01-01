@@ -211,8 +211,8 @@ end
 @testset "a column that can't be read is shown as the text polars casts it to" begin
     # Such as a Datetime with a time zone, without TimeZones.jl. The tests load it, so the text of others.
     df = select(DataFrame((; x = [1.5, missing], l = [[1, 2], [3, 4]])), col("x"), Lists.to_array(col("l"), 2))
-    @test isequal(collect(Polars._TextColumn(df, :x)), ["1.5", missing])
-    @test collect(Polars._TextColumn(df, :l)) == ["(not readable)", "(not readable)"] # there is no such cast
+    @test isequal(collect(Polars._TextColumn(df, "x")), ["1.5", missing])
+    @test collect(Polars._TextColumn(df, "l")) == ["(not readable)", "(not readable)"] # there is no such cast
     # as part of a table, where the type of such a column is `Any`
     table = Polars._TextTable(df, names(df), [Any, Any])
     @test isequal([table[i, j] for i in 1:2, j in 1:2], ["1.5" "(not readable)"; missing "(not readable)"])
@@ -331,6 +331,12 @@ end
     @test collect(df["a\0b"]) == [1] && collect(df[1]) == [1]
     @test names(select(df, col("a\0b") + 1)) == ["a\0b"]
     @test collect(select(df, as_struct(col("a\0b"), col("c")) |> alias("s"))["s"])[1] == NamedTuple{(Symbol("a\U10ffff" * "b"), :c)}((1, 2))
+    # What Tables.jl calls the column is a name for it too.
+    row = NamedTuple{(Symbol("a\U10ffff" * "b"), :c)}((1, 2))
+    @test Tables.columntable(df) == map(value -> [value], row) && Tables.rowtable(df) == [row] && df[1, :] == row
+    @test collect(Tables.getcolumn(df, first(Tables.columnnames(df)))) == [1]
+    @test occursin("Int64", sprint(show, MIME"text/plain"(), df))
+    @test Polars._TextTable(df, names(df), [Any, Any])[1, 1] == "1" # as for a column that can't be read
 end
 
 @testset "types that polars doesn't have" begin
