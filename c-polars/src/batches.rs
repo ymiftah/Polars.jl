@@ -103,7 +103,7 @@ impl Batches {
     }
 
     /// The same, for a finalizer.
-    fn stop_if_possible(&self) {
+    pub(crate) fn stop_if_possible(&self) {
         // If a signal ends Julia, it may leave the code of its main thread anywhere, and run the finalizers there. So
         // this thread may hold the lock itself, in a `polars_batches_next` that never goes on. Nobody else has
         // it for long.
