@@ -20,9 +20,6 @@ function datetime(
         time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing,
         ambiguous::Union{AbstractString, ExprLike} = "raise"
     )
-    ambiguous isa ExprLike && return Dt.replace_time_zone(
-        datetime(year, month, day; hour, minute, second, microsecond, time_unit), time_zone; ambiguous
-    )
     year = _column_or_value(year)
     month = _column_or_value(month)
     day = _column_or_value(day)
@@ -30,10 +27,12 @@ function datetime(
     minute = _column_or_value(minute)
     second = _column_or_value(second)
     microsecond = _column_or_value(microsecond)
-    out = API.polars_expr_datetime(
-        year, month, day, hour, minute, second, microsecond, time_unit, _str(time_zone)..., _str(ambiguous)...
+    parts = (year, month, day, hour, minute, second, microsecond)
+    return Expr(
+        ambiguous isa ExprLike ?
+            API.polars_expr_datetime_with_ambiguous(parts..., time_unit, _str(time_zone)..., ambiguous) :
+            API.polars_expr_datetime(parts..., time_unit, _str(time_zone)..., _str(ambiguous)...)
     )
-    return Expr(out)
 end
 datetime(year, month, day, hour, minute = 0, second = 0, microsecond = 0; options...) =
     datetime(year, month, day; hour, minute, second, microsecond, options...)

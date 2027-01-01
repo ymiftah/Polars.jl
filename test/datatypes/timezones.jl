@@ -106,3 +106,8 @@ end
         @test names(select(DataFrame((; a = empty)), Selectors.datetime("us", "UTC"))) == ["a"]
     end
 end
+
+@testset "columns without a value, as without TimeZones.jl" begin
+    @test Polars.schema(DataFrame((; a = Union{}[], b = Missing[], c = Any[]))).types == (Missing, Missing, Missing)
+    @test Polars.schema(DataFrame((; a = Union{Missing, Union{}}[missing]))).types == (Missing,)
+end

@@ -74,3 +74,11 @@ end
     # a vector of numbers is still a column
     @test values_of(df, lit(UInt8[1, 2, 3])) == [1, 2, 3]
 end
+
+@testset "the bytes of a column as a value" begin
+    df = DataFrame((; b = [b"ab", b"c", missing]))
+    bytes = df["b"][1]
+    @test values_of(df, col("b") == [bytes]) |> skipmissing |> collect == [true, false]
+    @test values_of(filter(df, col("b") == [bytes]), col("b")) == [b"ab"]
+    @test isequal(values_of(df, fill_null(col("b"), [bytes])), [b"ab", b"c", b"ab"])
+end

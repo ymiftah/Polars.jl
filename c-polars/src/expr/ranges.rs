@@ -44,6 +44,39 @@ try_expr_fn!(
 );
 
 try_expr_fn!(
+    /// As `polars_expr_datetime`, with an expression for `ambiguous`.
+    polars_expr_datetime_with_ambiguous(
+        year: Expr,
+        month: Expr,
+        day: Expr,
+        hour: Expr,
+        minute: Expr,
+        second: Expr,
+        microsecond: Expr,
+        time_unit: polars_time_unit_t,
+        tz: *const u8,
+        tz_len: usize,
+        ambiguous: Expr,
+    ) => {
+        let time_unit = time_unit.to_time_unit()?;
+        let time_zone = read_time_zone(tz, tz_len)?;
+        let args = DatetimeArgs {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            microsecond,
+            time_unit,
+            time_zone,
+            ambiguous,
+        };
+        datetime(args)
+    }
+);
+
+try_expr_fn!(
     /// Component-wise `Duration` constructor (`pl.duration`).
     polars_expr_duration(
         weeks: Expr,

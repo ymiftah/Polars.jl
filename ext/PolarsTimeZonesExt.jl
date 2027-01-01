@@ -23,6 +23,7 @@ Polars._wirenonmissing(::Type{W}, x::ZonedDateTime) where {W <: WireZonedDateTim
 function Polars._wirecolumn(v::AbstractVector{T}) where {T <: Union{Missing, ZonedDateTime}}
     # One read per element, since `v` may be a `Series`.
     values = v isa Vector ? v : collect(v)
+    T === Union{} && return Missing[] # a subtype of everything
     T === Missing && return values
     i = findfirst(!ismissing, values)
     W = i === nothing ? Durations.ZonedTimestamp{Dates.Microsecond, :UTC} : _wirezoned(values[i])

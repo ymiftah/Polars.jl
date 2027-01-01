@@ -1133,6 +1133,23 @@ const struct polars_error_t *polars_expr_datetime_ranges(const struct polars_exp
                                                          uintptr_t tz_len,
                                                          const struct polars_expr_t **out);
 
+/**
+ * As `polars_expr_datetime`, with an expression for `ambiguous`.
+ */
+const struct polars_error_t *polars_expr_datetime_with_ambiguous(
+    const struct polars_expr_t *year,
+    const struct polars_expr_t *month,
+    const struct polars_expr_t *day,
+    const struct polars_expr_t *hour,
+    const struct polars_expr_t *minute,
+    const struct polars_expr_t *second,
+    const struct polars_expr_t *microsecond,
+    enum polars_time_unit_t time_unit,
+    const uint8_t *tz,
+    uintptr_t tz_len,
+    const struct polars_expr_t *ambiguous,
+    const struct polars_expr_t **out);
+
 const struct polars_expr_t *polars_expr_degrees(const struct polars_expr_t *expr);
 
 void polars_expr_destroy(const struct polars_expr_t *expr);

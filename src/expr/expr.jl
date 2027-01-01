@@ -314,7 +314,8 @@ combined with, as in Python. So `col("x") + 1` leaves an `Int8` column an `Int8`
 such as `Int16(1)`.
 
 Note: a vector is a column of its values, and a [`Series`](@ref) one that keeps its name. Only the bytes `b"ab"` are a
-single value, and a `NamedTuple` is a struct.
+single value, and a `NamedTuple` is a struct. For the bytes that a column gives, a `Vector{UInt8}`, put them into a vector:
+`col("data") == [bytes]`.
 """
 lit(v; dtype = nothing) = dtype === nothing ? convert(Expr, v) : cast(convert(Expr, v), dtype)
 lit(v, dtype) = lit(v; dtype)

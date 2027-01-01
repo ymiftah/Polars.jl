@@ -634,6 +634,7 @@ select(df_struct, col("x") |> prefix_fields("p_"))
 ```@docs
 cast
 cast_datetime
+Polars.Datetime
 cast_duration
 cast_decimal
 cast_categorical
@@ -641,7 +642,7 @@ cast_enum
 Base.reinterpret
 ```
 
-`cast` handles numbers (`Int128` and `UInt128` too), `Bool`, `String`, `Vector{UInt8}`, `Date`, `Time`, `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)), and vectors and named tuples of these, for lists and structs. Use `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, and `cast_enum` when passing explicit Polars dtype parameters:
+`cast` handles numbers (`Int128` and `UInt128` too), `Bool`, `String`, `Vector{UInt8}`, `Date`, `Time`, `DateTime`, `Dates.Nanosecond`, `Dates.Microsecond`, `Dates.Millisecond`, `Decimal{P, S}` of DataDecimals.jl (see [Decimals](@ref)), vectors and named tuples of these, for lists and structs, and [`Polars.Datetime`](@ref) for a `Datetime` with another unit or a time zone. Use `cast_datetime`, `cast_duration`, `cast_decimal`, `cast_categorical`, and `cast_enum` when passing explicit Polars dtype parameters:
 
 A value that can't be cast raises an error. With `strict = false`, it becomes `missing`:
 

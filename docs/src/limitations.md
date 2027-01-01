@@ -107,7 +107,6 @@ Load one of the two with `import`, as in `using Polars; import DataFrames`, and 
 
 - Some optional Cargo features of upstream Polars are not enabled in the default build. If you hit an `"activate 'X' feature"` error, please open an issue.
 - No Julia value makes an `Array` (fixed-size list) column directly: use `Lists.to_array` or `concat_arr`. A vector of the values of an `@enum` makes an `Enum` column, and so does [`cast_enum`](@ref). Its values are `String`s when they are read into Julia.
-- The `schema` of a [`DataFrame`](@ref) takes Julia types, which can't say the time zone or the unit of a `Datetime`. Cast these columns afterwards, with [`cast_datetime`](@ref) or `Dt.replace_time_zone`.
 
 ## Performance notes
 

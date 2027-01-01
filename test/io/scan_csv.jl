@@ -372,15 +372,19 @@ end
         # fewer names than columns: the others keep theirs
         @test names(read_csv(path; new_columns = ["category", "kcal"])) == ["category", "kcal", "fats_g", "sugars_g"]
         @test names(read_csv(path; new_columns = String[])) == ["category", "calories", "fats_g", "sugars_g"]
-        @test_throws PolarsError read_csv(path; new_columns = ["category", "calories", "c3", "c4", "c5"])
+        @test_throws ArgumentError read_csv(path; new_columns = ["category", "calories", "c3", "c4", "c5"])
+        @test_throws PolarsError collect(scan_csv(path; new_columns = ["category", "calories", "c3", "c4", "c5"]))
     end
     csv_file(text) = (path = tempname(); write(path, text); path)
     path = csv_file("0,0\n1,2,3,4\n")
     df = read_csv(path; has_header = false, new_columns = ["x", "y", "z", "t"])
     @test names(df) == ["x", "y", "z", "t"]
     @test isequal(column_values(df), [[0, 1], [0, 2], [missing, 3], [missing, 4]])
-    df = read_csv(csv_file("1,2,3\n"); has_header = false, new_columns = ["é", "日本"], row_index_name = "i")
-    @test names(df) == ["i", "é", "日本", "column_3"]
+    # `read_csv` names the columns of the result, and `scan_csv` those of the file, as in Python
+    options = (; has_header = false, new_columns = ["é", "日本"], row_index_name = "i")
+    path = csv_file("1,2,3\n")
+    @test names(read_csv(path; options...)) == ["é", "日本", "column_2", "column_3"]
+    @test names(collect(scan_csv(path; options...))) == ["i", "é", "日本", "column_3"]
     @test_throws PolarsError collect(scan_csv("/non-existent"; new_columns = ["a", "b"]))
 end
 

@@ -1327,6 +1327,17 @@ function polars_expr_datetime_ranges(start, _end, interval, interval_len, closed
     return out[]
 end
 
+"""
+    polars_expr_datetime_with_ambiguous(year, month, day, hour, minute, second, microsecond, time_unit, tz, tz_len, ambiguous)
+
+As [`polars_expr_datetime`](@ref), with an expression for `ambiguous`.
+"""
+function polars_expr_datetime_with_ambiguous(year, month, day, hour, minute, second, microsecond, time_unit, tz, tz_len, ambiguous)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_datetime_with_ambiguous(year::Ptr{polars_expr_t}, month::Ptr{polars_expr_t}, day::Ptr{polars_expr_t}, hour::Ptr{polars_expr_t}, minute::Ptr{polars_expr_t}, second::Ptr{polars_expr_t}, microsecond::Ptr{polars_expr_t}, time_unit::polars_time_unit_t, tz::Ptr{UInt8}, tz_len::Csize_t, ambiguous::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_expr_degrees(expr)
     return @ccall gc_safe = true libpolars.polars_expr_degrees(expr::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end

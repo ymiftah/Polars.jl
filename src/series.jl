@@ -161,6 +161,9 @@ out `NaN` too, and without any value all but `sum`, `prod`, `any` and `all` give
 and `findmin` give the value and its position.
 `quantile` takes a vector for `q` too.
 
+Note: `sum` and `prod` of integers are an `Int64` or a `UInt64`, as in Julia, while the expressions keep an `Int32` or
+`UInt32` column as it is, and can overflow.
+
 Note: for a `Vector` of Julia, a missing value makes the result `missing`, and `quantile` interpolates, as
 `method = :linear` does here. That is still so for `sum(collect(series))`. The functions with a function as their first
 argument, such as `count(ismissing, series)` or `sum(abs, series)`, are those of Julia, and get the missing values too.
