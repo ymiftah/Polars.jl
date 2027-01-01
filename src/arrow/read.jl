@@ -374,14 +374,14 @@ reader (see `_bulk_readable`), in which case the whole column goes through per-e
 Always copies: each list row must be its own `Vector`, and a struct row is assembled from its
 separate child columns.
 """
-function _read_nested(series::Series)
+function _read_nested(series::Series{T}) where {T}
     schema = polars_series_schema(series)
     # Everything below borrows from both structures, hence the releases in `finally`.
     return try
         _bulk_readable(schema) || return nothing
         h = _export_carray(series)
         try
-            return _read_tree(schema, h.carray)
+            return _read_tree(nomissing(T), schema, h.carray)
         finally
             release!(h)
         end
@@ -405,22 +405,26 @@ function _bulk_readable(schema::CArrowSchema)
 end
 
 """
-    _read_tree(schema::CArrowSchema, ca::CArrowArray)::Vector
+    _read_tree(T::Type, schema::CArrowSchema, ca::CArrowArray)::Vector
 
 Reads an exported array of any `_bulk_readable` schema, recursively. As everywhere in this file, the
 element type of the result allows `missing` only if this level has nulls.
+
+`T` is what `parse_format(schema)` gives, without `Missing`. The type of a `Series` has it for all levels, so
+the compiler knows those of the children. To make them again from the schema, or any type with a `Union` in
+it at run time, takes microseconds each, which is more than reading a few rows does.
 """
-function _read_tree(schema::CArrowSchema, ca::CArrowArray)
+function _read_tree(::Type{T}, schema::CArrowSchema, ca::CArrowArray) where {T}
     fmt = unsafe_string(schema.format)
     if fmt == "+l"
-        return _read_list(Int32, schema, ca)
+        return _read_list(Int32, T, schema, ca)
     elseif fmt == "+L"
-        return _read_list(Int64, schema, ca)
+        return _read_list(Int64, T, schema, ca)
     elseif startswith(fmt, "+w:")
-        return _read_array(parse(Int, fmt[4:end]), schema, ca)
+        return _read_array(parse(Int, fmt[4:end]), T, schema, ca)
     elseif fmt == "+s"
-        NT = nomissing(parse_format(schema))
-        return _read_struct(NT, Tuple(_read_children(schema, ca, Int(ca.offset), Int(ca.length))), ca)
+        columns = ntuple(i -> _read_child(fieldtype(T, i), schema, ca, i, Int(ca.offset), Int(ca.length)), Val(fieldcount(T)))
+        return _read_struct(T, columns, ca)
     elseif fmt == "n" # has no buffers at all, not even a validity bitmap
         return Vector{Missing}(missing, Int(ca.length))
     end
@@ -429,17 +433,16 @@ function _read_tree(schema::CArrowSchema, ca::CArrowArray)
 end
 
 """
-Rows `first + 1` to `first + n` of every child column of a List or Struct array, each with exactly the
-element type `parse_format` declares for it. The rest isn't read, since the array may be a small part of
-one that has many more. The type always allows `missing`, since the schema alone cannot say whether there
-are nulls, while the data as read may not have any; `Vector` being invariant, a row built from the
+Rows `first + 1` to `first + n` of child column `i` of a List or Struct array, with exactly the element type
+`T`, which is the one that `parse_format` declares for it. The rest isn't read, since the array may be a small
+part of one that has many more. The type always allows `missing`, since the schema alone cannot say whether
+there are nulls, while the data as read may not have any; `Vector` being invariant, a row built from the
 narrower data would not be an instance of the `Series`' own element type.
 """
-function _read_children(schema::CArrowSchema, ca::CArrowArray, first::Int, n::Int)
-    return map(enumerate(_children(schema))) do (i, child_schema)
-        data = _read_tree(child_schema, _rows(unsafe_load(unsafe_load(ca.children, i)), first, n))
-        convert(Vector{parse_format(child_schema)}, data)
-    end
+function _read_child(::Type{T}, schema::CArrowSchema, ca::CArrowArray, i::Int, first::Int, n::Int) where {T}
+    child = unsafe_load(unsafe_load(schema.children, i))
+    data = _read_tree(nomissing(T), child, _rows(unsafe_load(unsafe_load(ca.children, i)), first, n))
+    return data isa Vector{T} ? data : convert(Vector{T}, data)
 end
 
 """
@@ -452,13 +455,13 @@ _rows(ca::CArrowArray, first::Int, n::Int) = CArrowArray(
 )
 
 """Arrow's List/LargeList: row `i` is `data[offsets[i]:offsets[i + 1]]`, end excluded, 0-based."""
-function _read_list(::Type{OffT}, schema::CArrowSchema, ca::CArrowArray) where {OffT}
+function _read_list(::Type{OffT}, ::Type{T}, schema::CArrowSchema, ca::CArrowArray) where {OffT, T <: Vector}
     # An empty array may come without any offsets.
-    ca.length == 0 && return Vector{parse_format(only(_children(schema)))}[]
+    ca.length == 0 && return T[]
     offsets = Ptr{OffT}(unsafe_load(ca.buffers, 2)) + Int(ca.offset) * sizeof(OffT)
     first = Int(unsafe_load(offsets))
     n = Int(unsafe_load(offsets, Int(ca.length) + 1)) - first
-    return _read_list_rows(offsets, first, only(_read_children(schema, ca, first, n)), ca)
+    return _read_list_rows(offsets, first, _read_child(eltype(T), schema, ca, 1, first, n), ca)
 end
 function _read_list_rows(offsets::Ptr, first::Int, data::Vector{T}, ca::CArrowArray) where {T}
     return _read_rows(Vector{T}, ca) do i
@@ -467,8 +470,8 @@ function _read_list_rows(offsets::Ptr, first::Int, data::Vector{T}, ca::CArrowAr
 end
 
 """Arrow's FixedSizeList: row `i` is the `width` values that follow those of the rows before it."""
-function _read_array(width::Int, schema::CArrowSchema, ca::CArrowArray)
-    values = only(_read_children(schema, ca, Int(ca.offset) * width, Int(ca.length) * width))
+function _read_array(width::Int, ::Type{T}, schema::CArrowSchema, ca::CArrowArray) where {T <: Vector}
+    values = _read_child(eltype(T), schema, ca, 1, Int(ca.offset) * width, Int(ca.length) * width)
     return _read_array_rows(width, values, ca)
 end
 _read_array_rows(width::Int, values::Vector{T}, ca::CArrowArray) where {T} =
