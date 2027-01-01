@@ -88,8 +88,8 @@ Writes a dataframe to an Arrow IPC (Feather) file, or to an `IO`. The frame can 
   (ignored/rejected for the others).
 - `record_batch_size`: number of rows per record batch (default: polars' own default).
 
-For the `path::AbstractString` method, a path containing `"://"` (e.g. `"s3://bucket/out.arrow"`) is
-rejected with an error pointing at [`sink_ipc`](@ref) instead of silently writing a local file.
+The `path::AbstractString` method is the same as [`sink_ipc`](@ref), and has all of its keywords. The path can also be one
+in cloud storage, like `"s3://bucket/out.arrow"`.
 """
 function write_ipc(
         io::IO, df::DataFrame;
@@ -108,24 +108,8 @@ function write_ipc(
         polars_dataframe_write_ipc(df, user, callback, compression, Nullable(compression_level), C_NULL)
     end
 end
-function write_ipc(
-        p::AbstractString, df::DataFrame;
-        compression::OptionName = :uncompressed,
-        compression_level::Union{Nothing, Integer} = nothing,
-        record_batch_size::Union{Nothing, Integer} = nothing
-    )
-    _check_local(p, "write_ipc", "; use sink_ipc for cloud URIs")
-    return _overwriting(p) do p
-        # A pipe or a device. The sink would hang on a pipe.
-        ispath(p) && return open(io -> write_ipc(io, df; compression, compression_level, record_batch_size), p, "w")
-        # For the same SystemError as from the other writers, if there can't be a file. It is removed again
-        # because the sink would write to another one first, to replace it.
-        close(open(p, "w"))
-        rm(p)
-        # Unlike the writer, the sink makes record batches of a good size out of the chunks of `df`.
-        sink_ipc(df, p; compression, compression_level, record_batch_size)
-    end
-end
+# Unlike the writer, the sink makes record batches of a good size out of the chunks of `df`.
+write_ipc(path::AbstractString, df::DataFrame; kwargs...) = _write_file(write_ipc, sink_ipc, path, df; kwargs...)
 write_ipc(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ipc(target, df; options...) # as in Python
 
 """

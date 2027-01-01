@@ -138,7 +138,8 @@ end
     @test values_of(both, is_in(col("x"), implode(col("o")))) == [true, false, false, true]
 
     # py-polars: datatypes/test_struct.py::test_leaf_list_eq_19613
-    @test DataFrame((; a = [1])) != DataFrame((; a = [(a = 1,)]))
+    @test DataFrame((; a = [1])) != DataFrame((; a = [[1]]))
+    @test DataFrame((; a = [(a = 1,)])) != DataFrame((; a = [(a = 1, b = 1)]))
 
     # py-polars: datatypes/test_struct.py::test_struct_cast_string_multiple_chunks_21650
     df = DataFrame((; a = [(a = 1, b = 2)]))

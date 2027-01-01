@@ -439,6 +439,7 @@ arctan2(a::ColId, b::Union{ColId, Real}) = arctan2(_as_expr(a), _column_or_value
 """
     shift(expr::Polars.Expr, n=1; fill_value=nothing)::Polars.Expr
     shift(n=1; fill_value=nothing)
+    shift(series::Series, n=1; fill_value=nothing)::Series
 
 Shift the values by `n` rows, down or, if `n` is negative, up. The rows this vacates are `missing`, or
 `fill_value` if there is one. `n` can also be an expression or the name of a column with a single value, and
@@ -453,6 +454,7 @@ shift(expr::ExprLike, n = 1; fill_value = nothing) = fill_value === nothing ?
 """
     pct_change(expr::Polars.Expr, n=1)::Polars.Expr
     pct_change(n=1)
+    pct_change(series::Series, n=1)::Series
 
 Computes the percentage change (as a fraction) between each value and the one `n` rows before it.
 """
@@ -894,16 +896,16 @@ Without any `partition_by`, the whole frame is one group.
 """
 function over(
         expr::ExprLike, partitions...;
-        partition_by = partitions,
+        partition_by = nothing,
         mapping_strategy::OptionName = :group_to_rows,
         order_by = nothing,
         rev::Bool = false,
         descending::Bool = rev,
         nulls_last::Bool = false
     )
-    partition_by === partitions || isempty(partitions) ||
+    partition_by === nothing || isempty(partitions) ||
         throw(ArgumentError("over: give `partition_by` with its name or without it, not both"))
-    partition_by = _expr_vector((partition_by,))
+    partition_by = _expr_vector(partition_by === nothing ? partitions : (partition_by,))
     if order_by isa Union{AbstractVector, Tuple}
         # What polars does itself for several.
         order_by = length(order_by) == 1 ? only(order_by) : as_struct(order_by...)

@@ -111,10 +111,10 @@ export skew
 
 @wrap_expr_method kurtosis(expr::Expr; fisher::Bool = true, bias::Bool = true) polars_expr_kurtosis "Compute the kurtosis (Fisher or Pearson) of the values.\n\nKurtosis is the fourth central moment divided by the square of the variance. If `fisher` is `true` (default), `3.0` is subtracted from the result so that a normal distribution gives `0.0`; if `false`, Pearson's definition is used (`3.0` for a normal distribution). If `bias` is `false`, the calculation is corrected for statistical bias.\n\nA constant (zero-variance) input gives `NaN`, not an error.\n\nWith StatsBase.jl loaded, the bare `kurtosis(expr)`/`skewness(expr)` also work." curried = true
 
-@wrap_expr_method top_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_top_k "Returns the `k` largest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters)." curried = true
+@wrap_expr_method top_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_top_k "Returns the `k` largest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). Instead of `expr`, it can also be a `Series`, with a `Series` as the result." curried = true
 export top_k
 
-@wrap_expr_method bottom_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_bottom_k "Returns the `k` smallest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). The complement of [`top_k`](@ref)." curried = true
+@wrap_expr_method bottom_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_bottom_k "Returns the `k` smallest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). The complement of [`top_k`](@ref). Instead of `expr`, it can also be a `Series`." curried = true
 export bottom_k
 
 """
@@ -272,7 +272,10 @@ end
 rank(expr::ExprLike, method::OptionName; options...) = rank(expr; method, options...)
 rank(; options...) = expr -> rank(expr; options...)
 rank(method::OptionName; options...) = rank(; method, options...)
-rank(series::Series, method...; options...) = _select_column(series, rank(nth(0), method...; options...))
+# Without these, a `Series` would be taken for the first argument of the piped form, and the result would be a function.
+for f in (:rank, :shift, :pct_change, :top_k, :bottom_k)
+    @eval $f(series::Series, args...; options...) = _select_column(series, $f(nth(0), args...; options...))
+end
 
 export rank
 

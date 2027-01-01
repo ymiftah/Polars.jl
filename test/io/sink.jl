@@ -188,16 +188,16 @@ end
         sink(df, uri)
         @test collect(scan(uri)) == df
     end
+    for (write_, read_) in ((write_parquet, read_parquet), (write_csv, read_csv), (write_ipc, read_ipc), (write_ndjson, read_ndjson))
+        write_(uri, df)
+        @test read_(uri) == df
+    end
     write_parquet(uri, df)
-    @test read_parquet(uri) == df
     @test Polars._exists(Polars._local_path(uri))
     # As for a path, a write that fails leaves the old file as it was.
     @test_throws PolarsError write_parquet(uri, DataFrame((; x = [1])); compression = :zstd, compression_level = 1000)
     @test read_parquet(uri) == df
-    # documented: these write local paths only
-    for write_ in (write_csv, write_ipc)
-        @test_throws ErrorException write_(uri, df)
-    end
+    @test_throws ErrorException write_json(uri, df) # documented: only local paths
 
     cd(mktempdir()) do
         for (scan, sink) in scans

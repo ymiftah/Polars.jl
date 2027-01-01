@@ -26,20 +26,18 @@ end
     @test !isdir(joinpath(dir, "s3:"))
 end
 
-@testset "write_ndjson rejects cloud URIs instead of silently writing a local file" begin
+@testset "write_ndjson takes cloud URIs for the cloud, not for a local file" begin
     df = DataFrame((; x = [1, 2, 3]))
     dir = mktempdir()
 
-    err = nothing
     cd(dir) do
-        try
-            write_ndjson("s3://some-bucket/out.jsonl", df)
-        catch e
-            err = e
-        end
+        # Nobody listens there, so this fails without leaving the machine.
+        options = Dict(
+            "aws_endpoint_url" => "http://127.0.0.1:9", "aws_allow_http" => "true", "aws_region" => "us-east-1",
+            "aws_access_key_id" => "a", "aws_secret_access_key" => "b", "max_retries" => "0",
+        )
+        @test_throws PolarsError write_ndjson("s3://some-bucket/out.jsonl", df; storage_options = options)
     end
-    @test err !== nothing
-    @test occursin("sink_ndjson", sprint(showerror, err))
     @test isempty(readdir(dir))
     @test !isdir(joinpath(dir, "s3:"))
 

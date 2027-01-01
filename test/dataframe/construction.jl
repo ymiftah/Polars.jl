@@ -467,8 +467,10 @@ end
     # What isn't a value at all is still an error.
     @test_throws "use `missing` for a null" text([1, nothing])
     @test_throws ArgumentError text([1, sin])
-    # Without another option, it is a column.
-    @test names(DataFrame(; a = [1, 2], strict = false)) == ["a", "strict"]
+    # With columns as keywords too: a single `Bool` can only be the option.
+    @test names(DataFrame(; a = [1, 2], strict = false)) == ["a"]
+    @test collect(DataFrame(; a = [1, "x"], strict = false)["a"]) == ["1", "x"]
+    @test names(DataFrame(; a = [1, 2], strict = [true, false])) == ["a", "strict"]
 end
 
 @testset "a vector of pairs whose type doesn't say what they are" begin

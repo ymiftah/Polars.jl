@@ -291,7 +291,7 @@ df = DataFrame((; name = ["ada", missing, "grace"]))
 select(df, col("name") |> map_elements(uppercasefirst; return_type = String))
 ```
 """
-function map_elements(f, expr; return_type::Union{Type, Nothing} = nothing, skip_nulls::Bool = true)
+function map_elements(f, expr; return_type::Union{_DType, Nothing} = nothing, skip_nulls::Bool = true)
     on_batch(series) = _map_series(f, series, return_type, skip_nulls)
     return map_batches(on_batch, expr; return_type, elementwise = true)
 end
@@ -328,14 +328,16 @@ function _map_series(f, series, ::Nothing, skip_nulls)
     return allequal(eltype.(blocks)) ? reduce(vcat, blocks) : [value for block in blocks for value in block]
 end
 
+_map_series(f, series, type::Datetime, skip_nulls) =
+    _select_column(Series("x", _map_series(f, series, nothing, skip_nulls)), cast(nth(0), type))
+
 """`T`, in which every value can be missing, also those in a list or a field of a struct."""
-_with_missings(::Type{T}) where {T} = Union{Missing, T}
-_with_missings(::Type{Missing}) = Missing
-_with_missings(::Type{Union{Missing, T}}) where {T} = _with_missings(T)
-_with_missings(::Type{Vector{UInt8}}) = Union{Missing, Vector{UInt8}}
-_with_missings(::Type{Vector{T}}) where {T} = Union{Missing, Vector{_with_missings(T)}}
-_with_missings(::Type{NamedTuple{names, Types}}) where {names, Types} =
-    Union{Missing, NamedTuple{names, Tuple{map(_with_missings, fieldtypes(Types))...}}}
+function _with_missings(T::Type)
+    T = nonmissingtype(T)
+    T <: Vector && T !== Vector{UInt8} && isconcretetype(T) && (T = Vector{_with_missings(eltype(T))})
+    T <: NamedTuple && isconcretetype(T) && (T = NamedTuple{fieldnames(T), Tuple{map(_with_missings, fieldtypes(T))...}})
+    return Union{Missing, T}
+end
 
 _blocks(series) = Iterators.partition(1:length(series), MAP_BLOCK)
 

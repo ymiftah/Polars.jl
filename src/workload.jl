@@ -5,7 +5,7 @@ of them.
 function _workload()
     df = DataFrame(
         (;
-            a = [1, 2, 3], b = ["x", "y", "z"], c = [1.5, missing, 2.5], d = [true, false, true],
+            a = [1, 2, 3], i = [1, missing, 3], s = ["x", missing, "z"], b = ["x", "y", "z"], c = [1.5, missing, 2.5], d = [true, false, true],
             t = [Dates.DateTime(2024), missing, Dates.DateTime(2025)], l = [[1], [2, 3], Int[]],
             day = [Dates.Date(2024), Dates.Date(2025), missing],
         )
@@ -13,7 +13,8 @@ function _workload()
     shown(df) = show(IOContext(devnull, :limit => true), MIME"text/plain"(), df)
     shown(df)
     foreach(collect, (df[name] for name in names(df)))
-    df[1, "a"], df["b"][1], df["c"][1], Tables.schema(df)
+    df[1, "a"], df["b"][1], df["c"][1], Tables.schema(df), df[1:2, :]
+    df["a"] .* 2, df["c"] .+ 1.5, sum(df["a"]), Series("a", [1, 2])
 
     for T in (Int8, Int16, Int32, UInt8, UInt16, UInt32, UInt64, Float32)
         types = select(df, cast(col("a"), T), alias(cast(col("c"), T), "c"))
@@ -30,6 +31,7 @@ function _workload()
     head(sort(filter(df, a > 1), "a"), 2)
     leftjoin(df, select(df, "a", "b"), "a"), innerjoin(df, select(df, "a", "b"), "a")
     describe(df)
+    pivot(unpivot(select(df, "b", "a"), ["a"]; index = ["b"]), "variable"; index = ["b"], values = ["value"])
     agg(rolling(df[1:1, ["a", "t"]], "t"; period = "1d"), sum(a)), agg(group_by_dynamic(df[1:1, ["a", "t"]], "t"; every = "1mo"), sum(a))
 
     mktempdir() do dir

@@ -236,8 +236,11 @@ read_ndjson("events.ndjson"; schema_overrides = ["at" => Polars.Datetime(:ms, "U
 struct Datetime
     time_unit::Symbol
     time_zone::Union{Nothing, String}
-    Datetime(time_unit::OptionName, time_zone::Union{Nothing, AbstractString} = nothing) =
-        new(Symbol(time_unit), time_zone === nothing ? nothing : String(time_zone))
+    function Datetime(time_unit::OptionName, time_zone::Union{Nothing, AbstractString} = nothing)
+        Symbol(time_unit) in (:ms, :us, :ns) ||
+            throw(ArgumentError("unknown time_unit $(repr(time_unit)): use one of :ms, :us, :ns"))
+        return new(Symbol(time_unit), time_zone === nothing ? nothing : String(time_zone))
+    end
 end
 Datetime(; time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing) = Datetime(time_unit, time_zone)
 

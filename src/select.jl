@@ -156,6 +156,7 @@ Note: `filter(df, !(predicate))` isn't the same, as it also leaves out the rows 
 remove(df, col("status") == "deleted")
 ```
 """
+remove(df::Union{DataFrame, LazyFrame}) = head(df, 0) # as in Python, where a row matches if no condition is false
 remove(df::Union{DataFrame, LazyFrame}, exprs...) = _filter(df, ne_missing(_all_of(_expr_args(exprs); name = "remove"), true))
 remove(predicate::Union{ExprLike, ColId, AbstractVector}, more...) = df -> remove(df, predicate, more...)
 

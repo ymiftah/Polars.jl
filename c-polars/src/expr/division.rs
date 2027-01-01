@@ -51,13 +51,18 @@ where
     let rounded_down = rounded_down.unpack::<T>()?.rechunk();
     let (a, b) = (a.unpack::<T>()?.rechunk(), b.unpack::<T>()?.rechunk());
     let down = rounded_down.downcast_as_array();
-    let (a, b) = (a.downcast_as_array().values(), b.downcast_as_array().values());
+    let (a, b) = (
+        a.downcast_as_array().values(),
+        b.downcast_as_array().values(),
+    );
     let rows = down.values().iter();
     let values: Vec<_> = match (a.as_slice(), b.as_slice()) {
         (&[a], &[b]) => rows.map(|&x| correct(x, a, b)).collect(),
         (a, &[b]) => rows.zip(a).map(|(&x, &a)| correct(x, a, b)).collect(),
         (&[a], b) => rows.zip(b).map(|(&x, &b)| correct(x, a, b)).collect(),
-        (a, b) => (rows.zip(a).zip(b)).map(|((&x, &a), &b)| correct(x, a, b)).collect(),
+        (a, b) => (rows.zip(a).zip(b))
+            .map(|((&x, &a), &b)| correct(x, a, b))
+            .collect(),
     };
     // polars has made a null of every row with a null or with a division by zero.
     let values = T::Array::from_vec(values).with_validity_typed(down.validity().cloned());
@@ -84,7 +89,9 @@ macro_rules! toward_zero {
                     DataType::Int128 => corrected!(Int128Type),
                     DataType::Float32 => corrected!(Float32Type),
                     DataType::Float64 => corrected!(Float64Type),
-                    dtype if dtype.is_unsigned_integer() || dtype.is_null() => Ok(down.clone()),
+                    dtype if dtype.is_unsigned_integer() => Ok(down.clone()),
+                    // Null and a period, for example.
+                    _ if down.null_count() == down.len() => Ok(down.clone()),
                     dtype => polars_bail!(
                         InvalidOperation: "a division with a remainder isn't supported for dtype `{dtype}`"
                     ),
@@ -92,7 +99,13 @@ macro_rules! toward_zero {
                 Ok(out.with_name(a.name().clone()).into_column())
             },
             [$a, $b, rounded_down],
-            |_, fields| Ok(Field::new(fields[0].name().clone(), fields[2].dtype().clone())),
+            // The type of literals on both sides is still open here, and polars panics if it stays so. It doesn't know
+            // that of a Boolean and a literal like 2.5 at all.
+            |_, fields| {
+                let dtype = fields[2].dtype().clone();
+                let dtype = dtype.materialize_unknown(false).unwrap_or(DataType::Float64);
+                Ok(Field::new(fields[0].name().clone(), dtype))
+            },
         );
         if let Expr::AnonymousFunction { fmt_str, .. } = &mut expr {
             **fmt_str = PlSmallStr::from_static($name);

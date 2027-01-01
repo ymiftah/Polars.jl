@@ -177,7 +177,7 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
                 "`round` and `trunc`, have no piped form with arguments: write `round(expr, 2)`, not `expr |> round(2)`."
         )
     end
-    nameof(f) === :promote_valuetype && isempty(argtypes) && # which `replace(pair)` of `Base` calls
+    f isa Function && nameof(f) === :promote_valuetype && isempty(argtypes) && # which `replace(pair)` of `Base` calls
         return print(io, "\n\n`replace` has no piped form, as it is a function of Julia. For an expression, write `replace(expr, old => new)`.")
     if f === Base.time && !isempty(argtypes) && !any(_is_polars_type, argtypes)
         call = exc.args isa Tuple ? join(map(_short, exc.args), ", ") : "9, 30"
