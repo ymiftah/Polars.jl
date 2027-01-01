@@ -83,10 +83,16 @@ are safe to share across Julia tasks/threads without external synchronization â€
 task/thread its own handle (`clone()` a `LazyFrame` to fan a query out), or synchronize access
 yourself.
 
-The only lock of this package's own guards `LIVE_BORROWED_ARRAYS` (`src/arrow/read.jl`), the registry
-of polars buffers that a zero-copy Julia `Vector` still points into. Going the other way, Arrow.jl
-keeps the buffers it exports alive and has a registry and lock of its own. Both protect that
+The locks of this package's own guard its registries: `LIVE_BORROWED_ARRAYS` (`src/arrow/read.jl`), the
+polars buffers that a zero-copy Julia `Vector` still points into, `LIVE_UDFS` (`src/expr/udf.jl`), the
+functions that an expression may still call, and the state of each `collect_batches`. Going the other way,
+Arrow.jl keeps the buffers it exports alive and has a registry and lock of its own. All protect that
 bookkeeping only, not query data.
+
+Finalizers take these locks too. That can't deadlock with a thread that allocates while it holds one: Julia
+runs no finalizer on a thread that holds a `ReentrantLock` or a `SpinLock` (both call
+`GC.disable_finalizers()`), and a thread that waits for a `SpinLock` stops for the garbage collection of
+another. So don't guard such a registry with a lock of another kind.
 
 polars drops an exported array on whichever thread happens to hold the last reference, which calls a
 Julia release callback there. Arrow.jl's documentation warns that such a callback on a thread Julia

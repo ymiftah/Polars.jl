@@ -50,7 +50,11 @@ elide it, letting `h` -- and the buffers it owns -- be collected and released wh
 entirely.
 """
 const LIVE_BORROWED_ARRAYS = IdDict{ExportedArray, Nothing}()
-"Guards `LIVE_BORROWED_ARRAYS` against concurrent root/unroot from separate Julia tasks."
+"""
+Guards `LIVE_BORROWED_ARRAYS` against concurrent root/unroot from separate Julia tasks. That a task can take
+it twice doesn't let `_Unborrow` change the table under a task that is changing it: Julia runs no finalizer
+on a thread that holds a lock.
+"""
 const LIVE_BORROWED_ARRAYS_LOCK = ReentrantLock()
 
 """
