@@ -94,6 +94,9 @@ Base.convert(::Type{Expr}, x::Enum) = convert(Expr, string(x)) # as `cast_enum` 
 Base.convert(::Type{Expr}, c::AbstractChar) = convert(Expr, string(c)) # as a column of them is sent
 Base.convert(::Type{Expr}, v::AbstractVector) = convert(Expr, DataFrame((; literal = collect(v)))[:literal])
 Base.convert(::Type{Expr}, series::Series) = Expr(API.polars_expr_lit_series(series))
+# A single value of a type that polars has no literal for: bytes as in `b"ab"`, and a struct.
+Base.convert(::Type{Expr}, x::Union{Base.CodeUnits{UInt8}, NamedTuple}) =
+    Expr(API.polars_expr_literal_scalar(DataFrame((; literal = [x]))[:literal]))
 
 # Date/Time/DateTime literals: there is no C function for them, so these compose the existing integer-literal + cast primitives instead, from the
 # integers polars itself stores these types as.
@@ -246,19 +249,20 @@ _verb_operand(x) = _operand(x)
 _verb_operand(x::Bool) = _as_expr(x) # a mistake: that of `"a" == 1` for `col("a") == 1`
 
 """
-    nth(n::Integer...)::Polars.Expr
-    nth(ns::AbstractVector{<:Integer})::Polars.Expr
+    nth(n::Integer...; strict::Bool=true)::Polars.Expr
+    nth(ns::AbstractVector{<:Integer}; strict::Bool=true)::Polars.Expr
 
 Returns an expression referencing the nth column in a dataframe, or several of them.
 `n` counts from 0: `nth(0)` is the first column. Negative numbers reference columns starting from the
-end: `nth(-1)` is the last one.
+end: `nth(-1)` is the last one. If `strict` is `false`, one that the dataframe doesn't have is left out instead of an
+error.
 
 Note: brackets count from 1, as everywhere in Julia, so `df[:, 1]` is the column of `nth(0)`. Before
 Polars.jl 0.11, `nth` counted from 1 as well.
 """
-nth(n::Integer) = Expr(polars_expr_nth(n))
-nth(n::Integer, m::Integer, others::Integer...) = nth([n, m, others...])
-nth(ns::AbstractVector{<:Integer}) = convert(Expr, Selectors.by_index(ns...))
+nth(n::Integer; strict::Bool = true) = strict ? Expr(polars_expr_nth(n)) : nth([n]; strict)
+nth(n::Integer, m::Integer, others::Integer...; strict::Bool = true) = nth([n, m, others...]; strict)
+nth(ns::AbstractVector{<:Integer}; strict::Bool = true) = convert(Expr, Selectors.by_index(ns; strict))
 
 """
     element()::Polars.Expr
@@ -309,7 +313,9 @@ combined with, as in Python. So `col("x") + 1` leaves an `Int8` column an `Int8`
 `Int32`, or an `Int64` if it doesn't fit in there. For a certain type, use `dtype`, or a value of any other type,
 such as `Int16(1)`.
 
-Note: a vector is a column of its values, and a [`Series`](@ref) one that keeps its name.
+Note: a vector is a column of its values, and a [`Series`](@ref) one that keeps its name. Only the bytes `b"ab"` are a
+single value, and a `NamedTuple` is a struct. For the bytes that a column gives, a `Vector{UInt8}`, put them into a vector:
+`col("data") == [bytes]`.
 """
 lit(v; dtype = nothing) = dtype === nothing ? convert(Expr, v) : cast(convert(Expr, v), dtype)
 lit(v, dtype) = lit(v; dtype)
@@ -434,6 +440,7 @@ arctan2(a::ColId, b::Union{ColId, Real}) = arctan2(_as_expr(a), _column_or_value
 """
     shift(expr::Polars.Expr, n=1; fill_value=nothing)::Polars.Expr
     shift(n=1; fill_value=nothing)
+    shift(series::Series, n=1; fill_value=nothing)::Series
 
 Shift the values by `n` rows, down or, if `n` is negative, up. The rows this vacates are `missing`, or
 `fill_value` if there is one. `n` can also be an expression or the name of a column with a single value, and
@@ -448,6 +455,7 @@ shift(expr::ExprLike, n = 1; fill_value = nothing) = fill_value === nothing ?
 """
     pct_change(expr::Polars.Expr, n=1)::Polars.Expr
     pct_change(n=1)
+    pct_change(series::Series, n=1)::Series
 
 Computes the percentage change (as a fraction) between each value and the one `n` rows before it.
 """
@@ -816,7 +824,7 @@ vectors of the same length, or expressions. Values not found in `old` are left u
 The values can also be given as pairs, `replace(col("size"), "S" => "small", "L" => "large")`, or as a
 dictionary.
 """
-@wrap_expr_method Base.replace(expr::Expr, old::Expr, new::Expr) polars_expr_replace
+Base.replace(expr::ExprLike, old, new) = Expr(API.polars_expr_replace(expr, _replaced(old), _replaced(new)))
 Base.replace(expr::ExprLike, pair::Pair, pairs::Pair...) = replace(expr, _old_new((pair, pairs...))...)
 Base.replace(expr::ExprLike, mapping::AbstractDict) =
     isempty(mapping) ? convert(Expr, expr) : replace(expr, _old_new(mapping)...)
@@ -832,6 +840,9 @@ function _old_new(pairs)
     )
     return [first(pair) for pair in pairs], [last(pair) for pair in pairs]
 end
+_replaced(x; options...) = lit(x; options...)
+# Of lists, polars takes a column to have one for each row.
+_replaced(x::AbstractVector{<:Union{Missing, AbstractVector}}; options...) = implode(lit(x; options...))
 
 """
     replace_strict(expr::Polars.Expr, old, new; default=nothing, return_dtype=nothing)::Polars.Expr
@@ -843,8 +854,7 @@ finding one raises an error when the query runs; pass `default = missing` to mak
 the type of the result, a Julia type.
 """
 function replace_strict(expr::ExprLike, old, new; default = nothing, return_dtype = nothing)
-    old = convert(Expr, old)
-    new = lit(new; dtype = return_dtype)
+    old, new = _replaced(old), _replaced(new; dtype = return_dtype)
     default = default === nothing ? C_NULL : lit(default; dtype = return_dtype)
     return Expr(API.polars_expr_replace_strict(expr, old, new, default))
 end
@@ -886,14 +896,17 @@ returns, per row, the sum of `x` within that row's `g` group.
 Without any `partition_by`, the whole frame is one group.
 """
 function over(
-        expr::ExprLike, partition_by...;
+        expr::ExprLike, partitions...;
+        partition_by = nothing,
         mapping_strategy::OptionName = :group_to_rows,
         order_by = nothing,
         rev::Bool = false,
         descending::Bool = rev,
         nulls_last::Bool = false
     )
-    partition_by = _expr_vector(partition_by)
+    partition_by === nothing || isempty(partitions) ||
+        throw(ArgumentError("over: give `partition_by` with its name or without it, not both"))
+    partition_by = _expr_vector(partition_by === nothing ? partitions : (partition_by,))
     if order_by isa Union{AbstractVector, Tuple}
         # What polars does itself for several.
         order_by = length(order_by) == 1 ? only(order_by) : as_struct(order_by...)
@@ -1058,14 +1071,14 @@ dtype `List`: each value becomes a list of `n` copies of it. `by` is a number, t
 expression.
 """
 repeat_by(expr::ExprLike, by) = Expr(API.polars_expr_repeat_by(expr, _as_expr(by)))
-repeat_by(expr::ExprLike, by::Real) = repeat_by(expr, convert(Expr, by))
+repeat_by(expr::ExprLike, by::Union{Real, Missing}) = repeat_by(expr, convert(Expr, by))
 
 """
     repeat_by(by)::Base.Callable
 
 Curried form of [`repeat_by`](@ref) for use with `|>`. `by` is a number or the name of a column.
 """
-repeat_by(by::Union{Integer, ColId}) = expr -> repeat_by(expr, by)
+repeat_by(by::Union{Integer, ColId, Missing}) = expr -> repeat_by(expr, by)
 
 """
     hash_values(expr::Polars.Expr; seed::Integer=0, seed_1::Integer=seed, seed_2::Integer=seed,
@@ -1204,10 +1217,14 @@ behaviour when `index` is out of bounds: `true` gives `missing`, `false` (the de
 """
 @wrap_expr_method Base.get(expr::Expr, index::ColumnOrValue; null_on_oob::Bool = false) polars_expr_get
 
+# What the values of `top_k_by` are sorted by, if it comes before `k` as in Python.
+const _ByK = Union{ExprLike, ColId, AbstractVector}
+
 """
     top_k_by(expr::Polars.Expr, k, by...; rev=false)::Polars.Expr
-    top_k_by(expr::Polars.Expr, by, k::Integer; rev=false)::Polars.Expr
+    top_k_by(expr::Polars.Expr, by, k::Integer=5; rev=false)::Polars.Expr
     top_k_by(k::Integer, by...; rev=false)::Base.Callable
+    top_k_by(by, k::Integer=5; rev=false)::Base.Callable
 
 Returns the `k` rows of `expr` with the largest values of `by` (columns or expressions) -- the
 `by`-key counterpart to [`top_k`](@ref), analogous to how [`sort_by`](@ref) relates to `sort`.
@@ -1215,27 +1232,30 @@ Returns the `k` rows of `expr` with the largest values of `by` (columns or expre
 `Vector{Bool}` the same length as `by`.
 """
 top_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev) = _k_by(API.polars_expr_top_k_by, expr, k, by, reverse)
-top_k_by(expr::ExprLike, by::Union{ExprLike, ColId, AbstractVector}, k::Integer; options...) = top_k_by(expr, k, by; options...)
+top_k_by(expr::ExprLike, by::_ByK, k::Integer = 5; options...) = top_k_by(expr, k, by; options...)
 
 function _k_by(f::F, expr, k, by, rev) where {F}
     by = _expr_vector(by)
     return Expr(f(expr, _column_or_value(k), by, length(by), _flags(rev, length(by))))
 end
 top_k_by(k::Integer, by...; options...) = expr -> top_k_by(expr, k, by...; options...)
+top_k_by(by::Union{ColId, AbstractVector{<:ColId}}, k::Integer = 5; options...) = top_k_by(k, by; options...)
 
 export top_k_by
 
 """
     bottom_k_by(expr::Polars.Expr, k, by...; rev=false)::Polars.Expr
-    bottom_k_by(expr::Polars.Expr, by, k::Integer; rev=false)::Polars.Expr
+    bottom_k_by(expr::Polars.Expr, by, k::Integer=5; rev=false)::Polars.Expr
     bottom_k_by(k::Integer, by...; rev=false)::Base.Callable
+    bottom_k_by(by, k::Integer=5; rev=false)::Base.Callable
 
 Returns the `k` rows of `expr` with the smallest values of `by` (columns or expressions) -- the
 complement of [`top_k_by`](@ref).
 """
 bottom_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev) = _k_by(API.polars_expr_bottom_k_by, expr, k, by, reverse)
-bottom_k_by(expr::ExprLike, by::Union{ExprLike, ColId, AbstractVector}, k::Integer; options...) = bottom_k_by(expr, k, by; options...)
+bottom_k_by(expr::ExprLike, by::_ByK, k::Integer = 5; options...) = bottom_k_by(expr, k, by; options...)
 bottom_k_by(k::Integer, by...; options...) = expr -> bottom_k_by(expr, k, by...; options...)
+bottom_k_by(by::Union{ColId, AbstractVector{<:ColId}}, k::Integer = 5; options...) = bottom_k_by(k, by; options...)
 
 export bottom_k_by
 

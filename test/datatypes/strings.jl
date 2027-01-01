@@ -110,7 +110,11 @@ end
     @test isequal(numbers(Strings.to_integer(text; dtype = Int8, strict = false), ["127", "128"]), [127, missing])
     @test_throws PolarsError numbers(Strings.to_integer(text; base = lit([4, 5, 5, 4])), ["1", "2", "3"])
     @test_throws ArgumentError Strings.to_integer(text; dtype = Bool)
-    @test_throws ArgumentError Strings.to_integer(text; dtype = Int128)
+    for T in (Int128, UInt128)
+        large = string(typemax(T))
+        out = numbers(Strings.to_integer(text; dtype = T), [large, "1", missing])
+        @test isequal(out, [typemax(T), 1, missing]) && eltype(out) == Union{Missing, T}
+    end
 end
 
 # py-polars: operations/namespaces/string/test_string.py::test_string_reverse

@@ -2,7 +2,7 @@
 name = "c-polars"
 # Source of truth for the published libpolars version: the release workflow reads this to name the
 # tag, the tarballs, and the Artifacts.toml URLs. Bump it in the PR that changes the C ABI.
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 
 [lib]
@@ -20,6 +20,17 @@ polars-utils = "0.55.2"
 # Without it, `take_chunked_unchecked`'s Time arm compiles out to `unreachable!()` and any
 # join/gather over a Time column aborts the process. Keep it explicit.
 polars-ops = { version = "0.55.2", features = ["round_series", "dtype-time"] }
+
+# The memory allocators of Python polars, see `memory.rs`. `disable_initial_exec_tls`: Julia loads the library while
+# it runs, which fails without it.
+[target.'cfg(unix)'.dependencies]
+tikv-jemallocator = { version = "0.7.0", features = ["disable_initial_exec_tls"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+tikv-jemallocator = { version = "0.7.0", features = ["background_threads"] }
+
+[target.'cfg(windows)'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
 
 # A feature of `polars` isn't always one of its sub-crates: `cargo tree -e features -i <crate>` says what is on.
 [dependencies.polars]

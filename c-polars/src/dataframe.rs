@@ -24,6 +24,20 @@ pub unsafe extern "C" fn polars_dataframe_size(
     *cols = df.width();
 }
 
+/// Whether two frames have the same names and values, where a null is equal to a null and NaN to NaN. An integer
+/// can be equal to one of another type, or to a float.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_equals(
+    a: *const polars_dataframe_t,
+    b: *const polars_dataframe_t,
+    out: *mut bool,
+) -> *const polars_error_t {
+    guard_error(|| {
+        *out = (*a).inner.equals_missing(&(*b).inner);
+        Ok(())
+    })
+}
+
 /// Creates a DataFrame from an ArrowArray + ArrowSchema pair per the Arrow C Data Interface.
 ///
 /// # Safety

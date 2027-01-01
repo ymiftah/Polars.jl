@@ -46,7 +46,7 @@ All of these take three more keywords:
 
 `DataFrame(; schema = ["a" => Int64, "b" => String])` is a frame without rows, and so is `DataFrame(; schema = ["a", "b"])`,
 whose columns are of nulls. Next to other columns as keywords, `schema` is an option if it has types, and a column if
-it doesn't.
+it doesn't, and `strict` is an option if it is `true` or `false`.
 
 Note: the values are converted to the types as [`cast`](@ref) does it, and text to dates and times as
 [`Strings.to_date`](@ref) does. In Python, some of these conversions need `strict=False`, such as that of the text `"1"`
@@ -79,9 +79,10 @@ DataFrame(df::DataFrame; options...) = _with_schema(collect(lazy(df)), df; optio
 DataFrame(columns::AbstractVector{<:Pair{<:ColId, <:AbstractVector}}; options...) = DataFrame(columns...; options...)
 # The same, where the type of the vector doesn't say it, such as that of `["a" => [1], "b" => ["x"]]`.
 function DataFrame(columns::Union{Vector{<:Pair}, Vector{Any}}; options...)
-    !isempty(columns) && all(pair -> pair isa Pair{<:ColId, <:AbstractVector}, columns) && return DataFrame(columns...; options...)
+    !isempty(columns) && all(_is_column, columns) && return DataFrame(columns...; options...)
     return @invoke DataFrame(columns::Any; options...)
 end
+_is_column(x) = x isa Pair && first(x) isa ColId && last(x) isa AbstractVector
 DataFrame(column::Pair{<:ColId}, columns::Pair{<:ColId}...; options...) =
     _with_schema(_from_columns((column, columns...); _strict(options)...), columns; options...)
 function DataFrame(; columns...)
@@ -92,8 +93,8 @@ function DataFrame(; columns...)
     if haskey(columns, :schema) && _has_names(columns.schema) && (alone || !isempty(options))
         options = options ∪ (:schema,)
     end
-    isempty(options) && return DataFrame(columns)
     haskey(columns, :strict) && columns.strict isa Bool && (options = options ∪ (:strict,))
+    isempty(options) && return DataFrame(columns)
     options = Tuple(options)
     return DataFrame(Base.structdiff(columns, NamedTuple{options}); columns[options]...)
 end
@@ -118,7 +119,7 @@ _has_names(schema) = schema isa AbstractVector{<:ColId} && !isempty(schema)
 _has_types(schema) = false
 _has_types(schema::Union{NamedTuple, AbstractDict}) = !isempty(schema) && all(_is_type, values(schema))
 _has_types(schema::AbstractVector{<:Pair}) = !isempty(schema) && all(pair -> _is_type(last(pair)), schema)
-_is_type(x) = x === nothing || x isa Type
+_is_type(x) = x === nothing || x isa _DType
 
 """The names and types of a `schema`, in order. The type of a column that is only named is `nothing`."""
 _schema_pairs(schema::Union{NamedTuple, AbstractDict}) = Pair{String, Any}[String(name) => T for (name, T) in pairs(schema)]
@@ -179,18 +180,19 @@ _is_rows(data) = data isa AbstractVector && !isempty(data) && all(row -> row isa
 
 """The column `name` of `df`, whose type is `own`, as the type `T`. Text is read as a date or a time, as in Python."""
 function _to_type(df::DataFrame, name, @nospecialize(own), @nospecialize(T), strict)
-    T isa Type || _schema_error(T)
-    column, target = _exact_col(name), nonmissingtype(T)
+    T isa _DType || _schema_error(T)
+    column, target = _exact_col(name), T isa Type ? nonmissingtype(T) : T
     if own === Missing
         # Nulls take any type.
     elseif own <: Union{Missing, AbstractString}
         target === Date && return Strings.to_date(column; strict)
         target === DateTime && return Strings.to_datetime(column; strict)
+        target isa Datetime && return Strings.to_datetime(column; target.time_unit, target.time_zone, strict)
         target === Dates.Time && return Strings.to_time(column; strict)
         # Without an error for a text like "x", which polars doesn't have for this type.
         !strict && target === Bool &&
             return when(is_in(column, ["true", "false"]), column == "true", missing) |> alias(name)
-    elseif strict
+    elseif strict && target isa Type
         # polars would cut the fractions off.
         fractions = _fractions(column, own, target)
         isempty(fractions) || any(any(collect(_select_column(df, any_whole))) for any_whole in fractions) &&
@@ -199,13 +201,15 @@ function _to_type(df::DataFrame, name, @nospecialize(own), @nospecialize(T), str
     dtype = _schema_series(T, name; option = "schema[$(repr(name))]")
     typed(expr) = Expr(polars_expr_cast_to_dtype_of(expr, dtype, strict))
     # As in Python, "1.0" is a number without a fraction.
-    return !strict && target <: Integer && own <: Union{Missing, AbstractString} ?
+    return !strict && target isa Type && target <: Integer && own <: Union{Missing, AbstractString} ?
         coalesce(typed(column), typed(cast(column, Float64; strict = false))) : typed(column)
 end
 
 """A frame of these columns under these names, whatever the names of the `Series` themselves."""
 function _from_series(names::Vector{String}, columns::Vector{Series})
-    if !allunique(map(name, columns))
+    own = map(name, columns)
+    # Rust calls a column without a name "column_<i>", which can be the name of another one.
+    if !allunique(own) || (length(own) > 1 && any(isempty, own))
         columns = Series[_from_series([string(i)], Series[column])[1] for (i, column) in enumerate(columns)]
     end
     df = DataFrame(columns)
@@ -276,14 +280,17 @@ end
 item(df::DataFrame, row::Integer, col) = getindex(df, row, col)
 
 Base.getindex(df::DataFrame, row_index, col_index) = getindex(getindex(df, col_index), row_index)
-Base.getindex(df::DataFrame, idx::Int) = Tables.getcolumn(df, idx)
+function Base.getindex(df::DataFrame, idx::Integer)
+    idx isa Bool && throw(ArgumentError("a `Bool` is not the position of a column"))
+    return Tables.getcolumn(df, Int(idx))
+end
 # The string form is the primitive one -- it's what the ccall needs. The `Symbol` method routes
 # through it (rather than the reverse) so the common `df["a"]` path allocates one `String`, not a
 # `Symbol` plus a second `String` converted back out of it.
 function Base.getindex(df::DataFrame, name::AbstractString)
     return Series(polars_dataframe_get(df, _str(name)...))
 end
-Base.getindex(df::DataFrame, s::Symbol) = getindex(df, String(s))
+Base.getindex(df::DataFrame, s::Symbol) = getindex(df, _name(s))
 
 struct _NoDefault end
 # Sentinel rather than a `default = nothing` default value: `nothing` is itself a valid `default`
@@ -377,12 +384,12 @@ Base.print(io::IO, df::DataFrame) = show(io, MIME"text/plain"(), df)
 text polars casts each value to, if it can."""
 struct _TextColumn <: AbstractVector{Any}
     df::DataFrame
-    name::Symbol
+    name::String
 end
 Base.size(column::_TextColumn) = (size(column.df, 1),)
 function Base.getindex(column::_TextColumn, i::Int)
     checkbounds(column, i)
-    text = cast(_as_expr(Selectors.by_name(String(column.name))), String)
+    text = cast(_as_expr(Selectors.by_name(column.name)), String)
     return try
         _select_column(slice(column.df, i - 1, 1), text)[1]
     catch e
@@ -435,7 +442,7 @@ Base.getindex(table::_TextTable, row::Integer, column::Integer) = Tables.getcolu
 
 _TextTable(df::DataFrame) = _TextTable(df, _names_and_types(df)...)
 function _TextTable(df::DataFrame, names, types)
-    columns = AbstractVector[T === Any ? _TextColumn(df, Symbol(name)) : df[name] for (name, T) in zip(names, types)]
+    columns = AbstractVector[T === Any ? _TextColumn(df, name) : df[name] for (name, T) in zip(names, types)]
     names = map(_symbol, names)
     return _TextTable(names, Tables.Schema(names, types; stored = true), columns)
 end
@@ -525,18 +532,16 @@ end
 """
     ==(a::DataFrame, b::DataFrame)::Bool
 
-Structural equality: same column names in the same order, with pairwise-equal column data
-(`missing == missing` is treated as `true`, so the result is always a concrete `Bool`).
+Whether two frames have the same column names, in the same order, and the same values. It is the `equals` of Python: two
+`missing`s are equal, and so are two `NaN`s, and `1` and `1.0`. The same moment in two time zones is not.
 """
 function Base.:(==)(a::DataFrame, b::DataFrame)
-    # Uses `isequal`, not column data's own `==`, to keep `hash`'s semantics consistent and avoid
-    # `==`'s missing-propagating three-valued logic turning a whole-dataframe comparison into
-    # `missing`. Without this method, structurally-identical `DataFrame`s compare unequal via the
-    # default `===` fallback.
+    _in_library(:polars_dataframe_equals) && return API.polars_dataframe_equals(a, b)
     na, nb = names(a), names(b)
     na == nb && size(a) == size(b) || return false
     return all(_same_values(collect(a[n]), collect(b[n])) for n in na)
 end
+# TODO: only for the library of 0.16.0, as the rest of the function above.
 # As `isequal`, but `0.0` and `-0.0` are the same, as in Python.
 _same_values(a, b) = isequal(a, b)
 _same_values(a::Real, b::Real) = a == b || isequal(a, b)

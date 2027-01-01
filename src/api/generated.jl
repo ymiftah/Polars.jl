@@ -504,6 +504,17 @@ function polars_dataframe_destroy(df)
 end
 
 """
+    polars_dataframe_equals(a, b)
+
+Whether two frames have the same names and values, where a null is equal to a null and NaN to NaN. An integer can be equal to one of another type, or to a float.
+"""
+function polars_dataframe_equals(a, b)
+    out = Ref{Bool}()
+    polars_error(@ccall gc_safe = true libpolars.polars_dataframe_equals(a::Ptr{polars_dataframe_t}, b::Ptr{polars_dataframe_t}, out::Ptr{Bool})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
     polars_dataframe_estimated_size(df)
 
 An estimation of the total (heap) allocated size of the frame, in bytes.
@@ -1313,6 +1324,17 @@ As [`polars_expr_datetime_range_in_unit`](@ref), with a list of datetimes for ea
 function polars_expr_datetime_ranges(start, _end, interval, interval_len, closed, time_unit, tz, tz_len)
     out = Ref{Ptr{polars_expr_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_expr_datetime_ranges(start::Ptr{polars_expr_t}, _end::Ptr{polars_expr_t}, interval::Ptr{UInt8}, interval_len::Csize_t, closed::polars_closed_window_t, time_unit::polars_time_unit_t, tz::Ptr{UInt8}, tz_len::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_expr_datetime_with_ambiguous(year, month, day, hour, minute, second, microsecond, time_unit, tz, tz_len, ambiguous)
+
+As [`polars_expr_datetime`](@ref), with an expression for `ambiguous`.
+"""
+function polars_expr_datetime_with_ambiguous(year, month, day, hour, minute, second, microsecond, time_unit, tz, tz_len, ambiguous)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_datetime_with_ambiguous(year::Ptr{polars_expr_t}, month::Ptr{polars_expr_t}, day::Ptr{polars_expr_t}, hour::Ptr{polars_expr_t}, minute::Ptr{polars_expr_t}, second::Ptr{polars_expr_t}, microsecond::Ptr{polars_expr_t}, time_unit::polars_time_unit_t, tz::Ptr{UInt8}, tz_len::Csize_t, ambiguous::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
@@ -2130,6 +2152,17 @@ end
 
 function polars_expr_literal_null()
     return @ccall gc_safe = true libpolars.polars_expr_literal_null()::Ptr{polars_expr_t}
+end
+
+"""
+    polars_expr_literal_scalar(series)
+
+The first value of `series` as a single value with its type.
+"""
+function polars_expr_literal_scalar(series)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_literal_scalar(series::Ptr{polars_series_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
 end
 
 function polars_expr_literal_u32(value)
@@ -3069,6 +3102,17 @@ function polars_expr_str_to_integer(a, base, dtype, strict)
     return out[]
 end
 
+"""
+    polars_expr_str_to_integer_of(a, base, dtype, strict)
+
+As [`polars_expr_str_to_integer`](@ref), into the dtype of `dtype`, whose values aren't read: [`polars_value_type_t`](@ref) has no integers of 128 bits.
+"""
+function polars_expr_str_to_integer_of(a, base, dtype, strict)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_str_to_integer_of(a::Ptr{polars_expr_t}, base::Ptr{polars_expr_t}, dtype::Ptr{polars_series_t}, strict::Bool, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_expr_str_to_lowercase(a)
     return @ccall gc_safe = true libpolars.polars_expr_str_to_lowercase(a::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
@@ -3248,6 +3292,14 @@ end
 
 function polars_expr_top_k_by(expr, k, by, n_by, descending)
     return @ccall gc_safe = true libpolars.polars_expr_top_k_by(expr::Ptr{polars_expr_t}, k::Ptr{polars_expr_t}, by::Ptr{Ptr{polars_expr_t}}, n_by::Csize_t, descending::Ptr{Bool})::Ptr{polars_expr_t}
+end
+
+function polars_expr_trunc_div(a, b)
+    return @ccall gc_safe = true libpolars.polars_expr_trunc_div(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+function polars_expr_trunc_rem(a, b)
+    return @ccall gc_safe = true libpolars.polars_expr_trunc_rem(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t})::Ptr{polars_expr_t}
 end
 
 function polars_expr_truncate(expr, decimals)
@@ -3471,9 +3523,20 @@ function polars_lazy_frame_join(a, b, exprs_a, exprs_a_len, exprs_b, exprs_b_len
 end
 
 """
-    polars_lazy_frame_join_asof_with_tolerance(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, maintain_order)
+    polars_lazy_frame_join_asof_with_coalesce(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, coalesce, maintain_order)
 
 At most one of `tolerance` (a duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the keys) may be given; the others are null.
+"""
+function polars_lazy_frame_join_asof_with_coalesce(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, coalesce, maintain_order)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_join_asof_with_coalesce(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, on_a::Ptr{polars_expr_t}, on_b::Ptr{polars_expr_t}, by_a::Ptr{Ptr{UInt8}}, by_a_lens::Ptr{Csize_t}, by_a_len::Csize_t, by_b::Ptr{Ptr{UInt8}}, by_b_lens::Ptr{Csize_t}, by_b_len::Csize_t, strategy::polars_asof_strategy_t, tolerance::Ptr{UInt8}, tolerance_len::Csize_t, tolerance_int::Ptr{Int64}, tolerance_float::Ptr{Cdouble}, allow_eq::Bool, check_sortedness::Bool, suffix::Ptr{UInt8}, suffix_len::Csize_t, nulls_equal::Bool, coalesce::polars_join_coalesce_t, maintain_order::polars_maintain_order_join_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_join_asof_with_tolerance(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, maintain_order)
+
+The same with `coalesce: JoinSpecific`, the function that the released library has.
 """
 function polars_lazy_frame_join_asof_with_tolerance(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, maintain_order)
     out = Ref{Ptr{polars_lazy_frame_t}}()

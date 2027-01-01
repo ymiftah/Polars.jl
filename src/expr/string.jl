@@ -411,6 +411,9 @@ module Strings
     becomes `missing`.
     """
     function to_integer(expr::ExprLike; base = 10, dtype::Type{<:Integer} = Int64, strict::Bool = true)
+        dtype in (Int128, UInt128) && return Expr(
+            API.polars_expr_str_to_integer_of(expr, _column_or_value(base), _dtype_series(dtype, "dtype"; option = "dtype"), strict)
+        )
         code = _plain_value_type_code(dtype)
         (code === nothing || dtype === Bool) &&
             throw(ArgumentError("to_integer: `dtype` must be an integer type such as `Int64`, got `$dtype`"))

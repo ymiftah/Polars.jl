@@ -9,8 +9,10 @@ Polars._zoned_type(::Nothing, ::AbstractString) = ZonedDateTime
 """The name of `zone` for polars, which doesn't know zones that are just an offset, such as `tz"UTC+01:00"`.
 A column of these is in UTC, as in py-polars."""
 function _zone_name(zone)
-    name = TimeZones.name(zone)
-    return istimezone(name, TimeZones.Class(:STANDARD) | TimeZones.Class(:LEGACY)) ? name : "UTC"
+    name = String(TimeZones.name(zone))
+    # Not a plain call: where the type of a column isn't known, Julia would compile with it all that it may do, which
+    # includes building the database of TimeZones.jl.
+    return invokelatest(istimezone, name, TimeZones.Class(:STANDARD) | TimeZones.Class(:LEGACY)) ? name : "UTC"
 end
 
 # Same reason as `Polars.WireDateTime`: Arrow.jl would send milliseconds. The zone is part of the type of a column, but
@@ -23,6 +25,7 @@ Polars._wirenonmissing(::Type{W}, x::ZonedDateTime) where {W <: WireZonedDateTim
 function Polars._wirecolumn(v::AbstractVector{T}) where {T <: Union{Missing, ZonedDateTime}}
     # One read per element, since `v` may be a `Series`.
     values = v isa Vector ? v : collect(v)
+    T === Union{} && return Missing[] # a subtype of everything
     T === Missing && return values
     i = findfirst(!ismissing, values)
     W = i === nothing ? Durations.ZonedTimestamp{Dates.Microsecond, :UTC} : _wirezoned(values[i])
@@ -73,6 +76,11 @@ function Polars._load_value(value::Polars.Value{ZonedDateTime})
     # By default `TimeZone` rejects the names that are links to another zone, such as "US/Eastern" or
     # "Europe/Amsterdam". polars accepts them.
     return astimezone(utc, TimeZone(tz, TimeZones.Class(:ALL)))
+end
+
+Polars.PrecompileTools.@compile_workload begin
+    Polars._extension_workload()
+    collect(DataFrame((; z = [ZonedDateTime(2024, 1, 1, tz"UTC"), missing]))["z"])
 end
 
 end # module

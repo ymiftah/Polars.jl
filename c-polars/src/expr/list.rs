@@ -62,10 +62,10 @@ expr_fn!(polars_expr_list_head(a: Expr, b: Expr) => a.list().head(b));
 expr_fn!(polars_expr_list_tail(a: Expr, b: Expr) => a.list().tail(b));
 expr_fn!(polars_expr_list_shift(a: Expr, b: Expr) => a.list().shift(b));
 expr_fn!(polars_expr_list_count_matches(a: Expr, b: Expr) => a.list().count_matches(b));
-expr_fn!(polars_expr_list_union(a: Expr, b: Expr) => a.list().union(b));
-expr_fn!(polars_expr_list_set_difference(a: Expr, b: Expr) => a.list().set_difference(b));
-expr_fn!(polars_expr_list_set_intersection(a: Expr, b: Expr) => a.list().set_intersection(b));
-expr_fn!(polars_expr_list_set_symmetric_difference(a: Expr, b: Expr) => a.list().set_symmetric_difference(b));
+expr_fn!(polars_expr_list_union(a: Expr, b: Expr) => a.list().union(constant_list(b)));
+expr_fn!(polars_expr_list_set_difference(a: Expr, b: Expr) => a.list().set_difference(constant_list(b)));
+expr_fn!(polars_expr_list_set_intersection(a: Expr, b: Expr) => a.list().set_intersection(constant_list(b)));
+expr_fn!(polars_expr_list_set_symmetric_difference(a: Expr, b: Expr) => a.list().set_symmetric_difference(constant_list(b)));
 
 expr_fn!(polars_expr_list_std(a: Expr, ddof: u8) => a.list().std(ddof));
 

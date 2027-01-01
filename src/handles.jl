@@ -67,6 +67,13 @@ function _own_handle!(destroy, x)
     end
 end
 
+const LIBRARY = Base.OncePerProcess{Ptr{Cvoid}}(() -> Libdl.dlopen(API.libpolars))
+"""
+Whether libpolars has the function `name`. `main` runs with the released library, which can be older, and what worked
+with it has to go on working.
+"""
+_in_library(name::Symbol) = Libdl.dlsym(LIBRARY(), name; throw_error = false) !== nothing
+
 # The memory polars held after the last garbage collection asked for below, in bytes.
 const MEMORY_AFTER_GC = Threads.Atomic{Int}(0)
 # Whether a task is in the function below. Not a lock, because holding one keeps Julia from running

@@ -91,6 +91,8 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `.truncate(2)`, `.log(10)` | `trunc(expr, 2)`, `log(10, expr)` |
 | `.is_nan()`, `.is_null()` | `\|> is_nan`, `\|> is_null` |
 | `.cast(pl.Int64)`, `pl.String`, `pl.Date`, `pl.Datetime` | `\|> cast(Int64)`, `String`, `Date`, `DateTime` |
+| `pl.Datetime("ms", "UTC")` | `Polars.Datetime(:ms, "UTC")` |
+| `df1.equals(df2)` | `df1 == df2` |
 | `df.join(other, on="k", how="left")` | `leftjoin(df, other, "k")`, and `innerjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin`, `crossjoin` |
 | `df.update(other, on="k")`, `df.merge_sorted(other, key="k")` | `update(df, other, "k")`, `merge_sorted(df, other, "k")` |
 | `pl.fold(acc, f, exprs)` | `fold(f, acc, exprs)` |
@@ -109,7 +111,7 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `pl.read_csv(path, encoding="cp1252")` | `read_csv(path; encoding = "cp1252")`. For encodings that it doesn't know: `read_csv(StringDecoder(open(path), "SHIFT_JIS"))`, with StringEncodings.jl |
 | `df.rows(named=True)`, `df.to_dicts()` | `Tables.rowtable(df)` |
 
-Julia's `÷` and `%` round towards zero, as they do for numbers: `-7 ÷ 2` is `-3` and `-7 % 2` is `-1`, where Python's `//` and `%` give `-4` and `1`.
+Julia's `÷` and `%` round towards zero, as they do for numbers: `-7 ÷ 2` is `-3` and `-7 % 2` is `-1`, where Python's `//` and `%` give `-4` and `1`. For positive numbers, both are the same.
 
 ```@example python
 select(
@@ -135,7 +137,7 @@ A string is a column in the same places as in Python: in `select`, `group_by`, `
 | | Python | Julia |
 |---|---|---|
 | a function with the name of a column | `pl.sum("qty")`, `pl.max("qty")`, `pl.coalesce("a", "b")` | `col("qty") \|> sum`, `col("qty") \|> max`, `coalesce(col("a"), "b")` |
-| a list or vector as a value | `pl.lit([1, 2])` is one list | `lit([1, 2])` is a column with the values 1 and 2 |
+| a list or vector as a value | `pl.lit([1, 2])` is one list | `lit([1, 2])` is a column with the values 1 and 2. Bytes such as `b"ab"` are one value |
 
 !!! warning "`min(\"a\", \"b\")`, `first(\"a\")` and `coalesce(\"a\", \"b\")` are calls of Julia's functions"
     Functions such as `sum`, `min`, `max`, `first`, `coalesce`, `count` and `mean` are those of Julia, with methods for expressions. Given only strings, they do what Julia does with text: `min("a", "b")` and `coalesce("a", "b")` are `"a"`, so `select(df, coalesce("a", "b"))` selects the column `a`. Always give them a `col`.
@@ -214,6 +216,8 @@ An expression has no brackets, as in Python: write `get(expr, 0)` or `expr |> ga
 |---|---|---|
 | `df.describe()` | a length of time as `1 day, 12:00:00` | `1d 12h` |
 | `df.corr()` | `NaN` for a column with a null | `cor(df)` leaves out the rows with a `missing` |
+| `s.sum()` of an `Int32` column | overflows, as the expression does | `sum(series)` is an `Int64`, as in Julia, so it doesn't. The expression does |
+| `df.slice(-5, -2)` | the last 5 rows | `slice(df, -5, -2)` leaves out the last 2 of these |
 
 A number that you write in an expression takes the type of the column, as in Python: an `Int8` column plus `1` is `Int8`, and a `Float32` column times `2` is `Float32`. This is the case for every `Int64` and `Float64`, as these are the types that such numbers have in Julia. Values of all other types keep theirs, as `pl.lit(1, dtype=pl.Int16)` does:
 

@@ -135,3 +135,9 @@ end
     @test quantiles(:nearest) == ["2024-01-04", "2024-01-06", "2024-01-06"]
     @test quantiles(:linear) == ["2024-01-03", "2024-01-05", "2024-01-07"]
 end
+
+@testset "describe: a Binary column" begin
+    out = describe(DataFrame((; b = [b"ab", b"zz", missing])))
+    values = Dict(zip(out["statistic"], out["b"]))
+    @test values["min"] == "b\"ab\"" && values["max"] == "b\"zz\"" && values["null_count"] == "1" && ismissing(values["mean"])
+end

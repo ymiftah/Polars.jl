@@ -188,16 +188,28 @@ end
         sink(df, uri)
         @test collect(scan(uri)) == df
     end
+    for (write_, read_) in ((write_parquet, read_parquet), (write_csv, read_csv), (write_ipc, read_ipc), (write_ndjson, read_ndjson))
+        write_(uri, df)
+        @test read_(uri) == df
+    end
     write_parquet(uri, df)
-    @test read_parquet(uri) == df
     @test Polars._exists(Polars._local_path(uri))
+    if !Sys.iswindows()
+        # polars 0.55 puts a new file in place of what is at a URI, such as a link.
+        link = _tmpfile("link")
+        symlink(path * ".to", link)
+        for (scan, sink) in scans
+            sink(df, file_uri(link))
+            @test islink(link) && collect(scan(path * ".to")) == df
+            sink(DataFrame((; x = [2])), file_uri(link))
+            @test islink(link) && collect(collect(scan(path * ".to"))["x"]) == [2]
+            rm(path * ".to")
+        end
+    end
     # As for a path, a write that fails leaves the old file as it was.
     @test_throws PolarsError write_parquet(uri, DataFrame((; x = [1])); compression = :zstd, compression_level = 1000)
     @test read_parquet(uri) == df
-    # documented: these write local paths only
-    for write_ in (write_csv, write_ipc)
-        @test_throws ErrorException write_(uri, df)
-    end
+    @test_throws ErrorException write_json(uri, df) # documented: only local paths
 
     cd(mktempdir()) do
         for (scan, sink) in scans

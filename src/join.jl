@@ -1,13 +1,13 @@
 function _join(
         a::LazyFrame, b::LazyFrame, exprs_a::Vector, exprs_b::Vector, how;
         suffix::Union{Nothing, AbstractString} = nothing,
-        coalesce::Union{OptionName, Bool} = :join_specific,
+        coalesce::Union{OptionName, Bool, Nothing} = :join_specific,
         validate::OptionName = :many_to_many,
         nulls_equal::Bool = false,
         maintain_order::OptionName = :none
     )
     # The last two arguments are a slice of the result, for which polars 0.55 always panics.
-    coalesce isa Bool && (coalesce = coalesce ? :coalesce_columns : :keep_columns)
+    coalesce = _coalesce(coalesce)
     exprs_a = _expr_vector(exprs_a)
     exprs_b = _expr_vector(exprs_b)
     out = polars_lazy_frame_join(
@@ -16,6 +16,11 @@ function _join(
     )
     return LazyFrame(out)
 end
+
+"""The enum value of `coalesce`. In Python it is `True`, `False` or `None`."""
+_coalesce(coalesce::Bool) = coalesce ? :coalesce_columns : :keep_columns
+_coalesce(::Nothing) = :join_specific
+_coalesce(coalesce) = coalesce
 
 for (jl_name, how, description) in (
         (:innerjoin, :PolarsJoinTypeInner, "keeping only rows with a matching key in both frames"),
@@ -53,7 +58,7 @@ for (jl_name, how, description) in (
     - `suffix`: appended to a right-side column name that collides with a left-side one (upstream
       default: `"_right"`, applied when `suffix` is left `nothing`).
     - `coalesce`: how to handle same-named join-key columns in the output -- `:join_specific`
-      (default; coalesces for inner/left/right, keeps both for outer/cross/semi/anti),
+      or `nothing` (default; coalesces for inner/left/right, keeps both for outer/cross/semi/anti),
       `:coalesce_columns` or `true` (always coalesce into one column), or `:keep_columns` or `false` (always
       keep both).
     - `validate`: raises a `PolarsError` if the key-uniqueness assumption doesn't hold --
@@ -66,8 +71,8 @@ for (jl_name, how, description) in (
     """
     for F in (:DataFrame, :LazyFrame) # both of them are of the same kind
         @eval begin
-            $jl_name(a::$F, b::$F; on = nothing, left_on = on, right_on = on, kwargs...) =
-                $jl_name(a, b, _join_keys($(QuoteNode(jl_name)), left_on, right_on)...; kwargs...)
+            $jl_name(a::$F, b::$F; on = nothing, left_on = nothing, right_on = nothing, kwargs...) =
+                $jl_name(a, b, _join_keys($(QuoteNode(jl_name)), on, left_on, right_on)...; kwargs...)
             $jl_name(a::$F, b::$F, expr; kwargs...) = $jl_name(a, b, expr, expr; kwargs...)
         end
     end
@@ -82,7 +87,11 @@ for (jl_name, how, description) in (
     end
 end
 
-function _join_keys(name, left_on, right_on)
+function _join_keys(name, on, left_on, right_on)
+    if on !== nothing
+        left_on === right_on === nothing && return (on, on)
+        throw(ArgumentError("$name: give `on`, or `left_on` and `right_on`, not both"))
+    end
     left_on === nothing || right_on === nothing || return (left_on, right_on)
     throw(ArgumentError("$name needs the columns to join on: `$name(a, b, \"key\")`, or `$name(a, b, \"key_a\", \"key_b\")` if their names differ"))
 end
@@ -148,7 +157,7 @@ _check_join_predicate(predicate::Union{Bool, Missing}) = throw(
 """
     join_asof(a, b, on; by=String[], by_left=String[], by_right=String[], strategy::Symbol=:backward,
               tolerance=nothing, allow_exact_matches::Bool=true, check_sortedness::Bool=true,
-              suffix=nothing, nulls_equal::Bool=false)
+              coalesce=true, suffix=nothing, nulls_equal::Bool=false)
 
 Joins `a` (left) and `b` (right) on the nearest key in `on` (columns/expressions, typically
 sorted numeric or temporal), matching each left row to the nearest right row according to
@@ -168,11 +177,13 @@ right row `>=` the left key), or `:nearest`.
 - `check_sortedness`: validate that `on` is sorted within each `by` group before joining (default
   `true`); upstream requires `on` to be sorted regardless, this only controls whether a violation
   is caught with a clear error or produces silently wrong results.
+- `coalesce`: whether `on` is one column of the result (default), or `false` to keep that of `b` too, with the key that
+  matched. Of two names or of expressions, both are kept in any case.
 - `suffix`/`nulls_equal`/`maintain_order`: same as the other join verbs, see [`innerjoin`](@ref).
 """
 join_asof(a, b, on; kwargs...) = join_asof(a, b, on, on; kwargs...)
-join_asof(a, b; on = nothing, left_on = on, right_on = on, kwargs...) =
-    join_asof(a, b, _join_keys(:join_asof, left_on, right_on)...; kwargs...)
+join_asof(a, b; on = nothing, left_on = nothing, right_on = nothing, kwargs...) =
+    join_asof(a, b, _join_keys(:join_asof, on, left_on, right_on)...; kwargs...)
 join_asof(a::DataFrame, b::DataFrame, on_a, on_b; kwargs...) =
     join_asof(lazy(a), lazy(b), on_a, on_b; kwargs...) |> collect
 function join_asof(
@@ -185,6 +196,7 @@ function join_asof(
         allow_eq::Bool = true,
         allow_exact_matches::Bool = allow_eq,
         check_sortedness::Bool = true,
+        coalesce::Union{OptionName, Bool, Nothing} = nothing,
         suffix::Union{Nothing, AbstractString} = nothing,
         nulls_equal::Bool = false,
         maintain_order::OptionName = :none
@@ -209,16 +221,21 @@ function join_asof(
     duration, int, float = tolerance === nothing ? (nothing, nothing, nothing) :
         tolerance isa Integer ? (nothing, tolerance, nothing) :
         tolerance isa Real ? (nothing, nothing, tolerance) : (_duration_string(tolerance), nothing, nothing)
-    out = polars_lazy_frame_join_asof_with_tolerance(
+    arguments = (
         a, b, on_a, on_b, _names(by_left)..., _names(by_right)..., strategy, _str(duration)..., Nullable(int), Nullable(float),
-        allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal, maintain_order
+        allow_exact_matches, check_sortedness, _str(suffix)..., nulls_equal,
     )
-    return LazyFrame(out)
+    # TODO: always the second one, once `Artifacts.toml` has 0.17.0.
+    return LazyFrame(
+        coalesce === nothing ? polars_lazy_frame_join_asof_with_tolerance(arguments..., maintain_order) :
+            polars_lazy_frame_join_asof_with_coalesce(arguments..., _coalesce(coalesce), maintain_order)
+    )
 end
 
 """
     merge_sorted(a::LazyFrame, b::LazyFrame, key; maintain_order::Bool=false)::LazyFrame
     merge_sorted(a::DataFrame, b::DataFrame, key; maintain_order::Bool=false)::DataFrame
+    merge_sorted(a, b; key, maintain_order::Bool=false)
 
 Take two sorted frames and merge them by the sorted key.
 
@@ -233,6 +250,8 @@ both frames must be equal.
 Note: rows whose key is `missing` have to come first, which is where [`sort`](@ref) puts them. If they come
 last, which the documentation of polars asks for, polars 0.55 puts them between the others.
 """
+merge_sorted(a::DataFrame, b::DataFrame; key, maintain_order::Bool = false) = merge_sorted(a, b, key; maintain_order)
+merge_sorted(a::LazyFrame, b::LazyFrame; key, maintain_order::Bool = false) = merge_sorted(a, b, key; maintain_order)
 merge_sorted(a::DataFrame, b::DataFrame, key; maintain_order::Bool = false) =
     merge_sorted(lazy(a), lazy(b), key; maintain_order) |> collect
 merge_sorted(a::LazyFrame, b::LazyFrame, key::Union{ColId, Vector{<:ColId}}; maintain_order::Bool = false) =
@@ -247,7 +266,8 @@ Update the values in `a` with the values in `b`, which are both a `DataFrame` or
 columns that `a` has too are used.
 
 `on` is the name of the column to join on, or a vector of several, and `on_a`/`on_b` are these where the
-names differ. Without them, the first row of `b` updates the first row of `a`, and so on.
+names differ. They can also be keywords, as in Python: `on`, or `left_on` and `right_on`. Without them, the first row of
+`b` updates the first row of `a`, and so on.
 
 - `how`: `:left` keeps all rows of `a`, `:inner` those whose key exists in both frames, and `:full` also adds
   the rows of `b` whose key `a` hasn't got.
@@ -262,7 +282,8 @@ update(prices, changes, "product")
 """
 update(a::DataFrame, b::DataFrame, on...; kwargs...) = update(lazy(a), lazy(b), on...; kwargs...) |> collect
 update(a::LazyFrame, b::LazyFrame, on; kwargs...) = update(a, b, on, on; kwargs...)
-function update(a::LazyFrame, b::LazyFrame; kwargs...)
+function update(a::LazyFrame, b::LazyFrame; on = nothing, left_on = nothing, right_on = nothing, kwargs...)
+    on === left_on === right_on === nothing || return update(a, b, _join_keys(:update, on, left_on, right_on)...; kwargs...)
     row = "__POLARS_ROW_INDEX"
     return drop(update(with_row_index(a, row), with_row_index(b, row), row; kwargs...), row)
 end

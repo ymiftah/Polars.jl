@@ -11,7 +11,7 @@ expressions, names of columns, or plain values. `cond` is an expression, or the 
 Note: a string is the name of a column. Use [`lit`](@ref) for the string itself:
 `when(col("x") > 0, lit("positive"), lit("other"))`.
 """
-function when(cond::Union{ExprLike, ColId}, then, otherwise = missing)
+function when(cond::Union{ExprLike, ColId, Bool, Missing}, then, otherwise = missing)
     return Expr(API.polars_expr_when_then_otherwise(_condition(cond), _column_or_value(then), _column_or_value(otherwise)))
 end
 when(::Union{ExprLike, ColId}) = throw(

@@ -6,9 +6,10 @@ A groupby over a [`LazyFrame`] whose values can be aggregated using the
 """
 mutable struct LazyGroupBy
     ptr::Ptr{polars_lazy_group_by_t}
+    const of_windows::Bool
 
-    LazyGroupBy(ptr) =
-        _own_handle!(polars_lazy_group_by_destroy, new(ptr))
+    LazyGroupBy(ptr; of_windows = false) =
+        _own_handle!(polars_lazy_group_by_destroy, new(ptr, of_windows))
 end
 
 Base.unsafe_convert(::Type{Ptr{polars_lazy_group_by_t}}, gb::LazyGroupBy) = _handle_ptr(gb)
@@ -110,19 +111,21 @@ _plain_col(name::AbstractString) = name == "*" || startswith(name, '^') ? _exact
 _unused_name(names) = Iterators.first(name for name in ("row$i" for i in 0:length(names)) if name ∉ names)
 
 """
-    group_by(df::LazyFrame, exprs...; maintain_order::Bool=false)::LazyGroupBy
-    group_by(df::DataFrame, exprs...; maintain_order::Bool=false)::GroupBy
+    group_by(df::LazyFrame, exprs...; maintain_order::Bool=false, named_exprs...)::LazyGroupBy
+    group_by(df::DataFrame, exprs...; maintain_order::Bool=false, named_exprs...)::GroupBy
 
 Performs a "group-by" on a frame, producing a [`LazyGroupBy`](@ref) or a [`GroupBy`](@ref), which can
 subsequently be aggregated with [`agg`](@ref). Takes a list of expressions to group on.
 
 `maintain_order`: preserve each group's row order, and the order groups first appear in, through
 `agg`'s output (default `false`, which allows more optimizations).
+
+A keyword gives its name to an expression, as in [`select`](@ref): `group_by(df; year = col("date") |> Dt.year)`.
 """
-group_by(df::DataFrame, exprs...; maintain_order::Bool = false) =
-    GroupBy(df, _expr_vector(exprs), (lf, by) -> _group_by(lf, by, maintain_order))
-group_by(df::LazyFrame, exprs...; maintain_order::Bool = false) =
-    _group_by(df, exprs, maintain_order)
+group_by(df::DataFrame, exprs...; maintain_order::Bool = false, named_exprs...) =
+    GroupBy(df, _expr_vector((exprs..., _named_exprs(named_exprs))), (lf, by) -> _group_by(lf, by, maintain_order))
+group_by(df::LazyFrame, exprs...; maintain_order::Bool = false, named_exprs...) =
+    _group_by(df, (exprs..., _named_exprs(named_exprs)), maintain_order)
 function _group_by(df::LazyFrame, exprs, maintain_order)
     exprs = _expr_vector(exprs)
     return LazyGroupBy(polars_lazy_frame_group_by(df, exprs, length(exprs), maintain_order))
@@ -147,7 +150,8 @@ end
 having(gb::LazyGroupBy, exprs...) = foldl(_having, _expr_vector(exprs); init = gb)
 having(gb::GroupBy, exprs...) = GroupBy(gb.df, gb.by, gb.group, [gb.having; _expr_vector(exprs)])
 
-_having(gb::LazyGroupBy, predicate::Expr) = LazyGroupBy(polars_lazy_group_by_having(gb, predicate))
+_having(gb::LazyGroupBy, predicate::Expr) =
+    LazyGroupBy(polars_lazy_group_by_having(gb, predicate); gb.of_windows)
 
 export having
 
@@ -250,7 +254,10 @@ Base.count(gb::_AnyGroupBy) = len(gb; name = "count")
 Return first `n` rows of each group.
 """
 head(gb::GroupBy, n::Integer = 5) = head(_lazy(gb), n) |> _collect_eager(gb.df)
-head(gb::LazyGroupBy, n::Integer = 5) = LazyFrame(polars_lazy_group_by_head(gb, _row_count("head", gb, n)))
+head(gb::LazyGroupBy, n::Integer = 5) =
+    LazyFrame(polars_lazy_group_by_head(_no_windows(gb, "head"), _row_count("head", gb, n)))
+_no_windows(gb::LazyGroupBy, f) = gb.of_windows ?
+    throw(ArgumentError("`$f` is for the groups of `group_by`. For those of windows, write `agg(windows, col(\"*\") |> $f(n))`")) : gb
 
 """
     tail(gb::LazyGroupBy, n::Integer=5)::LazyFrame
@@ -259,7 +266,8 @@ head(gb::LazyGroupBy, n::Integer = 5) = LazyFrame(polars_lazy_group_by_head(gb, 
 Return last `n` rows of each group.
 """
 tail(gb::GroupBy, n::Integer = 5) = tail(_lazy(gb), n) |> _collect_eager(gb.df)
-tail(gb::LazyGroupBy, n::Integer = 5) = LazyFrame(polars_lazy_group_by_tail(gb, _row_count("tail", gb, n)))
+tail(gb::LazyGroupBy, n::Integer = 5) =
+    LazyFrame(polars_lazy_group_by_tail(_no_windows(gb, "tail"), _row_count("tail", gb, n)))
 
 """
     map_groups(f, gb::GroupBy)::DataFrame
@@ -340,7 +348,7 @@ function group_by_dynamic(
         df, index_expr, group_by, length(group_by), _str(every)..., _str(period)..., _str(offset)...,
         label, include_boundaries, closed, start_by
     )
-    return LazyGroupBy(out)
+    return LazyGroupBy(out; of_windows = true)
 end
 
 """
@@ -380,11 +388,12 @@ function rolling(
     out = polars_lazy_frame_rolling(
         df, index_expr, group_by, length(group_by), _str(period)..., _str(offset)..., closed
     )
-    return LazyGroupBy(out)
+    return LazyGroupBy(out; of_windows = true)
 end
 
 """
     partition_by(df::DataFrame, columns...; include_key::Bool=true, maintain_order::Bool=true)::Vector{DataFrame}
+    partition_by(df::DataFrame; by, kwargs...)::Vector{DataFrame}
 
 Split into multiple DataFrames partitioned by groups: one for each distinct combination of values in
 `columns`, which are names, selectors, or vectors of these.
@@ -395,8 +404,8 @@ Split into multiple DataFrames partitioned by groups: one for each distinct comb
 
 To get the values of `columns` along with each part, loop over a [`group_by`](@ref) instead.
 """
-function partition_by(df::DataFrame, columns...; include_key::Bool = true, maintain_order::Bool = true)
-    columns = _selected_names(df, columns)
+function partition_by(df::DataFrame, columns...; by = (), include_key::Bool = true, maintain_order::Bool = true)
+    columns = _selected_names(df, (by, columns...))
     isempty(columns) && throw(ArgumentError("partition_by needs at least one column"))
     out, n = Ref{Ptr{Ptr{polars_dataframe_t}}}(), Ref{Csize_t}()
     polars_error(polars_dataframe_partition_by(df, _names(columns)..., maintain_order, include_key, out, n))

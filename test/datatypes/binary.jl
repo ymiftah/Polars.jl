@@ -63,3 +63,22 @@ end
     r = with_columns(df, alias(cast(col("blob"), String), "decoded_blob"))
     @test Tables.schema(r).types == (Union{Missing, Vector{UInt8}}, Union{Missing, String})
 end
+
+@testset "bytes as a value" begin
+    df = DataFrame((; b = [b"ab", b"c", missing]))
+    @test values_of(df, lit(b"ab")) == [b"ab"]
+    @test isequal(values_of(df, col("b") == b"ab"), [true, false, missing])
+    @test values_of(df, fill_null(col("b"), b"zz")) == [b"ab", b"c", b"zz"]
+    @test isequal(values_of(df, is_in(col("b"), [b"c"])), [false, true, missing])
+    @test values_of(df, when(col("b") == b"ab", b"1", b"2")) == [b"1", b"2", b"2"]
+    # a vector of numbers is still a column
+    @test values_of(df, lit(UInt8[1, 2, 3])) == [1, 2, 3]
+end
+
+@testset "the bytes of a column as a value" begin
+    df = DataFrame((; b = [b"ab", b"c", missing]))
+    bytes = df["b"][1]
+    @test values_of(df, col("b") == [bytes]) |> skipmissing |> collect == [true, false]
+    @test values_of(filter(df, col("b") == [bytes]), col("b")) == [b"ab"]
+    @test isequal(values_of(df, fill_null(col("b"), [bytes])), [b"ab", b"c", b"ab"])
+end

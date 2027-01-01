@@ -167,6 +167,7 @@ function _wirecolumn(v::AbstractVector)
         v = [DataAPI.unwrap(x) for x in v]
     end
     T = eltype(v)
+    T === Union{} && return Missing[]
     nonmissingtype(T) <: Enum && isconcretetype(nonmissingtype(T)) &&
         return _select_column(Series("a", Union{Missing, String}[_wirevalue(Union{Missing, String}, x) for x in v]), cast_enum(nth(0), nonmissingtype(T)))
     W = _wiretype(T)
@@ -239,6 +240,10 @@ function _wirecolumn_of_any(v::AbstractVector)
     end
     kinds = unique(typeof(x) for x in v if x !== missing)
     length(kinds) > 1 || return _wirecolumn(v)
+    if all(x -> x === missing || _is_record(x), v)
+        W = _wiretypeof_records(v; in_rows = true)
+        W === Any || return _convert_all(W, v)
+    end
     parts = map(kinds) do T
         _select_column(Series("a", [x isa T ? x : missing for x in v]), cast(nth(0), String))
     end
@@ -306,12 +311,13 @@ function _wiretypeof(x::T) where {T}
     any(==(Any), types) && return Any
     return NamedTuple{map(Symbol, fieldnames(T)), Tuple{types...}}
 end
-function _wiretypeof_all(xs)
+_wiretypeof(x, in_rows) = in_rows && _is_record(x) ? _wiretypeof_records((x,); in_rows) : _wiretypeof(x)
+function _wiretypeof_all(xs; in_rows::Bool = false)
     # All dictionaries at once: finding a type for each of them takes far longer.
-    _first_value(xs) isa AbstractDict && all(x -> x === missing || _is_record(x), xs) && return _wiretypeof_records(xs)
+    _first_value(xs) isa AbstractDict && all(x -> x === missing || _is_record(x), xs) && return _wiretypeof_records(xs; in_rows)
     W, previous, seen = Union{}, Union{}, Base.IdSet{Type}()
     for x in xs
-        X = _wiretypeof(x)
+        X = _wiretypeof(x, in_rows)
         # Finding the common type takes a while for structs.
         (X === previous || X in seen) && continue
         previous = X
@@ -321,7 +327,7 @@ function _wiretypeof_all(xs)
     end
     # Records with other fields, or with other values in them.
     return W === Any && any(_is_record, xs) && all(x -> x === missing || _is_record(x), xs) ?
-        _wiretypeof_records(xs) : W
+        _wiretypeof_records(xs; in_rows) : W
 end
 
 _first_value(xs) = (
@@ -330,14 +336,16 @@ _first_value(xs) = (
     end; missing
 )
 
-"""The struct for all of `records`, with the fields of each of them."""
-function _wiretypeof_records(records, names = _field_names(records))
+"""
+The struct for all of `records`, with the fields of each of them. `in_rows` is whether they are the rows of a frame, or
+inside of one: as in Python, a field with both numbers and text is then one of text. In a column it is an error.
+"""
+function _wiretypeof_records(records, names = _field_names(records); in_rows::Bool = false)
     types = map(names) do name
         text = String(name)
         values = Any[_field(record, name, text) for record in records if record !== missing]
-        T = _wiretypeof_all(values)
-        # As Python does it for records, though not for the values of a column.
-        T === Any && all(x -> x isa Union{Missing, Real, AbstractString, Symbol, Char}, values) ? Union{Missing, String} : T
+        T = _wiretypeof_all(values; in_rows)
+        in_rows && T === Any && all(x -> x isa Union{Missing, Real, AbstractString, Symbol, Char}, values) ? Union{Missing, String} : T
     end
     any(==(Any), types) && return Any
     W = NamedTuple{Tuple(names), Tuple{types...}}
@@ -372,7 +380,9 @@ function _commontype(::Type{A}, ::Type{B}) where {A, B}
     A <: Decimal && B <: Decimal && return _wiredecimal(max(DataDecimals.scale(A), DataDecimals.scale(B)))
     A <: Decimal && B <: Integer && return A
     A <: Integer && B <: Decimal && return B
-    T = promote_type(A, B)
+    # Every package with types of its own adds methods to `promote_type`. With a plain call, each of them, such as
+    # InlineStrings.jl with CSV.jl, would have Julia compile most of what makes a frame anew.
+    T = invokelatest(promote_type, A, B)
     return isconcretetype(T) ? T : Any
 end
 
@@ -426,7 +436,7 @@ _are_records(rows::AbstractVector) =
 from the first row."""
 function _records_table(rows; strict::Bool = true)
     names = _field_names(rows)
-    W = _wiretypeof_records(rows, names)
+    W = _wiretypeof_records(rows, names; in_rows = true)
     column(name) = (text = String(name); [_field(row, name, text) for row in Iterators.map(row -> coalesce(row, (;)), rows)])
     # With a type for all of them. Without one, `_wirecolumn` says which column doesn't have any.
     W === Any && return WireTable(names, AbstractVector[_wirecolumn(column(name), strict) for name in names])
@@ -477,9 +487,11 @@ release each exactly once.
 function _export_table!(schema::Ptr{CArrowSchema}, array::Ptr{CArrowArray}, table)
     # `largelists` declares 64-bit offsets. With 32-bit ones Arrow.jl refuses a string column of
     # more than 2 GiB, or a list column of more than 2^31 elements.
+    # Our tables have no metadata. Without saying so, Arrow.jl asks them, with code for any type of table, which other
+    # packages such as JSON.jl invalidate: compiling it anew took a second in each session.
     Arrow.export_c_data!(
         Ptr{Arrow.CArrowSchema}(schema), Ptr{Arrow.CArrowArray}(array), WireTable(table);
-        largelists = true
+        largelists = true, metadata = Pair{String, String}[], colmetadata = Dict{Symbol, Vector{Pair{String, String}}}()
     )
     return nothing
 end

@@ -5,20 +5,20 @@
 """
     datetime(year, month, day; hour=0, minute=0, second=0, microsecond=0,
              time_unit::Symbol=:us, time_zone::Union{Nothing,AbstractString}=nothing,
-             ambiguous::AbstractString="raise")::Polars.Expr
+             ambiguous="raise")::Polars.Expr
     datetime(year, month, day, hour, minute=0, second=0, microsecond=0; ...)::Polars.Expr
 
 Constructs a `DateTime` column from its components, each of which is a number, an expression or the name of a
 column. Distinct from [`cast_datetime`](@ref), which reinterprets/casts an existing value rather than building one from
 parts. `ambiguous` controls how a local time that occurs twice (a DST fall-back) resolves -- same
-values as `Dt.replace_time_zone`'s `ambiguous`.
+values as `Dt.replace_time_zone`'s `ambiguous`, or an expression for them.
 
 Note: the output column is named `"datetime"`, not after the first argument.
 """
 function datetime(
         year, month, day; hour = 0, minute = 0, second = 0, microsecond = 0,
         time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing,
-        ambiguous::AbstractString = "raise"
+        ambiguous::Union{AbstractString, ExprLike} = "raise"
     )
     year = _column_or_value(year)
     month = _column_or_value(month)
@@ -27,10 +27,12 @@ function datetime(
     minute = _column_or_value(minute)
     second = _column_or_value(second)
     microsecond = _column_or_value(microsecond)
-    out = API.polars_expr_datetime(
-        year, month, day, hour, minute, second, microsecond, time_unit, _str(time_zone)..., _str(ambiguous)...
+    parts = (year, month, day, hour, minute, second, microsecond)
+    return Expr(
+        ambiguous isa ExprLike ?
+            API.polars_expr_datetime_with_ambiguous(parts..., time_unit, _str(time_zone)..., ambiguous) :
+            API.polars_expr_datetime(parts..., time_unit, _str(time_zone)..., _str(ambiguous)...)
     )
-    return Expr(out)
 end
 datetime(year, month, day, hour, minute = 0, second = 0, microsecond = 0; options...) =
     datetime(year, month, day; hour, minute, second, microsecond, options...)
@@ -150,6 +152,8 @@ function int_range(start, stop; step::Integer = 1, dtype::Type = Int64)
     start = _column_or_value(start)
     stop = _column_or_value(stop)
     value_type = _plain_value_type_code(dtype)
+    # Its bounds are `Int64`s all the same.
+    dtype in (Int128, UInt128) && return cast(int_range(start, stop; step), dtype)
     value_type === nothing && error("could not use $dtype as an int_range dtype")
     return Expr(API.polars_expr_int_range(start, stop, step, value_type))
 end

@@ -75,8 +75,13 @@ Base.:+(p::_CalendarPeriod, a::ExprLike) = _move(a, p)
 Base.:-(a::ExprLike, p::_CalendarPeriod) = _move(a, p, -)
 _move(a, p::Dates.FixedPeriod, sign = +) = sign(a, p)
 _move(a, p::Dates.Period, sign = +) = Dt.offset_by(a, _duration_string(sign(p)))
-# One after the other, the longest first, as Julia does.
-_move(a, p::Dates.CompoundPeriod, sign = +) = foldl((a, p) -> _move(a, p, sign), p.periods; init = convert(Expr, a))
+# The years and months first, one after the other, as Julia does. The others are a single length of time: of two that are
+# each shorter than a day, a `Date` would lose both.
+function _move(a, p::Dates.CompoundPeriod, sign = +)
+    fixed = Dates.CompoundPeriod(filter(p -> p isa Dates.FixedPeriod, p.periods))
+    moved = foldl((a, p) -> _move(a, p, sign), filter(p -> !(p isa Dates.FixedPeriod), p.periods); init = convert(Expr, a))
+    return isempty(fixed.periods) ? moved : sign(moved, convert(Expr, fixed))
+end
 
 Base.xor(a, b::ExprLike) = xor(_column_or_value(a), convert(Expr, b))
 Base.xor(a::ExprLike, b::ExprLike) = xor(convert(Expr, a), convert(Expr, b))
@@ -133,11 +138,11 @@ Base.mod(a::Expr, b::Expr) = Expr(API.polars_expr_rem(a, b))
 
 The quotient of `a` and `b`, rounded toward zero. Also spelled `a ÷ b`.
 
-Note: polars itself only rounds down, so this takes a few steps more than [`fld`](@ref), which gives
-the same if no value is negative. An integer divided by zero is `missing`, not an error. A `Decimal`
-or a `Duration` can only be divided with `/`.
+Note: an integer divided by zero is `missing`, not an error. A `Decimal` or a `Duration` can only be divided with `/`.
 """
-Base.div(a::Expr, b::Expr) = fld(a, b) + _rounded_away(a, b) # a `Bool` leaves the type as it is, `1` doesn't
+Base.div(a::Expr, b::Expr) =
+    # a `Bool` leaves the type as it is, `1` doesn't
+    _in_library(:polars_expr_trunc_div) ? Expr(API.polars_expr_trunc_div(a, b)) : fld(a, b) + _rounded_away(a, b)
 
 """
     rem(a::Polars.Expr, b)::Polars.Expr
@@ -145,11 +150,13 @@ Base.div(a::Expr, b::Expr) = fld(a, b) + _rounded_away(a, b) # a `Bool` leaves t
 
 Remainder of `div(a, b)`, see [`div`](@ref): it has the sign of `a`. Also spelled `a % b`.
 
-Note: polars itself only has [`mod`](@ref), which gives the same if no value is negative, so this
-takes a few steps more. The remainder of an integer and zero is `missing`, not an error.
+Note: the `%` of Python is [`mod`](@ref), which gives the same if no value is negative. The remainder of an integer and
+zero is `missing`, not an error.
 """
-Base.rem(a::Expr, b::Expr) = when(_rounded_away(a, b), mod(a, b) - b, mod(a, b))
+Base.rem(a::Expr, b::Expr) =
+    _in_library(:polars_expr_trunc_rem) ? Expr(API.polars_expr_trunc_rem(a, b)) : when(_rounded_away(a, b), mod(a, b) - b, mod(a, b))
 
+# TODO: only for the library of 0.16.0. Delete it with `_in_library` once `Artifacts.toml` has 0.17.0.
 """Whether rounding `a / b` down took it further from zero: it is negative and not a whole number."""
 function _rounded_away(a::Expr, b::Expr)
     m = mod(a, b) # has the sign of `b`

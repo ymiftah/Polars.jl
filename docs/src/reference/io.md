@@ -51,7 +51,7 @@ write(csv_path, "007,1\n010,2.5\n")
 read_csv(csv_path; has_header = false, new_columns = ["code", "price"], schema_overrides = Dict("code" => String))
 ```
 
-`scan_csv` has no `hive_partitioning`, and only `sink_csv`, not `write_csv`, can compress its output (`:gzip`, `:zstd`).
+`scan_csv` has no `hive_partitioning`. `write_csv` to a path and `sink_csv` can compress the file (`:gzip`, `:zstd`).
 
 ## Reading from memory
 

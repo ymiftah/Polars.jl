@@ -69,6 +69,7 @@ Compute the covariance between two columns: two expressions, or one and the name
 """
 Statistics.cov(a::ExprLike, b::Union{ExprLike, ColId}; ddof::Integer = 1) = Expr(API.polars_expr_cov(a, _as_expr(b), ddof))
 Statistics.cov(a::ColId, b::ExprLike; ddof::Integer = 1) = cov(_as_expr(a), b; ddof)
+Statistics.cov(a::Series, b::Series; options...) = _of_two(cov, a, b, (:ddof,), options)
 
 """
     cor(a, b)::Polars.Expr
@@ -81,6 +82,10 @@ See also [`spearman_rank_corr`](@ref) for the rank correlation.
 """
 Statistics.cor(a::ExprLike, b::Union{ExprLike, ColId}) = Expr(API.polars_expr_pearson_corr(a, _as_expr(b)))
 Statistics.cor(a::ColId, b::ExprLike) = cor(_as_expr(a), b)
+Statistics.cor(a::Series, b::Series; options...) = _of_two(cor, a, b, (), options)
+# Without the pairs that have a missing value, as all statistics of a `Series`. With the keywords of Julia, it is Julia's.
+_of_two(f, a::Series, b::Series, own, options) = issubset(keys(options), own) ?
+    _select_column(_from_series(["a", "b"], Series[a, b]), f(nth(0), nth(1); options...))[1] : f(collect(a), collect(b); options...)
 
 export cov, cor
 
@@ -106,10 +111,10 @@ export skew
 
 @wrap_expr_method kurtosis(expr::Expr; fisher::Bool = true, bias::Bool = true) polars_expr_kurtosis "Compute the kurtosis (Fisher or Pearson) of the values.\n\nKurtosis is the fourth central moment divided by the square of the variance. If `fisher` is `true` (default), `3.0` is subtracted from the result so that a normal distribution gives `0.0`; if `false`, Pearson's definition is used (`3.0` for a normal distribution). If `bias` is `false`, the calculation is corrected for statistical bias.\n\nA constant (zero-variance) input gives `NaN`, not an error.\n\nWith StatsBase.jl loaded, the bare `kurtosis(expr)`/`skewness(expr)` also work." curried = true
 
-@wrap_expr_method top_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_top_k "Returns the `k` largest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters)." curried = true
+@wrap_expr_method top_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_top_k "Returns the `k` largest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). Instead of `expr`, it can also be a `Series`, with a `Series` as the result." curried = true
 export top_k
 
-@wrap_expr_method bottom_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_bottom_k "Returns the `k` smallest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). The complement of [`top_k`](@ref)." curried = true
+@wrap_expr_method bottom_k(expr::Expr, k::ColumnOrValue = 5) polars_expr_bottom_k "Returns the `k` smallest elements of `expr` (not necessarily sorted; combine with [`sort_by`](@ref) if order matters). The complement of [`top_k`](@ref). Instead of `expr`, it can also be a `Series`." curried = true
 export bottom_k
 
 """
@@ -267,7 +272,10 @@ end
 rank(expr::ExprLike, method::OptionName; options...) = rank(expr; method, options...)
 rank(; options...) = expr -> rank(expr; options...)
 rank(method::OptionName; options...) = rank(; method, options...)
-rank(series::Series, method...; options...) = _select_column(series, rank(nth(0), method...; options...))
+# Without these, a `Series` would be taken for the first argument of the piped form, and the result would be a function.
+for f in (:rank, :shift, :pct_change, :top_k, :bottom_k)
+    @eval $f(series::Series, args...; options...) = _select_column(series, $f(nth(0), args...; options...))
+end
 
 export rank
 
@@ -400,8 +408,12 @@ end
 
 export ewm_sum
 
-# Without labels, polars makes them up from the intervals.
-_cut_labels(labels::Union{Nothing, Vector{String}}) = _names(something(labels, String[]))
+# Without labels, polars makes them up from the intervals. No label at all is how Rust is told that.
+function _cut_labels(labels::Union{Nothing, Vector{String}})
+    labels !== nothing && isempty(labels) &&
+        throw(ArgumentError("`labels` is empty, but each category needs one. Leave `labels` out for the intervals as labels"))
+    return _names(something(labels, String[]))
+end
 
 """
     cut(expr::Polars.Expr, breaks::AbstractVector{<:Real}; labels::Union{Nothing,Vector{String}}=nothing,

@@ -72,12 +72,11 @@ pub unsafe extern "C" fn polars_lazy_frame_join(
     })
 }
 
-/// At most one of `tolerance` (a
-/// duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
+/// At most one of `tolerance` (a duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
 /// keys) may be given; the others are null.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_tolerance(
+pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_coalesce(
     a: *mut polars_lazy_frame_t,
     b: *mut polars_lazy_frame_t,
     on_a: *const polars_expr_t,
@@ -98,6 +97,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_tolerance(
     suffix: *const u8,
     suffix_len: usize,
     nulls_equal: bool,
+    coalesce: polars_join_coalesce_t,
     maintain_order: polars_maintain_order_join_t,
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
@@ -135,6 +135,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_tolerance(
         let args = JoinArgs {
             suffix,
             nulls_equal,
+            coalesce: coalesce.to_join_coalesce(),
             maintain_order: maintain_order.to_maintain_order_join(),
             ..JoinArgs::new(JoinType::AsOf(Box::new(asof_options)))
         };
@@ -171,4 +172,58 @@ pub unsafe extern "C" fn polars_lazy_frame_join_where(
         *out = make_lazy_frame(builder.join_where(predicates));
         Ok(())
     })
+}
+
+/// The same with `coalesce: JoinSpecific`, the function that the released library has.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_tolerance(
+    a: *mut polars_lazy_frame_t,
+    b: *mut polars_lazy_frame_t,
+    on_a: *const polars_expr_t,
+    on_b: *const polars_expr_t,
+    by_a: *const *const u8,
+    by_a_lens: *const usize,
+    by_a_len: usize,
+    by_b: *const *const u8,
+    by_b_lens: *const usize,
+    by_b_len: usize,
+    strategy: polars_asof_strategy_t,
+    tolerance: *const u8,
+    tolerance_len: usize,
+    tolerance_int: *const i64,
+    tolerance_float: *const f64,
+    allow_eq: bool,
+    check_sortedness: bool,
+    suffix: *const u8,
+    suffix_len: usize,
+    nulls_equal: bool,
+    maintain_order: polars_maintain_order_join_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    polars_lazy_frame_join_asof_with_coalesce(
+        a,
+        b,
+        on_a,
+        on_b,
+        by_a,
+        by_a_lens,
+        by_a_len,
+        by_b,
+        by_b_lens,
+        by_b_len,
+        strategy,
+        tolerance,
+        tolerance_len,
+        tolerance_int,
+        tolerance_float,
+        allow_eq,
+        check_sortedness,
+        suffix,
+        suffix_len,
+        nulls_equal,
+        polars_join_coalesce_t::PolarsJoinCoalesceJoinSpecific,
+        maintain_order,
+        out,
+    )
 }

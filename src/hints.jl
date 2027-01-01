@@ -12,6 +12,33 @@ const _FRAME_PROPERTIES = (
     schema = "Polars.schema(df)", dtypes = "Polars.schema(df).types",
 )
 
+# What to write for the methods of Python that have no function of their name here.
+const _INSTEAD = (
+    pipe = "`f(x)` or `x |> f`, for a function `f`",
+    eq = "`a == b`", ne = "`a != b`", lt = "`a < b`", le = "`a <= b`", gt = "`a > b`", ge = "`a >= b`",
+    and_ = "`a & b`", or_ = "`a | b`", not_ = "`~a`", neg = "`-a`", truediv = "`a / b`", floordiv = "`fld(a, b)`",
+    is_not_nan = "`~is_nan(expr)`", product = "`prod(expr)`", where = "`filter(expr, condition)`", append = "`concat([a, b])`",
+    map_rows = "`select(df, as_struct(col(\"*\")) |> map_elements(f))`", map_columns = "`with_columns(df, col(\"a\") |> map_batches(f))`",
+    melt = "`unpivot(df, columns; index)`", with_row_count = "`with_row_index(df)`", equals = "`a == b`",
+    is_empty = "`size(df, 1) == 0`, or `isempty(series)`", clear = "`head(df, 0)`", extend = "`concat([a, b])`",
+    insert_column = "`with_columns(df, column)`, and `select` for the order of the columns", replace_column = "`with_columns(df, column)`",
+    drop_in_place = "`drop(df, name)`", get_columns = "`[df[name] for name in names(df)]`", iter_columns = "`[df[name] for name in names(df)]`",
+    get_column_index = "`findfirst(==(name), names(df))`", to_series = "`df[1]` or `df[name]`", to_frame = "`DataFrame(series)`",
+    to_struct = "`select(df, as_struct(col(\"*\")))`", to_list = "`collect(series)`", to_numpy = "`collect(series)`",
+    row = "`df[i, :]`", rows = "`Tables.rowtable(df)`", iter_rows = "`Tables.rows(df)`", to_dicts = "`Tables.rowtable(df)`",
+    to_dict = "`Tables.columntable(df)`", to_arrow = "`Arrow.Table` of a file by `write_ipc`", zip_with = "`when(mask, a, b)` in a query",
+    set = "`when(mask, value, col(\"a\"))` in a query", corr = "`select(df, cor(col(\"a\"), col(\"b\")))`",
+    with_columns_seq = "`with_columns`", select_seq = "`select`", show_graph = "`explain(lf)`",
+    collect_async = "`Threads.@spawn collect(lf)`",
+)
+
+"""The error for a method of Python whose name isn't that of a function here, if it is one."""
+function _no_function(name::Symbol)
+    isdefined(Polars, name) && return nothing
+    haskey(_INSTEAD, name) && throw(ArgumentError("Polars.jl has no `$name`: write $(_INSTEAD[name])"))
+    throw(ArgumentError("Polars.jl has no function `$name`. See \"Differences from Python\" in the documentation for what there is instead"))
+end
+
 @noinline function _no_property(x::Union{Expr, Selector}, name::Symbol)
     haskey(_NAMESPACES, name) && throw(
         ArgumentError(
@@ -22,6 +49,7 @@ const _FRAME_PROPERTIES = (
                 "or `expr |> $(_NAMESPACES[name]).f(...)` for `expr.$name.f(...)`"
         )
     )
+    _no_function(name)
     throw(
         ArgumentError(
             "an expression has functions, not methods: write `$name(expr, ...)` or `expr |> $name` for `expr.$name(...)`. " *
@@ -38,6 +66,7 @@ end
     end
     df isa DataFrame && String(name) in _column_names(df) &&
         throw(ArgumentError("a DataFrame has no property `$name`: write `df[\"$name\"]` for the column, or `col(\"$name\")` in a query"))
+    _no_function(name)
     throw(
         ArgumentError(
             "a $frame has functions, not methods: write `$name(df, ...)` for `df.$name(...)`. " *
@@ -49,12 +78,15 @@ end
     ArgumentError("a group-by has functions, not methods: write `$name(group_by(df, ...), ...)` for `df.group_by(...).$name(...)`")
 )
 
-@noinline _no_property(::Series, name::Symbol) = throw(
-    ArgumentError(
-        "a Series has functions, not methods: write `$name(series, ...)` for `series.$name(...)`. " *
-            "Some names differ from those of py-polars, see \"Differences from Python\" in the documentation"
+@noinline function _no_property(::Series, name::Symbol)
+    _no_function(name)
+    throw(
+        ArgumentError(
+            "a Series has functions, not methods: write `$name(series, ...)` for `series.$name(...)`. " *
+                "Some names differ from those of py-polars, see \"Differences from Python\" in the documentation"
+        )
     )
-)
+end
 
 for T in (:Expr, :Selector, :DataFrame, :LazyFrame, :GroupBy, :LazyGroupBy, :Series)
     @eval @inline Base.getproperty(x::$T, name::Symbol) =
@@ -64,7 +96,11 @@ end
 # Without this, it would be a `MethodError`, for which Julia 1.12 looks for hints with `f == setindex!`. That `==` is
 # ours if `f` is an expression, and throws, and showing its error showed the first one again, without an end.
 (::ExprLike)(args...; options...) = throw(
-    ArgumentError("an expression isn't a function, and can't be called: write `a * (b + 1)` for a product, not `a(b + 1)`")
+    ArgumentError(
+        "an expression isn't a function, and can't be called: write `a * (b + 1)` for a product, not `a(b + 1)`. And after " *
+            "`|>`, a function can't take expressions as its arguments: write `over(x, col(\"g\"))`, or the name of the column, " *
+            "`x |> over(\"g\")`, not `x |> over(col(\"g\"))`"
+    )
 )
 
 # ## Functions of Base that polars has under another name, and arguments in the order or under the name of Python
@@ -141,6 +177,8 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
                 "`round` and `trunc`, have no piped form with arguments: write `round(expr, 2)`, not `expr |> round(2)`."
         )
     end
+    f isa Function && nameof(f) === :promote_valuetype && isempty(argtypes) && # which `replace(pair)` of `Base` calls
+        return print(io, "\n\n`replace` has no piped form, as it is a function of Julia. For an expression, write `replace(expr, old => new)`.")
     if f === Base.time && !isempty(argtypes) && !any(_is_polars_type, argtypes)
         call = exc.args isa Tuple ? join(map(_short, exc.args), ", ") : "9, 30"
         return print(
@@ -182,7 +220,8 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
         elseif f === length || f === iterate || f === eachrow || f === isempty || f === first || f === last
             push!(
                 hints, "A frame isn't a collection of its rows: `size(df, 1)` is their number, `head(df, n)` and " *
-                    "`tail(df, n)` the first and the last, and `Tables.rows(df)` loops over them."
+                    "`tail(df, n)` the first and the last, and `Tables.rows(df)` loops over them. What `sum`, `maximum` and " *
+                    "others compute of each column is `select(df, col(\"*\") |> maximum)`."
             )
         elseif f === join
             push!(hints, "The joins of frames are `innerjoin(left, right, \"key\")`, `leftjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin` and `crossjoin`.")
@@ -206,6 +245,15 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
         )
     elseif f === col && any(T -> T isa Type && T <: Integer, argtypes)
         push!(hints, "`nth(0)` is the first column.")
+    elseif is_expr(1) && f isa Function && _is_for_an_expression(f, argtypes, first.(collect(kwargs))) &&
+            !hasmethod(f, Tuple{Nothing, argtypes...}) # `join_asof` takes anything, to say what is wrong itself
+        name, options = nameof(f), join(("$keyword = ..." for (keyword, _) in kwargs), ", ")
+        options = isempty(options) ? "" : "; $options"
+        arguments = join((is_expr(i) ? "col(...)" : "..." for i in eachindex(argtypes)), ", ")
+        push!(
+            hints, "After `|>`, a function can't take expressions as its arguments: write `$name(expr, $arguments$options)`, " *
+                "not `expr |> $name($arguments$options)`, or give the name of the column there."
+        )
     elseif f === len
         push!(hints, "`len()` is the number of rows, and `count(expr)` the number of values of a column that aren't null.")
     end

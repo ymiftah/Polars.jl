@@ -11,7 +11,7 @@ using .API:
 The Julia type of the values of a `Datetime` column with the time zone `tz`: `ZonedDateTime` of TimeZones.jl, which this
 package doesn't depend on, or an error if that isn't loaded.
 """
-_tz_aware_datetime_type(tz::AbstractString) = _zoned_type(nothing, tz)
+_tz_aware_datetime_type(tz::AbstractString) = invokelatest(_zoned_type, nothing, tz)::Type # so that the extension invalidates nothing
 
 """Extension hook. `PolarsTimeZonesExt` adds a method for `nothing`, as an extension can't replace a method."""
 _zoned_type(::Any, tz::AbstractString) = error(
@@ -36,6 +36,11 @@ function _name(schema)
 end
 """The `Symbol` for the name of a column. Those of Julia can't contain a NUL, so that a U+10FFFF stands for it."""
 _symbol(name::String) = Symbol('\0' in name ? replace(name, '\0' => '\U10ffff') : name)
+"""The name of the column that `_symbol` has made this `Symbol` for."""
+function _name(symbol::Symbol)
+    name = String(symbol)
+    return '\U10ffff' in name ? replace(name, '\U10ffff' => '\0') : name
+end
 
 const _NUMERIC_FORMATS = Dict{String, DataType}(
     "c" => Int8, "C" => UInt8,

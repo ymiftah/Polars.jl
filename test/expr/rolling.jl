@@ -245,10 +245,11 @@ end
     @test run(rolling_var_by(x, "d", "2d"; ddof = 0)) == [0.0, 0.25, 0.25, 1.0, 0.0]
     @test run(rolling_std_by(x, "d", "2d"; ddof = 0)) == [0.0, 0.5, 0.5, 1.0, 0.0]
 
-    # An empty window is null, also for the sum: that of polars 0.55.2, and what upstream's test says.
-    @test isequal(run(rolling_sum_by(x, "d", "2d"; closed = :left)), [missing, 2, 3, 3, 4])
+    # The sum of an empty window is 0, for which Python has `min_samples = 0`, and everything else null.
+    @test run(rolling_sum_by(x, "d", "2d"; closed = :left)) == [0, 2, 3, 3, 4]
     @test run(rolling_sum_by(x, "d", "2d"; closed = :both)) == [2, 3, 5, 7, 6]
-    @test isequal(run(rolling_sum_by(x, "d", "2d"; closed = :none)), [missing, 2, 1, 2, missing])
+    @test run(rolling_sum_by(x, "d", "2d"; closed = :none)) == [0, 2, 1, 2, 0]
+    @test isequal(run(rolling_sum_by(x, "d", "2d"; closed = :none, min_samples = 1)), [missing, 2, 1, 2, missing])
     @test isequal(run(rolling_min_by(x, "d", "2d"; closed = :none)), [missing, 2, 1, 2, missing])
     @test isequal(run(rolling_sum_by(x, "d", "2d"; min_samples = 2)), [missing, 3, 3, 6, missing])
     @test isequal(run(rolling_mean_by(x, "d", "2d"; min_samples = 2, closed = :both)), [missing, 1.5, 5 / 3, 7 / 3, 3.0])
@@ -444,4 +445,10 @@ end
     @test of(rolling_skew(col("i"), 6))[end] ≈ only(of(skew(col("i"))))
     @test of(rolling_kurtosis(col("i"), 6))[end] ≈ only(of(Polars.kurtosis(col("i"))))
     @test_throws PolarsError of(rolling_skew(col("s"), 3))
+end
+
+@testset "rolling_sum_by of nulls only is 0" begin # as in Python, and as `sum`
+    df = DataFrame((; t = [Date(2024), Date(2024, 1, 5)], x = [missing, 1.0]))
+    @test values_of(df, col("x") |> rolling_sum_by("t", "2d")) == [0, 1]
+    @test isequal(values_of(df, col("x") |> rolling_sum_by("t", "2d"; min_samples = 1)), [missing, 1])
 end

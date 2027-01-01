@@ -37,6 +37,9 @@ function unpivot(
     )
     columns === nothing || on === columns ||
         throw(ArgumentError("unpivot takes the columns to melt first, and the others by keyword: `unpivot(df, on; index)`"))
+    # As in Python, a `DataFrame` has the rows of a column twice if its name is there twice, and a `LazyFrame` once.
+    df isa DataFrame && on isa AbstractVector{<:ColId} && !allunique(on) &&
+        return concat([unpivot(df, [name]; index, variable_name, value_name) for name in on]; how = :vertical_relaxed)
     lf = lazy(df)
     index = index === nothing ? String[] : _selected_names(lf, index)
     if on !== nothing
@@ -84,8 +87,8 @@ unnest(lf::LazyFrame, columns...; separator::Union{Nothing, AbstractString} = no
 Create a spreadsheet-style pivot table as a DataFrame: one new column for each distinct value of `on`, and one row
 for each group of `index`.
 
-- `on`, `index`, `values`: names, selectors, or vectors of these. `index` and `values` can be keywords as well.
-  Without one of these two, it is all other columns, and one of them is needed.
+- `on`, `index`, `values`: names, selectors, or vectors of these, which can be keywords as well. Without one of
+  `index` and `values`, it is all other columns, and one of them is needed.
 - `on_columns`: the values of `on` to make columns for, in that order: a vector, a `Series` or a `DataFrame`.
   The ones that `df` has if it is `nothing`, in the order in which they come. A `LazyFrame` needs them, since the
   columns of a query are known before it runs.
@@ -136,6 +139,8 @@ function pivot(
     return LazyFrame(out)
 end
 
+pivot(df::Union{DataFrame, LazyFrame}; on, options...) = pivot(df, on; options...)
+
 _pivot_agg(agg::Expr) = agg
 _pivot_agg(::Nothing) = item(element(); allow_empty = true)
 function _pivot_agg(name::Union{Symbol, AbstractString})
@@ -164,32 +169,41 @@ function upsample(
 end
 
 """
-    transpose(df::DataFrame; keep_names_as::Union{Nothing,AbstractString}=nothing,
-              new_col_names::Union{Nothing,Vector{String}}=nothing)::DataFrame
+    transpose(df::DataFrame; include_header::Bool=false, header_name::AbstractString="column",
+              column_names=nothing)::DataFrame
 
 Transposes `df`: each of its rows becomes a new column (named `"column_0"`, `"column_1"`, ... by
 default), casting across `df`'s original column dtypes to a common supertype first. `df` must have
 at least one row and one column — an empty `df` errors rather than silently producing an empty
 result.
 
-- `keep_names_as`, if given, prepends an extra output column (with this name) holding `df`'s
-  original column names.
-- `new_col_names`, if given, names the new columns explicitly instead of the `"column_N"` default.
-  It must have exactly as many entries as `df` has rows (i.e. as many as the transposed frame will
-  have columns) — a wrong-length `new_col_names` errors rather than reading out of bounds or
-  silently truncating/padding.
+- `include_header`: whether the first column of the result has the names of the columns of `df`, under the name
+  `header_name`.
+- `column_names`: the names of the new columns: a vector with one for each row of `df`, or another iterator with at least
+  as many, or the name of a column of `df` that has them, which isn't transposed then.
 
-Only these two `new_col_names` modes are supported: omitted, or an explicit name per row. Using an
-existing column's *values* as the new names is not available.
+Note: `include_header` and `header_name` can also be given as one, `keep_names_as = "column"`, and `column_names` is also
+called `new_col_names`. There is no method for a `LazyFrame`, since transposing needs the whole frame.
 
-Note: there is no method for a `LazyFrame`, since transposing needs the whole frame.
+```julia
+transpose(DataFrame((; id = ["a", "b"], x = [1, 2], y = [3, 4])); include_header = true, column_names = "id")
+```
 """
 function Base.transpose(
-        df::DataFrame; keep_names_as::Union{Nothing, AbstractString} = nothing,
-        new_col_names::Union{Nothing, Vector{<:ColId}} = nothing
+        df::DataFrame; include_header::Bool = false, header_name::AbstractString = "column",
+        keep_names_as::Union{Nothing, AbstractString} = include_header ? header_name : nothing,
+        new_col_names = nothing, column_names = new_col_names
     )
-    names = _names(something(new_col_names, String[]))
-    return DataFrame(polars_dataframe_transpose(df, _str(keep_names_as)..., names...))
+    if column_names isa ColId
+        names = collect(df[column_names])
+        names isa Vector{String} || throw(ArgumentError("transpose: the column $(repr(column_names)) has to have a text for the name of each new column"))
+        df = drop(df, _exact_col(column_names))
+    elseif column_names === nothing || column_names isa AbstractVector
+        names = something(column_names, String[])
+    else
+        names = collect(Iterators.take(column_names, size(df, 1)))
+    end
+    return DataFrame(polars_dataframe_transpose(df, _str(keep_names_as)..., _names(names)...))
 end
 
 """
@@ -263,7 +277,7 @@ function unstack(df::DataFrame; step::Integer, how::OptionName = :vertical, colu
     end
     if how === :horizontal
         order = _unused_name(column_names)
-        df = drop(sort(with_columns(df, alias(int_range(0, n_cols * n_rows) % n_cols, order)), _exact_col(order)), order)
+        df = drop(sort(with_columns(df, alias(int_range(0, n_cols * n_rows) % n_cols, order)), _exact_col(order); stable = true), order)
     end
     slices = Expr[
         alias(slice(_exact_col(name), i * n_rows, n_rows), string(name, '_', lpad(i, ndigits(n_cols), '0')))

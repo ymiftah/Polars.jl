@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.17.0
+
+About 65,000 pairs of queries were run with Python and with Polars.jl, and their results, types, names and times compared. This version fixes what differed.
+
+### Breaking
+
+Where a call gave another result than the same one in Python, it now gives that of Python:
+
+- **`df1 == df2` compares as `equals` of Python does.** Frames whose times differ by less than a millisecond, whose times are in other time zones, or that are empty and have columns of other types are no longer equal.
+- **`rolling_sum_by` is 0 for a window without a value,** as `sum` is, and no longer `missing`. Write `min_samples = 1` for the old result.
+- **`Lists.union(col("a"), "b")` takes `"b"` for the column,** and so do `Lists.set_difference`, `Lists.set_intersection` and `Lists.set_symmetric_difference`. Write `["b"]` for the text.
+- **Set operations of a list with a vector, such as `Lists.union([1])`, keep the type of the list.** `UInt64` became `Float64` and lost digits, `Int8` became `Int64`, and an `Enum` became text.
+- **`lit(b"ab")` is one binary value,** not a column of two numbers. Write `lit(collect(b"ab"))` for these.
+- **`unpivot(df, ["a", "a"])` has the rows of `a` twice,** as the columns say.
+- **`DataFrame(a = [1, 2], strict = false)` takes `strict` for the option,** if it is a single `Bool`, and not for a column. Write `strict = [false, false]` for a column.
+- **A column of named tuples whose fields don't have the same type, such as `[(a = 1,), (a = "x",)]`, is an error.** The numbers silently became text. Write `strict = false` for that. As rows, they are read as before.
+- **`read_csv` and `read_ipc` with `columns` and `row_index_name`** count the columns without the one of the index, which they always include. In `read_csv`, `new_columns` are the names of the columns of the result, where the index comes first, and not those of the first columns in the file.
+- **`slice(df, -5, -2)` leaves out the last 2 of these 5 rows,** as `slice(df, 5, -2)` does. It gave all 5, as Python does.
+- **An empty `labels` of `cut`, `qcut` and `qcut_uniform` is an error.** Leave it out for the intervals as labels.
+- **`remove(df)` without a condition gives no rows,** and `filter(df)` all of them. They were an error and a function.
+- `quantile(series, 0.9; method = :linear)` of decimals is a `Float64`, and no longer rounded to the digits of the column.
+
+### Added
+
+- **`Polars.Datetime(:ms, "UTC")`, the type of a column with another unit or a time zone,** for `schema`, `schema_overrides`, `cast`, `return_type` and `Selectors.by_dtype`.
+- **Named tuples and bytes are values:** `col("st") == (a = 1, b = "x")`, `fill_null(col("bin"), b"none")`. In `replace_strict` and `Polars.replace`, lists are as well.
+- `÷` and `%` work for columns of lists, arrays and structs, as `fld` and `mod` do.
+- `shift`, `pct_change`, `top_k` and `bottom_k` of a `Series`. They gave a function.
+- More options have their names of Python: `group_by(df; name = expr)`, `over(x; partition_by = "g")`, `pivot(df; on = "g")`, `partition_by(df; by = "g")`, `fill_null(df; value = 0)`, `estimated_size(df; unit = :mb)`, `update(a, b; on = "t")`, `merge_sorted(a, b; key = "t")`, `transpose(df; include_header, header_name, column_names)`, `nth(5; strict = false)`, and `require_all = false` of `Selectors.by_name` and `Selectors.by_index`.
+- `join_asof` has the option `coalesce`, and `coalesce = nothing` is the default of each join.
+- `top_k_by("o")` and `bottom_k_by("o")` without `k` give 5 rows.
+- `write_csv`, `write_ndjson` and `write_ipc` to a path have all options of `sink_csv`, `sink_ndjson` and `sink_ipc`, such as `compression` and `mkdir`, and can write to cloud storage.
+- `schema_overrides = [String, Int8]` of `read_csv` gives the types by position.
+- `Polars.datetime(...; ambiguous = expr)`, `when(true, x)`, `repeat_by(missing)`, and `Int128` and `UInt128` in `Strings.to_integer` and `int_range`.
+- `map_elements` and `map_batches` take functions whose vectors or named tuples have a `missing` inside, and with `returns_scalar`, functions that return bytes.
+
+### Changed
+
+- **The library uses another memory allocator, as Python's does.** This makes queries with large results faster, such as `unpivot` and `int_ranges` by about a quarter.
+- **A `Series` is read about as fast as a vector.** `series .* 2` for a million values takes 2 ms instead of 90, and so do loops, `map`, `vcat`, `cumsum` and the like. `series[1]` and `df[1]` are 10 times as fast.
+- `col("x") % 10` and `col("x") ÷ 10` are about 4 times as fast, `write_csv` and `write_ndjson` to a path 1.5 and 2 times, and `df1 == df2` about 10 times.
+- Small lists and structs are read up to 13 times as fast, such as those that a function gets in `agg`.
+- The first `unpivot`, `pivot` and `df[rows, :]` of a session are faster, and so is the first `DataFrame` if TimeZones.jl, CategoricalArrays.jl or JSON.jl is loaded: 0.3 seconds instead of 2.
+
+### Fixed
+
+- **`col("day") + (Hour(12) + Minute(720))` gave the wrong day for a `Date` column:** each length of time was rounded to days by itself.
+- **`cor(a, b)` and `cov(a, b)` of two `Series` were `missing` if one has a null.** They leave out such pairs, as in Python.
+- `%` of a negative `Float32` or `Float64` and a much larger divisor lost digits.
+- `DataFrame(Pair{String, Any}["a" => [1, 2], "b" => ["x", "y"]])` failed, or gave the columns `first` and `second`.
+- A column `Union{}[]` was one of dates with a time zone. It has the type `Null`.
+- **`sink_*` and `write_parquet` to a `file:///` URI replaced a link, a pipe or a device with a new file.** They write to it, as with a path.
+- A frame of an unnamed `Series` and one called `column_0` was an error.
+- A column whose name has a NUL can be read as a row, as in `df[1, :]`, and through Tables.jl.
+- `df[Int32(1)]` is the first column, and `df[["a", :b]]` these two. Both were a `MethodError`.
+- `describe` shows the minimum and maximum of a `Binary` column.
+- `Selectors.exclude("*")` and `Selectors.exclude("^a$")` leave out the column with that name.
+- A join with both `on` and `left_on` is an error. It ignored `on`.
+- Errors say what to write for the methods of Python that have another name here or don't exist, such as `df.pipe` and `df.map_rows`, for an expression after a pipe, as in `|> over(col("g"))`, and for `maximum(df)`.
+
 ## 0.16.0
 
 ### Breaking

@@ -225,8 +225,8 @@ with the values `t_0, t_1, ..., t_n` of `by` and `closed = :right` (the default)
   or `:none`.
 
 Note: unlike [`rolling_mean`](@ref), whose `min_samples` is the size of the window by default, a row
-has a result as soon as its window has one value. A row whose window has none is `null`, also in
-[`rolling_sum_by`](@ref), and so is a row whose value of `by` is `null`.
+has a result as soon as its window has one value. A row whose window has none is `null`, and so is a row whose
+value of `by` is `null`.
 
 ```julia
 with_columns(df, col("x") |> rolling_mean_by("date", Day(2); closed = :both) |> alias("mean"))
@@ -238,16 +238,16 @@ rolling_mean_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Inte
 @curry rolling_mean_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right)
 
 """
-    rolling_sum_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,
+    rolling_sum_by(expr::Polars.Expr, by, window_size; min_samples::Integer=0,
                    closed::Symbol=:right)::Polars.Expr
 
 Apply a rolling sum based on another column. See [`rolling_mean_by`](@ref) for the meaning of `by`,
-`window_size`, `min_samples`, and `closed`.
+`window_size`, `min_samples`, and `closed`. The sum of a window without values is 0, or `null` with `min_samples = 1`.
 """
-rolling_sum_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right) =
+rolling_sum_by(expr::ExprLike, by, window_size::DurationLike; min_samples::Integer = 0, closed::OptionName = :right) =
     Expr(API.polars_expr_rolling_sum_by(expr, _rolling_by(by, window_size, min_samples, closed)...))
 
-@curry rolling_sum_by(by, window_size::DurationLike; min_samples::Integer = 1, closed::OptionName = :right)
+@curry rolling_sum_by(by, window_size::DurationLike; min_samples::Integer = 0, closed::OptionName = :right)
 
 """
     rolling_min_by(expr::Polars.Expr, by, window_size; min_samples::Integer=1,

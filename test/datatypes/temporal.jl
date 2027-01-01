@@ -256,9 +256,8 @@ end
     naive = _frame(ts = [one_am, one_am], ambiguous = ["earliest", "latest"])
     @test values_of(naive, Dt.truncate(_london(col("ts"); ambiguous = col("ambiguous")), "1h")) == both
     @test values_of(naive, _london(col("ts"); ambiguous = col("ambiguous"))) == both
-    # broken: `datetime` takes only a String as `ambiguous`, and so does the C function
     parts = _frame(year = [2020, 2020], ambiguous = ["earliest", "latest"])
-    @test_broken values_of(
+    @test values_of(
         parts, datetime(col("year"), 10, 25; hour = 1, time_zone = "Europe/London", ambiguous = col("ambiguous"))
     ) == both
 end

@@ -14,6 +14,10 @@ end
 # Keeps every function alive that an expression or a query plan still refers to. Rust says when the
 # last of them is gone, from any thread and also from inside a finalizer, so this must not be a lock
 # that waits by switching tasks.
+#
+# Nothing needs to be done about garbage collection while the lock is held, though `LIVE_UDFS` allocates
+# when it grows: Julia runs no finalizer on a thread that holds a lock, so none can ask for this one again,
+# and a thread that waits for a `SpinLock` lets the others collect garbage meanwhile.
 const LIVE_UDFS = IdDict{UDF, Nothing}()
 const LIVE_UDFS_LOCK = Threads.SpinLock()
 
@@ -141,7 +145,7 @@ error, even one that could be converted, such as `Int32` instead of `Int64`.
 - `returns_scalar`: `f` returns a single value for its input. It is repeated where a value for each row
   is needed. In [`agg`](@ref), `f` is called once per group, and this makes the result a plain column
   instead of a column of lists. A vector counts as several values: to give one list per group, return
-  `[v]` and pass `return_type = Vector{T}`.
+  `[v]` and pass `return_type = Vector{T}`. Only bytes, with `return_type = Vector{UInt8}`, are one value.
 
 Note: if you leave `return_type` out, polars finds it by calling `f` on made-up data first. Pass it if
 `f` is slow, has side effects or can't handle any input.
@@ -153,8 +157,8 @@ Note: with several expressions, polars calls `f` for one group at a time in [`ag
 into one with [`as_struct`](@ref), and it works on several groups at once.
 
 Note: the column is named after the first expression, whatever the name of a `Series` that `f` returns.
-Some columns have a type that no `return_type` stands for: a `Datetime` with a time zone or in
-milliseconds, and a `Categorical`. To return one of those, leave `return_type` out.
+For a `Series` of dates with a time zone or another unit, `return_type` is a [`Polars.Datetime`](@ref). None stands for a
+`Categorical`: to return one, leave it out.
 
 Note: an error in `f` is raised as a [`PolarsError`](@ref) that contains its message. Ctrl-C takes
 effect when the query ends.
@@ -182,14 +186,17 @@ export map_batches
 gives `f` a `Series` for each of them, instead of one result for each of them.
 """
 function _map_columns(
-        f, exprs::Vector{Expr}; return_type::Union{Type, Nothing} = nothing,
+        f, exprs::Vector{Expr}; return_type::Union{_DType, Nothing} = nothing,
         elementwise::Bool = false, returns_scalar::Bool = false, expand::Bool = false
     )
     # Not left to `ccall`, which would raise the error of an empty handle after `udf` is registered below.
     expr_ptrs = Ptr{polars_expr_t}[_handle_ptr(expr) for expr in exprs]
     # How Rust learns the dtype.
     empty_result = return_type === nothing ? nothing : _empty_series(return_type)
+    return_type isa Datetime && (return_type = DateTime)
 
+    returns_scalar && (f = _one_value ∘ f)
+    return_type !== nothing && nonmissingtype(return_type) === Vector{UInt8} && returns_scalar && (f = _one_binary ∘ f)
     # A column of `Millisecond`s is in microseconds, see `_wiretype`, also if `f` returns a `Series` in milliseconds.
     return_type !== nothing && nonmissingtype(return_type) === Dates.Millisecond && (f = _values_of_milliseconds ∘ f)
 
@@ -216,6 +223,12 @@ function _map_columns(
     end
     return Expr(out)
 end
+
+# Bytes are one value, and not a number for each of them.
+_one_value(result) = result
+_one_value(result::Base.CodeUnits{UInt8}) = [result]
+_one_binary(result) = result
+_one_binary(result::AbstractVector{UInt8}) = result isa Series ? result : [Vector{UInt8}(result)]
 
 _values_of_milliseconds(result) = result
 _values_of_milliseconds(result::Series{<:Union{Missing, Dates.Millisecond}}) = collect(result)
@@ -246,7 +259,7 @@ df = DataFrame((; a = [1, 2, 3], b = [10, 20, 30]))
 select(df, fold((acc, x) -> acc .+ x, 0, col("*"); return_type = Int64) |> alias("sum"))
 ```
 """
-function fold(f, acc, exprs...; return_type::Union{Type, Nothing} = nothing, returns_scalar::Bool = false)
+function fold(f, acc, exprs...; return_type::Union{_DType, Nothing} = nothing, returns_scalar::Bool = false)
     columns = _expr_vector(exprs)
     acc = convert(Expr, acc)
     isempty(columns) && return acc
@@ -282,7 +295,7 @@ df = DataFrame((; name = ["ada", missing, "grace"]))
 select(df, col("name") |> map_elements(uppercasefirst; return_type = String))
 ```
 """
-function map_elements(f, expr; return_type::Union{Type, Nothing} = nothing, skip_nulls::Bool = true)
+function map_elements(f, expr; return_type::Union{_DType, Nothing} = nothing, skip_nulls::Bool = true)
     on_batch(series) = _map_series(f, series, return_type, skip_nulls)
     return map_batches(on_batch, expr; return_type, elementwise = true)
 end
@@ -305,7 +318,7 @@ What `f` returns for each value of `series`, as a new vector. Only `MAP_BLOCK` v
 Julia values.
 """
 function _map_series(f, series, ::Type{T}, skip_nulls) where {T}
-    results = Vector{Union{Missing, T}}(undef, length(series))
+    results = Vector{_with_missings(T)}(undef, length(series))
     for rows in _blocks(series)
         _map_values!(results, first(rows), f, collect(series[rows]), skip_nulls)
     end
@@ -317,6 +330,17 @@ function _map_series(f, series, ::Nothing, skip_nulls)
     blocks = [_map_values(f, collect(series[rows]), skip_nulls) for rows in _blocks(series)]
     # The type of a block depends on what `f` returned there. This is the type of all results together.
     return allequal(eltype.(blocks)) ? reduce(vcat, blocks) : [value for block in blocks for value in block]
+end
+
+_map_series(f, series, type::Datetime, skip_nulls) =
+    _select_column(Series("x", _map_series(f, series, nothing, skip_nulls)), cast(nth(0), type))
+
+"""`T`, in which every value can be missing, also those in a list or a field of a struct."""
+function _with_missings(T::Type)
+    T = nonmissingtype(T)
+    T <: Vector && T !== Vector{UInt8} && isconcretetype(T) && (T = Vector{_with_missings(eltype(T))})
+    T <: NamedTuple && isconcretetype(T) && (T = NamedTuple{fieldnames(T), Tuple{map(_with_missings, fieldtypes(T))...}})
+    return Union{Missing, T}
 end
 
 _blocks(series) = Iterators.partition(1:length(series), MAP_BLOCK)

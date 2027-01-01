@@ -451,6 +451,14 @@ void polars_dataframe_array_free(struct polars_dataframe_t **frames, uintptr_t n
 void polars_dataframe_destroy(struct polars_dataframe_t *df);
 
 /**
+ * Whether two frames have the same names and values, where a null is equal to a null and NaN to
+ * NaN. An integer can be equal to one of another type, or to a float.
+ */
+const struct polars_error_t *polars_dataframe_equals(const struct polars_dataframe_t *a,
+                                                     const struct polars_dataframe_t *b,
+                                                     bool *out);
+
+/**
  * An estimation of the total (heap) allocated size of the frame, in bytes.
  */
 const struct polars_error_t *polars_dataframe_estimated_size(struct polars_dataframe_t *df,
@@ -1125,6 +1133,23 @@ const struct polars_error_t *polars_expr_datetime_ranges(const struct polars_exp
                                                          uintptr_t tz_len,
                                                          const struct polars_expr_t **out);
 
+/**
+ * As `polars_expr_datetime`, with an expression for `ambiguous`.
+ */
+const struct polars_error_t *polars_expr_datetime_with_ambiguous(
+    const struct polars_expr_t *year,
+    const struct polars_expr_t *month,
+    const struct polars_expr_t *day,
+    const struct polars_expr_t *hour,
+    const struct polars_expr_t *minute,
+    const struct polars_expr_t *second,
+    const struct polars_expr_t *microsecond,
+    enum polars_time_unit_t time_unit,
+    const uint8_t *tz,
+    uintptr_t tz_len,
+    const struct polars_expr_t *ambiguous,
+    const struct polars_expr_t **out);
+
 const struct polars_expr_t *polars_expr_degrees(const struct polars_expr_t *expr);
 
 void polars_expr_destroy(const struct polars_expr_t *expr);
@@ -1752,6 +1777,12 @@ const struct polars_expr_t *polars_expr_literal_i32(int32_t value);
 const struct polars_expr_t *polars_expr_literal_i64(int64_t value);
 
 const struct polars_expr_t *polars_expr_literal_null(void);
+
+/**
+ * The first value of `series` as a single value with its type.
+ */
+const struct polars_error_t *polars_expr_literal_scalar(const struct polars_series_t *series,
+                                                        const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_literal_u32(uint32_t value);
 
@@ -2601,6 +2632,16 @@ const struct polars_error_t *polars_expr_str_to_integer(const struct polars_expr
                                                         bool strict,
                                                         const struct polars_expr_t **out);
 
+/**
+ * As `polars_expr_str_to_integer`, into the dtype of `dtype`, whose values aren't read:
+ * `polars_value_type_t` has no integers of 128 bits.
+ */
+const struct polars_error_t *polars_expr_str_to_integer_of(const struct polars_expr_t *a,
+                                                           const struct polars_expr_t *base,
+                                                           const struct polars_series_t *dtype,
+                                                           bool strict,
+                                                           const struct polars_expr_t **out);
+
 const struct polars_expr_t *polars_expr_str_to_lowercase(const struct polars_expr_t *a);
 
 const struct polars_error_t *polars_expr_str_to_time(const struct polars_expr_t *expr,
@@ -2744,6 +2785,12 @@ const struct polars_expr_t *polars_expr_top_k_by(const struct polars_expr_t *exp
                                                  const struct polars_expr_t *const *by,
                                                  uintptr_t n_by,
                                                  const bool *descending);
+
+const struct polars_expr_t *polars_expr_trunc_div(const struct polars_expr_t *a,
+                                                  const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_trunc_rem(const struct polars_expr_t *a,
+                                                  const struct polars_expr_t *b);
 
 const struct polars_error_t *polars_expr_truncate(const struct polars_expr_t *expr,
                                                   uint32_t decimals,
@@ -2970,9 +3017,36 @@ const struct polars_error_t *polars_lazy_frame_join(
     struct polars_lazy_frame_t **out);
 
 /**
- * At most one of `tolerance` (a
- * duration string, for temporal keys), `tolerance_int` and `tolerance_float` (in the unit of the
- * keys) may be given; the others are null.
+ * At most one of `tolerance` (a duration string, for temporal keys), `tolerance_int` and
+ * `tolerance_float` (in the unit of the keys) may be given; the others are null.
+ */
+const struct polars_error_t *polars_lazy_frame_join_asof_with_coalesce(
+    struct polars_lazy_frame_t *a,
+    struct polars_lazy_frame_t *b,
+    const struct polars_expr_t *on_a,
+    const struct polars_expr_t *on_b,
+    const uint8_t *const *by_a,
+    const uintptr_t *by_a_lens,
+    uintptr_t by_a_len,
+    const uint8_t *const *by_b,
+    const uintptr_t *by_b_lens,
+    uintptr_t by_b_len,
+    enum polars_asof_strategy_t strategy,
+    const uint8_t *tolerance,
+    uintptr_t tolerance_len,
+    const int64_t *tolerance_int,
+    const double *tolerance_float,
+    bool allow_eq,
+    bool check_sortedness,
+    const uint8_t *suffix,
+    uintptr_t suffix_len,
+    bool nulls_equal,
+    enum polars_join_coalesce_t coalesce,
+    enum polars_maintain_order_join_t maintain_order,
+    struct polars_lazy_frame_t **out);
+
+/**
+ * The same with `coalesce: JoinSpecific`, the function that the released library has.
  */
 const struct polars_error_t *polars_lazy_frame_join_asof_with_tolerance(
     struct polars_lazy_frame_t *a,

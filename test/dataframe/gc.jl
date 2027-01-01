@@ -122,3 +122,36 @@ end
     end
     @test !Polars._borrows_memory(Int64[])
 end
+
+# A finalizer takes these locks too: `_release_udf` when an expression is freed, `_Unborrow` when a
+# vector over polars' memory is. Were it to run on a thread that holds one, which allocates meanwhile,
+# the first would wait forever and the second change a table that is being changed.
+@testset "no finalizer runs on a thread that holds the lock of a registry" begin
+    # Hidden from the compiler, which would run the finalizer of an object that goes nowhere right away.
+    @noinline garbage(ran) = (finalizer(_ -> ran[] = true, Base.inferencebarrier(Ref(0))); nothing)
+    for guard in (Polars.LIVE_UDFS_LOCK, Polars.LIVE_BORROWED_ARRAYS_LOCK)
+        ran = Ref(false)
+        @lock guard begin
+            garbage(ran)
+            foreach(_ -> GC.gc(true), 1:4)
+            @test !ran[]
+        end
+        foreach(_ -> GC.gc(true), 1:4)
+        @test ran[]
+    end
+    # The same with the registries themselves, which grow by many entries under their locks.
+    df = DataFrame((; x = collect(1:1000)))
+    @noinline function fill_registries()
+        exprs = [col("x") |> map_batches(identity; return_type = Int64) for _ in 1:50]
+        borrowed = [Polars.read_series(df["x"]; zerocopy = true) for _ in 1:50]
+        return length(exprs) + sum(length, borrowed)
+    end
+    foreach(_ -> GC.gc(true), 1:4)
+    before = (length(Polars.LIVE_UDFS), length(Polars.LIVE_BORROWED_ARRAYS))
+    for _ in 1:100
+        @test fill_registries() == 50_050
+        GC.gc(false)
+    end
+    foreach(_ -> GC.gc(true), 1:4)
+    @test (length(Polars.LIVE_UDFS), length(Polars.LIVE_BORROWED_ARRAYS)) == before
+end

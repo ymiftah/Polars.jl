@@ -197,16 +197,6 @@ end
     end
 end
 
-"""The message of the error that `f` throws, with the hints that the REPL shows."""
-function error_text(f)
-    try
-        f()
-    catch e
-        return sprint(showerror, e)
-    end
-    return "no error"
-end
-
 # Code written as in py-polars: the error has to say what to write instead.
 @testset "errors: what to write instead of the Python form" begin
     df = DataFrame((; a = [1, 2, missing], b = ["x", "y", "x"]))

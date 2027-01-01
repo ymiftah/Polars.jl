@@ -100,3 +100,13 @@ approx_or_missing(actual, expected; kw...) =
         isequal(a, e) : isapprox(a, e; kw...)
         for (a, e) in zip(actual, expected)
 )
+
+"""The message of the error that `f` throws, with the hints that the REPL shows."""
+function error_text(f)
+    try
+        f()
+    catch e
+        return sprint(showerror, e)
+    end
+    return "no error"
+end

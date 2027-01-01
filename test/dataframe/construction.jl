@@ -25,6 +25,10 @@ end
     unnamed = Series("", [true, false])
     df_unnamed = DataFrame([unnamed])
     @test Polars.names(df_unnamed) == ["column_0"]
+    # Under the name it is given, the made-up one is in nobody's way.
+    @test columns_of(DataFrame((; x = unnamed, column_0 = [2, 3]))) == (x = [true, false], column_0 = [2, 3])
+    @test columns_of(DataFrame("column_1" => [2, 3], "x" => unnamed)) == (column_1 = [2, 3], x = [true, false])
+    @test columns_of(DataFrame((; a = unnamed, b = unnamed))) == (a = [true, false], b = [true, false])
 end
 
 @testset "native_repr(df::DataFrame) -- polars' own Rust Display formatting" begin
@@ -207,8 +211,8 @@ end
 @testset "a column that can't be read is shown as the text polars casts it to" begin
     # Such as a Datetime with a time zone, without TimeZones.jl. The tests load it, so the text of others.
     df = select(DataFrame((; x = [1.5, missing], l = [[1, 2], [3, 4]])), col("x"), Lists.to_array(col("l"), 2))
-    @test isequal(collect(Polars._TextColumn(df, :x)), ["1.5", missing])
-    @test collect(Polars._TextColumn(df, :l)) == ["(not readable)", "(not readable)"] # there is no such cast
+    @test isequal(collect(Polars._TextColumn(df, "x")), ["1.5", missing])
+    @test collect(Polars._TextColumn(df, "l")) == ["(not readable)", "(not readable)"] # there is no such cast
     # as part of a table, where the type of such a column is `Any`
     table = Polars._TextTable(df, names(df), [Any, Any])
     @test isequal([table[i, j] for i in 1:2, j in 1:2], ["1.5" "(not readable)"; missing "(not readable)"])
@@ -327,6 +331,12 @@ end
     @test collect(df["a\0b"]) == [1] && collect(df[1]) == [1]
     @test names(select(df, col("a\0b") + 1)) == ["a\0b"]
     @test collect(select(df, as_struct(col("a\0b"), col("c")) |> alias("s"))["s"])[1] == NamedTuple{(Symbol("a\U10ffff" * "b"), :c)}((1, 2))
+    # What Tables.jl calls the column is a name for it too.
+    row = NamedTuple{(Symbol("a\U10ffff" * "b"), :c)}((1, 2))
+    @test Tables.columntable(df) == map(value -> [value], row) && Tables.rowtable(df) == [row] && df[1, :] == row
+    @test collect(Tables.getcolumn(df, first(Tables.columnnames(df)))) == [1]
+    @test occursin("Int64", sprint(show, MIME"text/plain"(), df))
+    @test Polars._TextTable(df, names(df), [Any, Any])[1, 1] == "1" # as for a column that can't be read
 end
 
 @testset "types that polars doesn't have" begin
@@ -467,8 +477,10 @@ end
     # What isn't a value at all is still an error.
     @test_throws "use `missing` for a null" text([1, nothing])
     @test_throws ArgumentError text([1, sin])
-    # Without another option, it is a column.
-    @test names(DataFrame(; a = [1, 2], strict = false)) == ["a", "strict"]
+    # With columns as keywords too: a single `Bool` can only be the option.
+    @test names(DataFrame(; a = [1, 2], strict = false)) == ["a"]
+    @test collect(DataFrame(; a = [1, "x"], strict = false)["a"]) == ["1", "x"]
+    @test names(DataFrame(; a = [1, 2], strict = [true, false])) == ["a", "strict"]
 end
 
 @testset "a vector of pairs whose type doesn't say what they are" begin
@@ -545,5 +557,24 @@ end
     for value in (Base.UUID(1), v"1.2", [v"1.2"], (; a = Base.UUID(1)), Dict(1 => v"1.2"))
         @test_throws "convert it to a type that polars has first" DataFrame((; a = [value, value]))
         @test_throws "convert it to a type that polars has first" DataFrame((; a = Any[value, missing]))
+    end
+end
+
+@testset "columns of no type, and of structs that don't fit together" begin
+    @test eltype(DataFrame((; a = Union{}[]))["a"]) == Missing
+    mixed = [(a = 1,), (a = "x",)]
+    for column in (mixed, [[value] for value in mixed], [Dict("a" => 1), Dict("a" => "x")])
+        @test_throws ArgumentError DataFrame((; column))
+    end
+    # As rows, or if asked for, numbers become text, as in Python.
+    @test collect(DataFrame(mixed)["a"]) == ["1", "x"]
+    @test collect(DataFrame((; column = mixed); strict = false)["column"]) == [(a = "1",), (a = "x",)]
+    @test collect(DataFrame([(a = (b = 1,),), (a = (b = "x",),)])["a"]) == [(b = "1",), (b = "x",)]
+    @test collect(DataFrame([(a = (b = 1,),), (a = (b = 2.5,),)])["a"]) == [(b = 1.0,), (b = 2.5,)]
+end
+
+@testset "pairs in a vector of another type" begin
+    for T in (Pair{String, Any}, Pair{String}, Pair, Any)
+        @test columns_of(DataFrame(T["a" => [1, 2], "b" => ["x", "y"]])) == (a = [1, 2], b = ["x", "y"])
     end
 end

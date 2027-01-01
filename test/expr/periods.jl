@@ -71,3 +71,15 @@ end
     @test Selectors.date() - Dates.CompoundPeriod() isa Polars.Expr
     @test_throws PolarsError select(DataFrame((; x = ["a"])), col("x") + Month(1))
 end
+
+@testset "several units at once, for the column and not one after the other" begin
+    df = DataFrame((; d = [Date(2024, 1, 31), missing], t = [DateTime(2024, 1, 31, 12), missing]))
+    one_day = Hour(12) + Minute(720)
+    for (expr, expected) in (
+            col("d") + one_day => Date(2024, 2, 1), col("d") - one_day => Date(2024, 1, 30), one_day + col("d") => Date(2024, 2, 1),
+            col("d") + (Month(1) + one_day) => Date(2024, 3, 1), col("t") + (Month(1) + one_day) => DateTime(2024, 3, 1, 12),
+            col("d") + (Year(1) + Day(1)) => Date(2025, 2, 1), col("t") - (Day(1) + Second(1)) => DateTime(2024, 1, 30, 11, 59, 59),
+        )
+        @test isequal(values_of(df, expr), [expected, missing])
+    end
+end

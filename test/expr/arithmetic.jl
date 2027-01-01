@@ -585,3 +585,78 @@ end
     r = select(df, (x == y) | (x == y) | (y == z) | (cast(y, Int64) == z))
     @test collect(r[1]) == (xs .== ys) .| (ys .== zs) .| (trunc.(Int, ys) .== zs)
 end
+
+@testset "÷ and % of two columns of $T are those of Julia" for T in (
+        Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, Float32, Float64,
+    )
+    values = T <: Unsigned ? T[0, 1, 2, 7, 100, typemax(T)] :
+        T <: Integer ? T[0, 1, -1, 7, -7, 100, typemax(T), typemin(T), typemin(T) + 1] :
+        T[0, 1, -1, 2.5, -2.5, 7, -7, 1000, Inf, -Inf, NaN]
+    divisors = T <: Unsigned ? T[0, 1, 3, 7, typemax(T)] : T <: Integer ? T[0, 1, 3, -3, 7, typemax(T), typemin(T)] :
+        T[0, 1, 3, -3, 2.5, -2.5, 1.0e10, Inf, -Inf, NaN]
+    # Julia throws for a whole number divided by 0, and polars gives a null. With a float, 1 ÷ 0 is Inf as in Python, and
+    # polars computes the remainder from the quotient, which is NaN for a divisor of Inf.
+    by_julia(f, a, b) = T <: Integer ? (b == 0 ? missing : f(a, b)) : f === div ? trunc(a / b) : isinf(b) ? T(NaN) : f(a, b)
+    same(x, y) = isequal(x, y) || x == 0 && y == 0
+    pairs = vec(collect(Iterators.product(values, divisors)))
+    df = DataFrame((; a = [first.(pairs); missing; T(1)], b = [last.(pairs); T(1); missing]))
+    for (f, op) in ((div, ÷), (rem, %))
+        result = select(df, op(col("a"), col("b")))["a"]
+        @test nonmissingtype(eltype(result)) == T
+        @test all(splat(same), zip(result, [[by_julia(f, a, b) for (a, b) in pairs]; missing; missing]))
+        # a value for all rows, on either side
+        for x in divisors
+            @test all(splat(same), zip(values_of(DataFrame((; a = values)), op(col("a"), lit(x))), by_julia.(f, values, x)))
+        end
+        for x in values
+            @test all(splat(same), zip(values_of(DataFrame((; b = divisors)), op(lit(x), col("b"))), by_julia.(f, x, divisors)))
+        end
+    end
+end
+
+@testset "÷ and %: literals alone, Booleans, nulls and other types" begin
+    df = DataFrame((; b = [true, false, missing], i = [7, -7, missing], d = [Minute(1), Minute(2), missing], n = [missing, missing, missing]))
+    @test values_of(df, lit(-7) ÷ 2) == [-3] && values_of(df, lit(-7) % 2) == [-1]
+    @test isequal(values_of(df, col("b") % 2.5), [1.0, 0.0, missing])
+    @test isequal(values_of(df, 2.5 % col("b")), [0.5, NaN, missing])
+    for expr in (col("n") % col("i"), col("i") ÷ col("n"), col("n") % col("d"), 2 % col("n"))
+        @test isequal(values_of(df, expr), [missing, missing, missing])
+    end
+    for expr in (col("d") ÷ col("d"), col("d") % 2, col("b") ÷ 2.5)
+        @test_throws PolarsError select(df, expr)
+    end
+    # in groups, over windows, for no rows and for the values of lists
+    groups = DataFrame((; g = [1, 1, 2], x = [-7, 7, -5], l = [[-7, 7], [5], [-3]]))
+    by_group = agg(group_by(groups, "g"; maintain_order = true), col("x") ÷ 2, alias(sum(col("x")) % 3, "r"))
+    @test columns_of(by_group) == (g = [1, 2], x = [[-3, 3], [-2]], r = [0, -2])
+    @test values_of(groups, (col("x") ÷ 2) |> sum |> over("g")) == [0, 0, -2]
+    @test values_of(groups, col("l") ÷ 2) == [[-3, 3], [2], [-1]]
+    @test values_of(head(groups, 0), col("x") % 2) == Int64[]
+    @test collect(collect(select(lazy(groups), col("x") % 2); engine = :streaming)["x"]) == [-1, 1, -1]
+end
+
+@testset "÷ and % of lists, arrays and structs" begin
+    df = DataFrame(
+        (;
+            l = [[-7, 7, missing], Int[], missing, [5]], m = [[2, -2, 1], Int[], [1, 2], missing], i = [2, 3, 2, missing],
+            n = [[[-7], [7, -5]], [Int[]], [[1]], missing], s = [(x = -7, y = 9), (x = 7, y = -9), missing, (x = 0, y = 1)],
+        )
+    )
+    # Rows before the first one that is read, and one with a list and no result, which has to leave its values out.
+    sliced = slice(concat([df, df]), 3, 5)
+    rows(frame, expr) = isequal(values_of(sliced, expr), [values_of(frame, expr); values_of(frame, expr)][4:8])
+    for (expr, expected) in (
+            col("l") ÷ 2 => [[-3, 3, missing], [], missing, [2]], col("l") % 2 => [[-1, 1, missing], [], missing, [1]],
+            col("l") ÷ col("i") => [[-3, 3, missing], [], missing, [missing]], col("l") % col("m") => [[-1, 1, missing], [], missing, missing],
+            col("i") ÷ col("m") => [[1, -1, 2], [], [2, 1], missing], 20 % col("l") => [[6, 6, missing], [], missing, [0]],
+            col("l") ÷ 0 => [[missing, missing, missing], [], missing, [missing]], col("l") ÷ 2.5 => [[-2.0, 2.0, missing], [], missing, [2.0]],
+            col("n") ÷ 2 => [[[-3], [3, -2]], [[]], [[0]], missing], col("n") % 2 => [[[-1], [1, -1]], [[]], [[1]], missing],
+            col("s") ÷ 2 => [(x = -3, y = 4), (x = 3, y = -4), missing, (x = 0, y = 0)],
+            col("s") % col("i") => [(x = -1, y = 1), (x = 1, y = 0), missing, (x = missing, y = missing)],
+        )
+        @test isequal(values_of(df, expr), expected) && rows(df, expr)
+    end
+    array = select(df, filter(col("l"), Lists.lengths(col("l")) == 3) |> Lists.to_array(3))
+    @test isequal(values_of(array, col("l") ÷ 2), [[-3, 3, missing]]) && isequal(values_of(array, col("l") % col("l")), [[0, 0, missing]])
+    @test first_dtype(select(array, col("l") % 2)) == first_dtype(array)
+end

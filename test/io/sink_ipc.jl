@@ -18,18 +18,16 @@ _ipc_batches(path) = Int[length(first(batch)) for batch in Arrow.Stream(path)]
         @test read_ipc(p22)[:s] == compressible[:s]
     end
 
-    @testset "write_ipc rejects cloud URIs instead of silently writing a local file" begin
+    @testset "write_ipc takes cloud URIs for the cloud, not for a local file" begin
         cloud_dir = mktempdir()
-        err = nothing
+        # Nobody listens there, so this fails without leaving the machine.
+        options = Dict(
+            "aws_endpoint_url" => "http://127.0.0.1:9", "aws_allow_http" => "true", "aws_region" => "us-east-1",
+            "aws_access_key_id" => "a", "aws_secret_access_key" => "b", "max_retries" => "0",
+        )
         cd(cloud_dir) do
-            try
-                write_ipc("s3://some-bucket/out.arrow", df)
-            catch e
-                err = e
-            end
+            @test_throws PolarsError write_ipc("s3://some-bucket/out.arrow", df; storage_options = options)
         end
-        @test err !== nothing
-        @test occursin("sink_ipc", sprint(showerror, err))
         @test isempty(readdir(cloud_dir))
         @test !isdir(joinpath(cloud_dir, "s3:"))
 

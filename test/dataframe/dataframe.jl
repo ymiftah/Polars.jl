@@ -20,11 +20,22 @@ import Arrow
     @test df1 == df1
     @test df1 != DataFrame((; foo = [3, 2, 1], bar = [8.0, 7.0, 6.0], ham = ["c", "b", "a"]))
     @test df1 != DataFrame((; a = [1, 2, 3], b = [6.0, 7.0, 8.0], c = ["a", "b", "c"]))
-    # dtypes are not compared, and null equals null
+    # as `equals` of Python: null equals null and NaN equals NaN, and the types of numbers can differ
     nulls = DataFrame((; foo = [1, 2, missing], bar = [6.0, 7.0, missing], ham = ["a", "b", missing]))
     @test nulls == with_columns(nulls, cast(col("foo"), Int8))
     @test nulls == with_columns(nulls, cast_categorical(col("ham")))
     @test (nulls == nulls) === true
+    frame(values) = DataFrame((; a = values))
+    @test frame([1]) == frame([1.0]) && frame([NaN, missing]) == frame([NaN, missing]) && frame([0.0]) == frame([-0.0])
+    @test frame([1, missing]) != frame([1, 2]) && frame([NaN, missing]) != frame([NaN, NaN])
+    # what differs by less than Julia can show, and columns without values
+    @test frame([Microsecond(1)]) != frame([Microsecond(2)]) && frame([Microsecond(1)]) == frame([Microsecond(1)])
+    at = select(frame([1]), cast_datetime(col("a")))
+    @test at != select(frame([2]), cast_datetime(col("a")))
+    @test at != select(at, Dt.replace_time_zone(col("a"), "UTC"))
+    @test frame(Int[]) != frame(String[]) && frame(Int[]) == frame(Int[])
+    @test DataFrame() == DataFrame() && DataFrame() != df1
+    @test (df1 == df1) isa Bool && isequal(df1, df1)
     @test df1 != lazy(df1)
     @test df1 != df1[:foo]
 end

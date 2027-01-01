@@ -107,9 +107,10 @@ Filter the rows of the frame based on an expression: a `String`/`Symbol` column 
 rows where it resolves to `missing` are not included in the result.
 
 Given several expressions, also as a vector or a tuple, only the rows where all of them are `true` are
-included: `filter(df, col("x") > 1, col("y") == "a")`.
+included: `filter(df, col("x") > 1, col("y") == "a")`. Without any, those are all rows.
 """
 Base.filter(df::Union{DataFrame, LazyFrame}, expr::_Condition) = _filter(df, expr)
+Base.filter(df::Union{DataFrame, LazyFrame}) = df
 function _filter(df, expr)
     _check_not_mask(expr)
     return _apply(polars_lazy_frame_filter, df, _as_expr(expr))
@@ -155,6 +156,7 @@ Note: `filter(df, !(predicate))` isn't the same, as it also leaves out the rows 
 remove(df, col("status") == "deleted")
 ```
 """
+remove(df::Union{DataFrame, LazyFrame}) = head(df, 0) # as in Python, where a row matches if no condition is false
 remove(df::Union{DataFrame, LazyFrame}, exprs...) = _filter(df, ne_missing(_all_of(_expr_args(exprs); name = "remove"), true))
 remove(predicate::Union{ExprLike, ColId, AbstractVector}, more...) = df -> remove(df, predicate, more...)
 

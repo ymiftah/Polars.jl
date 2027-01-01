@@ -46,6 +46,12 @@ end
     @test_throws PolarsError select(one, amb())
     @test _col1(amb(ambiguous = "earliest")) == [ZonedDateTime(DateTime(2018, 10, 28, 2, 30), tz"Europe/Brussels", 1)]
     @test _col1(amb(ambiguous = "latest")) == [ZonedDateTime(DateTime(2018, 10, 28, 2, 30), tz"Europe/Brussels", 2)]
+    # a choice for each row, also if everything else is the same
+    choices = DataFrame((; a = ["earliest", "latest", "earliest"], h = [2, 2, 1]))
+    at(hour, i) = ZonedDateTime(DateTime(2018, 10, 28, hour, 30), tz"Europe/Brussels", i)
+    @test values_of(choices, amb(ambiguous = col("a"))) == [at(2, 1), at(2, 2), at(2, 1)]
+    chosen = datetime(2018, 10, 28; hour = "h", minute = 30, time_zone = "Europe/Brussels", ambiguous = col("a"))
+    @test values_of(choices, chosen) == [at(2, 1), at(2, 2), ZonedDateTime(2018, 10, 28, 1, 30, tz"Europe/Brussels")]
 end
 
 # py-polars: functions/as_datatype/test_datetime.py::test_datetime_invalid_time_zone

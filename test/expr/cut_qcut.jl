@@ -21,6 +21,10 @@ end
 @testset "cut: wrong label count raises cleanly (not a process abort)" begin
     df = DataFrame((; x = [1, 2, 3]))
     @test_throws PolarsError select(df, Polars.cut(col("x"), [1.0]; labels = ["a", "b", "c"]))
+    # No label is a wrong number too, and not the same as no `labels`.
+    @test_throws "`labels` is empty" Polars.cut(col("x"), [1.0]; labels = String[])
+    @test_throws "`labels` is empty" qcut(col("x"), [0.5]; labels = String[])
+    @test_throws "`labels` is empty" col("x") |> qcut_uniform(2; labels = String[])
 end
 
 @testset "cut: non-numeric input yields nulls rather than raising" begin
