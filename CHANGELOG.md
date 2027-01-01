@@ -38,11 +38,11 @@ Where a call gave another result than the same one in Python, it now gives that 
 
 ### Changed
 
-- **The library uses another memory allocator, as Python's does.** This makes queries with large results faster, such as `unpivot` and `int_ranges` by about a third.
+- **The library uses another memory allocator, as Python's does.** This makes queries with large results faster, such as `unpivot` and `int_ranges` by about a quarter.
 - **A `Series` is read about as fast as a vector.** `series .* 2` for a million values takes 2 ms instead of 90, and so do loops, `map`, `vcat`, `cumsum` and the like. `series[1]` and `df[1]` are 10 times as fast.
-- `col("x") % 10` is about 5 times as fast, `write_csv` and `write_ndjson` to a path twice, and `df1 == df2` about 10 times.
+- `col("x") % 10` and `col("x") ÷ 10` are about 4 times as fast, `write_csv` and `write_ndjson` to a path 1.5 and 2 times, and `df1 == df2` about 10 times.
 - Small lists and structs are read up to 13 times as fast, such as those that a function gets in `agg`.
-- The first `unpivot`, `pivot` and `df[rows, :]` of a session are faster.
+- The first `unpivot`, `pivot` and `df[rows, :]` of a session are faster, and so is the first `DataFrame` if TimeZones.jl, CategoricalArrays.jl or JSON.jl is loaded: 0.3 seconds instead of 2.
 
 ### Fixed
 

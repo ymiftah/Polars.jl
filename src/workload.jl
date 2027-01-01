@@ -1,4 +1,18 @@
 """
+The part of it that loading TimeZones.jl or CategoricalArrays.jl has Julia compile anew, called when their extensions
+are precompiled.
+"""
+function _extension_workload()
+    df = DataFrame((; a = [1, 2, 3], i = [1, missing, 3], s = ["x", missing, "z"], b = ["x", "y", "z"], c = [1.5, 2.5, 3.5]))
+    show(IOContext(devnull, :limit => true), MIME"text/plain"(), df)
+    foreach(collect, (df[name] for name in names(df)))
+    df["a"] .* 2
+    collect(filter(select(lazy(df), col("a"), cast(col("c"), String), lit("u") |> alias("u")), col("a") > 1))
+    unpivot(select(df, "b", "a"), ["a"]; index = ["b"])
+    return nothing
+end
+
+"""
 What most sessions begin with, called when the package is precompiled so that Julia doesn't compile it anew for each
 of them.
 """

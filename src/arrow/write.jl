@@ -380,7 +380,9 @@ function _commontype(::Type{A}, ::Type{B}) where {A, B}
     A <: Decimal && B <: Decimal && return _wiredecimal(max(DataDecimals.scale(A), DataDecimals.scale(B)))
     A <: Decimal && B <: Integer && return A
     A <: Integer && B <: Decimal && return B
-    T = promote_type(A, B)
+    # Every package with types of its own adds methods to `promote_type`. With a plain call, each of them, such as
+    # InlineStrings.jl with CSV.jl, would have Julia compile most of what makes a frame anew.
+    T = invokelatest(promote_type, A, B)
     return isconcretetype(T) ? T : Any
 end
 
@@ -485,9 +487,11 @@ release each exactly once.
 function _export_table!(schema::Ptr{CArrowSchema}, array::Ptr{CArrowArray}, table)
     # `largelists` declares 64-bit offsets. With 32-bit ones Arrow.jl refuses a string column of
     # more than 2 GiB, or a list column of more than 2^31 elements.
+    # Our tables have no metadata. Without saying so, Arrow.jl asks them, with code for any type of table, which other
+    # packages such as JSON.jl invalidate: compiling it anew took a second in each session.
     Arrow.export_c_data!(
         Ptr{Arrow.CArrowSchema}(schema), Ptr{Arrow.CArrowArray}(array), WireTable(table);
-        largelists = true
+        largelists = true, metadata = Pair{String, String}[], colmetadata = Dict{Symbol, Vector{Pair{String, String}}}()
     )
     return nothing
 end

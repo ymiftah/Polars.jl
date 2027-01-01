@@ -11,7 +11,7 @@ using .API:
 The Julia type of the values of a `Datetime` column with the time zone `tz`: `ZonedDateTime` of TimeZones.jl, which this
 package doesn't depend on, or an error if that isn't loaded.
 """
-_tz_aware_datetime_type(tz::AbstractString) = _zoned_type(nothing, tz)
+_tz_aware_datetime_type(tz::AbstractString) = invokelatest(_zoned_type, nothing, tz)::Type # so that the extension invalidates nothing
 
 """Extension hook. `PolarsTimeZonesExt` adds a method for `nothing`, as an extension can't replace a method."""
 _zoned_type(::Any, tz::AbstractString) = error(

@@ -35,4 +35,9 @@ Polars._schema_series(::Type{<:Union{Missing, CategoricalValue{<:AbstractString}
 # `Missing` alone is a subtype of that `Union` too.
 Polars._schema_series(::Type{Missing}, name; option) = Polars._dtype_series(Missing, name; option)
 
+Polars.PrecompileTools.@compile_workload begin
+    Polars._extension_workload()
+    collect(DataFrame((; c = categorical(["x", "y", "x"])))["c"])
+end
+
 end
