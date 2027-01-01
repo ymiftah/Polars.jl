@@ -67,9 +67,13 @@ end
 
 Reads a dataframe stored in an Arrow IPC (Feather) file. `source` is a path, a list of paths, a
 `Vector{UInt8}` with the contents of a file, or an `IO` to read them from. `columns` are those to read, by name or,
-counting from 0, by position. Accepts the same keyword options as [`scan_ipc`](@ref).
+counting from 0, by position. That of `row_index_name` comes before them. Accepts the same keyword options as
+[`scan_ipc`](@ref), but `rechunk` is `true` by default.
 """
-read_ipc(source; columns = nothing, kwargs...) = collect(_only_columns(scan_ipc(source; kwargs...), columns))
+function read_ipc(source; columns = nothing, row_index_name::Union{Nothing, AbstractString} = nothing, rechunk::Bool = true, kwargs...)
+    lf = scan_ipc(source; row_index_name, rechunk, kwargs...)
+    return collect(columns === nothing ? lf : _only_columns(lf, _after_index(columns, row_index_name)))
+end
 
 """
     write_ipc(io::IO, df::DataFrame;

@@ -9,6 +9,10 @@ line_length = 100 # matches .clang-format's ColumnLimit
 tab_width = 2 # matches .clang-format's IndentWidth
 autogen_warning = "/* GENERATED FILE -- do not edit. Regenerate with c-polars/regen_header.sh */"
 
+[export]
+# Options for the memory allocator, and not for the caller.
+exclude = ["_rjem_malloc_conf"]
+
 [fn]
 # So that code can move from file to file without a change here and in src/api/generated.jl.
 sort_by = "Name"

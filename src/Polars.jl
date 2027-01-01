@@ -70,6 +70,7 @@ include("./api/API.jl")
 
 using .API
 
+using Base.Libc: Libdl
 using Dates
 using Statistics
 

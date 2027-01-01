@@ -106,7 +106,7 @@ instead, use [`as_expr`](@ref Selectors.as_expr): `(integer() |> as_expr) - (int
 module Selectors
 
     import ..Polars
-    using ..Polars: API, ColId, Expr, Selector, _dtype_series, _str, _names, _plain_value_type_code, Nullable
+    using ..Polars: API, ColId, Expr, Selector, _DType, _dtype_series, _str, _names, _plain_value_type_code, Nullable
     using DataDecimals: Decimal
     using Dates: DateTime, Period, Nanosecond, Microsecond, Millisecond
 
@@ -349,38 +349,38 @@ module Selectors
         dtype === Decimal && return decimal()
         dtype in (Vector, AbstractVector) && return list()
         dtype === NamedTuple && return struct_()
-        dtype isa Type || throw(ArgumentError("Selectors.by_dtype: expected a type, not `$(repr(dtype))`"))
+        dtype isa _DType || throw(ArgumentError("Selectors.by_dtype: expected a type, not `$(repr(dtype))`"))
         series = _dtype_series(dtype, "dtype"; option = "dtype")
         return _wrap(API.polars_expr_selector_dtypes_of([series], 1))
     end
 
     """
-        by_name(names...; strict::Bool=true)::Selector
+        by_name(names...; require_all::Bool=true)::Selector
 
-    Selects the given column names explicitly. If `strict` (default), selecting a name absent from
-    the frame raises a `PolarsError` at `select`/`with_columns`/... time; if not, a missing name is
-    silently skipped. `by_name()` (no names) is a valid selector that matches zero columns.
+    Selects the given column names explicitly. If `require_all` (default), which can also be called `strict`,
+    selecting a name absent from the frame raises a `PolarsError` at `select`/`with_columns`/... time; if not, a
+    missing name is silently skipped. `by_name()` (no names) is a valid selector that matches zero columns.
     """
-    by_name(names::AbstractVector{<:ColId}; strict::Bool = true) =
+    by_name(names::AbstractVector{<:ColId}; require_all::Bool = true, strict::Bool = require_all) =
         _wrap(API.polars_expr_selector_by_name(_names(names)..., strict))
-    by_name(names::ColId...; strict::Bool = true) = by_name(collect(ColId, names); strict)
+    by_name(names::ColId...; options...) = by_name(collect(ColId, names); options...)
 
     """
-        by_index(indices::Integer...; strict::Bool=true)::Selector
+        by_index(indices::Integer...; require_all::Bool=true)::Selector
 
     Selects columns by position, counting from 0 as [`Polars.nth`](@ref) does: `by_index(0)` is the first
-    column. Negative indices count from the end: `by_index(-1)` is the last one. If `strict` (default), an
-    out-of-range index raises a `PolarsError`; if not, it is silently skipped.
+    column. Negative indices count from the end: `by_index(-1)` is the last one. If `require_all` (default), which can
+    also be called `strict`, an out-of-range index raises a `PolarsError`; if not, it is silently skipped.
 
     Note: brackets count from 1, as everywhere in Julia, so `df[:, 1:3]` has the columns of
     `by_index(0:2...)`. Before Polars.jl 0.11, `by_index` counted from 1 as well.
     """
-    function by_index(indices::Vector{<:Integer}; strict::Bool = true)
+    function by_index(indices::Vector{<:Integer}; require_all::Bool = true, strict::Bool = require_all)
         indices = convert(Vector{Int64}, indices)
         return _wrap(API.polars_expr_selector_by_index(indices, length(indices), strict))
     end
-    by_index(indices::AbstractVector{<:Integer}; strict::Bool = true) = by_index(collect(Int, indices); strict)
-    by_index(indices::Integer...; strict::Bool = true) = by_index(collect(Int, indices); strict)
+    by_index(indices::AbstractVector{<:Integer}; options...) = by_index(collect(Int, indices); options...)
+    by_index(indices::Integer...; options...) = by_index(collect(Int, indices); options...)
 
     """
         first(; strict::Bool=true)::Selector
@@ -487,21 +487,22 @@ module Selectors
     select(df, Selectors.exclude(Selectors.numeric(), "name", Date))
     ```
     """
-    exclude(columns...) = all() - _selector(columns; strict = false)
+    exclude(columns...) = all() - _selector(columns; strict = false, star = false)
 
     """
     The selector for what the caller gives as columns: names, patterns, types, selectors, `col`s, or a
-    collection of these. Any other expression is an error of polars.
+    collection of these. Any other expression is an error of polars. `star` is whether `"*"` is all columns, or the
+    one with this name.
     """
-    _selector(x::Selector; strict = true) = x
-    _selector(x::ColId; strict = true) =
-        x in ("*", :*) ? all() : _is_pattern(x) ? matches(String(x)) : by_name(x; strict)
-    _selector(x::Type; strict = true) = by_dtype(x)
-    _selector(x::Expr; strict = true) =
+    _selector(x::Selector; options...) = x
+    _selector(x::ColId; strict = true, star = true) =
+        star && x in ("*", :*) ? all() : _is_pattern(x) ? matches(String(x)) : by_name(x; strict)
+    _selector(x::Type; options...) = by_dtype(x)
+    _selector(x::Expr; strict = true, options...) =
         API.polars_expr_meta_is_column(x) ? by_name(Polars.Meta.output_name(x); strict) : Selector(x) | empty()
-    _selector(xs::Union{Tuple, AbstractVector}; strict = true) =
-        reduce(|, (_selector(x; strict) for x in xs); init = empty())
-    _selector(x; strict = true) =
+    _selector(xs::Union{Tuple, AbstractVector}; options...) =
+        reduce(|, (_selector(x; options...) for x in xs); init = empty())
+    _selector(x; options...) =
         throw(ArgumentError("expected columns, given by their names, types or a selector, not a value of type `$(typeof(x))`"))
 
     """Whether polars takes a name for a regular expression."""

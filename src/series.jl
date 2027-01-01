@@ -25,7 +25,8 @@ mutable struct Series{T} <: AbstractVector{T}
             len = polars_series_length(ptr)
             null_count = polars_series_null_count(ptr)
 
-            T = iszero(null_count) ? nomissing(T) : T
+            # A plain call, for a type that only the data knows, takes 20 µs to find the parameter of the method.
+            T = iszero(null_count) ? invokelatest(nomissing, T) : T
 
             series = new{T}(ptr, null_count, len, fmt)
 
@@ -109,7 +110,10 @@ Statistics.median(series::Series; options...) = _statistic(median, series, (), o
 Statistics.std(series::Series; options...) = _statistic(std, series, (:ddof,), options)
 Statistics.var(series::Series; options...) = _statistic(var, series, (:ddof,), options)
 
-# A vector of quantiles is a list in polars.
+# A vector of quantiles is a list in polars, whose values have the type of the column. For a Decimal, the single ones are
+# a `Float64`.
+Statistics.quantile(series::Series{<:Union{Missing, Decimal}}, q::Union{AbstractArray{<:Real}, Tuple{Vararg{Real}}}; options...) =
+    [quantile(series, x; options...) for x in q]
 function Statistics.quantile(series::Series, q::Union{Real, AbstractArray{<:Real}, Tuple{Vararg{Real}}}; options...)
     result = _statistic((x; options...) -> quantile(x, q isa Tuple ? collect(q) : q; options...), series, (:method,), options)
     return result isa AbstractVector ? identity.(result) : result
@@ -222,6 +226,33 @@ _load_element(::Type{T}, series::Series, index::Int) where {T <: PhysicalDType} 
 # promise actually holds. A no-op whenever the two already agree.
 _load_element(::Type{T}, series::Series, index::Int) where {T} =
     convert(T, load_value(Value{T}(polars_series_get(series, index), series)))
+
+# One by one, each value is a call into Rust. So what goes over all of them reads them in parts, or all at once where
+# Julia does so for an array: `series .* 2`, `sum(abs, series)`.
+Base.broadcastable(series::Series) = collect(series)
+Base.mapreduce(f, op, series::Series; options...) = mapreduce(f, op, collect(series); options...)
+Base.copyto!(target::Array, series::Series) = copyto!(target, collect(series)) # also for `sort`, `convert` and `Array`
+Base.vcat(series::Series, others::Series...) = vcat(collect(series), map(collect, others)...)
+dot(a::Series, b::Series) = dot(collect(a), collect(b))
+dot(a::Series, b::AbstractVector) = dot(collect(a), b)
+dot(a::AbstractVector, b::Series) = dot(a, collect(b))
+Base.getindex(series::Series, mask::AbstractVector{Bool}) = collect(series)[mask]
+for f in (:cumsum, :cumprod, :diff, :reverse, :sortperm)
+    @eval Base.$f(series::Series; options...) = $f(collect(series); options...)
+end
+for f in (:accumulate, :filter, :findfirst, :findlast)
+    @eval Base.$f(f::Function, series::Series; options...) = $f(f, collect(series); options...)
+end
+
+const _ITERATED_AT_ONCE = 16_384
+function Base.iterate(series::Series{T}, (i, values) = (1, T[])) where {T}
+    i > length(series) && return nothing
+    k = (i - 1) % _ITERATED_AT_ONCE + 1
+    k == 1 && (values = _values(series, i:min(i + _ITERATED_AT_ONCE - 1, length(series))))
+    return @inbounds(values[k]), (i + 1, values)
+end
+# The slice has a type of its own, without `Missing` if it has no nulls.
+_values(series::Series{T}, rows) where {T} = convert(Vector{T}, collect(length(rows) == length(series) ? series : series[rows]))::Vector{T}
 
 # Zero-copy row-range slicing, backed by polars_series_slice (Rust's Series::slice, an
 # Arc-refcount clone under the hood -- no data copy).

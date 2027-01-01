@@ -32,6 +32,14 @@ function _sink_file(sink::F, path::AbstractString, storage_options) where {F}
     end
 end
 
+"""`sink` for a file at `path`, as it is faster, and `write` for a pipe or another device, which a sink can't write to."""
+function _write_file(write::F, sink::G, path::AbstractString, df::DataFrame; options...) where {F, G}
+    target = _local_path(_path(path))
+    is_device = target !== nothing && _exists(target) && !isfile(target) && !isdir(target)
+    is_device ? open(io -> write(io, df; options...), target, "w") : sink(df, path; options...)
+    return nothing
+end
+
 """An error if `path` is in the cloud, where `writer` can't write. `instead` says what can."""
 _check_local(path, writer, instead) =
     occursin("://", path) && error("$writer writes local files$instead")
@@ -41,6 +49,16 @@ _only_columns(lf::LazyFrame, ::Nothing) = lf
 _only_columns(lf::LazyFrame, column) = _only_columns(lf, [column])
 _only_columns(lf::LazyFrame, columns::AbstractVector) =
     select(lf, (column isa Integer ? nth(column) : _as_expr(column) for column in columns)...)
+
+"""
+`columns` of a file that is read with a row index called `index`. As in Python, the index comes first, also if it isn't
+one of them, and the positions are those without it.
+"""
+_after_index(columns, ::Nothing) = columns
+function _after_index(columns, index::AbstractString)
+    columns = Any[column isa Integer && column >= 0 ? column + 1 : column for column in (columns isa AbstractVector ? columns : [columns])]
+    return any(==(index), (String(column) for column in columns if column isa ColId)) ? columns : [index; columns]
+end
 
 """
     _schema_frame(schema, option)

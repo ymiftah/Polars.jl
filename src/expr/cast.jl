@@ -65,7 +65,8 @@ A `Decimal{P, S}` of DataDecimals.jl is a target too, short for [`cast_decimal`]
 `Vector{String}`, and structs, such as `@NamedTuple{a::Int64, b::String}`. For a Categorical, see
 [`cast_categorical`](@ref).
 
-`time_unit`/`time_zone` only apply to a `DateTime` target (ignored otherwise):
+`time_unit`/`time_zone` only apply to a `DateTime` target (ignored otherwise), and [`Polars.Datetime`](@ref) is one with both
+of them:
 - `time_unit`: one of `:ns`, `:us` (default), `:ms`
 - `time_zone`: `nothing` (default, naive) or an IANA time zone name
 
@@ -77,7 +78,9 @@ function cast(
         time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing,
         strict::Bool = true
     )
-    if dtype == DateTime
+    if dtype isa Datetime
+        return cast_datetime(expr; dtype.time_unit, dtype.time_zone, strict)
+    elseif dtype == DateTime
         return cast_datetime(expr; time_unit, time_zone, strict)
     elseif dtype == Dates.Nanosecond
         return cast_duration(expr; time_unit = :ns, strict)
@@ -216,6 +219,31 @@ cast_enum(expr::ExprLike, ::Type{T}; strict::Bool = true) where {T <: Enum} =
 
 export cast, cast_datetime, cast_duration, cast_decimal, cast_categorical, cast_enum
 
+"""
+    Polars.Datetime(time_unit::Symbol=:us, time_zone::Union{Nothing,AbstractString}=nothing)
+
+The type of a column of dates with a time in another unit, or in a time zone. Where a function takes the type of a column,
+such as `schema` and `schema_overrides` of [`DataFrame`](@ref) and [`read_csv`](@ref), or [`cast`](@ref), `DateTime` is
+the one in microseconds without a time zone, and Julia has none for the others.
+
+- `time_unit`: `:ms`, `:us` or `:ns`.
+- `time_zone`: the name of a time zone, such as `"Europe/Paris"`.
+
+```julia
+read_ndjson("events.ndjson"; schema_overrides = ["at" => Polars.Datetime(:ms, "UTC")])
+```
+"""
+struct Datetime
+    time_unit::Symbol
+    time_zone::Union{Nothing, String}
+    Datetime(time_unit::OptionName, time_zone::Union{Nothing, AbstractString} = nothing) =
+        new(Symbol(time_unit), time_zone === nothing ? nothing : String(time_zone))
+end
+Datetime(; time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing) = Datetime(time_unit, time_zone)
+
+"""What names the type of a column."""
+const _DType = Union{Type, Datetime}
+
 """An empty series of the type that `type` becomes in polars. `option` is where the caller got it."""
 _empty_series(type::Type, name = "return_type"; option = "return_type") =
     type === Missing ? Series(name, Missing[]) : _empty_nullable_series(nonmissingtype(type), name, option)
@@ -236,7 +264,8 @@ end
 An empty series of exactly the type `dtype`, for when the user names the type of a column: unlike `_empty_series`,
 which has that of a column of these values, it keeps the unit of a length of time and the digits of a `Decimal`.
 """
-_dtype_series(dtype::Type, name; option) =
+_empty_series(type::Datetime, name = "return_type"; option = "return_type") = _dtype_series(type, name; option)
+_dtype_series(dtype::_DType, name; option) =
     _select_column(DataFrame(), alias(_null_of(dtype, option), name))[1:0]
 
 """Expressions for whether `column` has any number with a fraction where `target` has an integer, also in lists and
@@ -261,6 +290,7 @@ end
 
 """A null of the type `T`."""
 _null_of(::Type{Missing}, option) = lit(missing)
+_null_of(type::Datetime, option) = cast_datetime(lit(missing); type.time_unit, type.time_zone, strict = false)
 function _null_of(::Type{T}, option) where {T}
     Missing <: T && T !== Any && return _null_of(nonmissingtype(T), option)
     T <: Dates.Period && !(T <: Union{Dates.Millisecond, Dates.Microsecond, Dates.Nanosecond}) && throw(

@@ -109,7 +109,7 @@ read to its end right away. The files of a list are read one after the other int
   more fields than the first one.
 - `schema_overrides`: the types of some columns, as in `Dict("id" => String, "price" => Float64)`,
   which overwrite the inferred ones. The other columns are still inferred. Without a header, the
-  names are `"column_1"`, `"column_2"`, ... The type of a categorical column is the element type of a
+  names are `"column_1"`, `"column_2"`, ... Without names, `[Int64, String]` is for the first columns. The type of a categorical column is the element type of a
   vector of CategoricalArrays.jl, `CategoricalValue{String, UInt32}`.
 - `new_columns`: an explicit list of column names to use, for example for a file without a header. They
   replace the names of the header, if there is one. If the list is shorter than the width of the frame,
@@ -163,13 +163,22 @@ function scan_csv(
         glob::Bool = true,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         schema::SchemaOption = nothing,
-        schema_overrides::Union{AbstractDict, AbstractVector{<:Pair}} = Dict{String, Type}(),
+        schema_overrides::Union{AbstractDict, AbstractVector{<:Union{Pair, Type}}} = Dict{String, Type}(),
         allow_missing_columns::Bool = schema !== nothing && has_header,
         new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing,
         encoding::Union{Symbol, AbstractString} = :utf8,
         raise_if_empty::Bool = true,
         storage_options::StorageOptions = nothing
     )
+    _check_source(source, storage_options)
+    source isa IO && (source = read(source))
+    if schema_overrides isa AbstractVector{<:Type}
+        header = scan_csv(
+            source; has_header, separator, quote_char, comment_prefix, skip_rows, skip_lines, eol_char, glob, new_columns,
+            encoding, truncate_ragged_lines, raise_if_empty, storage_options, infer_schema = false,
+        )
+        schema_overrides = _by_name(schema_overrides, _column_names(header))
+    end
     overrides = something(_schema_frame(schema_overrides, "schema_overrides"), C_NULL)
     schema isa Dict && length(schema) > 1 && throw(
         ArgumentError(
@@ -183,7 +192,6 @@ function scan_csv(
     null_value === nothing || null_values === nothing ||
         throw(ArgumentError("`null_value` is another name for `null_values`: give only one of them"))
     null_for_all, nulls... = _null_values(something(null_value, Some(null_values)))
-    _check_source(source, storage_options)
     utf8 = _encoding(encoding)
     utf8 isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
     out = _with_cloud_options(storage_options) do cloud_options
@@ -199,6 +207,14 @@ function scan_csv(
     return LazyFrame(out)
 end
 
+"""The types of the columns called `names`, of which those at the end can be left out."""
+function _by_name(types::AbstractVector{<:Type}, names)
+    isempty(names) && return Pair{String, Type}[] # an empty file
+    length(types) <= length(names) ||
+        throw(ArgumentError("`schema_overrides` has $(length(types)) types for $(length(names)) columns"))
+    return [name => T for (name, T) in zip(names, types)]
+end
+
 # polars 0.55 reserves memory for as many rows as this, and ends the process if it can't have it.
 _rows_to_infer(n) = n !== nothing && n > 10_000_000 ? nothing : n
 
@@ -207,18 +223,57 @@ _rows_to_infer(n) = n !== nothing && n > 10_000_000 ? nothing : n
 
 Reads a dataframe stored in a CSV file. `source` is a path, a list of paths, a `Vector{UInt8}` with the contents of a
 file, or an `IO` to read them from. `columns` are those to read, by name or, counting from 0, by position. They come in
-the order of the file. Accepts the same keyword options as [`scan_csv`](@ref).
+the order of the file, after that of `row_index_name`. Accepts the same keyword options as [`scan_csv`](@ref).
+
+`columns` has the names in the file, and `new_columns` are those for the columns of the result, with that of
+`row_index_name`. `schema_overrides` can have either, and without names it is for the `columns` as they are given.
 
 `encoding` can also be `"ascii"`, `"latin1"` (`"iso-8859-1"`), `"windows-1252"` (`"cp1252"`), `"iso-8859-15"`, `"utf-16"`,
 `"utf-16-le"` or `"utf-16-be"`. A single file is then converted to UTF-8 in memory before it is read. For any other
 encoding, use StringEncodings.jl: `read_csv(StringDecoder(open(path), "SHIFT_JIS"))`.
 """
-function read_csv(source; columns = nothing, encoding::Union{Symbol, AbstractString} = :utf8, kwargs...)
+function read_csv(
+        source; columns = nothing, row_index_name::Union{Nothing, AbstractString} = nothing,
+        new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing, schema_overrides = nothing,
+        encoding::Union{Symbol, AbstractString} = :utf8, kwargs...
+    )
     if !(_encoding(encoding) isa Symbol)
         source, encoding = _decoded(source, encoding), :utf8
     end
-    lf = scan_csv(source; encoding, kwargs...)
-    return collect(columns === nothing ? lf : _in_order_of_file(lf, columns isa AbstractVector ? columns : [columns]))
+    source isa IO && (source = read(source))
+    columns === nothing || columns isa AbstractVector || (columns = [columns])
+    columns !== nothing && isempty(columns) && (columns = nothing) # all of them, as in Python
+    options = (; row_index_name, encoding, kwargs...)
+    if schema_overrides !== nothing && !isempty(schema_overrides) && (new_columns !== nothing || schema_overrides isa AbstractVector{<:Type})
+        header = scan_csv(source; options..., infer_schema = false)
+        schema_overrides = _overrides_in_file(schema_overrides, header, columns, row_index_name, new_columns)
+    end
+    schema_overrides === nothing || (options = (; options..., schema_overrides))
+    lf = scan_csv(source; options...)
+    df = collect(columns === nothing ? lf : _in_order_of_file(lf, _after_index(columns, row_index_name)))
+    return new_columns === nothing ? df : rename(df, _column_names(df), _renamed(_column_names(df), new_columns))
+end
+
+"""`names`, of which the first ones are `new_names` instead."""
+function _renamed(names, new_names)
+    length(new_names) <= length(names) ||
+        throw(ArgumentError("`new_columns` has $(length(new_names)) names for $(length(names)) columns"))
+    return [String.(new_names); names[(length(new_names) + 1):end]]
+end
+
+"""`overrides` by the names of the columns in the file, which `header` is a scan of, for the other options of `read_csv`."""
+function _overrides_in_file(overrides, header::LazyFrame, columns, index, new_names)
+    names = _column_names(header)
+    in_file = index === nothing ? names : names[2:end]
+    if overrides isa AbstractVector{<:Type}
+        given = columns === nothing ? in_file : all(column -> column isa Integer, columns) ?
+            [in_file[column < 0 ? end + 1 + column : column + 1] for column in columns] : _selected_names(header, columns)
+        overrides = _by_name(overrides, given)
+    end
+    new_names === nothing && return overrides
+    read = columns === nothing ? names : _column_names(_in_order_of_file(header, _after_index(columns, index)))
+    old_names = Dict(zip(String.(new_names), read))
+    return [get(old_names, String(name), String(name)) => T for (name, T) in overrides]
 end
 
 """The columns to read, in the order of the file: that of `columns` doesn't matter, as in Python."""
@@ -257,12 +312,8 @@ Writes a dataframe to a CSV file, or to an `IO`. The frame can also come first, 
 - `float_precision`: number of digits after the decimal point for floats.
 - `decimal_comma`: use a comma as the decimal separator instead of a period.
 
-For the `path::AbstractString` method, a path containing `"://"` (e.g. `"s3://bucket/out.csv"`) is
-rejected with an error pointing at [`sink_csv`](@ref) instead of silently writing a local file.
-
-!!! note
-    Unlike [`write_parquet`](@ref), `write_csv` has no `compression` option -- only
-    [`sink_csv`](@ref) supports writing compressed CSV.
+The `path::AbstractString` method is the same as [`sink_csv`](@ref), and has all of its keywords (including `compression`,
+`storage_options` and `mkdir`). The path can also be one in cloud storage, like `"s3://bucket/out.csv"`.
 """
 function write_csv(
         io::IO, df::DataFrame;
@@ -288,10 +339,7 @@ function write_csv(
         )
     end
 end
-function write_csv(p::AbstractString, df::DataFrame; kwargs...)
-    _check_local(p, "write_csv", "; use sink_csv for cloud URIs")
-    return _overwriting(p -> open(io -> write_csv(io, df; kwargs...), p, "w"), p)
-end
+write_csv(path::AbstractString, df::DataFrame; kwargs...) = _write_file(write_csv, sink_csv, path, df; kwargs...)
 write_csv(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_csv(target, df; options...) # as in Python
 
 """

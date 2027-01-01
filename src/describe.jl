@@ -23,7 +23,8 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
         throw(ArgumentError("cannot describe a frame that has a column named \"statistic\", rename it first"))
     percentiles = sort!(vec(collect(Float64, something(percentiles, Float64[]))))
     all(p -> 0 <= p <= 1, percentiles) || throw(ArgumentError("percentiles must be between 0 and 1"))
-    text = Set(_column_names(select(lf, Selectors.string()))) # and no Categoricals or Enums, which are `String`s too in Julia
+    # No Categoricals or Enums, which are `String`s too in Julia.
+    text, bytes = (Set(_column_names(select(lf, selector))) for selector in (Selectors.string(), Selectors.binary()))
     statistics = ["count"; "null_count"; "mean"; "std"; "min"; [_percent(p) for p in percentiles]; "max"]
 
     exprs, sorted = Expr[], Expr[]
@@ -31,10 +32,10 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
         c = _exact_col(name)
         is_number, is_time = T <: Real && T !== Bool, T <: Dates.AbstractTime
         (is_number || is_time) && length(percentiles) > 1 && push!(sorted, sort(c)) # so that each is found at once
-        as = is_time ? (e -> _time_text(e, T)) : name in text ? identity : (e -> cast(e, Float64))
+        as = is_time ? (e -> _time_text(e, T)) : name in text || name in bytes ? identity : (e -> cast(e, Float64))
         ordered = T === Date ? cast(c, DateTime) : c # polars 0.55 panics for the quantile of dates that are all null
-        none = lit(missing; dtype = is_time || name in text ? String : Float64)
-        has_extremes = is_number || is_time || T === Bool || name in text
+        none = lit(missing; dtype = is_time || name in text || name in bytes ? String : Float64)
+        has_extremes = is_number || is_time || T === Bool || name in text || name in bytes
         append!(
             exprs, (
                 count(c), null_count(c),
@@ -54,7 +55,8 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
         T = nomissing(types[i])
         values = [row[(i - 1) * length(statistics) + j][1] for j in eachindex(statistics)]
         described = T <: Dates.AbstractTime ? _optional(x -> replace(string(x), ".000000" => ""), String, values) :
-            T <: AbstractString ? _optional(string, String, values) : _optional(Float64, Float64, values)
+            T <: AbstractString ? _optional(string, String, values) :
+            name in bytes ? _optional(x -> x isa AbstractVector ? _bytes_text(x) : string(x), String, values) : _optional(Float64, Float64, values)
         push!(result, name => described)
     end
     return DataFrame(result)
@@ -62,6 +64,9 @@ end
 describe(df::DataFrame; options...) = describe(lazy(df); options...)
 describe(series::Series; options...) =
     filter(describe(select(DataFrame([series]), alias(col("*"), "value")); options...), is_not_null(col("value")))
+
+"""Bytes as Julia writes them: `b"ab"`."""
+_bytes_text(bytes) = "b" * repr(String(copy(bytes)))
 
 _optional(f, ::Type{T}, values) where {T} = Union{Missing, T}[x === missing ? missing : f(x) for x in values]
 

@@ -185,6 +185,14 @@ try_expr_fn!(
 );
 
 try_expr_fn!(
+    /// As `polars_expr_str_to_integer`, into the dtype of `dtype`, whose values aren't read: `polars_value_type_t` has no
+    /// integers of 128 bits.
+    polars_expr_str_to_integer_of(a: Expr, base: Expr, dtype: *const polars_series_t, strict: bool) => {
+        a.str().to_integer(base, Some((*dtype).inner.dtype().clone()), strict)
+    }
+);
+
+try_expr_fn!(
     /// The dtype is that of `dtype`, whose values aren't read.
     polars_expr_str_json_decode(expr: Expr, dtype: *const polars_series_t) => {
         expr.str().json_decode((*dtype).inner.dtype().clone())

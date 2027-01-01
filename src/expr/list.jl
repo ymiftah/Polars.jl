@@ -1,6 +1,6 @@
 module Lists
     import ..Polars
-    using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, element, implode, API, ColId, Expr, ExprLike, OptionName, _names
+    using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, element, implode, API, ColId, Expr, ExprLike, OptionName, _as_expr, _names
 
     @wrap_simple_ops begin
         gen_impl_expr_list!(polars_expr_list_lengths, ListNameSpace::lengths, "Length of each list in `expr` (`null` list entries count, and a `null` list itself gives a `null` length -- an empty list gives `0`).")
@@ -27,6 +27,7 @@ module Lists
     # A vector is one list, the same for every row. `convert(Expr, ::AbstractVector)` has a row for each value.
     for f in (:union, :set_difference, :set_intersection, :set_symmetric_difference)
         @eval $f(a::ExprLike, b::Union{AbstractVector, AbstractSet}) = $f(a, implode(convert(Expr, collect(b))))
+        @eval $f(a::ExprLike, b::ColId) = $f(a, _as_expr(b))
     end
 
     # Not in the block above, which would export them: `Polars` itself has a `head`, a `tail` and a `shift`.

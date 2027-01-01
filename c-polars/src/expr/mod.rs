@@ -2,6 +2,7 @@ pub(crate) mod array;
 pub(crate) mod cast;
 pub(crate) mod categorical;
 pub(crate) mod datetime;
+pub(crate) mod division;
 pub(crate) mod functions;
 pub(crate) mod list;
 pub(crate) mod meta;
@@ -84,6 +85,15 @@ expr_fn!(polars_expr_lit_series(series: *const polars_series_t) => {
     let series = (*series).inner.clone();
     series.lit()
 });
+
+try_expr_fn!(
+    /// The first value of `series` as a single value with its type.
+    polars_expr_literal_scalar(series: *const polars_series_t) => {
+        let series = &(*series).inner;
+        let value = series.get(0)?.into_static();
+        Expr::Literal(LiteralValue::Scalar(Scalar::new(series.dtype().clone(), value)))
+    }
+);
 
 try_expr_fn!(polars_expr_literal_utf8(s: *const u8, len: usize) => {
     let value = read_str(s, len)?;

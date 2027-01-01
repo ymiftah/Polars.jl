@@ -69,6 +69,7 @@ Compute the covariance between two columns: two expressions, or one and the name
 """
 Statistics.cov(a::ExprLike, b::Union{ExprLike, ColId}; ddof::Integer = 1) = Expr(API.polars_expr_cov(a, _as_expr(b), ddof))
 Statistics.cov(a::ColId, b::ExprLike; ddof::Integer = 1) = cov(_as_expr(a), b; ddof)
+Statistics.cov(a::Series, b::Series; options...) = _of_two(cov, a, b, (:ddof,), options)
 
 """
     cor(a, b)::Polars.Expr
@@ -81,6 +82,10 @@ See also [`spearman_rank_corr`](@ref) for the rank correlation.
 """
 Statistics.cor(a::ExprLike, b::Union{ExprLike, ColId}) = Expr(API.polars_expr_pearson_corr(a, _as_expr(b)))
 Statistics.cor(a::ColId, b::ExprLike) = cor(_as_expr(a), b)
+Statistics.cor(a::Series, b::Series; options...) = _of_two(cor, a, b, (), options)
+# Without the pairs that have a missing value, as all statistics of a `Series`. With the keywords of Julia, it is Julia's.
+_of_two(f, a::Series, b::Series, own, options) = issubset(keys(options), own) ?
+    _select_column(_from_series(["a", "b"], Series[a, b]), f(nth(0), nth(1); options...))[1] : f(collect(a), collect(b); options...)
 
 export cov, cor
 

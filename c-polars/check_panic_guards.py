@@ -30,6 +30,9 @@ FILES = sorted(path.relative_to(SRC) for path in SRC.rglob("*.rs") if "tests" no
 FN = re.compile(r'^(\s*)pub (?:unsafe )?extern "C" fn (\$?\w+)(<[^>]*>)?\(')
 FALLIBLE_RET = re.compile(r"-> \*const (?:\$crate::)?polars_error_t")
 
+# A body that is a call to another function of the C API, which has a guard of its own.
+FORWARDS = re.compile(r"\s*polars_\w+\([\w\s,:]*\)\s*$")
+
 
 def entry_points(lines):
     """Yield (line_number, name, signature, body) for each `extern "C"` fn in `lines`."""
@@ -77,7 +80,7 @@ def main():
             if not FALLIBLE_RET.search(sig):
                 continue
             fallible += 1
-            if "guard_error(" not in body:
+            if "guard_error(" not in body and not FORWARDS.match(body):
                 unguarded.append(f"  {name}:{lineno}  {fn}")
 
     if unguarded:

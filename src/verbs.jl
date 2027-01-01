@@ -301,6 +301,7 @@ vstack(df::DataFrame, other::DataFrame) = DataFrame(polars_dataframe_vstack(df, 
 """
     fill_null(df::LazyFrame, value)::LazyFrame
     fill_null(df::DataFrame, value)::DataFrame
+    fill_null(df::Union{DataFrame,LazyFrame}; value)
     fill_null(df::Union{DataFrame,LazyFrame}; strategy::Symbol, limit::Union{Nothing,Integer}=nothing)
 
 Fill `null` values in `df` with `value`: a plain value, an `Expr`, or a `Symbol` naming a column.
@@ -328,8 +329,16 @@ function fill_null(df::LazyFrame, value)
     return with_columns(df, fill_null(Selectors.as_expr(columns | Selectors.by_dtype(Missing)), value))
 end
 fill_null(df::DataFrame, value) = fill_null(lazy(df), value) |> _collect_eager(df)
-fill_null(df::Union{DataFrame, LazyFrame}; strategy::OptionName, limit::Union{Nothing, Integer} = nothing) =
-    select(df, fill_null(col("*"); strategy, limit))
+function fill_null(
+        df::Union{DataFrame, LazyFrame}; value = nothing, strategy::Union{Nothing, OptionName} = nothing,
+        limit::Union{Nothing, Integer} = nothing
+    )
+    (value === nothing) == (strategy === nothing) &&
+        throw(ArgumentError("fill_null needs either a `value` or a `strategy`, as in `fill_null(df, 0)` or `fill_null(df; strategy = :forward)`"))
+    strategy === nothing || return select(df, fill_null(col("*"); strategy, limit))
+    limit === nothing || throw(ArgumentError("fill_null: `limit` is for a `strategy`, and not for a value"))
+    return fill_null(df, value)
+end
 
 """The columns of a frame that `fill_null` fills with a plain value like this one, or `nothing` if it
 is not restricted to some."""
@@ -633,7 +642,8 @@ This estimation is the sum of the size of its buffers and validity, including ne
 arrays may share buffers and bitmaps, so the size of two frames is not the sum of the sizes computed
 here. A sliced array reports the size of the whole buffer it is a slice of, so this is an upper bound.
 """
-function estimated_size(df::DataFrame, unit::OptionName = :b)
+estimated_size(df::DataFrame, unit::OptionName) = estimated_size(df; unit)
+function estimated_size(df::DataFrame; unit::OptionName = :b)
     size = Int(polars_dataframe_estimated_size(df))
     scale = _enum_lookup(Symbol(unit), "unit", :b => 1, :kb => 1024, :mb => 1024^2, :gb => 1024^3, :tb => 1024^4)
     return scale == 1 ? size : size / scale
