@@ -322,14 +322,16 @@ write_csv(path::AbstractString, df::DataFrame; kwargs...) = _write_file(write_cs
 write_csv(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_csv(target, df; options...) # as in Python
 
 """
-    sink_csv(lf::LazyFrame, path::AbstractString; kwargs..., mkdir::Bool=false, maintain_order::Bool=true,
-             storage_options=nothing, optimizations=nothing)
+    sink_csv(lf::LazyFrame, path::AbstractString; kwargs..., check_extension::Bool=true, mkdir::Bool=false,
+             maintain_order::Bool=true, storage_options=nothing, optimizations=nothing)
     sink_csv(df::DataFrame, path::AbstractString; kwargs...)
 
 Executes the query and writes the result directly to a CSV file via the streaming engine, without
 materializing the full result in memory.
 
 Accepts the same keywords as [`write_csv`](@ref) to an `IO`, plus:
+- `check_extension`: whether it is an error if the extension of `path` isn't the one of its compression, which is `.gz` or `.zst`
+  (default `true`).
 - `mkdir`: create missing parent directories (default `false`).
 - `maintain_order`: preserve row order through the streaming pipeline (default `true`).
 - `storage_options`: a `Dict` of cloud object-store configuration keys/values (e.g.
@@ -359,11 +361,13 @@ function sink_csv(
         decimal_comma::Bool = false,
         compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
+        check_extension::Bool = true,
         mkdir::Bool = false,
         maintain_order::Bool = true,
         storage_options::StorageOptions = nothing,
         optimizations::Union{Nothing, QueryOptFlags} = nothing
     )
+    check_extension && _check_extension(path, compression)
     return _sink_file(path, storage_options; float_scientific) do path, cloud_options
         polars_lazy_frame_sink_csv(
             _optimized(lf, optimizations), _str(path)..., include_header, include_bom, _csv_byte(separator, :separator),

@@ -99,16 +99,14 @@ end
 # py-polars: io/test_sink.py::test_write_uncommon_file_suffix_raise, ::test_write_intended_compression
 @testset "file suffix that contradicts the compression" begin
     df = DataFrame((; a = [1]))
-    # broken: these succeed. Upstream raises InvalidOperationError, but c-polars builds the CSV
-    # writer options with `check_extension: false`.
-    for compression in (:gzip, :zstd)
-        @test_broken _raises_polars(() -> sink_csv(df, _tmpfile("x.csv"); compression))
-    end
-    for extension in ("gz", "zst", "zstd"), write_ in (write_csv, write_ndjson)
-        @test_broken _raises_polars(() -> write_(_tmpfile("x.csv.$extension"), df))
-    end
-    for extension in ("gz", "zst", "zstd"), sink in (sink_csv, sink_ndjson)
-        @test_broken _raises_polars(() -> sink(df, _tmpfile("x.csv.$extension")))
+    for sink in (sink_csv, sink_ndjson, (df, path; o...) -> write_csv(path, df; o...), (df, path; o...) -> write_ndjson(path, df; o...))
+        for (name, compression) in (("x.csv", :gzip), ("x.txt", "zstd"), ("x.zst", :gzip), ("x.gz", :uncompressed), ("x.zstd", :uncompressed))
+            @test_throws "check_extension" sink(df, _tmpfile(name); compression)
+            path = _tmpfile(name)
+            sink(df, path; compression, check_extension = false)
+            @test isfile(path)
+        end
+        foreach(name -> sink(df, _tmpfile(name); compression = :gzip), ("x", "x.csv.gz"))
     end
 end
 

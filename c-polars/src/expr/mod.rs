@@ -452,10 +452,10 @@ expr_fn!(
     }
 );
 // The trailing `false` is `nulls_equal`.
-expr_fn!(polars_expr_is_in(a: Expr, b: Expr) => a.is_in(trimmed_lists(constant_list(b)), false));
+expr_fn!(polars_expr_is_in(a: Expr, b: Expr) => a.is_in(constant_list(b), false));
 expr_fn!(
     /// `polars_expr_is_in`, but a null is in a list that has one.
-    polars_expr_is_in_nulls_equal(a: Expr, b: Expr) => a.is_in(trimmed_lists(constant_list(b)), true)
+    polars_expr_is_in_nulls_equal(a: Expr, b: Expr) => a.is_in(constant_list(b), true)
 );
 
 /// The implode of a literal, as the literal that it comes to. Polars doesn't split a filter that has an
@@ -467,26 +467,6 @@ fn constant_list(expr: Expr) -> Expr {
         }
     }
     expr
-}
-
-/// `expr`, laid out so that `is_in` and `list.contains` of polars 0.55 look at the right elements if
-/// it is a column of lists. They don't if the lists begin further on in their buffer, as after a
-/// `filter` or in all but the first part of a streamed column. Tested in `lists.jl`.
-fn trimmed_lists(expr: Expr) -> Expr {
-    if matches!(expr, Expr::Literal(_) | Expr::Agg(_)) {
-        return expr; // a single list, which polars has faster ways for
-    }
-    expr.map_with_fmt_str(
-        |column| {
-            if !column.dtype().is_list() {
-                return Ok(column);
-            }
-            let column = column.rechunk();
-            Ok(column.trim_lists_to_normalized_offsets().unwrap_or(column))
-        },
-        |_, field| Ok(field.clone()),
-        "trim_lists",
-    )
 }
 
 expr_fn!(polars_expr_shift(a: Expr, b: Expr) => a.shift(b));

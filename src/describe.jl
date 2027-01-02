@@ -33,7 +33,6 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
         is_number, is_time = T <: Real && T !== Bool, T <: Dates.AbstractTime
         (is_number || is_time) && length(percentiles) > 1 && push!(sorted, sort(c)) # so that each is found at once
         as = is_time ? (e -> _time_text(e, T)) : name in text || name in bytes ? identity : (e -> cast(e, Float64))
-        ordered = T === Date ? cast(c, DateTime) : c # polars 0.55 panics for the quantile of dates that are all null
         none = lit(missing; dtype = is_time || name in text || name in bytes ? String : Float64)
         has_extremes = is_number || is_time || T === Bool || name in text || name in bytes
         append!(
@@ -43,7 +42,7 @@ function describe(lf::LazyFrame; percentiles = [0.25, 0.5, 0.75], interpolation:
                 is_time ? _time_text(mean(c), T === Date ? DateTime : T) : is_number || T === Bool ? as(mean(c)) : none,
                 is_number ? as(std(c)) : none,
                 has_extremes ? as(minimum(c)) : none,
-                (is_number || is_time ? as(quantile(ordered, p; method = interpolation)) : none for p in percentiles)...,
+                (is_number || is_time ? as(quantile(c, p; method = interpolation)) : none for p in percentiles)...,
                 has_extremes ? as(maximum(c)) : none,
             )
         )

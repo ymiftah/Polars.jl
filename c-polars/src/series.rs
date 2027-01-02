@@ -29,10 +29,7 @@ pub unsafe extern "C" fn polars_series_length(series: *mut polars_series_t) -> u
 
 #[no_mangle]
 pub unsafe extern "C" fn polars_series_null_count(series: *mut polars_series_t) -> usize {
-    // Not `Series::null_count`: what polars 0.55 stores for the result of `is_in` on a list or struct
-    // column with a null is 0, while its bitmap does have the null. Tested in `is_in.jl`.
-    let chunks = (*series).inner.chunks();
-    chunks.iter().map(|chunk| chunk.null_count()).sum()
+    (*series).inner.null_count()
 }
 
 #[no_mangle]

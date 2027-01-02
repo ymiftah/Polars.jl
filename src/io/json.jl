@@ -157,6 +157,8 @@ Executes the query and writes the result directly to a newline-delimited JSON (N
 the streaming engine, without materializing the full result in memory.
 
 - `compression`/`compression_level`: those of [`write_ndjson`](@ref).
+- `check_extension`: whether it is an error if the extension of `path` isn't the one of its compression, which is `.gz` or `.zst`
+  (default `true`).
 - `mkdir`: create missing parent directories (default `false`).
 - `maintain_order`: preserve row order through the streaming pipeline (default `true`).
 - `storage_options`: a `Dict` of cloud object-store configuration keys/values (e.g.
@@ -173,11 +175,13 @@ function sink_ndjson(
         lf::LazyFrame, path::AbstractString;
         compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
+        check_extension::Bool = true,
         mkdir::Bool = false,
         maintain_order::Bool = true,
         storage_options::StorageOptions = nothing,
         optimizations::Union{Nothing, QueryOptFlags} = nothing
     )
+    check_extension && _check_extension(path, compression)
     return _sink_file(path, storage_options; compression, compression_level) do path, cloud_options
         polars_lazy_frame_sink_ndjson(_optimized(lf, optimizations), _str(path)..., mkdir, maintain_order, cloud_options)
     end

@@ -453,10 +453,9 @@ end
             @test _scan_values(out) == ([1 + offset], [1])
         end
     end
-    # negative offsets. A slice that stops before the last row is run as a filter (a work around for a
-    # polars 0.55 bug), which reads every file: py-polars reads only the files it takes rows from.
-    @test_broken _scan_values(collect(Polars.slice(scan_parquet(dir), -2, 1))) == ([1],)
-    @test_broken size(collect(Polars.slice(scan_parquet(last_two), -99, 1))) == (0, 1)
+    # negative offsets
+    @test _scan_values(collect(Polars.slice(scan_parquet(dir), -2, 1))) == ([1],)
+    @test size(collect(Polars.slice(scan_parquet(last_two), -99, 1))) == (0, 1)
     @test _scan_values(collect(tail(scan_parquet(joinpath(dir, "[12]")), 1))) == ([1],)
     intact = _scan_files(frames...)
     @test _scan_values(collect(Polars.slice(scan_parquet(intact), -2, 1))) == ([1],)

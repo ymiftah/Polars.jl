@@ -141,25 +141,6 @@ end
 export read_parquet_schema, read_parquet_metadata
 
 """
-    _page_options(rows, data_page_size, statistics)
-
-The page size and the `statistics` to write row groups of up to `rows` rows with.
-
-polars 0.55 gives each page of a dictionary encoded column the null count of the whole column, and then
-adds them up. If a column with half of its values missing has two pages, all of them seem to be, and a
-`filter` of a scan of the file skips the rows. So such a column, which takes up to 5 bytes a row, has to
-fit into one page, or to go without statistics.
-"""
-function _page_options(rows, data_page_size, statistics)
-    needed = 5 * Int(min(rows, typemax(UInt32)))
-    data_page_size === nothing || return data_page_size, statistics && data_page_size >= needed
-    return needed > 1024^2 ? needed : nothing, statistics # 1024^2 is the default of polars
-end
-# Without a `row_group_size`, a sink writes 122_880 rows at a time, or up to a third more.
-_sink_page_options(row_group_size, data_page_size, statistics) =
-    _page_options(something(row_group_size, 163_840), data_page_size, statistics)
-
-"""
     write_parquet(io::IO, df::DataFrame;
                   compression::Symbol=:zstd,
                   compression_level::Union{Nothing,Integer}=nothing,
@@ -248,7 +229,6 @@ function sink_parquet(
         storage_options::StorageOptions = nothing,
         optimizations::Union{Nothing, QueryOptFlags} = nothing
     )
-    data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
     return _sink_file(path, storage_options; metadata) do path, cloud_options
         polars_lazy_frame_sink_parquet(
             _optimized(lf, optimizations), _str(path)..., compression, Nullable(compression_level), statistics,
@@ -294,7 +274,6 @@ function sink_parquet(
         storage_options::StorageOptions = nothing,
         optimizations::Union{Nothing, QueryOptFlags} = nothing
     )
-    data_page_size, statistics = _sink_page_options(row_group_size, data_page_size, statistics)
     return _sink_partitions(target, storage_options; metadata) do partitions, cloud_options
         polars_lazy_frame_sink_parquet_partitioned(
             _optimized(lf, optimizations), partitions..., compression, Nullable(compression_level), statistics, Nullable(row_group_size),

@@ -1,5 +1,3 @@
-use polars_plan::dsl::functions::as_struct;
-
 use super::*;
 
 /// Reads a JSON file, which is one array of objects at the top level, from `path`, or if that is null, from the
@@ -65,20 +63,6 @@ fn read_json<R: polars::io::mmap::MmapBytesReader>(
     reader.finish()
 }
 
-/// `df`, laid out so that the JSON writer of polars 0.55 gets it right: in one chunk, as it stops at
-/// the first one that is empty, and with lists that begin at the start of their buffers, as it mixes
-/// up the nulls inside of others. Tested in `json.jl` and `sink_ndjson.jl`.
-pub(crate) fn for_json(df: &DataFrame) -> DataFrame {
-    let mut df = df.clone();
-    df.rechunk_mut_par();
-    let columns = df.apply_columns(|column| {
-        let trimmed = column.trim_lists_to_normalized_offsets();
-        trimmed.unwrap_or_else(|| column.clone())
-    });
-    // SAFETY: the columns have the lengths and the names they had in `df`.
-    unsafe { DataFrame::new_unchecked(df.height(), columns) }
-}
-
 /// Writes `df` as a single top-level JSON array of objects (upstream's `JsonFormat::Json`), via
 /// the same `IOCallback` shape as `polars_dataframe_write_csv`.
 #[no_mangle]
@@ -88,7 +72,7 @@ pub unsafe extern "C" fn polars_dataframe_write_json(
     callback: IOCallback,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let df = &mut for_json(&(*df).inner);
+        let df = &mut (*df).inner.clone();
         let w = UserIOCallback(callback, user);
         JsonWriter::new(w)
             .with_json_format(JsonFormat::Json)
@@ -106,7 +90,7 @@ pub unsafe extern "C" fn polars_dataframe_write_ndjson(
     callback: IOCallback,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let df = &mut for_json(&(*df).inner);
+        let df = &mut (*df).inner.clone();
         let w = UserIOCallback(callback, user);
         JsonWriter::new(w)
             .with_json_format(JsonFormat::JsonLines)
@@ -170,86 +154,6 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_ndjson_with_options(
     })
 }
 
-/// Whether the JSON writer may mix up the nulls of a column of type `dtype`, see `for_json`.
-fn needs_for_json(dtype: &DataType) -> bool {
-    match dtype {
-        DataType::List(inner) => match &**inner {
-            DataType::List(_) => needs_for_json(inner),
-            inner => inner.is_nested() || inner.contains_categoricals() || inner.contains_enums(),
-        },
-        DataType::Array(inner, _) => needs_for_json(inner),
-        DataType::Struct(fields) => fields.iter().any(|field| needs_for_json(field.dtype())),
-        _ => false,
-    }
-}
-
-/// The lines of an NDJSON file for `rows`, a column of structs.
-fn json_lines(rows: Column) -> PolarsResult<Column> {
-    let mut lines = Vec::new();
-    JsonWriter::new(&mut lines)
-        .with_json_format(JsonFormat::JsonLines)
-        .finish(&mut for_json(&rows.struct_()?.clone().unnest()))?;
-    let lines = std::str::from_utf8(&lines).map_err(polars::error::to_compute_err)?;
-    Ok(StringChunked::from_iter_values(rows.name().clone(), lines.lines()).into_column())
-}
-
-/// How to write the rows of `lf` as NDJSON: the query and the format to do it with. The JSON sink cuts up
-/// the columns before it writes them, see `for_json`, so some are made into lines here. If the rows are
-/// partitioned, those of `lf` then have the keys next to the line, and the file is to leave them out.
-fn json_format(
-    mut lf: LazyFrame,
-    partitions: Option<&mut Partitions>,
-) -> PolarsResult<(LazyFrame, FileWriteFormat)> {
-    if !lf.collect_schema()?.iter_values().any(needs_for_json) {
-        return Ok((lf, FileWriteFormat::NDJson(NDJsonWriterOptions::default())));
-    }
-    let line = |columns: Selector| {
-        as_struct(vec![columns.as_expr()]).map(json_lines, |_, row| {
-            Ok(Field::new(row.name().clone(), DataType::String))
-        })
-    };
-    lf = match partitions {
-        None => lf.select([line(all())]),
-        Some(partitions) => {
-            // The keys become columns below, so let polars check them as keys first.
-            lf.clone()
-                .sink(
-                    partitions.destination("", "jsonl", &SinkState::default()),
-                    FileWriteFormat::NDJson(NDJsonWriterOptions::default()),
-                    UnifiedSinkArgs::default(),
-                )?
-                .collect_schema()?;
-            let keys = std::mem::take(&mut partitions.keys);
-            let names: Vec<PlSmallStr> = (lf.clone().select(keys.clone()).collect_schema()?)
-                .iter_names_cloned()
-                .collect();
-            let columns = if partitions.include_keys {
-                all()
-            } else {
-                all().exclude_cols(names.clone())
-            };
-            let mut line_name = PlSmallStr::from_static("line");
-            while names.contains(&line_name) {
-                line_name = format!("{line_name}_").into();
-            }
-            partitions.keys = names.iter().map(|name| col(name.clone())).collect();
-            partitions.include_keys = false;
-            let mut row = vec![line(columns).alias(line_name)];
-            row.extend(partitions.keys.iter().cloned());
-            lf.with_columns(keys).select(row)
-        }
-    };
-    let options = CsvWriterOptions {
-        include_header: false,
-        serialize_options: Arc::new(SerializeOptions {
-            quote_style: QuoteStyle::Never,
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    Ok((lf, FileWriteFormat::Csv(options)))
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson(
     lf: *mut polars_lazy_frame_t,
@@ -264,7 +168,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson(
         let path = read_str(path, pathlen)?;
         let cloud_options = resolve_cloud_options(path, cloud_options)?;
         let lf = with_own_lock(&(*lf).inner);
-        let (lf, file_format) = json_format(lf, None)?;
+        let file_format = FileWriteFormat::NDJson(NDJsonWriterOptions::default());
         *out = sink_to_file(lf, path, file_format, mkdir, maintain_order, cloud_options)?;
         Ok(())
     })
@@ -288,7 +192,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson_partitioned(
 ) -> *const polars_error_t {
     guard_error(|| {
         let base_path = read_str(base_path, base_pathlen)?;
-        let mut partitions = Partitions::read(
+        let partitions = Partitions::read(
             keys,
             n_keys,
             include_keys,
@@ -296,7 +200,7 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ndjson_partitioned(
             approximate_bytes_per_file,
         )?;
         let lf = with_own_lock(&(*lf).inner);
-        let (lf, file_format) = json_format(lf, Some(&mut partitions))?;
+        let file_format = FileWriteFormat::NDJson(NDJsonWriterOptions::default());
         let cloud_options = resolve_cloud_options(base_path, cloud_options)?;
         *out = sink_to_partitions(
             lf,

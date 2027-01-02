@@ -6,7 +6,6 @@ use polars::prelude::*;
 use polars_core::query_result::QueryResult;
 use polars_core::utils::polars_arrow as arrow;
 use polars_core::utils::polars_arrow::ffi::ArrowSchema;
-use polars_plan::dsl::functions::int_range;
 use polars_plan::plans::{HintIR, Sorted};
 
 use crate::ffi_util::*;
@@ -131,18 +130,10 @@ lazy_frame_fn!(
 );
 
 lazy_frame_fn!(polars_lazy_frame_slice(df, offset: i64, len: usize) => {
-    let dropped = offset.min(0).unsigned_abs().saturating_sub(len as u64).min(i64::MAX as u64) as i64;
     if offset == 0 {
         first_rows(df, len)
-    } else if dropped == 0 || len == 0 {
-        df.slice(rows(offset, len))
     } else {
-        // A slice that both begins and ends at a distance from the end. The streaming engine of
-        // polars 0.55, and with it every sink, may add rows after it (tested in `sort.jl`). Only the start is safe there,
-        // so take everything from it on, then drop the last rows.
-        let height = polars::prelude::len().cast(DataType::Int64);
-        let row = int_range(lit(0i64), height.clone(), 1, DataType::Int64);
-        df.slice(rows(offset, usize::MAX)).filter(row.lt(height - lit(dropped)))
+        df.slice(rows(offset, len))
     }
 });
 

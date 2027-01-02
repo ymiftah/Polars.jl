@@ -57,11 +57,27 @@ function _sink_to_io(sink::F, io::IO, df::DataFrame; options...) where {F}
     end
 end
 
+"""
+An error if the extension of `path` isn't that of `compression`, for the option `check_extension` of a sink. A file without one, as in
+`"out"`, is fine.
+"""
+function _check_extension(path, compression)
+    extension = splitext(path)[2]
+    suffix = get((gzip = ".gz", zstd = ".zst"), Symbol(compression), nothing)
+    if suffix !== nothing && !(extension in ("", suffix))
+        throw(ArgumentError("the path $(repr(path)) doesn't end in $(repr(suffix)), as a file with this compression does. Use `check_extension = false` to write it all the same"))
+    elseif suffix === nothing && extension in (".gz", ".zst", ".zstd")
+        throw(ArgumentError("the path $(repr(path)) is that of a compressed file. Use the option `compression` to compress it, or `check_extension = false` to write it without"))
+    end
+    return nothing
+end
+
 """`sink` for a file at `path`, as it is faster, and `write` for a pipe or another device, which a sink can't write to."""
 function _write_file(write::F, sink::G, path::AbstractString, df::DataFrame; options...) where {F, G}
     target = _local_path(_path(path))
     is_device = target !== nothing && _exists(target) && !isfile(target) && !isdir(target)
-    is_device ? open(io -> write(io, df; options...), target, "w") : sink(df, path; options...)
+    is_device || return (sink(df, path; options...); nothing)
+    open(io -> write(io, df; Base.structdiff(values(options), (; check_extension = true))...), target, "w")
     return nothing
 end
 

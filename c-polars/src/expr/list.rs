@@ -132,7 +132,7 @@ try_expr_fn!(
 );
 
 expr_fn!(polars_expr_list_contains(a: Expr, other: Expr, nulls_equal: bool) => {
-    trimmed_lists(a).list().contains(other, nulls_equal)
+    a.list().contains(other, nulls_equal)
 });
 
 expr_fn!(
