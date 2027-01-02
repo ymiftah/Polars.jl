@@ -34,6 +34,18 @@ expr_fn!(
     polars_expr_str_splitn(a: Expr, by: Expr, n: usize) => a.str().splitn(by, n)
 );
 
+expr_fn!(polars_expr_str_split_regex(a: Expr, pat: Expr, strict: bool, inclusive: bool) => {
+    if inclusive {
+        a.str().split_regex_inclusive(pat, strict)
+    } else {
+        a.str().split_regex(pat, strict)
+    }
+});
+
+expr_fn!(polars_expr_str_split_exact_inclusive(a: Expr, by: Expr, n: usize) => {
+    a.str().split_exact_inclusive(by, n)
+});
+
 expr_fn!(polars_expr_str_split_exact(a: Expr, by: Expr, n: usize) => a.str().split_exact(by, n));
 
 try_expr_fn!(
@@ -74,6 +86,8 @@ expr_fn!(
     /// Position (not just presence, unlike `contains`) of the first regex match.
     polars_expr_str_find(a: Expr, pat: Expr, strict: bool) => a.str().find(pat, strict)
 );
+
+expr_fn!(polars_expr_str_find_literal(a: Expr, pat: Expr) => a.str().find_literal(pat));
 
 fn read_char(codepoint: u32) -> Result<char, String> {
     char::from_u32(codepoint)

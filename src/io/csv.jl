@@ -280,7 +280,7 @@ end
 function _in_order_of_file(lf::LazyFrame, columns)
     all(column -> column isa Union{Integer, ColId}, columns) && !isempty(columns) || return _only_columns(lf, columns)
     selectors = [column isa Integer ? Selectors.by_index(column) : Selectors._selector(column) for column in columns]
-    return select(lf, reduce(|, selectors))
+    return select(lf, Base.reduce(|, selectors))
 end
 
 """

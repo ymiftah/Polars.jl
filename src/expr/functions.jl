@@ -147,3 +147,65 @@ cum_sum_horizontal(exprs...) = alias(_cum_sum_horizontal(exprs...), "cum_sum")
 
 export all_horizontal, any_horizontal, min_horizontal, max_horizontal, sum_horizontal, mean_horizontal,
     cum_sum_horizontal
+
+"""
+    Polars.repeat(value, n; dtype=nothing)::Polars.Expr
+
+Construct a column of length `n` filled with the given `value`, which is a plain value or an expression with a single one. `n` is a
+number, or an expression such as `Polars.len()`. `dtype` is a Julia type.
+
+Note: a string is the value itself, not the name of a column. An integer without a `dtype` gives a column of `Int32` if it fits, as
+in Python.
+
+Note: `repeat` without `Polars.` is the function of Julia.
+
+```julia
+with_columns(df, Polars.repeat("new", Polars.len()) |> alias("state"))
+```
+"""
+function repeat(value, n; dtype::Union{Nothing, _DType} = nothing)
+    if dtype === nothing && value isa Integer && !(value isa Bool)
+        dtype = typemin(Int32) <= value <= typemax(Int32) ? Int32 : Int64
+    end
+    value = value isa ColId ? lit(value) : convert(Expr, value)
+    dtype === nothing || (value = cast(value, dtype))
+    return Expr(API.polars_expr_repeat(value, _column_or_value(n)))
+end
+
+"""
+    Polars.ones(n, dtype=Float64)::Polars.Expr
+
+Construct a column of length `n` filled with ones. See [`Polars.repeat`](@ref) for `n` and `dtype`.
+"""
+ones(n, dtype::_DType = Float64) = repeat(lit(1), n; dtype) |> alias("ones")
+
+"""
+    Polars.zeros(n, dtype=Float64)::Polars.Expr
+
+Construct a column of length `n` filled with zeros. See [`Polars.repeat`](@ref) for `n` and `dtype`.
+"""
+zeros(n, dtype::_DType = Float64) = repeat(lit(0), n; dtype) |> alias("zeros")
+
+"""
+    row_index(name="index")::Polars.Expr
+
+Generates a sequence of integers, which count the rows from 0. The length of this sequence will match the context length.
+
+```julia
+select(df, row_index(), col("name"))
+```
+"""
+row_index(name::ColId = "index") = int_range(0, len(); dtype = UInt32) |> alias(name)
+
+"""
+    escape_regex(text::AbstractString)::String
+
+Escapes regular expression meta characters, so that a function that takes a regular expression finds this text.
+
+```julia
+filter(df, col("price") |> Strings.contains(escape_regex("\$5.00")))
+```
+"""
+escape_regex(text::AbstractString) = replace(String(text), r"[\\.+*?()|\[\]{}^$#&\-~]" => s"\\\0")
+
+export row_index, escape_regex

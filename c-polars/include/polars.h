@@ -195,6 +195,20 @@ typedef enum polars_roll_t {
   PolarsRollRaise,
 } polars_roll_t;
 
+/**
+ * The functions that take weights.
+ */
+typedef enum polars_rolling_function_t {
+  PolarsRollingFunctionMean,
+  PolarsRollingFunctionSum,
+  PolarsRollingFunctionMin,
+  PolarsRollingFunctionMax,
+  PolarsRollingFunctionMedian,
+  PolarsRollingFunctionQuantile,
+  PolarsRollingFunctionStd,
+  PolarsRollingFunctionVar,
+} polars_rolling_function_t;
+
 typedef enum polars_rolling_rank_method_t {
   PolarsRollingRankMethodAverage,
   PolarsRollingRankMethodMin,
@@ -362,6 +376,15 @@ typedef void (*UdfRelease)(const void *user);
 typedef int32_t (*CollectNotify)(void *handle);
 
 /**
+ * Calls the user's function on a frame, which it takes ownership of, on failure too. The rest is as
+ * for
+ * [`UdfCallback`].
+ */
+typedef const struct polars_error_t *(*FrameUdfCallback)(const void *user,
+                                                         struct polars_dataframe_t *input,
+                                                         struct polars_dataframe_t **out);
+
+/**
  * C-compatible mirror of polars_plan::dsl::CastColumnsPolicy
  * Controls how type mismatches are handled when reading parquet files with schema overrides.
  */
@@ -448,6 +471,11 @@ const struct polars_error_t *polars_cloud_options_new(const uint8_t *const *keys
  */
 void polars_dataframe_array_free(struct polars_dataframe_t **frames, uintptr_t n);
 
+/**
+ * Another handle to the same columns.
+ */
+struct polars_dataframe_t *polars_dataframe_clone(struct polars_dataframe_t *df);
+
 void polars_dataframe_destroy(struct polars_dataframe_t *df);
 
 /**
@@ -468,6 +496,16 @@ const struct polars_error_t *polars_dataframe_get(struct polars_dataframe_t *df,
                                                   const uint8_t *name,
                                                   uintptr_t len,
                                                   struct polars_series_t **out);
+
+/**
+ * A hash of each row, as a series of `UInt64`.
+ */
+const struct polars_error_t *polars_dataframe_hash_rows(struct polars_dataframe_t *df,
+                                                        uint64_t k0,
+                                                        uint64_t k1,
+                                                        uint64_t k2,
+                                                        uint64_t k3,
+                                                        struct polars_series_t **out);
 
 /**
  * Attaches loose `Series` as new columns. A length mismatch between `series` and `df`'s existing
@@ -523,6 +561,22 @@ const struct polars_error_t *polars_dataframe_partition_by(struct polars_datafra
                                                            uintptr_t *out_len);
 
 /**
+ * Reads the `datalen` bytes at `data`, a stream of Arrow record batches. Without `columns`
+ * (`n_columns` 0), all of them.
+ */
+const struct polars_error_t *polars_dataframe_read_ipc_stream(const uint8_t *data,
+                                                              uintptr_t datalen,
+                                                              const uint8_t *const *columns,
+                                                              const uintptr_t *column_lens,
+                                                              uintptr_t n_columns,
+                                                              const uintptr_t *n_rows,
+                                                              const uint8_t *row_index_name,
+                                                              uintptr_t row_index_name_len,
+                                                              uint32_t row_index_offset,
+                                                              bool rechunk,
+                                                              struct polars_dataframe_t **out);
+
+/**
  * Reads a JSON file, which is one array of objects at the top level, from `path`, or if that is
  * null, from the `datalen` bytes in memory at `data`. There is no scan of such a file in polars.
  * `infer_schema_length` is how many of the first objects give the schema, null for all of them.
@@ -539,6 +593,12 @@ const struct polars_error_t *polars_dataframe_read_json_with_options(
     const struct polars_dataframe_t *schema,
     const struct polars_dataframe_t *schema_overrides,
     struct polars_dataframe_t **out);
+
+/**
+ * A frame with each column in a single chunk.
+ */
+const struct polars_error_t *polars_dataframe_rechunk(struct polars_dataframe_t *df,
+                                                      struct polars_dataframe_t **out);
 
 /**
  * Samples `n` rows. Without a `seed`, they are others every time. Without `shuffle`, their order is
@@ -577,6 +637,14 @@ const struct polars_error_t *polars_dataframe_to_dummies(struct polars_dataframe
                                                          bool drop_first,
                                                          bool drop_nulls,
                                                          struct polars_dataframe_t **out);
+
+/**
+ * The columns as one of structs, called `name`.
+ */
+const struct polars_error_t *polars_dataframe_to_struct(struct polars_dataframe_t *df,
+                                                        const uint8_t *name,
+                                                        uintptr_t len,
+                                                        struct polars_series_t **out);
 
 /**
  * Transposes rows and columns. `keep_names_as`, if given, names a new first column holding the
@@ -642,6 +710,16 @@ const struct polars_error_t *polars_dataframe_write_ipc(struct polars_dataframe_
                                                         const uintptr_t *record_batch_size);
 
 /**
+ * Writes `df` as a stream of Arrow record batches.
+ */
+const struct polars_error_t *polars_dataframe_write_ipc_stream(
+    struct polars_dataframe_t *df,
+    const void *user,
+    IOCallback callback,
+    enum polars_ipc_compression_t compression,
+    const int32_t *compression_level);
+
+/**
  * Writes `df` as a single top-level JSON array of objects (upstream's `JsonFormat::Json`), via
  * the same `IOCallback` shape as `polars_dataframe_write_csv`.
  */
@@ -693,6 +771,13 @@ const struct polars_expr_t *polars_expr_any(const struct polars_expr_t *expr, bo
 const struct polars_error_t *polars_expr_any_horizontal(const struct polars_expr_t *const *exprs,
                                                         uintptr_t n,
                                                         const struct polars_expr_t **out);
+
+/**
+ * The values of `a` and then those of `b`. With `upcast`, both get a type that holds all of them.
+ */
+const struct polars_expr_t *polars_expr_append(const struct polars_expr_t *a,
+                                               const struct polars_expr_t *b,
+                                               bool upcast);
 
 const struct polars_expr_t *polars_expr_approx_n_unique(const struct polars_expr_t *expr);
 
@@ -826,6 +911,48 @@ const struct polars_error_t *polars_expr_as_struct(const struct polars_expr_t *c
                                                    uintptr_t n,
                                                    const struct polars_expr_t **out);
 
+const struct polars_expr_t *polars_expr_bin_base64_decode(const struct polars_expr_t *a,
+                                                          bool strict);
+
+const struct polars_expr_t *polars_expr_bin_base64_encode(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_bin_contains(const struct polars_expr_t *a,
+                                                     const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_bin_ends_with(const struct polars_expr_t *a,
+                                                      const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_bin_get(const struct polars_expr_t *a,
+                                                const struct polars_expr_t *index,
+                                                bool null_on_oob);
+
+const struct polars_expr_t *polars_expr_bin_head(const struct polars_expr_t *a,
+                                                 const struct polars_expr_t *n);
+
+const struct polars_expr_t *polars_expr_bin_hex_decode(const struct polars_expr_t *a, bool strict);
+
+const struct polars_expr_t *polars_expr_bin_hex_encode(const struct polars_expr_t *a);
+
+/**
+ * The bytes of each row as a value of the type of `dtype`, a series of which only the type matters.
+ */
+const struct polars_error_t *polars_expr_bin_reinterpret(const struct polars_expr_t *a,
+                                                         const struct polars_series_t *dtype,
+                                                         bool little_endian,
+                                                         const struct polars_expr_t **out);
+
+const struct polars_expr_t *polars_expr_bin_size(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_bin_slice(const struct polars_expr_t *a,
+                                                  const struct polars_expr_t *offset,
+                                                  const struct polars_expr_t *length);
+
+const struct polars_expr_t *polars_expr_bin_starts_with(const struct polars_expr_t *a,
+                                                        const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_bin_tail(const struct polars_expr_t *a,
+                                                 const struct polars_expr_t *n);
+
 const struct polars_expr_t *polars_expr_bitwise_and(const struct polars_expr_t *expr);
 
 const struct polars_expr_t *polars_expr_bitwise_count_ones(const struct polars_expr_t *expr);
@@ -921,6 +1048,14 @@ const struct polars_error_t *polars_expr_cast_to_dtype_of(const struct polars_ex
                                                           const struct polars_series_t *dtype,
                                                           bool strict,
                                                           const struct polars_expr_t **out);
+
+/**
+ * A cast between numbers that wraps around, as `%` does in Julia, where `polars_expr_cast` gives a
+ * null.
+ */
+const struct polars_error_t *polars_expr_cast_wrapping(const struct polars_expr_t *expr,
+                                                       enum polars_value_type_t dtype,
+                                                       const struct polars_expr_t **out);
 
 const struct polars_error_t *polars_expr_cat_ends_with(const struct polars_expr_t *a,
                                                        const uint8_t *suffix,
@@ -1048,6 +1183,18 @@ const struct polars_error_t *polars_expr_cut(const struct polars_expr_t *expr,
                                              uintptr_t n_labels,
                                              bool left_closed,
                                              const struct polars_expr_t **out);
+
+/**
+ * `polars_expr_cut` as a struct: the category and, before it, the right end of its interval.
+ */
+const struct polars_error_t *polars_expr_cut_with_breaks(const struct polars_expr_t *expr,
+                                                         const double *breaks,
+                                                         uintptr_t n_breaks,
+                                                         const uint8_t *const *labels,
+                                                         const uintptr_t *label_lens,
+                                                         uintptr_t n_labels,
+                                                         bool left_closed,
+                                                         const struct polars_expr_t **out);
 
 /**
  * Generates a `Date` column from `start` to `end`, spaced `interval` apart (a duration-literal
@@ -1523,8 +1670,20 @@ const struct polars_error_t *polars_expr_hist(const struct polars_expr_t *expr,
 
 const struct polars_expr_t *polars_expr_implode(const struct polars_expr_t *expr);
 
+const struct polars_expr_t *polars_expr_implode_in_any_order(const struct polars_expr_t *expr);
+
 const struct polars_expr_t *polars_expr_index_of(const struct polars_expr_t *a,
                                                  const struct polars_expr_t *b);
+
+/**
+ * The values of `expr`, which a Julia function gets to see: it gets each column, or group of it, as
+ * a series. What it returns doesn't matter. `release` is as in [`polars_expr_map_columns`].
+ */
+const struct polars_error_t *polars_expr_inspect(const struct polars_expr_t *expr,
+                                                 UdfCallback call,
+                                                 UdfRelease release,
+                                                 const void *user,
+                                                 const struct polars_expr_t **out);
 
 /**
  * Generates a sequence of integers from `start` to `end` (exclusive), spaced `step` apart, typed
@@ -1565,12 +1724,21 @@ const struct polars_error_t *polars_expr_is_close(const struct polars_expr_t *ex
 
 const struct polars_expr_t *polars_expr_is_duplicated(const struct polars_expr_t *expr);
 
+const struct polars_expr_t *polars_expr_is_empty(const struct polars_expr_t *expr,
+                                                 bool ignore_nulls);
+
 const struct polars_expr_t *polars_expr_is_finite(const struct polars_expr_t *expr);
 
 const struct polars_expr_t *polars_expr_is_first_distinct(const struct polars_expr_t *expr);
 
 const struct polars_expr_t *polars_expr_is_in(const struct polars_expr_t *a,
                                               const struct polars_expr_t *b);
+
+/**
+ * `polars_expr_is_in`, but a null is in a list that has one.
+ */
+const struct polars_expr_t *polars_expr_is_in_nulls_equal(const struct polars_expr_t *a,
+                                                          const struct polars_expr_t *b);
 
 const struct polars_expr_t *polars_expr_is_infinite(const struct polars_expr_t *expr);
 
@@ -1858,11 +2026,32 @@ const struct polars_error_t *polars_expr_mean_horizontal(const struct polars_exp
 
 const struct polars_expr_t *polars_expr_median(const struct polars_expr_t *expr);
 
+/**
+ * Whether both are the same expression, without computing anything.
+ */
+bool polars_expr_meta_equal(const struct polars_expr_t *a, const struct polars_expr_t *b);
+
 bool polars_expr_meta_has_multiple_outputs(const struct polars_expr_t *expr);
+
+/**
+ * The `index`-th expression that `expr` is directly made of, counting from 0.
+ */
+const struct polars_error_t *polars_expr_meta_inputs_get(const struct polars_expr_t *expr,
+                                                         uintptr_t index,
+                                                         const struct polars_expr_t **out);
+
+/**
+ * The number of expressions that `expr` is directly made of.
+ */
+uintptr_t polars_expr_meta_inputs_len(const struct polars_expr_t *expr);
 
 bool polars_expr_meta_is_column(const struct polars_expr_t *expr);
 
+bool polars_expr_meta_is_column_selection(const struct polars_expr_t *expr, bool allow_aliasing);
+
 bool polars_expr_meta_is_literal(const struct polars_expr_t *expr, bool allow_aliasing);
+
+bool polars_expr_meta_is_regex_projection(const struct polars_expr_t *expr);
 
 /**
  * Fails if the expression has no single well-defined output name (e.g. a wildcard or a
@@ -1907,6 +2096,31 @@ const struct polars_expr_t *polars_expr_mul(const struct polars_expr_t *a,
                                             const struct polars_expr_t *b);
 
 const struct polars_expr_t *polars_expr_n_unique(const struct polars_expr_t *expr);
+
+/**
+ * Gives the column of `expr` the name that a Julia function makes of it, or with `fields`, each
+ * field of its structs. The function gets a series with the name, and returns one with the new
+ * name. `release` is as in
+ * [`polars_expr_map_columns`].
+ */
+const struct polars_error_t *polars_expr_name_map(const struct polars_expr_t *expr,
+                                                  bool fields,
+                                                  UdfCallback call,
+                                                  UdfRelease release,
+                                                  const void *user,
+                                                  const struct polars_expr_t **out);
+
+/**
+ * Replaces what matches `pattern` in the name of the column by `value`. `pattern` is a regex, or
+ * the text itself if `literal`.
+ */
+const struct polars_error_t *polars_expr_name_replace(const struct polars_expr_t *expr,
+                                                      const uint8_t *pattern,
+                                                      uintptr_t pattern_len,
+                                                      const uint8_t *value,
+                                                      uintptr_t value_len,
+                                                      bool literal,
+                                                      const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_nan_max(const struct polars_expr_t *expr);
 
@@ -1999,6 +2213,20 @@ const struct polars_error_t *polars_expr_qcut_uniform(const struct polars_expr_t
                                                       bool allow_duplicates,
                                                       const struct polars_expr_t **out);
 
+/**
+ * `polars_expr_qcut` as a struct, as `polars_expr_cut_with_breaks`. Without `probs`, the quantiles
+ * are those of `n_probs` bins with the same number of values.
+ */
+const struct polars_error_t *polars_expr_qcut_with_breaks(const struct polars_expr_t *expr,
+                                                          const double *probs,
+                                                          uintptr_t n_probs,
+                                                          const uint8_t *const *labels,
+                                                          const uintptr_t *label_lens,
+                                                          uintptr_t n_labels,
+                                                          bool left_closed,
+                                                          bool allow_duplicates,
+                                                          const struct polars_expr_t **out);
+
 const struct polars_expr_t *polars_expr_quantile(const struct polars_expr_t *expr,
                                                  const struct polars_expr_t *quantile,
                                                  enum polars_quantile_method_t method);
@@ -2013,6 +2241,8 @@ const struct polars_expr_t *polars_expr_rank_random(const struct polars_expr_t *
                                                     bool descending,
                                                     const uint64_t *seed);
 
+const struct polars_expr_t *polars_expr_rechunk(const struct polars_expr_t *expr);
+
 /**
  * The same bits as another type: that of `dtype`, or the signed or unsigned integer of the same
  * size if it is null.
@@ -2023,6 +2253,9 @@ const struct polars_expr_t *polars_expr_reinterpret(const struct polars_expr_t *
 
 const struct polars_expr_t *polars_expr_rem(const struct polars_expr_t *a,
                                             const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_repeat(const struct polars_expr_t *value,
+                                               const struct polars_expr_t *n);
 
 const struct polars_expr_t *polars_expr_repeat_by(const struct polars_expr_t *a,
                                                   const struct polars_expr_t *b);
@@ -2159,6 +2392,19 @@ const struct polars_expr_t *polars_expr_rolling_rank(const struct polars_expr_t 
                                                      enum polars_rolling_rank_method_t method,
                                                      const uint64_t *seed);
 
+/**
+ * `seed` is only used by the method `random`, and may be null.
+ */
+const struct polars_error_t *polars_expr_rolling_rank_by(const struct polars_expr_t *expr,
+                                                         const struct polars_expr_t *by,
+                                                         const uint8_t *window_size,
+                                                         uintptr_t window_size_len,
+                                                         uintptr_t min_periods,
+                                                         enum polars_closed_window_t closed,
+                                                         enum polars_rolling_rank_method_t method,
+                                                         const uint64_t *seed,
+                                                         const struct polars_expr_t **out);
+
 const struct polars_expr_t *polars_expr_rolling_skew(const struct polars_expr_t *expr,
                                                      uintptr_t window_size,
                                                      uintptr_t min_periods,
@@ -2207,6 +2453,21 @@ const struct polars_error_t *polars_expr_rolling_var_by(const struct polars_expr
                                                         enum polars_closed_window_t closed,
                                                         uint8_t ddof,
                                                         const struct polars_expr_t **out);
+
+/**
+ * `polars_expr_rolling_mean` and the like, where the values of a window are multiplied by its
+ * `window_size` weights. `ddof` is for the standard deviation and the variance, `quantile` and
+ * `method` are for the quantile.
+ */
+const struct polars_expr_t *polars_expr_rolling_weighted(const struct polars_expr_t *expr,
+                                                         enum polars_rolling_function_t function,
+                                                         uintptr_t window_size,
+                                                         const double *weights,
+                                                         uintptr_t min_periods,
+                                                         bool center,
+                                                         uint8_t ddof,
+                                                         double quantile,
+                                                         enum polars_quantile_method_t method);
 
 const struct polars_expr_t *polars_expr_round(const struct polars_expr_t *expr,
                                               uint32_t decimals,
@@ -2470,6 +2731,9 @@ const struct polars_expr_t *polars_expr_str_find(const struct polars_expr_t *a,
                                                  const struct polars_expr_t *pat,
                                                  bool strict);
 
+const struct polars_expr_t *polars_expr_str_find_literal(const struct polars_expr_t *a,
+                                                         const struct polars_expr_t *pat);
+
 const struct polars_error_t *polars_expr_str_find_many(const struct polars_expr_t *expr,
                                                        const struct polars_expr_t *patterns,
                                                        bool ascii_case_insensitive,
@@ -2560,8 +2824,17 @@ const struct polars_expr_t *polars_expr_str_split_exact(const struct polars_expr
                                                         const struct polars_expr_t *by,
                                                         uintptr_t n);
 
+const struct polars_expr_t *polars_expr_str_split_exact_inclusive(const struct polars_expr_t *a,
+                                                                  const struct polars_expr_t *by,
+                                                                  uintptr_t n);
+
 const struct polars_expr_t *polars_expr_str_split_inclusive(const struct polars_expr_t *a,
                                                             const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_str_split_regex(const struct polars_expr_t *a,
+                                                        const struct polars_expr_t *pat,
+                                                        bool strict,
+                                                        bool inclusive);
 
 /**
  * Struct-typed split: exactly `n` fields, the remainder (if any) folded into the last one.
@@ -2697,6 +2970,16 @@ const struct polars_error_t *polars_expr_struct_field_by_name(const struct polar
                                                               const uint8_t *name,
                                                               uintptr_t len,
                                                               const struct polars_expr_t **out);
+
+/**
+ * Stands for several columns, one for each of the fields. A name can be a regex, or `*` for all of
+ * them.
+ */
+const struct polars_error_t *polars_expr_struct_field_by_names(const struct polars_expr_t *a,
+                                                               const uint8_t *const *names,
+                                                               const uintptr_t *lens,
+                                                               uintptr_t n,
+                                                               const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_struct_json_encode(const struct polars_expr_t *expr);
 
@@ -2955,6 +3238,20 @@ const struct polars_error_t *polars_lazy_frame_explain(struct polars_lazy_frame_
                                                        const void *user,
                                                        IOCallback callback);
 
+/**
+ * The optimized plan that [`polars_lazy_frame_collect_all`] runs for the `n` `frames`.
+ */
+const struct polars_error_t *polars_lazy_frame_explain_all(
+    struct polars_lazy_frame_t *const *frames, uintptr_t n, const void *user, IOCallback callback);
+
+/**
+ * The plan as a tree, in the text that [`polars_lazy_frame_explain`] writes.
+ */
+const struct polars_error_t *polars_lazy_frame_explain_tree(struct polars_lazy_frame_t *df,
+                                                            bool optimized,
+                                                            const void *user,
+                                                            IOCallback callback);
+
 const struct polars_error_t *polars_lazy_frame_explode(struct polars_lazy_frame_t *lf,
                                                        const uint8_t *const *names,
                                                        const uintptr_t *lens,
@@ -3085,6 +3382,41 @@ const struct polars_error_t *polars_lazy_frame_join_where(
     uintptr_t suffix_len,
     struct polars_lazy_frame_t **out);
 
+/**
+ * A frame that a Julia function makes of `lf`, all of it at once. `schema` is a frame with the
+ * names and types of its columns, of which the rows don't matter, or null if they are those of
+ * `lf`. A result with other columns is an error if `validate`.
+ *
+ * With `predicate_pushdown`, `projection_pushdown` and `slice_pushdown`, polars may filter the
+ * rows, select columns or take the first rows before it calls the function. `release` is as in
+ * [`polars_expr_map_columns`].
+ */
+const struct polars_error_t *polars_lazy_frame_map_batches(struct polars_lazy_frame_t *lf,
+                                                           FrameUdfCallback call,
+                                                           UdfRelease release,
+                                                           const void *user,
+                                                           const struct polars_dataframe_t *schema,
+                                                           bool validate,
+                                                           bool predicate_pushdown,
+                                                           bool projection_pushdown,
+                                                           bool slice_pushdown,
+                                                           struct polars_lazy_frame_t **out);
+
+/**
+ * Makes the columns of `df` those of `schema`, a frame whose rows don't matter. `options` and
+ * `defaults` have a value for each of its columns: whether to insert nulls if it is missing (1),
+ * for missing fields of structs (2), whether to ignore extra fields (4), and whether integers (8)
+ * and floats (16) may become larger ones. A column with a `default` that isn't null gets this
+ * expression if it is missing.
+ */
+const struct polars_error_t *polars_lazy_frame_match_to_schema(
+    struct polars_lazy_frame_t *df,
+    const struct polars_dataframe_t *schema,
+    const uint8_t *options,
+    const struct polars_expr_t *const *defaults,
+    bool ignore_extra_columns,
+    struct polars_lazy_frame_t **out);
+
 void polars_lazy_frame_max(struct polars_lazy_frame_t *df);
 
 void polars_lazy_frame_mean(struct polars_lazy_frame_t *df);
@@ -3106,6 +3438,11 @@ void polars_lazy_frame_min(struct polars_lazy_frame_t *df);
 
 void polars_lazy_frame_null_count(struct polars_lazy_frame_t *df);
 
+/**
+ * The optimizations of `df`, as a bit for each one: see [`polars_lazy_frame_set_optimizations`].
+ */
+uint32_t polars_lazy_frame_optimizations(struct polars_lazy_frame_t *df);
+
 const struct polars_error_t *polars_lazy_frame_pivot(
     struct polars_lazy_frame_t *lf,
     const uint8_t *const *on_names,
@@ -3124,6 +3461,23 @@ const struct polars_error_t *polars_lazy_frame_pivot(
     uintptr_t separator_len,
     enum polars_pivot_column_naming_t column_naming,
     struct polars_lazy_frame_t **out);
+
+/**
+ * Runs `df` and measures how long each step takes. `out` receives an array of two frames, the
+ * result and the times, to be freed like that of [`polars_lazy_frame_collect_all`].
+ */
+const struct polars_error_t *polars_lazy_frame_profile(struct polars_lazy_frame_t *df,
+                                                       struct polars_dataframe_t ***out);
+
+/**
+ * [`polars_lazy_frame_profile`](crate::lazyframe::polars_lazy_frame_profile) on another thread, as
+ * [`polars_lazy_frame_collect_async`] is for a query that isn't measured.
+ */
+const struct polars_error_t *polars_lazy_frame_profile_async(struct polars_lazy_frame_t *df,
+                                                             CollectNotify notify,
+                                                             void *handle,
+                                                             struct polars_dataframe_t ***out,
+                                                             const struct polars_error_t **out_err);
 
 void polars_lazy_frame_quantile(struct polars_lazy_frame_t *df,
                                 const struct polars_expr_t *quantile,
@@ -3235,6 +3589,28 @@ const struct polars_error_t *polars_lazy_frame_scan_ipc_sources(
     struct polars_lazy_frame_t **out);
 
 /**
+ * Scans the text files at `n_paths` paths, with a row for each line in the column `name`. If
+ * `paths` is null, the file is the `datalen` bytes in memory at `data`.
+ */
+const struct polars_error_t *polars_lazy_frame_scan_lines(
+    const uint8_t *const *paths,
+    const uintptr_t *path_lens,
+    uintptr_t n_paths,
+    const uint8_t *data,
+    uintptr_t datalen,
+    const uint8_t *name,
+    uintptr_t name_len,
+    const uintptr_t *n_rows,
+    const uint8_t *row_index_name,
+    uintptr_t row_index_name_len,
+    uint32_t row_index_offset,
+    bool glob,
+    const uint8_t *include_file_paths,
+    uintptr_t include_file_paths_len,
+    const struct polars_cloud_options_t *cloud_options,
+    struct polars_lazy_frame_t **out);
+
+/**
  * Scans the NDJSON files at `n_paths` paths. If `paths` is null, the file is the `datalen` bytes in
  * memory at `data`. `schema` and `schema_overrides` are frames whose columns have the names and
  * types to read the file as, or null: the first for all of its columns, the second for some of
@@ -3291,6 +3667,17 @@ const struct polars_error_t *polars_lazy_frame_scan_parquet_sources(
     struct polars_lazy_frame_t **out);
 
 /**
+ * Leaves out the files and folders whose names start with one of the `n` `prefixes` when a scan
+ * looks for files itself, in a folder or by a pattern.
+ */
+const struct polars_error_t *polars_lazy_frame_scan_set_hidden_prefixes(
+    struct polars_lazy_frame_t *lf,
+    const uint8_t *const *prefixes,
+    const uintptr_t *lens,
+    uintptr_t n,
+    struct polars_lazy_frame_t **out);
+
+/**
  * Sets the types of the partition columns of a hive partitioned dataset, for a scan of Parquet or
  * IPC files. `schema` is a frame with these columns, or null, and `try_parse_dates` whether to look
  * for dates and times in the columns that it doesn't have.
@@ -3301,9 +3688,26 @@ const struct polars_error_t *polars_lazy_frame_scan_set_hive_types(
     bool try_parse_dates,
     struct polars_lazy_frame_t **out);
 
+/**
+ * Sets the columns that the files of `lf`, a scan of Parquet files, have. `schema` is a frame of
+ * which the rows don't matter.
+ */
+const struct polars_error_t *polars_lazy_frame_scan_set_parquet_schema(
+    struct polars_lazy_frame_t *lf,
+    const struct polars_dataframe_t *schema,
+    struct polars_lazy_frame_t **out);
+
 void polars_lazy_frame_select(struct polars_lazy_frame_t *df,
                               const struct polars_expr_t *const *exprs,
                               uintptr_t nexprs);
+
+/**
+ * Turns each of these optimizations on or off, by its bit from the lowest: predicate pushdown,
+ * projection pushdown, simplify expression, slice pushdown, common subplan elimination, common
+ * subexpression elimination, cluster with columns, check order observe, fast projection, sort
+ * collapse, pre-partition hive.
+ */
+void polars_lazy_frame_set_optimizations(struct polars_lazy_frame_t *df, uint32_t on);
 
 /**
  * Tells polars that the frame is sorted by each of the `names` columns, without checking it.
@@ -3467,6 +3871,30 @@ const struct polars_error_t *polars_lazy_frame_sink_parquet_partitioned(
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 
+/**
+ * Makes `lf`, a query that writes CSV or NDJSON files, compress them.
+ */
+const struct polars_error_t *polars_lazy_frame_sink_set_compression(
+    struct polars_lazy_frame_t *lf,
+    enum polars_csv_compression_t compression,
+    const uint32_t *compression_level);
+
+/**
+ * Makes `lf`, a query that writes CSV files, write all floats in scientific notation, or none.
+ */
+const struct polars_error_t *polars_lazy_frame_sink_set_float_scientific(
+    struct polars_lazy_frame_t *lf, bool scientific);
+
+/**
+ * Makes `lf`, a query that writes Parquet files, add `n` pairs to the metadata of the files.
+ */
+const struct polars_error_t *polars_lazy_frame_sink_set_metadata(struct polars_lazy_frame_t *lf,
+                                                                 const uint8_t *const *keys,
+                                                                 const uintptr_t *key_lens,
+                                                                 const uint8_t *const *values,
+                                                                 const uintptr_t *value_lens,
+                                                                 uintptr_t n);
+
 void polars_lazy_frame_slice(struct polars_lazy_frame_t *df, int64_t offset, uintptr_t len);
 
 /**
@@ -3573,6 +4001,19 @@ const struct polars_error_t *polars_lazy_group_by_head(struct polars_lazy_group_
                                                        struct polars_lazy_frame_t **out);
 
 /**
+ * The rows that a Julia function makes of each group, one after the other. `schema` is a frame with
+ * the names and types of their columns, of which the rows don't matter, or null if they are those
+ * of the rows that are grouped. `release` is as in [`polars_expr_map_columns`].
+ */
+const struct polars_error_t *polars_lazy_group_by_map_groups(
+    struct polars_lazy_group_by_t *gb,
+    FrameUdfCallback call,
+    UdfRelease release,
+    const void *user,
+    const struct polars_dataframe_t *schema,
+    struct polars_lazy_frame_t **out);
+
+/**
  * Returns the last `n` rows of each group.
  */
 const struct polars_error_t *polars_lazy_group_by_tail(struct polars_lazy_group_by_t *gb,
@@ -3584,7 +4025,34 @@ const struct polars_error_t *polars_lazy_group_by_tail(struct polars_lazy_group_
  */
 uintptr_t polars_memory_in_use(void);
 
+/**
+ * The pairs in the metadata of a Parquet file, as a frame with the columns `key` and `value`. The
+ * file is at `path`, or if that is null, it is the `datalen` bytes at `data`.
+ */
+const struct polars_error_t *polars_read_parquet_metadata(const uint8_t *path,
+                                                          uintptr_t path_len,
+                                                          const uint8_t *data,
+                                                          uintptr_t datalen,
+                                                          struct polars_dataframe_t **out);
+
+/**
+ * The number of chunks of `series`. Writes the lengths of the first `n` to `lengths`.
+ */
+uintptr_t polars_series_chunk_lengths(struct polars_series_t *series,
+                                      uintptr_t *lengths,
+                                      uintptr_t n);
+
 void polars_series_destroy(struct polars_series_t *series);
+
+/**
+ * Whether two series have the same values and, if asked for, the same type and name.
+ */
+const struct polars_error_t *polars_series_equals(struct polars_series_t *a,
+                                                  struct polars_series_t *b,
+                                                  bool check_dtypes,
+                                                  bool check_names,
+                                                  bool null_equal,
+                                                  bool *out);
 
 /**
  * Exports the series' data as a single Arrow C Data Interface `ArrowArray`, collapsing the

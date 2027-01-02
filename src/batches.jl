@@ -73,7 +73,7 @@ end
 
 """
     collect_batches(lf::LazyFrame; chunk_size::Union{Nothing,Integer}=nothing, maintain_order::Bool=true,
-                    lazy::Bool=false, engine::Symbol=:default)
+                    lazy::Bool=false, engine::Symbol=:default, optimizations=nothing)
 
 Collects the query in batches: returns an iterator over `DataFrame`s, which together are the result of `lf`. The query
 runs while they are read, and stays only one batch ahead, so the whole result doesn't have to fit into memory.
@@ -85,6 +85,7 @@ runs while they are read, and stays only one batch ahead, so the whole result do
 - `lazy`: start the query only when the first batch is asked for, instead of right away.
 - `engine`: that of [`collect`](@ref), where `:default` means `:streaming`. `:in_memory` computes the whole result
   first.
+- `optimizations`: that of [`collect`](@ref).
 
 The iterator can be read once, and several tasks can share it, which then get different batches. If a loop is left early,
 the query waits until the garbage collector finds the iterator, and is then stopped. `finalize(batches)` stops it right
@@ -102,8 +103,10 @@ See also [`sink_batches`](@ref), and [`sink_parquet`](@ref) and others to write 
 collect_batches(lf::LazyFrame; lazy::Bool = false, options...) = _collect_batches(lf, lazy; options...)
 
 function _collect_batches(
-        lf, later; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::OptionName = :default
+        lf, later; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::OptionName = :default,
+        optimizations = nothing
     )
+    lf = _optimized(lf, optimizations)
     chunk_size === nothing || chunk_size > 0 || throw(ArgumentError("`chunk_size` must be at least 1, got $chunk_size"))
     chosen = Symbol(engine) in (:default, :auto) ? :streaming : Symbol(engine)
     start = if ccall(:jl_generating_output, Cint, ()) == 1
@@ -294,7 +297,7 @@ end
 
 """
     sink_batches(f, lf::LazyFrame; chunk_size::Union{Nothing,Integer}=nothing, maintain_order::Bool=true,
-                 engine::Symbol=:default)::Nothing
+                 engine::Symbol=:default, optimizations=nothing)::Nothing
 
 Evaluates the query and calls `f` with every batch of its result, a `DataFrame`. If `f` returns `true`, the query is
 stopped. The options are those of [`collect_batches`](@ref).
@@ -309,9 +312,10 @@ end
 Note: `f` runs in the task that calls `sink_batches`, one batch after the other.
 """
 function sink_batches(
-        f, lf::LazyFrame; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::OptionName = :default
+        f, lf::LazyFrame; chunk_size::Union{Nothing, Integer} = nothing, maintain_order::Bool = true, engine::OptionName = :default,
+        optimizations = nothing
     )
-    batches = collect_batches(lf; chunk_size, maintain_order, engine)
+    batches = collect_batches(lf; chunk_size, maintain_order, engine, optimizations)
     try
         for df in batches
             f(df) === true && break

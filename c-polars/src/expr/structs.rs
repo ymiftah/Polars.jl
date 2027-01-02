@@ -5,6 +5,18 @@ try_expr_fn!(polars_expr_struct_field_by_name(a: Expr, name: *const u8, len: usi
     a.struct_().field_by_name(name)
 });
 
+try_expr_fn!(
+    /// Stands for several columns, one for each of the fields. A name can be a regex, or `*` for all of them.
+    polars_expr_struct_field_by_names(
+        a: Expr,
+        names: *const *const u8,
+        lens: *const usize,
+        n: usize,
+    ) => {
+        a.struct_().field_by_names(read_names(names, lens, n)?)
+    }
+);
+
 expr_fn!(polars_expr_struct_field_by_index(a: Expr, fieldidx: i64) => {
     a.struct_().field_by_index(fieldidx)
 });

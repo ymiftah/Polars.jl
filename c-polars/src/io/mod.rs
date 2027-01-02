@@ -1,6 +1,7 @@
 pub(crate) mod csv;
 pub(crate) mod ipc;
 pub(crate) mod json;
+pub(crate) mod lines;
 pub(crate) mod parquet;
 pub(crate) mod sink_file;
 
@@ -12,7 +13,8 @@ use polars::io::cloud::CloudOptions;
 use polars::prelude::*;
 use polars_plan::dsl::sink::{PartitionStrategy, SinkDestination, UnifiedSinkArgs};
 use polars_plan::dsl::{
-    ExtraColumnsPolicy, FileWriteFormat, MissingColumnsPolicy, ScanSources, UnifiedScanArgs,
+    ExtraColumnsPolicy, FileScanDsl, FileWriteFormat, MissingColumnsPolicy, ScanSources,
+    UnifiedScanArgs,
 };
 use polars_utils::pl_path::CloudScheme;
 use polars_utils::slice_enum::Slice;
@@ -67,26 +69,142 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_set_hive_types(
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        let mut lf = (*lf).inner.clone();
-        let mut plan = &mut lf.logical_plan;
-        // A row index comes after the scan.
-        while let DslPlan::MapFunction { input, .. } = plan {
-            plan = Arc::make_mut(input);
-        }
-        let DslPlan::Scan {
-            unified_scan_args,
-            cached_ir,
-            ..
-        } = plan
-        else {
-            return Err("not a scan of files".into());
-        };
-        let options = &mut unified_scan_args.hive_options;
-        options.schema = read_schema(schema);
-        options.try_parse_dates = try_parse_dates;
-        *cached_ir = Default::default();
-        *out = make_lazy_frame(lf);
+        *out = with_scan(&(*lf).inner, |options, _| {
+            options.hive_options.schema = read_schema(schema);
+            options.hive_options.try_parse_dates = try_parse_dates;
+            Ok(())
+        })?;
         Ok(())
+    })
+}
+
+/// Leaves out the files and folders whose names start with one of the `n` `prefixes` when a scan looks for files itself, in a
+/// folder or by a pattern.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_scan_set_hidden_prefixes(
+    lf: *mut polars_lazy_frame_t,
+    prefixes: *const *const u8,
+    lens: *const usize,
+    n: usize,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let prefixes = read_names(prefixes, lens, n)?;
+        *out = with_scan(&(*lf).inner, |options, _| {
+            options.hidden_file_prefix = Some(prefixes.into());
+            Ok(())
+        })?;
+        Ok(())
+    })
+}
+
+/// `lf`, the scan of files, with other options.
+fn with_scan(
+    lf: &LazyFrame,
+    change: impl FnOnce(&mut UnifiedScanArgs, &mut FileScanDsl) -> Result<(), Failed>,
+) -> Result<*mut polars_lazy_frame_t, Failed> {
+    let mut lf = lf.clone();
+    let mut plan = &mut lf.logical_plan;
+    // A row index comes after the scan.
+    while let DslPlan::MapFunction { input, .. } = plan {
+        plan = Arc::make_mut(input);
+    }
+    let DslPlan::Scan {
+        unified_scan_args,
+        scan_type,
+        cached_ir,
+        ..
+    } = plan
+    else {
+        return Err("not a scan of files".into());
+    };
+    change(unified_scan_args, scan_type)?;
+    *cached_ir = Default::default();
+    Ok(make_lazy_frame(lf))
+}
+
+/// Changes how `lf`, which writes to files, writes them.
+fn with_sink(
+    lf: &mut polars_lazy_frame_t,
+    change: impl FnOnce(&mut FileWriteFormat) -> Result<(), Failed>,
+) -> Result<(), Failed> {
+    use polars_plan::dsl::SinkType;
+    match &mut lf.inner.logical_plan {
+        DslPlan::Sink {
+            payload: SinkType::File(options),
+            ..
+        } => change(&mut options.file_format),
+        DslPlan::Sink {
+            payload: SinkType::Partitioned(options),
+            ..
+        } => change(&mut options.file_format),
+        _ => Err("not a query that writes to files".into()),
+    }
+}
+
+/// Makes `lf`, a query that writes CSV or NDJSON files, compress them.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_sink_set_compression(
+    lf: *mut polars_lazy_frame_t,
+    compression: polars_csv_compression_t,
+    compression_level: *const u32,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let level = compression_level.as_ref().copied();
+        let compression = compression.to_external_compression(level);
+        with_sink(&mut *lf, |format| {
+            match format {
+                FileWriteFormat::Csv(options) => options.compression = compression,
+                FileWriteFormat::NDJson(options) => options.compression = compression,
+                _ => return Err("only CSV and NDJSON files are compressed as a whole".into()),
+            }
+            Ok(())
+        })
+    })
+}
+
+/// Makes `lf`, a query that writes CSV files, write all floats in scientific notation, or none.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_sink_set_float_scientific(
+    lf: *mut polars_lazy_frame_t,
+    scientific: bool,
+) -> *const polars_error_t {
+    guard_error(|| {
+        with_sink(&mut *lf, |format| {
+            let FileWriteFormat::Csv(options) = format else {
+                return Err("only CSV files have a format for floats".into());
+            };
+            Arc::make_mut(&mut options.serialize_options).float_scientific = Some(scientific);
+            Ok(())
+        })
+    })
+}
+
+/// Makes `lf`, a query that writes Parquet files, add `n` pairs to the metadata of the files.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_sink_set_metadata(
+    lf: *mut polars_lazy_frame_t,
+    keys: *const *const u8,
+    key_lens: *const usize,
+    values: *const *const u8,
+    value_lens: *const usize,
+    n: usize,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let keys = read_names(keys, key_lens, n)?;
+        let values = read_names(values, value_lens, n)?;
+        let pairs = keys
+            .iter()
+            .zip(&values)
+            .map(|(key, value)| (key.to_string(), value.to_string()));
+        let metadata = KeyValueMetadata::from_static(pairs.collect());
+        with_sink(&mut *lf, |format| {
+            let FileWriteFormat::Parquet(options) = format else {
+                return Err("only Parquet files have metadata".into());
+            };
+            Arc::make_mut(options).key_value_metadata = Some(metadata);
+            Ok(())
+        })
     })
 }
 

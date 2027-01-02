@@ -1,4 +1,5 @@
 module Arrays
+    import ..Polars
     using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _column_or_value, _names, cast
 
     @wrap_simple_ops begin
@@ -108,6 +109,14 @@ module Arrays
     # As a number, `as_array` can use it. An expression can be of an unsigned type, which has no negative.
     _from_end(n::Integer) = -Int64(n)
     _from_end(n) = 0 - cast(_column_or_value(n), Int64)
+
+    """
+        explode(expr::Polars.Expr; empty_as_null::Bool=true, keep_nulls::Bool=true)::Polars.Expr
+
+    Returns a column with a separate row for every array element. This is [`Polars.explode`](@ref), which says what the options do.
+    """
+    explode(expr::ExprLike; options...) = Polars.explode(expr; options...)
+    explode(; options...) = Polars.explode(; options...)
 
     """
         to_struct(expr::Polars.Expr, names=nothing)::Polars.Expr

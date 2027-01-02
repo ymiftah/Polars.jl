@@ -86,7 +86,21 @@ module Strings
     contains(pat; options...) = expr -> contains(expr, pat; options...)
 
 
-    @wrap_expr_method find(expr::Expr, pat::Expr; strict::Bool = true) polars_expr_str_find "Offset of the start of the first match of the regex `pat` in each string of `expr` (`null` if there is no match), counted in bytes from 0. That is the number of characters before the match only if they are all ASCII, so it does not go with [`slice`](@ref Polars.Strings.slice) for other text. If `strict` is `true` (default), an invalid regex raises an error; if `false`, it returns `null` instead. For a plain substring (non-regex) search, build the literal-search equivalent via [`contains_literal`](@ref) instead." curried = true
+    """
+        find(expr::Polars.Expr, pat; literal::Bool=false, strict::Bool=true)::Polars.Expr
+
+    Offset of the start of the first match of `pat` in each string of `expr` (`null` if there is no match), counted in
+    bytes from 0. That is the number of characters before the match only if they are all ASCII, so it does not go with
+    [`slice`](@ref Polars.Strings.slice) for other text.
+
+    `pat` is a regex, or the text itself if `literal` is `true`. If `strict` is `true` (default), an invalid regex raises an
+    error; if `false`, it returns `null` instead.
+    """
+    function find(expr::ExprLike, pat; literal::Bool = false, strict::Bool = true)
+        pat = convert(Expr, pat)
+        return Expr(literal ? API.polars_expr_str_find_literal(expr, pat) : API.polars_expr_str_find(expr, pat, strict))
+    end
+    @curry find(pat; literal::Bool = false, strict::Bool = true)
 
     @wrap_expr_method slice(expr::Expr, offset::ColumnOrValue, length::ColumnOrValue = missing) polars_expr_str_slice "Extracts a substring starting at `offset` (0-indexed; negative indexes from the end) with the given `length`, or up to the end of the string without one.\n\nNote: with `|>`, `offset` can't be an expression. What comes first in `slice(col(\"n\"), 2)` is the column to slice." curried = true
 
@@ -366,17 +380,19 @@ module Strings
     @curry replace_n(pat, value, n::Integer; literal::Bool = false)
 
     """
-        split(expr::Polars.Expr, by; inclusive::Bool=false)::Polars.Expr
-        split(by; inclusive::Bool=false)::Base.Callable
+        split(expr::Polars.Expr, by; inclusive::Bool=false, literal::Bool=true, strict::Bool=true)::Polars.Expr
+        split(by; kwargs...)::Base.Callable
 
-    Split the string by a substring, which is not a regex: a [List](@ref expr-list) of the pieces. If `inclusive`,
-    they include `by`.
+    Split the string by a substring: a [List](@ref expr-list) of the pieces. If `inclusive`, they include `by`.
+
+    With `literal = false`, `by` is a regex. An invalid one raises an error, or gives `null` with `strict = false`.
     """
-    function split(expr::ExprLike, by; inclusive::Bool = false)
+    function split(expr::ExprLike, by; inclusive::Bool = false, literal::Bool = true, strict::Bool = true)
         by = convert(Expr, by)
+        literal || return Expr(API.polars_expr_str_split_regex(expr, by, strict, inclusive))
         return Expr(inclusive ? API.polars_expr_str_split_inclusive(expr, by) : API.polars_expr_str_split(expr, by))
     end
-    split(by; inclusive::Bool = false) = expr -> split(expr, by; inclusive)
+    split(by; options...) = expr -> split(expr, by; options...)
 
     """
         splitn(expr::Polars.Expr, by, n::Integer)::Polars.Expr
@@ -389,15 +405,19 @@ module Strings
     @wrap_expr_method splitn(expr::Expr, by::Expr, n::Integer) polars_expr_str_splitn curried = true
 
     """
-        split_exact(expr::Polars.Expr, by, n::Integer)::Polars.Expr
+        split_exact(expr::Polars.Expr, by, n::Integer; inclusive::Bool=false)::Polars.Expr
 
     Splits each string of `expr` on the literal substring `by` into a `Struct` (see
     [Struct](@ref expr-struct)) of exactly `n + 1` fields, from exactly `n` split points -- if fewer
     than `n` splits are possible, the missing trailing fields get `missing` (unlike [`splitn`](@ref),
     which instead keeps the remainder intact in its final field and produces `n` fields total, not
-    `n + 1`).
+    `n + 1`). If `inclusive`, the pieces include `by`.
     """
-    @wrap_expr_method split_exact(expr::Expr, by::Expr, n::Integer) polars_expr_str_split_exact curried = true
+    function split_exact(expr::ExprLike, by, n::Integer; inclusive::Bool = false)
+        f = inclusive ? API.polars_expr_str_split_exact_inclusive : API.polars_expr_str_split_exact
+        return Expr(f(expr, convert(Expr, by), n))
+    end
+    @curry split_exact(by, n::Integer; inclusive::Bool = false)
 
     @wrap_expr_method join(expr::Expr, delimiter::AbstractString = ""; ignore_nulls::Bool = true) polars_expr_str_join "Aggregates every string value of `expr` (across *all* rows, or per group inside `agg`) into a single value, joined by `delimiter`. If `ignore_nulls` is `true` (default), `null` values are skipped; if `false`, any `null` poisons the whole result to `null`. Distinct from [`Lists.join`](@ref Polars.Lists.join) (joins each row's own list independently, not an aggregation across rows)." curried = true
 

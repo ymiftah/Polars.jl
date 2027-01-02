@@ -34,22 +34,33 @@ pub type UdfCallback = Option<
     ) -> *const polars_error_t,
 >;
 
+/// Calls the user's function on a frame, which it takes ownership of, on failure too. The rest is as for
+/// [`UdfCallback`].
+pub type FrameUdfCallback = Option<
+    unsafe extern "C" fn(
+        user: *const c_void,
+        input: *mut polars_dataframe_t,
+        out: *mut *mut polars_dataframe_t,
+    ) -> *const polars_error_t,
+>;
+
 /// Tells the owner of `user` that polars holds no reference to it any more. Runs on any thread,
 /// possibly inside a Julia finalizer, so it must not wait for a lock.
 pub type UdfRelease = Option<unsafe extern "C" fn(user: *const c_void)>;
 
-/// A function of the user's. Dropping it tells Julia that it isn't needed anymore.
-struct Callback {
-    call: UdfCallback,
+/// A function of the user's, a `UdfCallback` or a `FrameUdfCallback`. Dropping it tells Julia that it isn't needed
+/// anymore.
+struct Callback<F = UdfCallback> {
+    call: F,
     release: UdfRelease,
     user: *const c_void,
 }
 
-// SAFETY: a `UdfCallback` and a `UdfRelease` have to work on any thread, and several at once.
-unsafe impl Send for Callback {}
-unsafe impl Sync for Callback {}
+// SAFETY: these callbacks have to work on any thread, and several at once.
+unsafe impl<F> Send for Callback<F> {}
+unsafe impl<F> Sync for Callback<F> {}
 
-impl Drop for Callback {
+impl<F> Drop for Callback<F> {
     fn drop(&mut self) {
         if let Some(release) = self.release {
             unsafe { release(self.user) }
@@ -60,8 +71,7 @@ impl Drop for Callback {
 impl Callback {
     fn call(&self, inputs: &[Column]) -> PolarsResult<Column> {
         let Some(call) = self.call else {
-            polars_bail!(InvalidOperation:
-                "a query can't call a Julia function while a package is being precompiled");
+            polars_bail!(InvalidOperation: "{PRECOMPILING}");
         };
         let inputs: Vec<_> = inputs
             .iter()
@@ -69,13 +79,32 @@ impl Callback {
             .collect();
         let mut out = std::ptr::null_mut();
         let err = unsafe { call(self.user, inputs.as_ptr(), inputs.len(), &mut out) };
-        if !err.is_null() {
-            let err = unsafe { Box::from_raw(err.cast_mut()) };
-            return Err(PolarsError::ComputeError(err.msg.into()));
-        }
-        polars_ensure!(!out.is_null(), ComputeError: "the Julia function returned nothing");
-        Ok(unsafe { Box::from_raw(out) }.inner.into_column())
+        Ok(unsafe { returned(err, out) }?.inner.into_column())
     }
+}
+
+impl Callback<FrameUdfCallback> {
+    fn call(&self, input: DataFrame) -> PolarsResult<DataFrame> {
+        let Some(call) = self.call else {
+            polars_bail!(InvalidOperation: "{PRECOMPILING}");
+        };
+        let mut out = std::ptr::null_mut();
+        let err = unsafe { call(self.user, make_dataframe(input), &mut out) };
+        Ok(unsafe { returned(err, out) }?.inner)
+    }
+}
+
+const PRECOMPILING: &str =
+    "a query can't call a Julia function while a package is being precompiled";
+
+/// What a callback returned: the error `err`, or if that is null, the handle that it wrote to `out`.
+unsafe fn returned<T>(err: *const polars_error_t, out: *mut T) -> PolarsResult<Box<T>> {
+    if !err.is_null() {
+        let err = Box::from_raw(err.cast_mut());
+        return Err(PolarsError::ComputeError(err.msg.into()));
+    }
+    polars_ensure!(!out.is_null(), ComputeError: "the Julia function returned nothing");
+    Ok(Box::from_raw(out))
 }
 
 /// Modelled on upstream's `PythonUdfExpression`.
@@ -124,6 +153,15 @@ impl JuliaUdf {
                 pass `return_type`", reason)
         })
     }
+}
+
+/// The names and types of the columns, for an error message.
+fn columns_of(schema: &Schema) -> String {
+    let columns: Vec<_> = schema
+        .iter()
+        .map(|(name, dtype)| format!("{name}: {dtype}"))
+        .collect();
+    format!("({})", columns.join(", "))
 }
 
 /// Whether a function may return `from` instead of `to`: only nulls and decimals are converted.
@@ -277,6 +315,152 @@ pub unsafe extern "C" fn polars_expr_map_columns(
             },
             fmt_str: Box::new("julia_udf".into()),
         });
+        Ok(())
+    })
+}
+
+/// The values of `expr`, which a Julia function gets to see: it gets each column, or group of it, as a series. What it returns
+/// doesn't matter. `release` is as in [`polars_expr_map_columns`].
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_inspect(
+    expr: *const polars_expr_t,
+    call: UdfCallback,
+    release: UdfRelease,
+    user: *const c_void,
+    out: *mut *const polars_expr_t,
+) -> *const polars_error_t {
+    let callback = Callback {
+        call,
+        release,
+        user,
+    };
+    guard_error(move || {
+        let function = move |column: Column| {
+            callback.call(std::slice::from_ref(&column))?;
+            Ok(column)
+        };
+        let expr = (*expr).inner.clone();
+        *out = make_expr(expr.map(function, |_, field| Ok(field.clone())));
+        Ok(())
+    })
+}
+
+/// Gives the column of `expr` the name that a Julia function makes of it, or with `fields`, each field of its structs.
+/// The function gets a series with the name, and returns one with the new name. `release` is as in
+/// [`polars_expr_map_columns`].
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_name_map(
+    expr: *const polars_expr_t,
+    fields: bool,
+    call: UdfCallback,
+    release: UdfRelease,
+    user: *const c_void,
+    out: *mut *const polars_expr_t,
+) -> *const polars_error_t {
+    let callback = Callback {
+        call,
+        release,
+        user,
+    };
+    guard_error(move || {
+        let name = (*expr).inner.clone().name();
+        let function = PlanCallback::new(move |name: PlSmallStr| {
+            let input = Column::new("name".into(), [name.as_str()]);
+            let output = callback.call(&[input])?;
+            let name = output.str()?.get(0).map(PlSmallStr::from_str);
+            name.ok_or_else(|| polars_err!(InvalidOperation: "the Julia function returned no name"))
+        });
+        *out = make_expr(if fields {
+            name.map_fields(function)
+        } else {
+            name.map(function)
+        });
+        Ok(())
+    })
+}
+
+/// A frame that a Julia function makes of `lf`, all of it at once. `schema` is a frame with the names and types of its columns, of
+/// which the rows don't matter, or null if they are those of `lf`. A result with other columns is an error if `validate`.
+///
+/// With `predicate_pushdown`, `projection_pushdown` and `slice_pushdown`, polars may filter the rows, select columns or take the
+/// first rows before it calls the function. `release` is as in [`polars_expr_map_columns`].
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_lazy_frame_map_batches(
+    lf: *mut polars_lazy_frame_t,
+    call: FrameUdfCallback,
+    release: UdfRelease,
+    user: *const c_void,
+    schema: *const polars_dataframe_t,
+    validate: bool,
+    predicate_pushdown: bool,
+    projection_pushdown: bool,
+    slice_pushdown: bool,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    let callback = Callback {
+        call,
+        release,
+        user,
+    };
+    guard_error(move || {
+        let mut optimizations = OptFlags::default();
+        optimizations.set(OptFlags::PREDICATE_PUSHDOWN, predicate_pushdown);
+        optimizations.set(OptFlags::PROJECTION_PUSHDOWN, projection_pushdown);
+        optimizations.set(OptFlags::SLICE_PUSHDOWN, slice_pushdown);
+        optimizations.set(OptFlags::STREAMING, false);
+
+        let schema = read_schema(schema);
+        let output_schema = schema.clone().map(|schema| {
+            let schema = move |_: &Schema| Ok(schema.clone());
+            Arc::new(schema) as Arc<dyn UdfSchema>
+        });
+        let function = move |df: DataFrame| {
+            let expected = schema.clone().unwrap_or_else(|| df.schema().clone());
+            let result = callback.call(df)?;
+            polars_ensure!(!validate || *result.schema() == expected, SchemaMismatch:
+                "the Julia function returned a frame with the columns {} instead of {}; pass the right `schema`",
+                columns_of(result.schema()), columns_of(&expected));
+            Ok(result)
+        };
+        let lf = (*lf).inner.clone();
+        *out = make_lazy_frame(lf.map(function, optimizations, output_schema, Some("julia_udf")));
+        Ok(())
+    })
+}
+
+/// The rows that a Julia function makes of each group, one after the other. `schema` is a frame with the names and types of their
+/// columns, of which the rows don't matter, or null if they are those of the rows that are grouped. `release` is as in [`polars_expr_map_columns`].
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_group_by_map_groups(
+    gb: *mut polars_lazy_group_by_t,
+    call: FrameUdfCallback,
+    release: UdfRelease,
+    user: *const c_void,
+    schema: *const polars_dataframe_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    let callback = Callback {
+        call,
+        release,
+        user,
+    };
+    guard_error(move || {
+        let gb = (*gb).inner.clone();
+        let schema = match read_schema(schema) {
+            Some(schema) => schema,
+            None => LazyFrame::from_logical_plan(gb.logical_plan.clone(), OptFlags::default())
+                .collect_schema()?,
+        };
+        let expected = schema.clone();
+        let function = PlanCallback::new(move |df: DataFrame| {
+            let result = callback.call(df)?;
+            polars_ensure!(*result.schema() == expected, SchemaMismatch:
+                "the Julia function returned a frame with the columns {} instead of {}; pass the right `schema`",
+                columns_of(result.schema()), columns_of(&expected));
+            Ok(result)
+        });
+        *out = make_lazy_frame(gb.apply(function, schema));
         Ok(())
     })
 }

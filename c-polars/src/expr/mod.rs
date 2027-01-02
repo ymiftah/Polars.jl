@@ -1,4 +1,5 @@
 pub(crate) mod array;
+pub(crate) mod binary;
 pub(crate) mod cast;
 pub(crate) mod categorical;
 pub(crate) mod datetime;
@@ -156,6 +157,23 @@ try_expr_fn!(polars_expr_suffix(expr: Expr, name: *const u8, len: usize) => {
     let name = read_str(name, len)?;
     expr.name().suffix(name)
 });
+
+try_expr_fn!(
+    /// Replaces what matches `pattern` in the name of the column by `value`. `pattern` is a regex, or the text itself if
+    /// `literal`.
+    polars_expr_name_replace(
+        expr: Expr,
+        pattern: *const u8,
+        pattern_len: usize,
+        value: *const u8,
+        value_len: usize,
+        literal: bool,
+    ) => {
+        let pattern = read_str(pattern, pattern_len)?;
+        let value = read_str(value, value_len)?;
+        expr.name().replace(pattern, value, literal)
+    }
+);
 
 try_expr_fn!(
     /// Prefixes every *field name* of a Struct-typed `expr` (not the expression's own output name --
@@ -388,6 +406,8 @@ expr_fn!(polars_expr_implode(expr: Expr) => {
     expr.implode(true)
 });
 
+expr_fn!(polars_expr_implode_in_any_order(expr: Expr) => expr.implode(false));
+
 expr_fn!(polars_expr_flatten(expr: Expr, empty_as_null: bool, keep_nulls: bool) => {
     expr.explode(ExplodeOptions {
         empty_as_null,
@@ -428,9 +448,12 @@ expr_fn!(
         expr.fill_null_with_strategy(strategy.to_fill_null_strategy(limit.as_ref().copied()))
     }
 );
-// The trailing `false` is `nulls_equal`: a null in `a` is not considered "in" a set containing
-// null (matching Polars' default `is_in`). Exposing this flag is a possible future extension.
+// The trailing `false` is `nulls_equal`.
 expr_fn!(polars_expr_is_in(a: Expr, b: Expr) => a.is_in(trimmed_lists(constant_list(b)), false));
+expr_fn!(
+    /// `polars_expr_is_in`, but a null is in a list that has one.
+    polars_expr_is_in_nulls_equal(a: Expr, b: Expr) => a.is_in(trimmed_lists(constant_list(b)), true)
+);
 
 /// The implode of a literal, as the literal that it comes to. Polars doesn't split a filter that has an
 /// aggregation in it, so none of its other conditions would get to the scan of a file either.
@@ -603,6 +626,13 @@ expr_fn!(polars_expr_peak_max(expr: Expr) => expr.peak_max());
 expr_fn!(polars_expr_arg_where(expr: Expr) => polars_plan::dsl::functions::arg_where(expr));
 expr_fn!(polars_expr_index_of(a: Expr, b: Expr) => a.index_of(b));
 expr_fn!(polars_expr_repeat_by(a: Expr, b: Expr) => a.repeat_by(b));
+expr_fn!(polars_expr_repeat(value: Expr, n: Expr) => polars_plan::dsl::functions::repeat(value, n));
+expr_fn!(
+    /// The values of `a` and then those of `b`. With `upcast`, both get a type that holds all of them.
+    polars_expr_append(a: Expr, b: Expr, upcast: bool) => a.append(b, upcast)
+);
+expr_fn!(polars_expr_rechunk(expr: Expr) => expr.rechunk());
+expr_fn!(polars_expr_is_empty(expr: Expr, ignore_nulls: bool) => expr.is_empty(ignore_nulls));
 
 try_expr_fn!(polars_expr_hash(expr: Expr, k0: u64, k1: u64, k2: u64, k3: u64) => {
     expr.hash(k0, k1, k2, k3)

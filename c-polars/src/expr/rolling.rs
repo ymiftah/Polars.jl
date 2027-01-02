@@ -69,6 +69,58 @@ expr_fn!(polars_expr_rolling_quantile(
     expr.rolling_quantile(method.to_quantile_method(), quantile, options)
 });
 
+/// The functions that take weights.
+#[repr(C)]
+#[allow(dead_code)] // the values are made in Julia
+pub enum polars_rolling_function_t {
+    PolarsRollingFunctionMean,
+    PolarsRollingFunctionSum,
+    PolarsRollingFunctionMin,
+    PolarsRollingFunctionMax,
+    PolarsRollingFunctionMedian,
+    PolarsRollingFunctionQuantile,
+    PolarsRollingFunctionStd,
+    PolarsRollingFunctionVar,
+}
+
+expr_fn!(
+    /// `polars_expr_rolling_mean` and the like, where the values of a window are multiplied by its `window_size` weights.
+    /// `ddof` is for the standard deviation and the variance, `quantile` and `method` are for the quantile.
+    polars_expr_rolling_weighted(
+        expr: Expr,
+        function: polars_rolling_function_t,
+        window_size: usize,
+        weights: *const f64,
+        min_periods: usize,
+        center: bool,
+        ddof: u8,
+        quantile: f64,
+        method: polars_quantile_method_t,
+    ) => {
+        use polars_rolling_function_t::*;
+        let mut options = read_rolling_options(window_size, min_periods, center);
+        options.weights = Some(read_f64_array(weights, window_size));
+        match function {
+            PolarsRollingFunctionMean => expr.rolling_mean(options),
+            PolarsRollingFunctionSum => expr.rolling_sum(options),
+            PolarsRollingFunctionMin => expr.rolling_min(options),
+            PolarsRollingFunctionMax => expr.rolling_max(options),
+            PolarsRollingFunctionMedian => expr.rolling_median(options),
+            PolarsRollingFunctionQuantile => {
+                expr.rolling_quantile(method.to_quantile_method(), quantile, options)
+            }
+            PolarsRollingFunctionStd => {
+                options.fn_params = Some(RollingFnParams::Var(RollingVarParams { ddof }));
+                expr.rolling_std(options)
+            }
+            PolarsRollingFunctionVar => {
+                options.fn_params = Some(RollingFnParams::Var(RollingVarParams { ddof }));
+                expr.rolling_var(options)
+            }
+        }
+    }
+);
+
 /// The options of a window over the values of another column: `rolling_mean_by` and the like.
 unsafe fn read_rolling_by_options(
     window_size: *const u8,
@@ -192,6 +244,27 @@ c_enum! {
         PolarsRollingRankMethodRandom => Random,
     }
 }
+
+try_expr_fn!(
+    /// `seed` is only used by the method `random`, and may be null.
+    polars_expr_rolling_rank_by(
+        expr: Expr,
+        by: Expr,
+        window_size: *const u8,
+        window_size_len: usize,
+        min_periods: usize,
+        closed: polars_closed_window_t,
+        method: polars_rolling_rank_method_t,
+        seed: *const u64,
+    ) => {
+        let params = RollingFnParams::Rank {
+            method: method.to_rolling_rank_method(),
+            seed: seed.as_ref().copied(),
+        };
+        let options = read_rolling_by_options(window_size, window_size_len, min_periods, closed, Some(params))?;
+        expr.rolling_rank_by(by, options)
+    }
+);
 
 /// The rolling rank with a window that is larger than most columns. polars 0.55 reserves memory for the whole window,
 /// and a failure to do so ends the process, so this takes no more than it needs to cover the column from each row. Tested in
