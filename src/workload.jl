@@ -29,6 +29,7 @@ function _workload()
     foreach(collect, (df[name] for name in names(df)))
     df[1, "a"], df["b"][1], df["c"][1], Tables.schema(df), df[1:2, :]
     df["a"] .* 2, df["c"] .+ 1.5, sum(df["a"]), Series("a", [1, 2])
+    cum_sum(df["a"]), fill_null(df["c"], 0), is_in(df["a"], [1, 2]), null_count(df["c"])
 
     for T in (Int8, Int16, Int32, UInt8, UInt16, UInt32, UInt64, Float32)
         types = select(df, cast(col("a"), T), alias(cast(col("c"), T), "c"))
