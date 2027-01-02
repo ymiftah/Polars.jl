@@ -164,7 +164,30 @@ import Arrow
         end
     end
 
+    @testset "columns by themselves, and functions of frames" begin
+        @test sales["items"] |> cum_sum == [1, 3, 6, 10, 15] && null_count(sales["amount"]) == 1
+        @test append(sales["items"], Series("more", [6])) == 1:6
+        @test rows_by_key(shops, "shop")["a"] |> only |> only == "Bern"
+        @test hash_rows(sales)[1] isa UInt64 && Polars.name(to_struct(sales, "s")) == "s"
+        @test match_to_schema(shops, ["shop" => String]; extra_columns = :ignore) |> names == ["shop"]
+        @test names(select(sales, col("shop") |> map_name(uppercase))) == ["SHOP"]
+        @test collect(select(DataFrame((; x = [b"ab", b"c"])), col("x") |> Binaries.encode("hex"))["x"]) == ["6162", "63"]
+        plan = lazy(sales) |> filter(col("items") > 1)
+        @test explain(plan; optimizations = QueryOptFlags(false)) != explain(plan)
+        result, times = profile(plan)
+        @test size(result, 1) == 4 && "node" in names(times)
+        io = IOBuffer()
+        write_ipc_stream(io, sales)
+        @test read_ipc_stream(take!(io)) == sales
+        io = IOBuffer()
+        write_parquet(io, sales; metadata = ["from" => "here"])
+        @test read_parquet_metadata(take!(io))["from"] == "here"
+        @test collect(read_lines(IOBuffer("a\nb\n"))["line"]) == ["a", "b"]
+    end
+
     @testset "functions of Julia" begin
         @test collect(select(sales, map_elements(x -> x^2, col("items"); return_type = Int64))["items"]) == [1, 4, 9, 16, 25]
+        @test collect(select(sales, col("items") |> rolling_map(sum, 2; min_samples = 1))["items"]) == [1, 3, 5, 7, 9]
+        @test size(collect(map_batches(part -> head(part, 2), lazy(sales)))) == (2, size(sales, 2))
     end
 end
