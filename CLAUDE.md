@@ -65,8 +65,9 @@ as the old library stays loaded (with Kaimon: `manage_repl`, `command="restart"`
 
 1. See what Python does: signature, defaults, tests (skill `pypolars-test-parity`).
 2. Rust: `expr_fn!`, or `try_expr_fn!` if it can fail. Enable its Cargo feature. Regenerate.
-3. Julia (a `Series` gets each function of expressions by itself: see the top of `series_functions.jl`): a macro of `macros.jl` in the file of its category, and export it unless `Base` or `Polars` has the
-   name. By hand, take `expr::ExprLike`, which accepts a `Selector` too. Add the piped form (`@curry`).
+3. Julia: a macro of `macros.jl` in the file of its category, and export it unless `Base` or `Polars` has the
+   name. By hand, take `expr::ExprLike`, which accepts a `Selector` too. Add the piped form (`@curry`). The
+   method for a `Series` is made by itself: see the top of `series_functions.jl`.
 4. Try it live with nulls, NaN, empty frames, wrong types and every option, against Python. Then write tests.
 5. Reference page, `differences-from-python.md` if it differs, `CHANGELOG.md`.
 
@@ -94,8 +95,8 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 - **Pass Julia values to a binding as they are.** Strings go through `_str(s)...` (pointer and length in bytes:
   `ncodeunits`, not `length`), several names through `_names(x)...`, optional numbers through `Nullable(x)`,
   lengths of time through `_str(_duration_string(x))...`. The table is in `arguments.jl`.
-- **Bindings throw a `PolarsError` by themselves.** Only those with a callback and four others return the
-  error, for `polars_error(err)`: see `check_errors` in `gen/generate.jl`.
+- **Bindings throw a `PolarsError` by themselves.** Only those with a callback, without an `out` or with a
+  second result return the error, for `polars_error(err)`: see `check_errors` in `gen/generate.jl`.
 - **Julia collects garbage during a call** (`gc_safe`): a pointer made by hand needs `GC.@preserve` until the
   call returns, and a hand-made `ccall` needs `gc_safe = true`, or it can hang.
 - **The macros check the number of arguments, not their order.** `log(base, x)` was reversed for a while. Test
