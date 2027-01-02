@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.19.0
+
+Polars.jl now has the code of Python Polars 2.2, and gives the results that it gives. Python's [guide to version 2](https://docs.pola.rs/releases/upgrade/2/) has the reasons for most of these changes.
+
+### Breaking
+
+**Queries**
+
+- **The queries of a `LazyFrame` run on the streaming engine, which keeps the order of the rows only where the query asks for it.** `unpivot`, `unique`, `group_by` and the joins can return them in another order. Ask for an order with `maintain_order = true` or `sort`, or choose the old engine: `collect(lf; engine = :in_memory)` for a query, `set_engine_affinity(:in_memory)` for all of them. The functions of a `DataFrame` still run on the old one.
+- **`profile` is gone,** as it is in Python.
+
+**Frames**
+
+- **`concat(frames; how = :horizontal)` needs frames with the same number of rows.** Write `how = :horizontal_extend` to fill the shorter ones with nulls, as before.
+- **`explode` leaves out empty lists,** and so do `flatten`, `Lists.explode` and `Arrays.explode`. Write `empty_as_null = true` for a null instead.
+- **A frame without columns can have rows:** `drop(df, "a")` of a frame with only this column has as many as before, and so `size(df, 1)` isn't 0. `transpose` of a frame without rows gives one with a row for each column instead of an error.
+- **`mean`, `median` and `quantile` of text are an error in `group_by` too,** also in `mean(group_by(df, "g"))`. They gave nulls. Write `agg(group_by(df, "g"), Selectors.numeric() |> mean)`.
+
+**Types and values**
+
+- **Dictionaries whose keys aren't names become a column of maps,** and are read as a `Dict`: `DataFrame(; x = [Dict(1 => "a")])`. They were lists of pairs, which `col("x") |> Maps.entries` gives. Dictionaries with names, such as `Dict("a" => 1)`, are still structs, unless the type of the column is given: `DataFrame(...; schema_overrides = (x = Dict{String, Int},))`.
+- **`is_in` needs values of the type of the column.** `col("int") |> is_in([1.0, 2.5])` is an error: write `col("int") |> cast(Float64) |> is_in([1.0, 2.5])`. The same is true for times with and without a time zone. In turn, times of another unit are now found, and a text that an Enum doesn't have is just not in it.
+- **`cast` no longer does these conversions:**
+
+  | Instead of | write |
+  |---|---|
+  | text to times: `cast(Date)`, `cast(DateTime)`, `cast(Time)` | `Strings.to_date`, `Strings.to_datetime`, `Strings.to_time` |
+  | numbers to categories: `cast_enum(["a", "b"])` | `cast(UInt8) \|> Categoricals.to(["a", "b"])` |
+  | categories to numbers: `cast(Int)` | `Categoricals.physical \|> cast(Int)` |
+  | a value to a list: `cast(Vector{Int})` | `concat_list(col("x"))` |
+  | a struct to one with other fields | `cast(T; strict = false)` |
+
+- **`&`, `\|` and `xor` of a `Bool` and a number are an error.** Cast the `Bool`s: `(col("flag") |> cast(Int)) & col("n")`.
+- **`log`, `exp` and the like of anything but numbers are an error,** and so are `std` and `var` of lengths of time. Write `col("x") |> Dt.total_microseconds |> std |> cast(Microsecond)`.
+- **A `DateTime` next to a column in nanoseconds makes the comparison in microseconds,** so that `00:00:00.000000005` equals `00:00:00`. Compare with `cast(lit(time), DateTime; time_unit = :ns)` to keep all digits.
+- `Lists.to_struct` and `Arrays.to_struct` of a null are null, and not a struct of nulls.
+
+**Expressions**
+
+- **`Strings.find`, `Strings.find_many` and `Strings.zfill` count characters, not bytes.** For bytes, use `cast(Vector{UInt8}) |> Binaries.find(b"a")`.
+- **`datetime("year", "month", "day")` is called `year`,** after its first argument, and `Polars.repeat(col("x") |> first, 3)` is called `x`. Write `|> alias("datetime")`.
+- **Where a single value is expected, a column is an error:** in `get(expr, i)`, for which there is `gather(expr, i)`, and in `pct_change`. So is `missing` in `shift`.
+- **`Lists.gather` takes a list of positions for each list.** For one position, write `Lists.get(col("l"), col("i"))`.
+- **`Structs.rename_fields` needs a name for each field.**
+- **`hash_values` has one `seed`, and gives other values.**
+- A selector next to `col`, as in `Selectors.integer() & col("a")`, calculates with the values of the columns. It was an error. Write `Selectors.by_name("a")` to combine the selections.
+- `Dt.datetime` is gone: write `Dt.replace_time_zone(nothing)`. So is `Dt.with_time_unit`: write `to_physical |> cast_datetime(; time_unit = :ms)`. For `Categoricals.get_categories`, there is `Categoricals.categories(series)`.
+
+**Files**
+
+- **The columns of a CSV file without a header are called `column_0`, `column_1` and so on.** They began with `column_1`.
+- **`read_csv(path; columns = ["b", "a"])` returns the columns in this order.** It was the one of the file.
+- **`schema` of `read_csv` and `scan_csv` finds the columns by their names** if the file has a header. For other names, leave the header out with `has_header = false, skip_rows = 1`, or use `new_columns`, which now needs a name for each column. Write `rename(df, "a" => "x")` for some of them.
+- **These options have the names of Python:**
+
+  | Before | Now |
+  |---|---|
+  | `allow_missing_columns = true` | `missing_columns = :insert` |
+  | `allow_extra_columns = true` | `extra_columns = :ignore`, which `scan_csv` has too |
+  | `missing_is_null = false` | `empty_string_is_null = false` |
+  | `rechunk`, `cache` | nothing: they made no difference to the result |
+
+- **The types of several CSV files are found from the first 10 of them,** not only from the first. Choose another number with `infer_schema_files`.
+- **`write_csv` and `write_ndjson` with a `compression` need a path that says so,** such as `data.csv.gz`. Write `check_extension = false` for another one.
+- An Enum column of a Parquet file that isn't from Polars is read as text.
+
+### Added
+
+- **Maps:** columns with a dictionary in each row, from `Dict`s, Parquet files and Arrow tables, and `Lists.to_map`. The module `Maps` has `get`, `contains_key`, `keys`, `values`, `entries` and `lengths`.
+- **`bin_intervals`, `bin_quantiles` and `bin_ranks`** for sorting values into bins. Python recommends them instead of `cut` and `qcut`, which still work.
+- `date_diff`, `approx_quantile`, `x_log_y`, `Polars.erf`, `Polars.erfc`, `Arrays.dot`, `Binaries.find`, `Binaries.find_many`, `Strings.from_code_point`, `Structs.apply`, `Structs.drop`, `strip_name_prefix`, `strip_name_suffix`, `Categoricals.to` and `Categoricals.categories`.
+- `shift` and `interpolate` of a frame, and `DataFrame(; height = 3)`, which has 3 rows and no columns.
+- `join_where(a, b, conditions...; how = :left)`, also `:right` and `:full`.
+- `set_engine_affinity`, and in `QueryOptFlags`, `join_order` and `row_estimate`.
+- In `Polars.Meta`: `is_scalar`, `is_length_preserving`, `is_known_length` and `is_row_separable`.
+
+### Fixed
+
+- Most of the errors and wrong results of the streaming engine are gone, such as those of `join_asof` with `by`, of comparisons with `shift`, and of repeated keys after `rolling`. The [limitations](https://ymiftah.github.io/Polars.jl/dev/limitations) have the few that are left.
+- Nested `over`, `arg_sort_by` with several columns in groups, `rolling_rank_by` with equal times, and `cumulative_eval` with `min_samples = 0` give the right results.
+- `sort_by` with several keys that are lists or structs, and `select` after `crossjoin` and `filter`, no longer fail.
+
 ## 0.18.0
 
 This version adds the functions of Python that were still missing for data frames, queries, columns and files.

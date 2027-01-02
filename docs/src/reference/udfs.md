@@ -126,7 +126,7 @@ What the optimizer can do depends on what it knows about the function:
 - **Unused columns:** if the result doesn't need the new column, the function isn't called.
 - **`map_elements`:** a filter on other columns can run first, as above.
 - **`map_batches`:** the function gets the whole column, before any later filter, because it may need every row, as a running total does. If each row is independent of the others, `elementwise = true` lets the filter run first.
-- **Streaming:** `collect(query; engine = :streaming)` and the `sink_*` functions pass the column in parts to `map_elements`, and to `map_batches` with `elementwise = true`. Otherwise, `map_batches` needs the whole column in memory.
+- **Parts of the column:** queries of a `LazyFrame` and the `sink_*` functions pass the column in parts to `map_elements`, and to `map_batches` with `elementwise = true`. Otherwise, `map_batches` needs the whole column in memory.
 - **`return_type`:** without it, `explain`, `collect_schema` or `collect` first calls the function on made-up data, to find the type of the column.
 
 For a function of a whole frame, `map_batches(f, query)` is lazy too: `f` gets a `DataFrame` and returns one.

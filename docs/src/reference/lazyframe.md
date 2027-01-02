@@ -31,14 +31,14 @@ When reading from disk or cloud storage, prefer `scan_parquet`, `scan_csv`, `sca
 Base.collect
 ```
 
-`collect` accepts an `engine` keyword: `:default`, `:in_memory`, or `:streaming` (batch execution for datasets larger than RAM; see [Streaming engine limitations](@ref)).
+`collect` runs a query on the streaming engine, unless `engine = :in_memory` or [`set_engine_affinity`](@ref) asks for the other one: see [The streaming engine](@ref) for the differences.
 
 ```@example lazyframe
 collect(lf)
 ```
 
 ```@example lazyframe
-collect(lf; engine = :streaming)
+collect(lf; engine = :in_memory)
 ```
 
 To run several queries at once, so that what they have in common is computed only once:

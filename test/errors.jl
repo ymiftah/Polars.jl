@@ -248,6 +248,7 @@ end
         @test contains(error_text(() -> std(a; corrected = false)), "`ddof`")
         @test contains(error_text(() -> pivot(df, "b"; values = "a", aggregate_function = "sum")), "`agg = :sum`")
         @test contains(error_text(() -> map_elements(x -> x, a; return_dtype = Int64)), "`return_type`")
+        @test contains(error_text(() -> scan_parquet("a.parquet"; allow_missing_columns = true)), "`missing_columns = :insert`")
         @test contains(error_text(() -> quantile(a, 0.5; interpolation = :linear)), "`method`")
         # an option that the function has is not what is wrong
         @test !contains(error_text(() -> unpivot(df; index = "b", nope = 2)), "has no `index`")

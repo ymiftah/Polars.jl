@@ -461,7 +461,7 @@ print(explain(query))
 collect(query)
 ```
 
-For a result that doesn't fit into memory, `sink_parquet(query, "teas.parquet")` writes it while the query runs, and `collect(query; engine = "streaming")` uses the streaming engine.
+For a result that doesn't fit into memory, `sink_parquet(query, "teas.parquet")` writes it while the query runs, and `collect(query; engine = "in-memory")` uses the in-memory engine instead of the streaming one, as in Python.
 
 ## One column by itself
 

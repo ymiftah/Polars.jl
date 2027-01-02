@@ -148,6 +148,7 @@ const _NAMES_IN_JULIA = (
     "cast_options=pl.ScanCastOptions(float_cast='upcast')" => "`cast_policy = CastPolicy(float_upcast = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(categorical_to_string='allow')" => "`cast_policy = CastPolicy(categorical_to_string = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(missing_struct_fields='insert')" => "`cast_policy = CastPolicy(missing_struct_fields_raise = false)` to `scan_parquet`",
+    "with different heights in 'strict' mode" => "with different heights: write `how = :horizontal_extend` to fill the shorter ones with nulls",
     "strict=False" => "strict = false", "use_statistics=False" => "use_statistics = false", "pl.Expr.cast()" => "`cast`",
     "Use pl.list(expr)" => "Use concat_list(expr)", "`.cast(Enum([...])`" => "`cast_enum([...])`", "`.cast(Categorical`" => "`cast_categorical()`",
     "`.cast(" => "`cast(", "`.cat.to(Enum([...]))`" => "`Categoricals.to([...])`", "`.cat.to(Categorical)`" => "`Categoricals.to()`", "`.cat." => "`Categoricals.", "`Expr.map." => "`Maps.",

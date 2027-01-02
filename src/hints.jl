@@ -136,6 +136,10 @@ function _instead_of_keyword(f, keyword::Symbol)
     keyword === :aggregate_function && return "`agg`, as in `agg = :sum`"
     keyword === :return_dtype && return "`return_type`, a Julia type such as `Int64`"
     keyword === :interpolation && return "`method`, as in `method = :linear`"
+    keyword === :allow_missing_columns && return "`missing_columns = :insert`"
+    keyword === :allow_extra_columns && return "`extra_columns = :ignore`"
+    keyword in (:missing_is_null, :missing_utf8_is_empty_string) && return "`empty_string_is_null`, which is `true` by default"
+    keyword in (:rechunk, :cache) && return "the result is the same without it"
     return nothing
 end
 

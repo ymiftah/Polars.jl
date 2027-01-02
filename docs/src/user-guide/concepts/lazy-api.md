@@ -13,7 +13,7 @@ Because Polars sees the entire query before executing it, the query optimizer ca
 - **Predicate pushdown** — applies `filter` conditions as early as possible (including directly during Parquet scans, skipping row groups using statistics).
 - **Projection pushdown** — reads only the columns actually needed by the query.
 - **Expression simplification & common subplan elimination** — simplifies redundant operations and avoids recomputing shared subplans.
-- **Streaming execution** — processes datasets larger than RAM in batches when using `collect(lf; engine = :streaming)` or `sink_*`.
+- **Streaming execution** — processes the data in batches, so that it can be larger than RAM.
 
 As a rule of thumb, prefer the lazy API whenever a query has more than one or two steps or starts from a file on disk.
 
@@ -71,13 +71,13 @@ This is useful for validating complex pipelines before paying the cost of execut
 
 ## Streaming execution
 
-For queries over datasets that do not fit in memory, run the query with the streaming engine:
+`collect` runs the query on the streaming engine, which works on parts of the data. The result keeps the order of the rows only where the query asks for one, with `maintain_order = true` or a `sort`. The in-memory engine, which the functions of a `DataFrame` use, keeps it more often:
 
 ```@example lazy-api
-collect(q; engine = :streaming)
+collect(q; engine = :in_memory)
 ```
 
-To keep the entire pipeline out-of-core from input to output, combine a lazy `scan_*` source with a streaming `sink_*` destination (`sink_parquet`, `sink_csv`, `sink_ipc`, `sink_ndjson`):
+[`set_engine_affinity`](@ref) chooses it for all queries. To keep the entire pipeline out-of-core from input to output, combine a lazy `scan_*` source with a streaming `sink_*` destination (`sink_parquet`, `sink_csv`, `sink_ipc`, `sink_ndjson`):
 
 ```@example lazy-api
 in_path = tempname() * ".parquet"
@@ -101,5 +101,5 @@ for df in collect_batches(q; chunk_size = 100_000)
 end
 ```
 
-!!! note "Streaming engine differences"
-    The streaming engine can return rows in a different order than the in-memory engine, and a few edge cases behave differently. See [Streaming engine limitations](@ref) for details.
+!!! note "Differences between the engines"
+    Apart from the order of the rows, a few edge cases differ. See [The streaming engine](@ref) for details.

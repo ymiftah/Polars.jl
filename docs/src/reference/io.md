@@ -127,7 +127,7 @@ end
 
 ## Streaming writes (`sink_*`)
 
-`sink_parquet`, `sink_csv`, `sink_ipc`, and `sink_ndjson` execute a `LazyFrame` (or `DataFrame`) on the `:streaming` engine and write directly to disk without holding the full result in memory. All four accept `mkdir` (default `false`) and `maintain_order` (default `true`) in addition to each format's write options. See [Streaming engine limitations](@ref) for engine differences.
+`sink_parquet`, `sink_csv`, `sink_ipc`, and `sink_ndjson` execute a `LazyFrame` (or `DataFrame`) on the `:streaming` engine and write directly to disk without holding the full result in memory. All four accept `mkdir` (default `false`) and `maintain_order` (default `true`) in addition to each format's write options. See [The streaming engine](@ref) for engine differences.
 
 ```@example io
 out_path = tempname() * ".parquet"
