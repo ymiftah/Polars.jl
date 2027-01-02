@@ -197,6 +197,9 @@ error, even one that could be converted, such as `Int32` instead of `Int64`.
 Note: if you leave `return_type` out, polars finds it by calling `f` on made-up data first. Pass it if
 `f` is slow, has side effects or can't handle any input.
 
+Note: `collect(series)` in `f` turns the column into a `Vector`, and doesn't run a query. It is required to change values in
+place, as `sort!` does, and for functions that only take a `Vector`. Others, such as `cumsum`, take the `Series` as it is.
+
 Note: polars calls `f` on its own threads, several at once. Use a lock for anything that the calls
 share, and return a new array each time.
 

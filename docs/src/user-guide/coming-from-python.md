@@ -424,7 +424,7 @@ select(
 )
 ```
 
-`map_batches` gives the function the whole column. As in Python, use an expression where there is one: it is faster, and runs in parallel.
+`map_batches` gives the function the whole column as a `Series`, and `collect(series)` turns it into an array. Both functions also work in lazy queries: see [Julia functions in queries](@ref). As in Python, use an expression where there is one: it is faster, and runs in parallel.
 
 ## Lazy queries
 
