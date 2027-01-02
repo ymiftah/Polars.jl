@@ -295,6 +295,13 @@ end
     @test Polars.schema(collect(renamed)).types == (String, String, Float64, Int8)
 end
 
+@testset "scan_csv: the types come from the first `infer_schema_files` files" begin
+    files = csv_glob("a\n1\n", "a\n2.5\n")
+    @test column_values(read_csv(files)) == [[1.0, 2.5]]
+    @test column_values(read_csv(files; infer_schema_files = nothing)) == [[1.0, 2.5]]
+    @test_throws PolarsError read_csv(files; infer_schema_files = 1)
+end
+
 @testset "scan_csv: several files" begin
     # py-polars: io/test_lazy_csv.py::test_glob_skip_rows
     text(i) = "\nmetadata goes here\nfile number $i\nfoo,bar,baz\n1,2,3\n4,5,6\n7,8,9\n"

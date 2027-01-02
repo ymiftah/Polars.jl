@@ -198,7 +198,6 @@ end
 const QUERIES = [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22]
 const TABLES = (:customer, :lineitem, :nation, :orders, :part, :partsupp, :region, :supplier)
 
-# pdsh.jl <scale> [engine]
+# pdsh.jl <scale>
 tables = (; (T => scan_parquet("tpch/$T.parquet") for T in TABLES)..., scale = parse(Float64, ARGS[1]))
-engine = Symbol(get(ARGS, 2, "streaming"))
-foreach(i -> bench("pdsh_q$i", QUERIES[i](tables); engine), eachindex(QUERIES))
+foreach(i -> bench("pdsh_q$i", QUERIES[i](tables)), eachindex(QUERIES))

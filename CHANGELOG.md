@@ -46,7 +46,7 @@ Polars.jl now has the code of Python Polars 2.2, and gives the results that it g
 - **`Structs.rename_fields` needs a name for each field.**
 - **`hash_values` has one `seed`, and gives other values.**
 - A selector next to `col`, as in `Selectors.integer() & col("a")`, calculates with the values of the columns. It was an error. Write `Selectors.by_name("a")` to combine the selections.
-- `Dt.datetime` is gone: write `Dt.replace_time_zone(nothing)`. So is `Dt.with_time_unit`: write `to_physical |> cast_datetime(; time_unit = :ms)`. For `Categoricals.get_categories`, there is `Categoricals.categories(series)`.
+- `Dt.datetime` is gone: write `Dt.replace_time_zone(nothing)`. So is `Dt.with_time_unit`: write `to_physical |> cast_datetime(; time_unit = :ms)`. For `Categoricals.get_categories`, there is `Categoricals.categories(series)` for an Enum, and `unique` for a Categorical.
 
 **Files**
 

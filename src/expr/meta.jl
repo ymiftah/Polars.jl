@@ -8,7 +8,7 @@ DataFrame/LazyFrame it might later be applied to, so no schema is consulted (e.g
 [`tree_format`](@ref)/[`show_graph`](@ref) render unresolved column types as untyped).
 """
 module Meta
-using ..Polars: API, Expr, Selector, _written_bytes, _as_expr
+using ..Polars: Polars, API, Expr, Selector, _written_bytes, _as_expr
 
 """
     output_name(expr)::String
@@ -131,8 +131,8 @@ is_column_selection(expr; allow_aliasing::Bool = false) =
 
 Whether or not `expr` produces a scalar, such as `col("x") |> sum`.
 
-`schema` is that of the frame the expression is evaluated on: one that has all of the columns it reads, or their types, as in `["x" => Int64]`. The
-expression is then resolved as in `select`.
+`schema` is that of the frame the expression is evaluated on: the `DataFrame`, or the types of all columns that it reads, as in
+`["x" => Int64]`. The expression is then resolved as in `select`.
 """
 is_scalar(expr; schema = nothing) = _has_shape(expr, API.PolarsExprShapeScalar, schema)
 
@@ -159,8 +159,10 @@ Without a `schema` (see [`is_scalar`](@ref Polars.Meta.is_scalar)), the answer i
 """
 is_row_separable(expr; schema = nothing) = _has_shape(expr, API.PolarsExprShapeRowSeparable, schema)
 
-_has_shape(expr, shape, schema) =
-    API.polars_expr_meta_shape(_as_expr(expr), shape, something(Polars._schema_frame(schema, "schema"), C_NULL))
+function _has_shape(expr, shape, schema)
+    frame = schema isa Polars.DataFrame ? schema : something(Polars._schema_frame(schema, "schema"), C_NULL)
+    return API.polars_expr_meta_shape(_as_expr(expr), shape, frame)
+end
 
 """
     eq(expr, other)::Bool

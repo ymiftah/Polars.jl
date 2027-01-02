@@ -1,4 +1,4 @@
-polars==1.43.2
+polars==2.2.0
 numpy==2.5.5
 tpchgen-cli==4.0.0
 # for the queries of polars-benchmark

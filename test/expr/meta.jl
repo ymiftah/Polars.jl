@@ -170,3 +170,18 @@ end
     @test Selectors.expand_selector(df, Selectors.numeric()) == ["a"]
     @test Selectors.expand_selector(lazy(df), Selectors.string()) == ["b"]
 end
+
+# py-polars: the examples of Expr.meta.is_scalar and the others
+@testset "shape of an expression" begin
+    M = Polars.Meta
+    shape(expr; options...) = [f(expr; options...) for f in (M.is_scalar, M.is_length_preserving, M.is_known_length, M.is_row_separable)]
+    a, l = col("a"), col("l")
+    @test shape(a + 1) == [false, true, true, true]
+    @test shape(a |> sum) == [true, false, true, false]
+    @test shape(a |> unique) == [false, false, false, false]
+    @test shape(a |> cum_sum) == [false, true, true, false]
+    @test shape(filter(a, a > 1)) == [false, false, false, true]
+    @test_throws PolarsError shape(col("*"))
+    @test shape(col("*"); schema = ["a" => Int64]) == shape(a)
+    @test shape(a + 1; schema = DataFrame((; a = [1]))) == [false, true, true, true]
+end

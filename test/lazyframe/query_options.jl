@@ -15,6 +15,7 @@
     @test_throws ArgumentError collect(lf; optimizations = false)
 
     off = QueryOptFlags(false)
+    @test !off.join_order && !off.row_estimate
     result = collect(sorted)
     @test collect(sorted; optimizations = off) == result
     @test collect_all([sorted, lf]; optimizations = off)[1] == result
