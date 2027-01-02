@@ -3,7 +3,7 @@
 @testset "every function of an expression takes a Series" begin
     # These make no sense without a frame, or for the name of a single column.
     without = (
-        :exclude, :inspect, :keep_name, :map_fields, :map_name, :over, :prefix, :prefix_fields, :remove, :replace_name, :rolling,
+        :exclude, :inspect, :keep_name, :map_batches, :map_fields, :map_name, :over, :prefix, :prefix_fields, :remove, :replace_name, :rolling,
         :suffix, :suffix_fields, :time, :to_lowercase, :to_uppercase, :when,
     )
     types_of(method) = Base.unwrap_unionall(method.sig).parameters[2:end]
@@ -116,4 +116,24 @@ end
     @test !equals(s, cast(s, Int32); check_dtypes = true)
     @test !equals(s, Series("s", [3, 1, 2]))
     @test !equals(s, Series("s", [3, 1]))
+end
+
+@testset "functions of a Series that Julia has for a vector too" begin
+    s = Series("s", [3, 1, 2])
+    @test shuffle(s; seed = 1) isa Series && collect(shuffle(s; seed = 1)) == values_of(DataFrame(s), shuffle(col("s"); seed = 1))
+    @test sort(shuffle(s)) == 1:3
+    @test max(s) == 3 && min(s) == 1
+    @test max(s, [3, 2]) == [3, 2] # of two vectors, as in Julia
+end
+
+@testset "a Series next to the piped forms" begin
+    s, by, t = Series("s", ["a", "b", "c"]), Series("o", [3, 1, 2]), Series("t", [1, 2, 4])
+    @test sort_by(s, by) == ["b", "c", "a"]
+    @test sort_by(s, Series("o", ["z", "y", "x"])) == ["c", "b", "a"]
+    @test top_k_by(s, by, 1) == ["a"] && bottom_k_by(s, 1, by) == ["b"]
+    @test rolling_sum_by(by, t, "2i") == rolling_sum_by(by, t; window_size = "2i") == [3, 4, 2]
+    @test values_of(DataFrame(by), col("o") |> rolling_sum_by(t, "2i")) == [3, 4, 2]
+    @test rolling_rank_by(by, t, "2i") == [1, 1, 1]
+    @test map_elements(x -> x * "!", s) == map_elements(s, x -> x * "!") == ["a!", "b!", "c!"]
+    @test Strings.extract(s, "([ab])", 1) |> collect |> first == "a"
 end

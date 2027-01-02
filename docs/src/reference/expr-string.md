@@ -204,6 +204,7 @@ select(
 
 ```@docs
 Polars.Strings.join
+escape_regex
 ```
 
 ```@example strings

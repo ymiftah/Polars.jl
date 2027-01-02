@@ -16,6 +16,13 @@ Polars.Meta.undo_aliases
 Polars.Meta.root_names
 Polars.Meta.tree_format
 Polars.Meta.show_graph
+Polars.Meta.eq
+Polars.Meta.ne
+Polars.Meta.pop
+Polars.Meta.is_regex_projection
+Polars.Meta.is_column_selection
+Polars.Meta.as_selector
+Polars.Meta.as_expression
 ```
 
 ```@example meta

@@ -119,3 +119,9 @@ end
     @test_throws ArgumentError match_to_schema(df, own; extra_columns = :insert)
     @test collect(match_to_schema(lazy(df), own)) == df
 end
+
+@testset "to_struct: the name as a Symbol, and no options for max_horizontal" begin
+    df = DataFrame((; a = [1, 2], b = [3, 0]))
+    @test Polars.name(to_struct(df, :s)) == Polars.name(to_struct(df, "s")) == "s"
+    @test max_horizontal(df) == [3, 2] && min_horizontal(df) == [1, 0]
+end

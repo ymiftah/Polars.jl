@@ -16,6 +16,8 @@ scan_parquet
 write_parquet
 sink_parquet
 CastPolicy
+read_parquet_schema
+read_parquet_metadata
 ```
 
 ```@example io
@@ -23,6 +25,13 @@ df = DataFrame((; x = [1, 2, 3, 4, 5], y = ["a", "b", "c", "d", "e"]))
 path = tempname() * ".parquet"
 write_parquet(path, df)
 lf = scan_parquet(path)
+```
+
+`metadata` writes pairs of text into the file, next to the data:
+
+```@example io
+write_parquet(path, df; metadata = Dict("source" => "sensor 7"))
+read_parquet_metadata(path)["source"]
 ```
 
 `allow_extra_columns` (silently dropping columns absent from the first scanned file's schema) is supported for Parquet scans only.
@@ -73,7 +82,12 @@ read_ipc
 scan_ipc
 write_ipc
 sink_ipc
+read_ipc_schema
+read_ipc_stream
+write_ipc_stream
 ```
+
+`read_ipc` and `write_ipc` are for files. Programs that send Arrow data to each other, for example over a network, use the stream format, for which there are `read_ipc_stream` and `write_ipc_stream`.
 
 ## JSON / NDJSON
 
@@ -86,6 +100,29 @@ read_ndjson
 scan_ndjson
 write_ndjson
 sink_ndjson
+json_normalize
+```
+
+`json_normalize` makes a table from nested dictionaries or named tuples, such as those that a JSON package reads:
+
+```@example io
+json_normalize([(id = 1, name = (first = "Ada", last = "Lovelace")), (id = 2, name = (first = "Alan",))])
+```
+
+## Lines of text
+
+```@docs
+read_lines
+scan_lines
+```
+
+```@example io
+log_path = tempname()
+write(log_path, "INFO start\nERROR disk full\nINFO stop\n")
+@chain scan_lines(log_path) begin
+    filter(col("line") |> Strings.starts_with("ERROR"))
+    collect
+end
 ```
 
 ## Streaming writes (`sink_*`)

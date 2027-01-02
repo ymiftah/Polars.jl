@@ -164,7 +164,7 @@ as_selector(expr) = Selector(Expr(API.polars_expr_as_selector(_as_expr(expr))))
 """
     as_expression(expr)::Polars.Expr
 
-Turn a selector into an expression, like [`Selectors.as_expr`](@ref). An expression stays as it is.
+Turn a selector into an expression, like [`Selectors.as_expr`](@ref Polars.Selectors.as_expr). An expression stays as it is.
 """
 as_expression(expr) = _as_expr(expr)
 

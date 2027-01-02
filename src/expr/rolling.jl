@@ -489,6 +489,9 @@ rolling_quantile(quantile::Real; window_size::Integer, options...) =
 Compute a rolling rank based on another column: the rank of each value among those of its window. See
 [`rolling_mean_by`](@ref) for the meaning of `by`, `window_size`, `min_samples`, and `closed`, and
 [`rolling_rank`](@ref) for `method` and `seed`.
+
+Note: the rows should be sorted by `by`. As in Python, the ranks are wrong otherwise, and where rows with a null have the same time as
+others.
 """
 function rolling_rank_by(
         expr::ExprLike, by, window_size::DurationLike, how::OptionName = :average; method::OptionName = how,
@@ -499,8 +502,10 @@ function rolling_rank_by(
 end
 
 @curry rolling_rank_by(
-    by, window_size::DurationLike, how::OptionName = :average; method::OptionName = how,
-    seed::Union{Nothing, Integer} = nothing, min_samples::Integer = 1, closed::OptionName = :right,
+    by, window_size::DurationLike; method::OptionName = :average, seed::Union{Nothing, Integer} = nothing,
+    min_samples::Integer = 1, closed::OptionName = :right,
 )
+rolling_rank_by(by::ColId, window_size::DurationLike, method::OptionName; options...) =
+    expr -> rolling_rank_by(expr, by, window_size, method; options...)
 
 export rolling_rank_by

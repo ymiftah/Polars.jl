@@ -55,6 +55,7 @@ makedocs(;
             "reference/expr-string.md",
             "reference/expr-datetime.md",
             "reference/expr-struct.md",
+            "reference/expr-binary.md",
             "reference/expr-meta.md",
             "reference/io.md",
             "reference/datatypes.md",

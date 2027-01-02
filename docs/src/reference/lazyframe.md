@@ -71,12 +71,14 @@ end
 
 ```@docs
 Polars.clone
+Polars.clear
 ```
 
 ## Schema inspection
 
 ```@docs
 collect_schema
+match_to_schema
 ```
 
 Resolves output column names and types without executing the query. Because actual null counts are unknown prior to execution, all columns are reported as nullable (`Union{T,Missing}`).
@@ -89,11 +91,35 @@ collect_schema(lf)
 
 ```@docs
 explain
+explain_all
 cache
+inspect
 ```
 
 ```@example lazyframe
 println(explain(lf))
+```
+
+To see how long each step of a query takes:
+
+```@docs
+profile
+```
+
+```@example lazyframe
+result, times = profile(sort(lf, "x"; rev = true))
+times
+```
+
+## Optimizations
+
+```@docs
+QueryOptFlags
+```
+
+```@example lazyframe
+query = filter(with_columns(lf; z = col("x") * 2), col("x") > 1)
+println(explain(query; optimizations = QueryOptFlags(; predicate_pushdown = false)))
 ```
 
 ## Grouping

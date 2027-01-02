@@ -78,7 +78,7 @@ using Statistics
 # no name undefined for being exported twice.
 import DataAPI: innerjoin, leftjoin, rightjoin, outerjoin, semijoin, antijoin, crossjoin, describe
 import LinearAlgebra: dot
-import Random: shuffle
+import Random: randperm, shuffle
 
 include("./handles.jl")
 

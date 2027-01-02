@@ -15,8 +15,8 @@ const _GIVE_A_COUNT = (approx_n_unique, len, null_count)
 
 # What makes no sense without a frame, changes names of several columns, or has a method in this file.
 const _NOT_FOR_A_SERIES = (
-    :exclude, :fill_null, :hist, :inspect, :keep_name, :map_fields, :map_name, :over, :prefix, :prefix_fields, :remove, :replace_name,
-    :replace_strict, :rolling, :rolling_map, :search_sorted, :spearman_rank_corr, :suffix, :suffix_fields, :time, :to_lowercase,
+    :exclude, :fill_null, :hist, :inspect, :keep_name, :map_batches, :map_elements, :map_fields, :map_name, :over, :prefix, :prefix_fields, :remove, :replace_name,
+    :replace_strict, :rolling, :rolling_map, :search_sorted, :sort_by, :spearman_rank_corr, :suffix, :suffix_fields, :time, :to_lowercase,
     :to_uppercase, :when, :unnest,
 )
 
@@ -64,11 +64,24 @@ for mod in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Binaries)
 end
 for name in _OF_JULIA
     f = getfield(Base, name)
-    @eval Base.$name(series::Series, args...; options...) =
-        $(f in _GIVE_ONE_VALUE ? :(_on_series($f, series, args...; options...)[1]) : :(_on_series($f, series, args...; options...)))
+    if f in _GIVE_ONE_VALUE # `max(series, other)` is that of two vectors
+        @eval Base.$name(series::Series; options...) = _on_series($f, series; options...)[1]
+    else
+        @eval Base.$name(series::Series, args...; options...) = _on_series($f, series, args...; options...)
+    end
 end
 # The base comes first.
 Base.log(base::Number, series::Series) = _on_series(x -> log(base, x), series)
+
+# A series and a length or a number are the piped form, in which the series is the other column. With `window_size`, the length
+# is the name of that column.
+for f in (rolling_mean_by, rolling_sum_by, rolling_min_by, rolling_max_by, rolling_median_by, rolling_std_by, rolling_var_by)
+    @eval $(nameof(f))(series::Series, x::DurationLike; window_size::Union{Nothing, DurationLike} = nothing, options...) =
+        window_size === nothing ? expr -> $f(expr, series, x; options...) : _on_series($f, series, x; window_size, options...)
+end
+Strings.extract(pattern::Series, group_index::Integer) = expr -> Strings.extract(expr, pattern, group_index)
+
+sort_by(series::Series, by, more...; options...) = _on_series(sort_by, series, by, more...; options...)
 
 cast(series::Series, dtype; options...) = _on_series(cast, series, dtype; options...)
 
@@ -89,10 +102,15 @@ hist(series::Series; bins = nothing, bin_count::Union{Nothing, Integer} = nothin
     unnest(DataFrame(_on_series(hist, series; bins, bin_count, include_category, include_breakpoint)), name(series))
 
 map_elements(f, series::Series; options...) = _on_series(x -> map_elements(f, x; options...), series)
+map_elements(series::Series, f::Base.Callable; options...) = map_elements(f, series; options...)
 rolling_map(f, series::Series, window_size::Integer; options...) = _on_series(x -> rolling_map(f, x, window_size; options...), series)
 spearman_rank_corr(a::Series, b::Series; options...) = _of_two(spearman_rank_corr, a, b, (:propagate_nans,), options)
 
 Base.filter(series::Series, condition::Union{Series, Vector{<:Union{Missing, Bool}}, BitVector}) = _on_series(filter, series, lit(condition))
+
+# Without a `seed`, a vector with the random numbers of Julia, as for any vector.
+shuffle(series::Series; seed::Union{Nothing, Integer} = nothing) =
+    seed === nothing ? collect(series)[randperm(length(series))] : _on_series(shuffle, series; seed)
 
 to_dummies(series::Series; options...) = to_dummies(DataFrame(series); options...)
 Base.rename(series::Series, name::ColId) = alias(series, name)

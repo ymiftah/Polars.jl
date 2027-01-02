@@ -387,7 +387,6 @@ end
     @test_throws ErrorException map_groups(group -> error("no"), gb)
     @test_throws PolarsError map_groups(group -> group[:g][1] == "a" ? select(group, "x") : group, gb)
     @test_throws ArgumentError map_groups(identity, group_by(head(df, 0), "g"))
-    @test_throws MethodError map_groups(identity, group_by(lazy(df), "g"))
 end
 
 @testset "having" begin

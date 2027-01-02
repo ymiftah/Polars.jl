@@ -50,6 +50,8 @@ Polars.Lists.apply
 Polars.Lists.agg
 Polars.Lists.to_array
 Polars.Lists.to_struct
+Polars.Lists.concat
+Polars.Lists.explode
 ```
 
 Per-list aggregations reduce each row's list to a single scalar:

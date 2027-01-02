@@ -1008,7 +1008,7 @@ Only accepts column names (`String`s, `Symbol`s, or `Vector`s of them), not `Exp
 with `sort_by`'s own `expr` argument and always resolves to that instead); for expression-valued
 by-keys, call `sort_by(expr, by...; kwargs...)` directly.
 """
-sort_by(by::Vararg{Union{ColId, AbstractVector{<:ColId}}}; options...) = expr -> sort_by(expr, by...; options...)
+sort_by(by::Vararg{Union{ColId, Vector{<:ColId}}}; options...) = expr -> sort_by(expr, by...; options...)
 
 export sort_by
 
@@ -1292,7 +1292,7 @@ function _k_by(f::F, expr, k, by, rev) where {F}
     return Expr(f(expr, _column_or_value(k), by, length(by), _flags(rev, length(by))))
 end
 top_k_by(k::Integer, by...; options...) = expr -> top_k_by(expr, k, by...; options...)
-top_k_by(by::Union{ColId, AbstractVector{<:ColId}}, k::Integer = 5; options...) = top_k_by(k, by; options...)
+top_k_by(by::Union{ColId, Vector{<:ColId}}, k::Integer = 5; options...) = top_k_by(k, by; options...)
 
 export top_k_by
 
@@ -1308,7 +1308,7 @@ complement of [`top_k_by`](@ref).
 bottom_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev) = _k_by(API.polars_expr_bottom_k_by, expr, k, by, reverse)
 bottom_k_by(expr::ExprLike, by::_ByK, k::Integer = 5; options...) = bottom_k_by(expr, k, by; options...)
 bottom_k_by(k::Integer, by...; options...) = expr -> bottom_k_by(expr, k, by...; options...)
-bottom_k_by(by::Union{ColId, AbstractVector{<:ColId}}, k::Integer = 5; options...) = bottom_k_by(k, by; options...)
+bottom_k_by(by::Union{ColId, Vector{<:ColId}}, k::Integer = 5; options...) = bottom_k_by(k, by; options...)
 
 export bottom_k_by
 

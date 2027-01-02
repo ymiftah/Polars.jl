@@ -53,7 +53,7 @@ Convert a `DataFrame` to a [`Series`](@ref) of structs, called `name`.
 
 Note: in a query, it is [`as_struct`](@ref).
 """
-to_struct(df::DataFrame, name::ColId = "") = Series(polars_dataframe_to_struct(df, _str(name)...))
+to_struct(df::DataFrame, name::ColId = "") = Series(polars_dataframe_to_struct(df, _str(String(name))...))
 
 """
     insert_column(df::DataFrame, index::Integer, column)::DataFrame
@@ -199,9 +199,10 @@ function fold(f, df::DataFrame)
     return result isa Series ? result : Series(first(_column_names(df)), result)
 end
 
-for (f, name) in ((:sum_horizontal, "sum"), (:mean_horizontal, "mean"), (:max_horizontal, "max"), (:min_horizontal, "min"))
-    @eval $f(df::DataFrame; options...) = _select_column(df, $f(Selectors.all(); options...) |> alias($name))
-end
+max_horizontal(df::DataFrame) = _select_column(df, max_horizontal(Selectors.all()) |> alias("max"))
+min_horizontal(df::DataFrame) = _select_column(df, min_horizontal(Selectors.all()) |> alias("min"))
+sum_horizontal(df::DataFrame; options...) = _select_column(df, sum_horizontal(Selectors.all(); options...) |> alias("sum"))
+mean_horizontal(df::DataFrame; options...) = _select_column(df, mean_horizontal(Selectors.all(); options...) |> alias("mean"))
 
 export to_dicts, rows_by_key, to_struct, insert_column, replace_column, clear, equals, hash_rows, chunk_lengths, n_chunks
 
@@ -240,7 +241,7 @@ function align_frames(frames::AbstractVector; on, how::OptionName = :full, selec
     joined = foldl(2:length(frames); init = renamed(1)) do all_frames, i
         join_frames(all_frames, renamed(i), keys, keys; nulls_equal = true, coalesce = true, maintain_order = :right_left)
     end
-    joined = cache(sort(joined, keys; rev = descending, stable = true))
+    joined = cache(sort(joined, keys; rev = descending, stable = true)::LazyFrame)
     aligned = map(eachindex(frames)) do i
         frame = Polars.select(joined, [_exact_col(own(i, name)) |> alias(name) for name in names[i]])
         select === nothing ? frame : Polars.select(frame, select)

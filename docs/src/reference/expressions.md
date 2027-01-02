@@ -291,6 +291,7 @@ rolling_var
 rolling_median
 rolling_quantile
 rolling_rank
+rolling_rank_by
 rolling_skew
 rolling_kurtosis
 rolling_corr
@@ -617,6 +618,9 @@ suffix_fields
 to_lowercase
 to_uppercase
 keep_name
+map_name
+replace_name
+map_fields
 ```
 
 ```@example expressions

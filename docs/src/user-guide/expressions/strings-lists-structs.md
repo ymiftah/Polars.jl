@@ -122,14 +122,14 @@ people = DataFrame((;
 ))
 ```
 
-Extract individual fields with `Structs.field_by_name` or `Structs.field_by_index`:
+Extract individual fields with `Structs.field` or `Structs.field_by_index`:
 
 ```@example str-list-struct
 select(
     people,
     col("id"),
-    col("profile") |> Structs.field_by_name("name") |> alias("name"),
-    col("profile") |> Structs.field_by_name("city") |> alias("city"),
+    col("profile") |> Structs.field("name") |> alias("name"),
+    col("profile") |> Structs.field("city") |> alias("city"),
 )
 ```
 

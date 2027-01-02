@@ -21,10 +21,11 @@ path and get the eager one free. The Rust side does the minimum: unwrap, call po
 | `dataframe.jl`, `lazyframe.jl`, `series.jl`, `value.jl` | the types, display, reading values. `lazyframe.jl` also runs queries: `collect`, `explain` |
 | `batches.jl` | `collect_batches`, `sink_batches`: a result in parts, while the query runs |
 | `select.jl`, `sort.jl`, `group_by.jl`, `join.jl`, `reshape.jl`, `verbs.jl`, `describe.jl` | functions on frames. `verbs.jl` is for what fits nowhere else |
+| `query_options.jl`, `frame_functions.jl`, `series_functions.jl` | `QueryOptFlags`, `profile`; less common functions of frames; the functions of expressions for a `Series`, made for all of them at once |
 | `indexing.jl`, `hints.jl` | `df[rows, columns]`; "write this instead" for code as in Python or DataFrames.jl |
 | `expr/{expr,operators,cast,functions}.jl` | the type and most functions; `==`, `+`; `cast`; `when`, `fold`, `*_horizontal` |
 | `expr/{statistics,rolling,ranges,udf}.jl` | `mean`, `rank`, `ewm_*`; `rolling_*`; `datetime`, `date_range`; `map_batches`, `map_elements` |
-| `expr/{string,datetime,list,array,struct,categorical,selectors,meta}.jl` | `Strings`, `Dt`, `Lists`, `Arrays`, `Structs`, `Categoricals`, `Selectors`, `Polars.Meta` |
+| `expr/{string,datetime,list,array,struct,categorical,binary,selectors,meta}.jl` | `Strings`, `Dt`, `Lists`, `Arrays`, `Structs`, `Categoricals`, `Binaries`, `Selectors`, `Polars.Meta` |
 | `io/*.jl` | one file per format; `common.jl` has what they share, `overwrite.jl` puts files in place, `partition.jl` is `PartitionByKey`, `encoding.jl` is for CSV files not in UTF-8 |
 | `arrow/{write,read,schema}.jl` | Julia → polars (Arrow.jl), polars → Julia (our own reader), types |
 | `workload.jl` | what is precompiled |
@@ -64,7 +65,7 @@ as the old library stays loaded (with Kaimon: `manage_repl`, `command="restart"`
 
 1. See what Python does: signature, defaults, tests (skill `pypolars-test-parity`).
 2. Rust: `expr_fn!`, or `try_expr_fn!` if it can fail. Enable its Cargo feature. Regenerate.
-3. Julia: a macro of `macros.jl` in the file of its category, and export it unless `Base` or `Polars` has the
+3. Julia (a `Series` gets each function of expressions by itself: see the top of `series_functions.jl`): a macro of `macros.jl` in the file of its category, and export it unless `Base` or `Polars` has the
    name. By hand, take `expr::ExprLike`, which accepts a `Selector` too. Add the piped form (`@curry`).
 4. Try it live with nulls, NaN, empty frames, wrong types and every option, against Python. Then write tests.
 5. Reference page, `differences-from-python.md` if it differs, `CHANGELOG.md`.

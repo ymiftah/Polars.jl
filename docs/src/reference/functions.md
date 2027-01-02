@@ -76,9 +76,26 @@ select(
 )
 ```
 
-### Folding over columns: `pl.reduce` and `pl.fold`
+### Folding over columns
 
-If the function can be written with expressions, Julia's own `reduce` and `foldl` do it. An operator of two expressions gives an expression, so they build the expression that `pl.reduce` and `pl.fold` compute:
+`fold` calls a function of Julia on the columns, one after the other, while the query runs, and `Polars.reduce` does this without a first value. `cum_fold` and `cum_reduce` keep the results in between:
+
+```@docs
+fold(::Any, ::Any, ::Vararg{Any})
+Polars.reduce
+cum_fold
+cum_reduce
+```
+
+```@example functions
+select(
+    df_horiz,
+    fold((acc, x) -> hypot.(acc, x), 0.0, "a", "b"; return_type = Float64) |> alias("norm"),
+    Polars.reduce((acc, x) -> acc .- x, "b", "c") |> alias("difference"),
+)
+```
+
+If the function can be written with expressions, Julia's own `reduce` and `foldl` are faster. An operator of two expressions gives an expression, so they build a single one, and no function of Julia is called while the query runs:
 
 ```@example functions
 select(
@@ -88,21 +105,8 @@ select(
 )
 ```
 
-For a function of the values, there is `fold`, which calls it on the columns while the query runs:
-
-```@docs
-fold
-```
-
-```@example functions
-select(
-    df_horiz,
-    fold((acc, x) -> hypot.(acc, x), 0.0, "a", "b"; return_type = Float64) |> alias("norm"),
-)
-```
-
 !!! note
-    `pl.fold` casts its result to the type of `acc`, so `pl.fold(pl.lit(0), ...)` over a `Float64` column gives integers. `foldl` and `fold` give the type that the operations themselves have, as `pl.reduce` does. `foldl` doesn't expand a selector into its columns: give the columns one by one, or use `fold` or a horizontal function such as [`sum_horizontal`](@ref).
+    `pl.fold` casts its result to the type of `acc`, so `pl.fold(pl.lit(0), ...)` over a `Float64` column gives integers. `foldl` and `fold` give the type that the operations themselves have, as `pl.reduce` does. Julia's `reduce` and `foldl` don't expand a selector into its columns: give the columns one by one, or use `fold` or a horizontal function such as [`sum_horizontal`](@ref).
 
 ## String and array combination
 
@@ -146,6 +150,10 @@ time_range
 time_ranges
 linear_space
 linear_spaces
+row_index
+Polars.repeat
+Polars.ones
+Polars.zeros
 ```
 
 ```@example functions

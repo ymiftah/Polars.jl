@@ -12,6 +12,8 @@ using Polars
 Polars.Selector
 Selectors
 Selectors.as_expr
+Selectors.is_selector
+Selectors.expand_selector
 ```
 
 ```@example selectors
