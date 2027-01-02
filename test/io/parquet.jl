@@ -210,3 +210,34 @@ end
     out = collect(filter(scan_parquet(path), is_in(col("sym"), ["0", "9"])))
     @test collect(out[:sym]) == ["0", "9"] && collect(out[:val]) == [0, 9]
 end
+
+@testset "parquet metadata and schema" begin
+    df = DataFrame((; a = Int32[1, 2], b = ["x", missing]))
+    own(source) = delete!(read_parquet_metadata(source), "ARROW:schema")
+    mktempdir() do dir
+        path = joinpath(dir, "f.parquet")
+        write_parquet(path, df; metadata = Dict("source" => "é", "empty" => ""))
+        @test own(path) == own(read(path)) == Dict("source" => "é", "empty" => "")
+        @test read_parquet_schema(path).types == (Union{Missing, Int32}, Union{Missing, String})
+        io = IOBuffer()
+        write_parquet(io, df; metadata = ["k" => "v"])
+        @test own(seekstart(io)) == Dict("k" => "v")
+        sink_parquet(df, PartitionByKey(joinpath(dir, "by"); by = "a"); metadata = (; k = "v"))
+        @test own(joinpath(dir, "by", "a=1", "00000000.parquet")) == Dict("k" => "v")
+        @test_throws PolarsError read_parquet_metadata(joinpath(dir, "none"))
+
+        wide = ["a" => Int64, "b" => String]
+        @test read_parquet(path; schema = ["a" => Int32, "b" => String]) |> names == ["a", "b"]
+        @test_throws "allow_extra_columns = true" read_parquet(path; schema = ["a" => Int32])
+        @test names(read_parquet(path; schema = ["a" => Int32], allow_extra_columns = true)) == ["a"]
+        @test_throws "integer_upcast = true" read_parquet(path; schema = wide)
+        @test eltype(read_parquet(path; schema = wide, cast_policy = CastPolicy(integer_upcast = true))["a"]) == Int64
+
+        folder = mkdir(joinpath(dir, "folder"))
+        foreach(name -> cp(path, joinpath(folder, name)), ("a.parquet", "_b.parquet", "tmp-c.parquet"))
+        rows(; options...) = size(read_parquet(folder; options...), 1)
+        @test rows() == 6
+        @test rows(; hidden_file_prefix = "_") == 4
+        @test rows(; hidden_file_prefix = ["_", "tmp"]) == 2
+    end
+end

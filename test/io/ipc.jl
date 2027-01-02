@@ -93,3 +93,28 @@ end
     sink_parquet(scan_ipc(path), copy)
     @test isequal(read_parquet(copy), read_ipc(path))
 end
+
+# py-polars: io/test_ipc.py::test_from_to_buffer and others, with stream=True
+@testset "IPC streams" begin
+    df = DataFrame((; a = [1, 2, 3], b = ["x", "y", missing], c = [1.5, 2.5, 3.5]))
+    for compression in (:uncompressed, "lz4", :zstd)
+        io = IOBuffer()
+        write_ipc_stream(io, df; compression)
+        @test same_frame(read_ipc_stream(seekstart(io)), df)
+    end
+    mktempdir() do dir
+        path = joinpath(dir, "f.arrows")
+        write_ipc_stream(df, path)
+        @test same_frame(read_ipc_stream(path), df)
+        @test isequal(Arrow.Table(path).b, ["x", "y", missing])
+        @test names(read_ipc_stream(path; columns = ["c", "a"])) == ["c", "a"]
+        @test names(read_ipc_stream(path; columns = [2, 0])) == ["c", "a"]
+        out = read_ipc_stream(path; columns = 1, row_index_name = "i", row_index_offset = 3, n_rows = 2)
+        @test isequal(columns_of(out), (; i = [3, 4], b = ["x", "y"]))
+        @test_throws PolarsError read_ipc_stream(path; columns = ["nope"])
+        write_ipc(path, df)
+        @test_throws PolarsError read_ipc_stream(path)
+        @test read_ipc_schema(path).names == (:a, :b, :c)
+    end
+    @test_throws PolarsError read_ipc_stream(b"nonsense" |> collect)
+end

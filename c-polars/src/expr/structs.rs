@@ -17,6 +17,13 @@ try_expr_fn!(
     }
 );
 
+try_expr_fn!(
+    /// The fields with these names of the struct whose fields `polars_expr_struct_with_fields` changes.
+    polars_expr_field(names: *const *const u8, lens: *const usize, n: usize) => {
+        Expr::Field(read_names(names, lens, n)?.into())
+    }
+);
+
 expr_fn!(polars_expr_struct_field_by_index(a: Expr, fieldidx: i64) => {
     a.struct_().field_by_index(fieldidx)
 });

@@ -907,6 +907,12 @@ const struct polars_expr_t *polars_expr_arr_unique_stable(const struct polars_ex
 
 const struct polars_expr_t *polars_expr_arr_var(const struct polars_expr_t *a, uint8_t ddof);
 
+/**
+ * The selector that `a`, a column or a selector, stands for.
+ */
+const struct polars_error_t *polars_expr_as_selector(const struct polars_expr_t *a,
+                                                     const struct polars_expr_t **out);
+
 const struct polars_error_t *polars_expr_as_struct(const struct polars_expr_t *const *exprs,
                                                    uintptr_t n,
                                                    const struct polars_expr_t **out);
@@ -1580,6 +1586,14 @@ const struct polars_expr_t *polars_expr_exp(const struct polars_expr_t *expr);
 const struct polars_expr_t *polars_expr_extend_constant(const struct polars_expr_t *expr,
                                                         const struct polars_expr_t *value,
                                                         const struct polars_expr_t *n);
+
+/**
+ * The fields with these names of the struct whose fields `polars_expr_struct_with_fields` changes.
+ */
+const struct polars_error_t *polars_expr_field(const uint8_t *const *names,
+                                               const uintptr_t *lens,
+                                               uintptr_t n,
+                                               const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_fill_nan(const struct polars_expr_t *a,
                                                  const struct polars_expr_t *b);
@@ -4152,6 +4166,16 @@ struct polars_series_t *polars_series_slice(struct polars_series_t *series,
                                             uintptr_t length);
 
 enum polars_value_type_t polars_series_type(struct polars_series_t *series);
+
+/**
+ * Sets the seed for everything random that has no seed of its own.
+ */
+const struct polars_error_t *polars_set_random_seed(uint64_t seed);
+
+/**
+ * The number of threads that run queries.
+ */
+const struct polars_error_t *polars_thread_pool_size(uintptr_t *out);
 
 const struct polars_error_t *polars_value_binary_get(struct polars_value_t *value,
                                                      const void *user,

@@ -92,4 +92,22 @@ function profile(lf::LazyFrame; optimizations::Union{Nothing, QueryOptFlags} = n
     return result, times
 end
 
-export QueryOptFlags, explain_all, profile
+"""
+    set_random_seed(seed::Integer)
+
+Set the global random seed for Polars. This random seed is used to determine things such as shuffle ordering, for the functions that get no
+`seed`.
+
+Note: `Random.seed!` is for the random numbers of Julia, and doesn't change those of polars.
+"""
+set_random_seed(seed::Integer) = polars_error(API.polars_set_random_seed(seed))
+
+"""
+    thread_pool_size()::Int
+
+Return the number of threads in the Polars thread pool. It is that of the processors, unless the environment variable `POLARS_MAX_THREADS`
+has another number when Polars.jl is loaded. The option `-t` of Julia is for the threads of Julia only.
+"""
+thread_pool_size() = Int(API.polars_thread_pool_size())
+
+export QueryOptFlags, explain_all, profile, set_random_seed, thread_pool_size

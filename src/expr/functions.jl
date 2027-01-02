@@ -76,6 +76,21 @@ export as_struct
 export concat_list
 
 """
+    field(names...)::Polars.Expr
+
+Select one or several fields of a struct in [`Structs.with_fields`](@ref Polars.Structs.with_fields), for computing others from them.
+
+```julia
+select(df, col("point") |> Structs.with_fields(; norm = sqrt(field("x")^2 + field("y")^2)))
+```
+
+Note: outside of `with_fields`, it is an error. There, a field is `col("point") |> Structs.field("x")`.
+"""
+field(name::ColId, names::ColId...) = Expr(API.polars_expr_field(_names(ColId[name, names...])...))
+field(names::AbstractVector{<:ColId}) = Expr(API.polars_expr_field(_names(names)...))
+export field
+
+"""
     concat_str(exprs...; separator::AbstractString="", ignore_nulls::Bool=false)::Polars.Expr
 
 Row-wise (horizontal) string concatenation across `exprs` (columns or expressions -- non-string

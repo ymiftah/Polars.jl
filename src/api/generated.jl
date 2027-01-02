@@ -1042,6 +1042,17 @@ function polars_expr_arr_var(a, ddof)
     return @ccall gc_safe = true libpolars.polars_expr_arr_var(a::Ptr{polars_expr_t}, ddof::UInt8)::Ptr{polars_expr_t}
 end
 
+"""
+    polars_expr_as_selector(a)
+
+The selector that `a`, a column or a selector, stands for.
+"""
+function polars_expr_as_selector(a)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_as_selector(a::Ptr{polars_expr_t}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_expr_as_struct(exprs, n)
     out = Ref{Ptr{polars_expr_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_expr_as_struct(exprs::Ptr{Ptr{polars_expr_t}}, n::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
@@ -1873,6 +1884,17 @@ Infallible -- `Expr::extend\\_constant` only builds a plan node.
 """
 function polars_expr_extend_constant(expr, value, n)
     return @ccall gc_safe = true libpolars.polars_expr_extend_constant(expr::Ptr{polars_expr_t}, value::Ptr{polars_expr_t}, n::Ptr{polars_expr_t})::Ptr{polars_expr_t}
+end
+
+"""
+    polars_expr_field(names, lens, n)
+
+The fields with these names of the struct whose fields [`polars_expr_struct_with_fields`](@ref) changes.
+"""
+function polars_expr_field(names, lens, n)
+    out = Ref{Ptr{polars_expr_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_field(names::Ptr{Ptr{UInt8}}, lens::Ptr{Csize_t}, n::Csize_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    return out[]
 end
 
 function polars_expr_fill_nan(a, b)
@@ -4525,6 +4547,26 @@ end
 
 function polars_series_type(series)
     return @ccall gc_safe = true libpolars.polars_series_type(series::Ptr{polars_series_t})::polars_value_type_t
+end
+
+"""
+    polars_set_random_seed(seed)
+
+Sets the seed for everything random that has no seed of its own.
+"""
+function polars_set_random_seed(seed)
+    return @ccall gc_safe = true libpolars.polars_set_random_seed(seed::UInt64)::Ptr{polars_error_t}
+end
+
+"""
+    polars_thread_pool_size()
+
+The number of threads that run queries.
+"""
+function polars_thread_pool_size()
+    out = Ref{Csize_t}()
+    polars_error(@ccall gc_safe = true libpolars.polars_thread_pool_size(out::Ptr{Csize_t})::Ptr{polars_error_t})
+    return out[]
 end
 
 function polars_value_binary_get(value, user, callback)

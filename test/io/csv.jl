@@ -428,3 +428,17 @@ end
         @test read_csv(IOBuffer("a\n1\n2\n"); infer_schema_length = n) == DataFrame((; a = [1, 2]))
     end
 end
+
+@testset "write_csv: float_scientific and compression" begin
+    df = DataFrame((; c = [1.5, 1.0e10]))
+    text(; options...) = (io = IOBuffer(); write_csv(io, df; options...); String(take!(io)))
+    @test text(; float_scientific = true) == "c\n1.5e0\n1e10\n"
+    @test text(; float_scientific = false) == "c\n1.5\n10000000000\n"
+    @test text(; float_scientific = true, float_precision = 2, quote_style = :always) == "\"c\"\n\"1.50e0\"\n\"1.00e10\"\n"
+    path = tempname()
+    sink_csv(df, path; float_scientific = true)
+    @test read(path, String) == text(; float_scientific = true)
+    io = IOBuffer()
+    write_csv(io, df; compression = :gzip)
+    @test read_csv(take!(io)) == df
+end

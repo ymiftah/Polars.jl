@@ -887,3 +887,27 @@ end
     @test collect(bytes()["n"]) == collect(bytes(return_type = Vector{UInt8})["n"]) == [b"ab", b"ab"]
     @test values_of(df, map_elements(x -> b"ab", col("n"); skip_nulls = false)) == fill(b"ab", 3)
 end
+
+# py-polars: functions/test_functions.py and operations/rolling/test_map.py
+@testset "reduce, cum_fold, cum_reduce" begin
+    df = DataFrame((; a = [1, 2, missing], b = [10, 20, 30], c = [100, 200, 300]))
+    f(expr) = values_of(df, expr)
+    add(x, y) = x .+ y
+    @test isequal(f(Polars.reduce(add, col("a"), col("b"))), [11, 22, missing])
+    @test f(Polars.reduce(add, col(["b", "c"]))) == [110, 220, 330]
+    @test f(cum_reduce(add, col(["b", "c"]))) == [(b = 10, c = 110), (b = 20, c = 220), (b = 30, c = 330)]
+    @test f(cum_fold(add, 1, col(["b", "c"]))) == [(b = 11, c = 111), (b = 21, c = 221), (b = 31, c = 331)]
+    @test isequal(first(f(cum_fold(add, col("a"), "b"; include_init = true))), (a = 1, b = 11))
+    @test_throws "no luck" f(Polars.reduce((x, y) -> error("no luck"), col("a"), col("b")))
+end
+
+@testset "rolling_map" begin
+    df = DataFrame((; i = [3, 1, missing, 2, 2], g = [0.5, 0.25, 1.0, 0.5, 1.5]))
+    f(expr) = values_of(df, expr)
+    @test isequal(f(col("i") |> rolling_map(sum, 2)), [missing, 4, missing, missing, 4])
+    @test isequal(f(col("g") |> rolling_map(maximum, 2; min_samples = 1)), [0.5, 0.5, 1.0, 1.0, 1.5])
+    @test isequal(f(col("g") |> rolling_map(sum, 3; weights = [1, 2, 4])), [missing, missing, 5.0, 4.25, 8.0])
+    @test isequal(f(col("g") |> rolling_map(sum, 3; min_samples = 1, center = true)), [0.75, 1.75, 1.75, 3.0, 2.0])
+    @test isequal(f(col("i") |> rolling_map(sum, 9)), fill(missing, 5))
+    @test_throws "no luck" f(col("i") |> rolling_map(x -> error("no luck"), 2))
+end

@@ -285,3 +285,10 @@ gen_selector_combinator!(polars_expr_selector_union, Union);
 gen_selector_combinator!(polars_expr_selector_difference, Difference);
 gen_selector_combinator!(polars_expr_selector_exclusive_or, ExclusiveOr);
 gen_selector_combinator!(polars_expr_selector_intersect, Intersect);
+
+try_expr_fn!(
+    /// The selector that `a`, a column or a selector, stands for.
+    polars_expr_as_selector(a: Expr) => {
+        Expr::Selector(a.try_into_selector()?)
+    }
+);

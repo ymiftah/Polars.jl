@@ -430,6 +430,8 @@ export rolling_map
 Print the value that this expression evaluates to and pass on the value, or the rows of a query at this point. `{}` in `text` stands
 for the value.
 
+Note: a query is optimized as without this, so that it can print fewer rows and columns, if the steps after it need no more.
+
 `inspect(text="{}"; io)` returns a function of the expression or the query, for use with `|>`.
 
 ```julia
@@ -443,7 +445,7 @@ function inspect(expr::ExprLike, text::AbstractString = "{}"; io::IO = stdout)
     end
 end
 inspect(lf::LazyFrame, text::AbstractString = "{}"; io::IO = stdout) =
-    map_batches(df -> (_print_value(io, text, df); df), lf)
+    map_batches(df -> (_print_value(io, text, df); df), lf; predicate_pushdown = true, projection_pushdown = true)
 inspect(text::AbstractString = "{}"; options...) = x -> inspect(x, text; options...)
 
 function _print_value(io::IO, text, value)

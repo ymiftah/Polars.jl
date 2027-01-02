@@ -159,7 +159,7 @@ end
 
 Try to turn this expression in a selector. Raises if the underlying expression is not a column or a selector.
 """
-as_selector(expr) = Selector(_as_expr(expr))
+as_selector(expr) = Selector(Expr(API.polars_expr_as_selector(_as_expr(expr))))
 
 """
     as_expression(expr)::Polars.Expr

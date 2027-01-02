@@ -92,7 +92,7 @@ map_elements(f, series::Series; options...) = _on_series(x -> map_elements(f, x;
 rolling_map(f, series::Series, window_size::Integer; options...) = _on_series(x -> rolling_map(f, x, window_size; options...), series)
 spearman_rank_corr(a::Series, b::Series; options...) = _of_two(spearman_rank_corr, a, b, (:propagate_nans,), options)
 
-Base.filter(series::Series, condition::Union{Series, Vector{Bool}, BitVector}) = _on_series(filter, series, lit(condition))
+Base.filter(series::Series, condition::Union{Series, Vector{<:Union{Missing, Bool}}, BitVector}) = _on_series(filter, series, lit(condition))
 
 to_dummies(series::Series; options...) = to_dummies(DataFrame(series); options...)
 Base.rename(series::Series, name::ColId) = alias(series, name)

@@ -484,3 +484,20 @@ end
     @test_throws PolarsError select(df, linear_space("i", "b", 3)) # more than one value
     @test_throws PolarsError select(df, linear_spaces(0, 1, "i"; as_array = true))
 end
+
+@testset "repeat, ones, zeros, row_index" begin
+    column(expr) = select(DataFrame(), expr |> alias("r"))["r"]
+    for (expr, values) in (
+            Polars.repeat(3, 2) => Int32[3, 3], Polars.repeat(2^40, 2) => [2^40, 2^40], Polars.repeat("x", 2) => ["x", "x"],
+            Polars.repeat(1, 2; dtype = Int8) => Int8[1, 1], Polars.repeat(Date(2024), 1) => [Date(2024)], Polars.repeat(1.5, 0) => Float64[],
+            Polars.ones(2) => [1.0, 1.0], Polars.zeros(2, Int32) => Int32[0, 0], Polars.zeros(1, Bool) => [false],
+        )
+        @test collect(column(expr)) == values
+        @test eltype(column(expr)) == eltype(values)
+    end
+    @test isequal(collect(column(Polars.repeat(missing, 2))), [missing, missing])
+    df = DataFrame((; k = ["x", "x", "y"]))
+    @test values_of(df, Polars.repeat("z", Polars.len())) == ["z", "z", "z"]
+    @test values_of(df, row_index()) == [0, 1, 2]
+    @test values_of(df, row_index("n") |> over("k")) == [0, 1, 0]
+end

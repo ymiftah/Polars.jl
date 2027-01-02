@@ -23,7 +23,7 @@ module Structs
         field(expr::Polars.Expr, names...)::Polars.Expr
         field(names...)::Base.Callable
 
-    Retrieve one or multiple struct fields, each as a new column. A name that starts with `^` and ends with `\$` is a regular
+    Retrieve one or multiple struct fields, each as a new column, in the order that they have in the struct. A name that starts with `^` and ends with `\$` is a regular
     expression, and `"*"` is all of the fields.
 
     ```julia
@@ -59,13 +59,12 @@ module Structs
         with_fields(expr::Polars.Expr, fields::Polars.Expr...; named_fields...)::Polars.Expr
         with_fields(; named_fields...)::Base.Callable
 
-    Adds or overwrites fields of the struct in `expr` with each (aliased) expression in `fields`
-    (referencing existing fields via `field_by_name`/`field_by_index` on the struct itself), leaving
-    any other fields untouched. If an entry's alias matches an existing field name, that field is
+    Adds or overwrites fields of the struct in `expr` with each (aliased) expression in `fields`, leaving
+    any other fields untouched. In `fields`, [`Polars.field`](@ref) is a field of the struct. If an entry's alias matches an existing field name, that field is
     overwritten in place (count/order unchanged); an alias with no matching field is appended as a
     new field instead.
 
-    A keyword gives its name to a field: `x |> with_fields(; double = (x |> field_by_name("a")) * 2)`.
+    A keyword gives its name to a field: `x |> Structs.with_fields(; double = Polars.field("a") * 2)`.
 
     Note: with `|>`, there are only keywords. What comes first in `with_fields(x, y)` is the struct.
     """
