@@ -5,12 +5,13 @@ Polars.version
 ```
 
 ```julia
-Polars.version()  # e.g. v"0.55.0"
+Polars.version()  # e.g. v"0.55.1"
 ```
 
-## Threads and random numbers
+## Engine, threads and random numbers
 
 ```@docs
 thread_pool_size
 set_random_seed
+set_engine_affinity
 ```

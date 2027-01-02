@@ -13,7 +13,7 @@ column. Distinct from [`cast_datetime`](@ref), which reinterprets/casts an exist
 parts. `ambiguous` controls how a local time that occurs twice (a DST fall-back) resolves -- same
 values as `Dt.replace_time_zone`'s `ambiguous`, or an expression for them.
 
-Note: the output column is named `"datetime"`, not after the first argument.
+The output column has the name of `year`, which is `"literal"` for a plain number. If all of them are numbers, it is called `"datetime"`.
 """
 function datetime(
         year, month, day; hour = 0, minute = 0, second = 0, microsecond = 0,

@@ -455,6 +455,8 @@ With `include_breaks`, the result is a [Struct](@ref expr-struct) with the field
 of each value, and `category`.
 
 See also [`qcut`](@ref)/[`qcut_uniform`](@ref) for quantile-based binning.
+
+Note: Python deprecates `cut` for [`bin_intervals`](@ref), which gives the same with `right_closed = true`.
 """
 function cut(
         expr::ExprLike, breaks::AbstractVector{<:Real};
@@ -484,6 +486,8 @@ even with distinct probabilities, depending on the data) instead of raising.
 
 Returns a `Categorical` column, which materializes as `String`. See [`cut`](@ref) for `labels` and `include_breaks`,
 and [`qcut_uniform`](@ref) for uniformly-spaced probabilities given as a bin count.
+
+Note: Python deprecates `qcut` for [`bin_quantiles`](@ref), which gives the same with `right_closed = true`, and [`bin_ranks`](@ref).
 """
 function qcut(
         expr::ExprLike, probs::AbstractVector{<:Real};

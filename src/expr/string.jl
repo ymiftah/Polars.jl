@@ -20,7 +20,7 @@ module Strings
         gen_impl_expr_binary_str!(polars_expr_str_strip_prefix, StringNameSpace::strip_prefix, "Removes the literal prefix `b` from `a` if present (no-op otherwise).\n\n!!! note \"Has a curried form\"\n    `strip_prefix(prefix)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
         gen_impl_expr_binary_str!(polars_expr_str_strip_suffix, StringNameSpace::strip_suffix, "Removes the literal suffix `b` from `a` if present (no-op otherwise).\n\n!!! note \"Has a curried form\"\n    `strip_suffix(suffix)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
         gen_impl_expr_binary_str!(polars_expr_str_extract_all, StringNameSpace::extract_all, "Extracts every non-overlapping match of the regex `b` from `a`, returning a `List` of matches per row (see [List](@ref expr-list)).\n\n!!! note \"Has a curried form\"\n    `extract_all(pat)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
-        gen_impl_expr_binary_str!(polars_expr_str_zfill, StringNameSpace::zfill, "Left-pads each string of `a` with `'0'` up to a total width of `b` (a leading `+`/`-` sign, if present, stays before the padding).\n\nNote: the width is in bytes of UTF-8, not characters, so a string with non-ASCII characters is padded less. Use `pad_start` with `'0'` to pad by characters.\n\n!!! note \"Has a curried form\"\n    `zfill(width)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
+        gen_impl_expr_binary_str!(polars_expr_str_zfill, StringNameSpace::zfill, "Left-pads each string of `a` with `'0'` up to a total width of `b` (a leading `+`/`-` sign, if present, stays before the padding).\n\n!!! note \"Has a curried form\"\n    `zfill(width)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     end
 
     """
@@ -89,9 +89,8 @@ module Strings
     """
         find(expr::Polars.Expr, pat; literal::Bool=false, strict::Bool=true)::Polars.Expr
 
-    Offset of the start of the first match of `pat` in each string of `expr` (`null` if there is no match), counted in
-    bytes from 0. That is the number of characters before the match only if they are all ASCII, so it does not go with
-    [`slice`](@ref Polars.Strings.slice) for other text.
+    Position of the first match of `pat` in each string of `expr` (`null` if there is no match), counted in characters from 0,
+    as for [`slice`](@ref Polars.Strings.slice).
 
     `pat` is a regex, or the text itself if `literal` is `true`. If `strict` is `true` (default), an invalid regex raises an
     error; if `false`, it returns `null` instead.
@@ -318,7 +317,7 @@ module Strings
                   overlapping::Bool=false, leftmost::Bool=false)::Polars.Expr
 
     Uses aho-corasick to find many patterns: a list of the positions in each string where a match starts,
-    in bytes and counting from 0. The arguments are those of [`extract_many`](@ref).
+    in characters and counting from 0. The arguments are those of [`extract_many`](@ref).
     """
     function find_many(
             expr::ExprLike, patterns;

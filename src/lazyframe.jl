@@ -58,14 +58,10 @@ optimized prior to execution.
 Ctrl-C stops the query, and with it all others that are running. The streaming engine stops at once. The
 in-memory engine first finishes the step that it is at, or sometimes several.
 
-Note: `engine` is `:default` (let polars choose, as upstream's own `collect` does), `:in_memory`
-or `:streaming`. polars chooses the streaming engine. It can return the rows in another order if nothing
-in the query asks for one, such as `maintain_order = true` or a `sort`: see the limitations page of the
-documentation. Setting the environment variable
-`POLARS_FORCE_STREAMING` to `1` makes every query use the streaming engine, including the eager
-`DataFrame` operations and those that ask for `:in_memory`.
-
-`optimizations` is a [`QueryOptFlags`](@ref), which can turn off some of the optimizations.
+- `engine`: `:streaming`, `:in_memory` or `:default`, which is the streaming engine unless [`set_engine_affinity`](@ref) chose
+  the other one. The streaming engine runs the query on parts of the data, and can return the rows in another order if nothing in
+  the query asks for one, such as `maintain_order = true` or a `sort`. The functions of a `DataFrame` always use the in-memory engine.
+- `optimizations`: a [`QueryOptFlags`](@ref), which can turn off some of the optimizations.
 """
 function Base.collect(df::LazyFrame; engine::OptionName = :default, optimizations = nothing)
     return _collect(_optimized(df, optimizations), Symbol(engine), _can_wait_as_task())

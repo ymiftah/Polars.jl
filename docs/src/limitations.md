@@ -5,10 +5,9 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 ## I/O limitations
 
 - **No `hive_partitioning` for CSV scans:** unlike `scan_parquet` and `scan_ipc`, CSV scanning always disables Hive partitioning (an upstream Polars limitation).
-- **`allow_missing_columns` vs. `allow_extra_columns`:** `allow_missing_columns` handles files missing columns present in the first scanned file's schema, not files with extra columns. `scan_parquet` also accepts `allow_extra_columns` to drop extra columns silently; `scan_csv` and `scan_ipc` do not.
-- **`Decimal` results can be `missing` for lack of digits:** the sum of a `Decimal(3, 2)` and a `Decimal(3, 1)` column is computed with 3 digits, and is `missing` where it needs more. Cast narrow columns, which come from a file or `cast_decimal`, first (e.g. `col("x") |> cast(Decimal{38, 2})`). Columns and literals made from Julia decimals always have 38 digits.
+- **Files with other columns:** `missing_columns = :insert` is for files that lack a column of the first one, `extra_columns = :ignore` for files that have more. `scan_ipc` only has the first of the two options, as in Python.
 - **`Int128` / `UInt128` values in lists and structs:** a column of these can be made from a Julia vector, but a list or a struct can't contain them.
-- **Parquet statistics bug in external Polars 0.55 files:** filtering a scan of a Parquet file written by another tool using Polars 0.55 can drop rows when a column has many nulls in large row groups (≳ 200,000 rows) or small data pages. Read such files with `scan_parquet(path; use_statistics = false)`. Files written by `write_parquet` and `sink_parquet` in Polars.jl ≥ 0.9.1 avoid this issue.
+- **Parquet files written by Polars before 2.0:** filtering a scan of one can drop rows when a column has many nulls in large row groups (≳ 200,000 rows) or small data pages, as the file has a wrong count of them. Read such files with `scan_parquet(path; use_statistics = false)`. This isn't needed for files written by Polars.jl.
 - **Case-insensitive filesystems with [`PartitionByKey`](@ref):** on macOS and Windows, a `sink_*` function with `PartitionByKey` raises an error if two key values differ only in case (e.g. `"a"` and `"A"`). Normalize keys first, e.g. `col("k") |> Strings.lowercase |> alias("k_lower")`.
 - **A single quote character in a CSV field:** a field like `5" nail`, with a `"` that isn't doubled, makes reading fail with "CSV malformed", as it does in Python. If quotes mean nothing in the file, read it with `quote_char = nothing`.
 - **Blank lines in `scan_ndjson`:** `slice(scan_ndjson(path), offset, length)` counts blank lines as rows, offsetting the slice.
@@ -26,50 +25,27 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 
 ## Expression and query limitations
 
-- **`UInt64` mixed with signed integers:** arithmetic between a `UInt64` column and a column of signed integers uses `Float64`, which is only exact below $2^{53}$. Cast one of the two. Plain numbers, as in `col("id") + 1`, don't change the type of the column.
+- **`UInt64` mixed with signed integers:** arithmetic between a `UInt64` column and a column of signed integers gives an `Int128`. Plain numbers, as in `col("id") + 1`, don't change the type of the column.
 - **Small integer types overflow:** as in Python, a plain number takes the type of the column, so `col("n") * 100` of an `Int8` column wraps around without an error. Cast the column first, or give the number a type: `col("n") * lit(100; dtype = Int64)` is an `Int64`.
 - **Integer division and remainder by zero:** `÷`, `%`, `fld`, and `mod` on integer columns return `missing` on division by zero (rather than throwing `DivideError`); `/` returns `Inf` or `NaN` as in Julia.
 - **Float `÷`, `%`, `fld`, and `mod`:** Polars computes these from the rounded quotient rather than Julia's exact remainder, which can differ near integer multiples (e.g. `1.0 ÷ 0.1` gives `10.0` in Polars vs `9.0` in Julia). `÷` and `fld` by `0.0` give `Inf` rather than `NaN`.
-- **Nested `over` on a bare column:** `col("x") |> over("g") |> over("h")` shuffles values; compute the inner `over` in a separate `with_columns` step.
-- **Sorted float joins with `NaN`:** joining two sorted frames on a floating-point key drops `NaN` keys in the in-memory engine.
-- **`sort_by` with multiple keys including lists or structs:** raises an error in the in-memory engine. Use a single key, `sort` the frame, or collect with `engine = :streaming`.
-- **`pct_change` on struct columns:** aborts the Julia process; apply `pct_change` to individual struct fields instead.
-- **`Lists.contains` and `is_in` on nested lists/structs with null lists:** raises an error if an entire list entry is `missing`. Filter out missing rows first.
 - **No `slice` keyword on joins:** upstream Polars panics on `JoinArgs.slice` in this version; apply `head`, `tail`, or `slice` after the join instead.
-- **`select` after `crossjoin` + `filter` on suffixed columns:** filtering on a suffixed column from a `crossjoin` and dropping that column in an immediately following `select` can raise a "not found" error. Keep the filtered column in `select` or `collect` before selecting.
-- **`arg_sort_by` with several columns in groups:** in `agg` and `over`, the positions are wrong, or `gather` fails with them, in Python too. For the order by several columns, combine these in a struct: `arg_sort_by(as_struct("a", "b"))`.
-- **`rolling_rank_by` with equal times or an unsorted column:** the ranks are wrong if rows share a time and one of them is null, or if the time column isn't sorted, in Python too. Sort the frame first, and drop the nulls.
-- **`cumulative_eval` with `min_samples = 0`:** the result has one row less than the column, in Python too. Use 1, the default.
 - **`Polars.Meta.is_literal` on temporal literals:** returns `false` for `lit(Date(...))`, `lit(Time(...))`, `lit(DateTime(...))`, and `lit(::Period)` because they are represented as casts over integer literals. Query results and optimization are unaffected.
-- **`Polars.Meta.tree_format` and `show_graph` on UDFs:** fail on `map_batches` and `map_elements` expressions because Polars cannot resolve their input types without a schema.
+- **`Polars.Meta.tree_format` and `show_graph` on functions of Julia:** fail for `map_batches` and `map_elements`, as Polars can't find out the types that go into them without a frame.
 
-## Streaming engine limitations
+## The streaming engine
 
-`collect(lf; engine = :streaming)` and all `sink_*` functions run on Polars' streaming engine. In Polars 0.55, the streaming engine differs from the default in-memory engine in several cases.
+A query of a `LazyFrame` runs on the streaming engine of Polars, as in Python since 2.0, and so do all `sink_*` functions. The functions of a `DataFrame` use the in-memory engine. Choose it for a query with `collect(lf; engine = :in_memory)`, or for all with [`set_engine_affinity`](@ref).
 
-**Row order is not preserved identically.** Sort explicitly when order matters, including before `group_by_dynamic`, `rolling`, `join_asof`, `shift`, or `cum_sum`:
+**The order of the rows is only kept where the query asks for it.** `innerjoin`, `leftjoin`, `crossjoin`, `group_by`, `unique` and `unpivot` may return them in another order, and not the same one each time. Use `maintain_order` or `sort`, also before `shift`, `cum_sum`, `group_by_dynamic`, `rolling` and `join_asof`. `rightjoin` and `outerjoin` with `maintain_order` don't fix the order of the rows without a match.
 
-- `innerjoin`, `crossjoin`, and `unpivot` may return rows in a different order than in memory.
-- `leftjoin` only preserves left row order when `maintain_order = :left`.
-- `rightjoin` and `outerjoin` with `maintain_order` do not fix the order of unmatched rows.
+**A few results differ from those of the in-memory engine:**
 
-**Silent behavioral differences from the in-memory engine:**
-
-- `group_by_dynamic` on an unsorted column without extra keys computes without raising an error (in-memory raises).
-- `join_asof` with `by` does not verify sortedness in either engine, and misses matches in streaming mode if the right key has trailing `missing` values.
-- `Strings.to_date` and `Strings.to_datetime` without an explicit `format` infer the format per batch; a parse failure in one batch turns the entire batch to `missing` even with `strict = true`. Always pass `format` in streaming mode.
-- `group_by`, `unique`, and joins on the keys of a preceding `rolling(lf, index_column, keys)` can emit duplicate keys.
-- A comparison with a literal on the left of `shift` or `forward_fill` (e.g. `lit(100) > (col("x") |> shift(3))`) drops rows; write `(col("x") |> shift(3)) < 100` instead.
-- `cum_min` and `cum_max` on `Categorical` columns reset across batches.
-- `col("x") |> is_in(col("l"))` returns `false` rather than `missing` where the list `l` is `missing`.
-- `Lists.head`, `Lists.tail`, and `Lists.slice` with column-valued offsets/lengths mishandle missing values; fill missing offsets/lengths first.
-- `to_physical` on a `Categorical` column does not guarantee first-appearance numbering.
-- `Polars.item` inside `group_by` ignores `missing` values alongside a single non-null value.
-- Mixing a length-1 expression with longer expressions broadcasts it instead of raising.
-- `arg_min` and `arg_max` may return any tie (not always the first), and return `missing` if all values are `NaN` or equal to the integer type's bound.
-- Edge-case discrepancies exist for `max_horizontal` with `NaN`, `nan_max`/`nan_min` on all-infinite inputs, `entropy` in `group_by`, single-pair `cov`, and `-0.0` becoming `0.0` in `group_by`/`unique` keys.
-
-**Operations that error in streaming mode (collect with the default engine up to that point):** `std`/`var` of durations; `cov`/`cor` of `Bool`, `Decimal`, `Date`, or `Time` columns; `join_asof` with `by` and missing keys; and `Lists.diff` or column-indexed `Lists.head`/`tail`/`slice` with runs of missing lists.
+- Numbers are added up in parallel, so the last digit of a `sum`, `mean` or `std` of `Float64`s can differ from one run to the next.
+- `group_by_dynamic` on an unsorted column computes without an error.
+- `Strings.to_date` and `Strings.to_datetime` without a `format` find out the format for each part of the data. Pass the `format`.
+- An expression with a single value next to longer ones, such as `col("x") |> filter(col("x") == 2)`, is repeated instead of raising an error.
+- `cov` and `cor` of `Bool`, `Decimal` and `Date` columns raise an error, and so does `Lists.diff` if the first lists are `missing`.
 
 ## Exports
 

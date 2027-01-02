@@ -89,4 +89,19 @@ has another number when Polars.jl is loaded. The option `-t` of Julia is for the
 """
 thread_pool_size() = Int(API.polars_thread_pool_size())
 
-export QueryOptFlags, explain_all, set_random_seed, thread_pool_size
+"""
+    set_engine_affinity(engine=nothing)
+
+Set which engine to use by default for [`collect`](@ref) and the like: `:streaming`, or `:in_memory`, which keeps the order of the rows.
+`nothing` goes back to what Polars chooses, the streaming engine.
+
+This sets the environment variable `POLARS_ENGINE_AFFINITY`, which you can also set before you start Julia.
+"""
+function set_engine_affinity(engine::Union{Nothing, OptionName} = nothing)
+    engine === nothing && return (delete!(ENV, "POLARS_ENGINE_AFFINITY"); nothing)
+    Base.cconvert(API.polars_engine_t, Symbol(engine)) # an error if there is no such engine
+    ENV["POLARS_ENGINE_AFFINITY"] = replace(string(engine), '_' => '-')
+    return nothing
+end
+
+export QueryOptFlags, explain_all, set_random_seed, set_engine_affinity, thread_pool_size

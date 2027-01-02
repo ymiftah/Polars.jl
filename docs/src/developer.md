@@ -188,17 +188,10 @@ CSV scanning has no `hive_partitioning` option, unlike parquet/IPC — not a sco
 upstream gap: the builder `scan_csv` uses (`polars_lazy::frame::LazyCsvReader`) hardcodes
 hive-partitioning off internally with no way to override it.
 
-`allow_missing_columns` (parquet/CSV/IPC scan options) only covers files *missing* a column present
-in the reference schema, not files with an *extra* column beyond it — the converse is a separate
-`ExtraColumnsPolicy`. The reference schema is whichever file/fragment gets scanned first, so
-ordering matters when relying on either option.
-
-`scan_parquet` exposes the converse as `allow_extra_columns`, threading `ExtraColumnsPolicy`
-through `UnifiedScanArgs` exactly like the existing `MissingColumnsPolicy` support. `scan_csv` has
-no equivalent for the same structural reason as its missing `hive_partitioning`: `LazyCsvReader::
-finish()` hardcodes `ExtraColumnsPolicy::Raise` internally with no builder method to override it.
-`scan_ipc` has none either, as polars 0.55 ignores the policy for IPC files and raises an error in any
-case. The C function has the parameter, so that Julia can use it once polars does.
+`missing_columns` is for files that lack a column of the reference schema, `extra_columns` for files that have more. The
+reference is `schema`, or else the file that is scanned first, so the order of the files matters. `scan_ipc` has no
+`extra_columns`, as polars ignores it for IPC files and raises an error in any case. The C function has the parameter, so
+that Julia can use it once polars does.
 
 ## API design rationale
 

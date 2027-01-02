@@ -34,7 +34,7 @@ write_parquet(path, df; metadata = Dict("source" => "sensor 7"))
 read_parquet_metadata(path)["source"]
 ```
 
-`allow_extra_columns` (silently dropping columns absent from the first scanned file's schema) is supported for Parquet scans only.
+Files that lack a column of the first one are read with `missing_columns = :insert`, and files with more columns with `extra_columns = :ignore`. The second is for CSV and Parquet files only.
 
 ## CSV
 

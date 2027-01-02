@@ -132,7 +132,7 @@ export concat_arr
 @wrap_expr_method any_horizontal(exprs...) polars_expr_any_horizontal "Row-wise (horizontal) boolean OR across `exprs`. The output column has the name of the first of `exprs`."
 @wrap_expr_method min_horizontal(exprs...) polars_expr_min_horizontal "Row-wise (horizontal) minimum across `exprs`. The output column has the name of the first of `exprs`."
 @wrap_expr_method max_horizontal(exprs...) polars_expr_max_horizontal "Row-wise (horizontal) maximum across `exprs`. The output column has the name of the first of `exprs`."
-@wrap_expr_method sum_horizontal(exprs...; ignore_nulls::Bool = true) polars_expr_sum_horizontal "Row-wise (horizontal) sum across `exprs`. If `ignore_nulls` is `true` (default), nulls are treated as `0`; if `false`, any null in a row makes that row's sum `null`.\n\nNote: the values are added up in the type `exprs` have in common, like with `+`. Unlike with [`sum`](@ref), small integer types are not widened and can overflow."
+@wrap_expr_method sum_horizontal(exprs...; ignore_nulls::Bool = true) polars_expr_sum_horizontal "Row-wise (horizontal) sum across `exprs`. If `ignore_nulls` is `true` (default), nulls are treated as `0`; if `false`, any null in a row makes that row's sum `null`.\n\nNote: the values are added up in the type that `exprs` have in common, where integers of 8 and 16 bits become `Int64`, as in [`sum`](@ref). A sum of `Int32`s can overflow."
 @wrap_expr_method _mean_horizontal(exprs...; ignore_nulls::Bool = true) polars_expr_mean_horizontal "polars' own, which overflows on small integers."
 
 # polars adds the values up in the type they have in common, and only then divides: the mean of two
@@ -167,7 +167,8 @@ export all_horizontal, any_horizontal, min_horizontal, max_horizontal, sum_horiz
     Polars.repeat(value, n; dtype=nothing)::Polars.Expr
 
 Construct a column of length `n` filled with the given `value`, which is a plain value or an expression with a single one. `n` is a
-number, or an expression such as `Polars.len()`. `dtype` is a Julia type.
+number, or an expression such as `Polars.len()`. `dtype` is a Julia type. The column has the name of the expression, and is called
+`"literal"` for a plain value.
 
 Note: a string is the value itself, not the name of a column. An integer without a `dtype` gives a column of `Int32` if it fits, as
 in Python.

@@ -1,6 +1,6 @@
 # Differences from Python
 
-Polars.jl wraps the same Rust library as Python Polars, so the concepts are the same: expressions, contexts, the lazy API. This page lists what is written differently, and the few places where the same call gives another result. [Coming from Python](@ref) shows whole queries in both languages.
+Polars.jl wraps the same Rust library as Python Polars 2.2, so the concepts are the same: expressions, contexts, the lazy API. This page lists what is written differently, and the few places where the same call gives another result. [Coming from Python](@ref) shows whole queries in both languages.
 
 ```@setup python
 using Polars, Chain, Dates
@@ -112,6 +112,7 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `df.explode("a")`, `pl.col("a").explode()` | `explode(df, "a")`, `col("a") \|> explode` |
 | `df.unique(subset=["a"])` | `unique(df, "a")`, or `unique(df; subset = ["a"])` |
 | `df.rename({"a": "x"})` | `rename(df, "a" => "x")` |
+| `pl.Config.set_engine_affinity("in-memory")` | `set_engine_affinity(:in_memory)` |
 | `pl.all()`, `pl.exclude("a")` | `col("*")` or `Selectors.all()`, `exclude("a")` |
 | `df.item()` | `Polars.item(df)` |
 | `pl.DataFrame(data, schema={"a": pl.Int8, "b": pl.List(pl.String)})` | `DataFrame(data; schema = (a = Int8, b = Vector{String}))`, or `["a" => Int8, ...]` |
@@ -198,7 +199,7 @@ Conditions are combined with `&` and `|`, which bind more tightly than compariso
 | a range of integers | `pl.int_range(0, 3)` is 0, 1, 2 | `int_range(0, 3)` is 0, 1, 2 |
 | positions as results | `arg_sort`, `arg_min`, `arg_max`, `.str.find`, `rle_id` | the same numbers, from 0 |
 | the day of the week, the month | 1 is Monday, 1 is January | the same |
-| columns of a CSV file without a header | `column_1`, `column_2` | the same |
+| columns of a CSV file without a header | `column_0`, `column_1` | the same |
 
 ```@example python
 df[1, "store"], collect(select(df, nth(0))[1])
@@ -228,6 +229,7 @@ An expression has no brackets, as in Python: write `get(expr, 0)` or `expr |> ga
 | `df.describe()` | a length of time as `1 day, 12:00:00` | `1d 12h` |
 | `df.corr()` | `NaN` for a column with a null | `cor(df)` leaves out the rows with a `missing` |
 | `s.sum()` of an `Int32` column | overflows, as the expression does | `sum(series)` is an `Int64`, as in Julia, so it doesn't. The expression does |
+| an Arrow file with a type that Polars doesn't know | an extension type | the type that its values are stored as, such as `String` for a `Symbol` of Julia |
 | `df.slice(-5, -2)` | the last 5 rows | `slice(df, -5, -2)` leaves out the last 2 of these |
 
 A number that you write in an expression takes the type of the column, as in Python: an `Int8` column plus `1` is `Int8`, and a `Float32` column times `2` is `Float32`. This is the case for every `Int64` and `Float64`, as these are the types that such numbers have in Julia. Values of all other types keep theirs, as `pl.lit(1, dtype=pl.Int16)` does:
@@ -254,4 +256,4 @@ Polars.jl reads and writes Parquet, CSV, IPC (Arrow, Feather), JSON and NDJSON, 
 | `df.to_pandas()`, `df.to_numpy()` | `DataFrames.DataFrame(df)`, `Tables.matrix(df)`, or `collect(df["qty"])` for the vector of one column |
 | `df.plot` | any plotting package, with the columns as vectors: `collect(df["price"])` |
 
-There is no counterpart for Delta Lake and Iceberg tables, `pl.Config`, and queries on a GPU or in Polars Cloud. [Limitations](@ref) lists what else behaves differently.
+There is no counterpart for Delta Lake and Iceberg tables, the other settings of `pl.Config`, and queries on a GPU or in Polars Cloud. [Limitations](@ref) lists what else behaves differently.

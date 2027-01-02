@@ -79,3 +79,19 @@ end
         @test collect(sort(collect(sorted), expr; stable = false)["a"]) == [1, 2, 2, 3]
     end
 end
+
+@testset "set_engine_affinity" begin
+    lf = unpivot(lazy(DataFrame((; a = 1:3, b = 4:6))), ["a", "b"])
+    values(; options...) = collect(collect(lf; options...)["value"])
+    withenv("POLARS_ENGINE_AFFINITY" => nothing) do
+        set_engine_affinity("in-memory")
+        @test ENV["POLARS_ENGINE_AFFINITY"] == "in-memory"
+        @test values() == values(; engine = :auto) == 1:6
+        @test sort(values(; engine = :streaming)) == 1:6
+        @test sum(size(batch, 1) for batch in collect_batches(lf)) == 6
+        @test_throws "unknown engine gpu" set_engine_affinity(:gpu)
+        set_engine_affinity()
+        @test !haskey(ENV, "POLARS_ENGINE_AFFINITY")
+        @test sort(values()) == 1:6
+    end
+end

@@ -83,8 +83,7 @@ runs while they are read, and stays only one batch ahead, so the whole result do
 - `maintain_order`: whether the rows are in the order that the query gives them. Setting this to `false` is slightly
   faster.
 - `lazy`: start the query only when the first batch is asked for, instead of right away.
-- `engine`: that of [`collect`](@ref), where `:default` means `:streaming`. `:in_memory` computes the whole result
-  first.
+- `engine`: that of [`collect`](@ref). `:in_memory` computes the whole result first.
 - `optimizations`: that of [`collect`](@ref).
 
 The iterator can be read once, and several tasks can share it, which then get different batches. If a loop is left early,
@@ -108,7 +107,8 @@ function _collect_batches(
     )
     lf = _optimized(lf, optimizations)
     chunk_size === nothing || chunk_size > 0 || throw(ArgumentError("`chunk_size` must be at least 1, got $chunk_size"))
-    chosen = Symbol(engine) in (:default, :auto) ? :streaming : Symbol(engine)
+    chosen = Symbol(engine) in (:default, :auto) ? _default_engine() : Symbol(engine)
+    chosen = _our_engine(chosen) === :default ? :streaming : chosen
     start = if ccall(:jl_generating_output, Cint, ()) == 1
         # Precompiling a package never ends once a thread that Julia didn't start has run Julia code. The query's would,
         # to free the columns that are Julia's.

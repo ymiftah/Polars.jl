@@ -182,6 +182,13 @@ function _enum_lookup(sym::Symbol, label::AbstractString, mapping::Pair{Symbol}.
     error("unknown $label $sym, expected one of ($valid)")
 end
 
+"""The engine that `:default` stands for: the one that [`set_engine_affinity`](@ref) chose."""
+function _default_engine()
+    engine = get(ENV, "POLARS_ENGINE_AFFINITY", "")
+    return isempty(engine) ? :default : Symbol(engine)
+end
+_our_engine(engine::Symbol) = _our_name(engine, :auto => :default, Symbol("in-memory") => :in_memory)
+
 """`sym`, or the name that we have for it if it is one of those that differ in Python."""
 function _our_name(sym::Symbol, names::Pair{Symbol, Symbol}...)
     for (python, ours) in names
@@ -251,7 +258,7 @@ Base.cconvert(::Type{polars_date_diff_unit_t}, unit::Symbol) = _enum_lookup(
     :nanosecond => API.PolarsDateDiffUnitNanosecond,
 )
 Base.cconvert(::Type{polars_engine_t}, engine::Symbol) = _enum_lookup(
-    _our_name(engine, :auto => :default, Symbol("in-memory") => :in_memory), "engine",
+    _our_engine(engine in (:default, :auto) ? _default_engine() : engine), "engine",
     :default => API.PolarsEngineAuto,
     :in_memory => API.PolarsEngineInMemory,
     :streaming => API.PolarsEngineStreaming,
