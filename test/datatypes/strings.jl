@@ -1071,3 +1071,9 @@ end
     text = "a.b*c[1]\$#&-~ x\\+?(){}^|"
     @test values_of(DataFrame((; t = [text])), col("t") |> Strings.contains("^" * escape_regex(text) * "\$")) == [true]
 end
+
+@testset "Strings.from_code_point" begin
+    df = DataFrame((; k = [97, 8364, missing], n = [97, -1, 3]))
+    @test isequal(values_of(df, col("k") |> Strings.from_code_point), ["a", "€", missing])
+    @test_throws PolarsError select(df, col("n") |> Strings.from_code_point)
+end

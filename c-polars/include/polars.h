@@ -3352,6 +3352,16 @@ const struct polars_error_t *polars_lazy_frame_concat(struct polars_lazy_frame_t
                                                       enum polars_concat_how_t how,
                                                       struct polars_lazy_frame_t **out);
 
+/**
+ * The columns of all frames side by side. With `strict`, they need the same number of rows,
+ * otherwise the shorter ones are filled up with nulls.
+ */
+const struct polars_error_t *polars_lazy_frame_concat_horizontal(
+    struct polars_lazy_frame_t *const *lfs,
+    uintptr_t n,
+    bool strict,
+    struct polars_lazy_frame_t **out);
+
 void polars_lazy_frame_count(struct polars_lazy_frame_t *df);
 
 void polars_lazy_frame_destroy(struct polars_lazy_frame_t *df);
@@ -3513,13 +3523,15 @@ const struct polars_error_t *polars_lazy_frame_join_asof_with_tolerance(
 
 /**
  * Joins `a` and `b` on the rows for which all of the `predicates` hold, which are evaluated on the
- * columns of both: those of `b` that `a` has too under their name with the suffix.
+ * columns of both: those of `b` that `a` has too under their name with the suffix. `how` is for the
+ * rows without a match.
  */
-const struct polars_error_t *polars_lazy_frame_join_where(
+const struct polars_error_t *polars_lazy_frame_join_where_with_type(
     struct polars_lazy_frame_t *a,
     struct polars_lazy_frame_t *b,
     const struct polars_expr_t *const *predicates,
     uintptr_t n_predicates,
+    enum polars_join_type_t how,
     const uint8_t *suffix,
     uintptr_t suffix_len,
     struct polars_lazy_frame_t **out);
@@ -3831,7 +3843,7 @@ void polars_lazy_frame_select(struct polars_lazy_frame_t *df,
  * Turns each of these optimizations on or off, by its bit from the lowest: predicate pushdown,
  * projection pushdown, simplify expression, slice pushdown, common subplan elimination, common
  * subexpression elimination, cluster with columns, check order observe, fast projection, sort
- * collapse, pre-partition hive.
+ * collapse, pre-partition hive, join order, row estimate.
  */
 void polars_lazy_frame_set_optimizations(struct polars_lazy_frame_t *df, uint32_t on);
 
@@ -4036,8 +4048,7 @@ void polars_lazy_frame_sort_nulls_last(struct polars_lazy_frame_t *df,
 void polars_lazy_frame_std(struct polars_lazy_frame_t *df, uint8_t ddof);
 
 /**
- * Reductions of a whole frame. Unlike `select(all().sum())`, these methods of polars give a null
- * for a column whose dtype has no sum, such as `String`, instead of an error for the whole frame.
+ * Reductions of a whole frame, and the like.
  */
 void polars_lazy_frame_sum(struct polars_lazy_frame_t *df);
 

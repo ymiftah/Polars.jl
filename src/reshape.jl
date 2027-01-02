@@ -228,6 +228,7 @@ function to_dummies(
         df::DataFrame, columns = nothing;
         separator::AbstractString = "_", drop_first::Bool = false, drop_nulls::Bool = false
     )
+    size(df, 2) == 0 && columns === nothing && return df
     selected = columns === nothing ? String[] : _selected_names(df, columns)
     missing_names = setdiff(selected, names(df))
     isempty(missing_names) || throw(ArgumentError("to_dummies: no column called $(join(repr.(missing_names), ", "))"))

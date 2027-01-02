@@ -85,7 +85,8 @@ end
     @test collect(r[:numeric]) ≈ [3, 1, 4 / 3, 0.5773502691896257, 1, 1, 1, 1, 1, 2, 2]
 
     r = describe(df; percentiles = nothing)
-    @test isequal(describe(df; percentiles = Float64[]), r)
+    # The last digit of `std` can vary: a lazy query adds up in parallel.
+    @test approx_or_missing(collect(describe(df; percentiles = Float64[])[:numeric]), collect(r[:numeric]))
     @test r[:statistic] == ["count", "null_count", "mean", "std", "min", "max"]
     @test describe(df; percentiles = 0.25, interpolation = :linear)[:numeric][6] == 1
     @test describe(df; percentiles = [0.9, 0.1])[:statistic][6:7] == ["10%", "90%"]

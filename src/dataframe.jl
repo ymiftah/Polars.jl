@@ -45,7 +45,7 @@ All of these take three more keywords:
   `schema`.
 
 `DataFrame(; schema = ["a" => Int64, "b" => String])` is a frame without rows, and so is `DataFrame(; schema = ["a", "b"])`,
-whose columns are of nulls. Next to other columns as keywords, `schema` is an option if it has types, and a column if
+whose columns are of nulls. `DataFrame(; height = 3)` is a frame with 3 rows, but without columns. Next to other columns as keywords, `schema` is an option if it has types, and a column if
 it doesn't, and `strict` is an option if it is `true` or `false`.
 
 Note: the values are converted to the types as [`cast`](@ref) does it, and text to dates and times as
@@ -95,6 +95,9 @@ DataFrame(column::Pair{<:ColId}, columns::Pair{<:ColId}...; options...) =
     _with_schema(_from_columns((column, columns...); _conversion(options)...), columns; options...)
 function DataFrame(; columns...)
     columns = values(columns)
+    if keys(columns) == (:height,) && columns.height isa Integer
+        return drop(DataFrame((; _ = falses(columns.height))), "_")
+    end
     # These can be the names of columns too: they are options if they have types, or if there are no other columns.
     alone = keys(columns) ⊆ (:schema, :schema_overrides, :strict)
     options = filter(name -> _has_types(columns[name]), keys(columns) ∩ (:schema, :schema_overrides))

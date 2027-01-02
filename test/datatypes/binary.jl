@@ -113,3 +113,18 @@ end
     @test isequal(f(b |> Binaries.slice(-3, 2)), [b"bc", missing, [0, 1]])
     @test_throws PolarsError f(col("n") |> Binaries.size)
 end
+
+@testset "Binaries.find and find_many" begin
+    df = DataFrame((; b = [Vector{UInt8}("abcabc"), Vector{UInt8}("xx"), missing]))
+    f(expr) = values_of(df, expr)
+    @test isequal(f(col("b") |> Binaries.find(b"bc")), [1, missing, missing])
+    @test isequal(f(col("b") |> Binaries.find(b"")), [0, 0, missing])
+    for (options, result) in (
+            (;) => [1, 4], (; overlapping = true) => [1, 2, 4, 5], (; ascii_case_insensitive = true) => [1, 4],
+        )
+        patterns = haskey(options, :ascii_case_insensitive) ? [b"B"] : [b"bca", b"ca", b"bc"]
+        haskey(options, :overlapping) && (patterns = [b"bc", b"c"])
+        @test isequal(f(col("b") |> Binaries.find_many(patterns; options...)), [result, [], missing])
+    end
+    @test isequal(f(Binaries.find_many(col("b"), [b"ab", b"abc"]; leftmost = true)), [[0, 3], [], missing])
+end

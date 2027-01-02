@@ -178,7 +178,7 @@ fn the_short_forms_build_what_they_say() {
 
         let window = |fn_params| RollingOptionsFixedWindow {
             window_size: 4,
-            min_periods: 2,
+            min_samples: 2,
             center: true,
             fn_params,
             ..Default::default()

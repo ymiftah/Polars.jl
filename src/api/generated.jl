@@ -3946,6 +3946,17 @@ function polars_lazy_frame_concat(lfs, n, how)
     return out[]
 end
 
+"""
+    polars_lazy_frame_concat_horizontal(lfs, n, strict)
+
+The columns of all frames side by side. With `strict`, they need the same number of rows, otherwise the shorter ones are filled up with nulls.
+"""
+function polars_lazy_frame_concat_horizontal(lfs, n, strict)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_concat_horizontal(lfs::Ptr{Ptr{polars_lazy_frame_t}}, n::Csize_t, strict::Bool, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
 function polars_lazy_frame_count(df)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_count(df::Ptr{polars_lazy_frame_t})::Cvoid
 end
@@ -4060,13 +4071,13 @@ function polars_lazy_frame_join_asof_with_tolerance(a, b, on_a, on_b, by_a, by_a
 end
 
 """
-    polars_lazy_frame_join_where(a, b, predicates, n_predicates, suffix, suffix_len)
+    polars_lazy_frame_join_where_with_type(a, b, predicates, n_predicates, how, suffix, suffix_len)
 
-Joins `a` and `b` on the rows for which all of the `predicates` hold, which are evaluated on the columns of both: those of `b` that `a` has too under their name with the suffix.
+Joins `a` and `b` on the rows for which all of the `predicates` hold, which are evaluated on the columns of both: those of `b` that `a` has too under their name with the suffix. `how` is for the rows without a match.
 """
-function polars_lazy_frame_join_where(a, b, predicates, n_predicates, suffix, suffix_len)
+function polars_lazy_frame_join_where_with_type(a, b, predicates, n_predicates, how, suffix, suffix_len)
     out = Ref{Ptr{polars_lazy_frame_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_join_where(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, predicates::Ptr{Ptr{polars_expr_t}}, n_predicates::Csize_t, suffix::Ptr{UInt8}, suffix_len::Csize_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_join_where_with_type(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, predicates::Ptr{Ptr{polars_expr_t}}, n_predicates::Csize_t, how::polars_join_type_t, suffix::Ptr{UInt8}, suffix_len::Csize_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 
@@ -4255,7 +4266,7 @@ end
 """
     polars_lazy_frame_set_optimizations(df, on)
 
-Turns each of these optimizations on or off, by its bit from the lowest: predicate pushdown, projection pushdown, simplify expression, slice pushdown, common subplan elimination, common subexpression elimination, cluster with columns, check order observe, fast projection, sort collapse, pre-partition hive.
+Turns each of these optimizations on or off, by its bit from the lowest: predicate pushdown, projection pushdown, simplify expression, slice pushdown, common subplan elimination, common subexpression elimination, cluster with columns, check order observe, fast projection, sort collapse, pre-partition hive, join order, row estimate.
 """
 function polars_lazy_frame_set_optimizations(df, on)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_set_optimizations(df::Ptr{polars_lazy_frame_t}, on::UInt32)::Cvoid
@@ -4382,7 +4393,7 @@ end
 """
     polars_lazy_frame_sum(df)
 
-Reductions of a whole frame. Unlike `select(all().sum())`, these methods of polars give a null for a column whose dtype has no sum, such as `String`, instead of an error for the whole frame.
+Reductions of a whole frame, and the like.
 """
 function polars_lazy_frame_sum(df)
     return @ccall gc_safe = true libpolars.polars_lazy_frame_sum(df::Ptr{polars_lazy_frame_t})::Cvoid

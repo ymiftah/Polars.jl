@@ -235,3 +235,19 @@ end
     @test isequal(values_of(df, col("s") |> Structs.with_fields(; z = field("x") + 1)), [(x = 1, y = "a", z = 2), (x = missing, y = "b", z = missing)])
     @test_throws PolarsError select(df, field("x"))
 end
+
+@testset "Structs.drop and Structs.apply, names without a prefix or suffix" begin
+    df = DataFrame((; s = [(a = 1, b = 2), (a = 3, b = missing), missing]))
+    f(expr) = values_of(df, expr)
+    @test isequal(f(col("s") |> Structs.drop("a")), [(; b = 2), (; b = missing), missing])
+    @test isequal(f(col("s") |> Structs.drop("x", "a"; strict = false)), [(; b = 2), (; b = missing), missing])
+    @test_throws PolarsError f(col("s") |> Structs.drop("x"))
+    @test isequal(f(col("s") |> Structs.apply(x = field("a") + 1)), [(; x = 2), (; x = 4), missing])
+    @test isequal(f(Structs.apply(col("s"), field("a") + field("b"))), [(; a = 3), (; a = missing), missing])
+
+    named(name, strip) = only(names(select(df, col("s") |> alias(name) |> strip)))
+    @test named("pre_s", strip_name_prefix("pre_")) == "s"
+    @test named("s_post", strip_name_suffix("_post")) == "s"
+    @test named("s_post", strip_name_suffix("x")) == "s_post"
+    @test named("s", strip_name_prefix("s")) == ""
+end

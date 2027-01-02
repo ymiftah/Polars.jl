@@ -93,14 +93,12 @@ end
     end
 end
 
-@testset "over: a `first` over one literal key" begin
+@testset "over: a `first` over one key" begin
     # py-polars: operations/test_window.py::test_over_literal_or_scalar_24756
     df = DataFrame((; a = [1, 2, 3], b = ["x", "y", "z"], g = [10, 10, 20]))
     height(e, key) = (r = select(df, over(e, key)); (length(r[only(names(r))]), length(names(r))))
     for e in (Base.first(col("a")), Base.first(col("b"))), key in (lit(42), Base.first(col("g")))
-        # a `select` of nothing but `first` over one literal key gives one row, upstream three. Probably due
-        # to a query optimization: the eager `select` of py-polars runs without most of these.
-        @test_broken height(e, key) == (3, 1)
+        @test height(e, key) == (3, 1)
     end
 end
 

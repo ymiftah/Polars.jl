@@ -4,6 +4,7 @@
 const _OPTIMIZATIONS = (
     :predicate_pushdown, :projection_pushdown, :simplify_expression, :slice_pushdown, :comm_subplan_elim, :comm_subexpr_elim,
     :cluster_with_columns, :check_order_observe, :fast_projection, :sort_collapse, :pre_partition_hive,
+    :join_order, :row_estimate,
 )
 
 """
@@ -25,6 +26,8 @@ from those that you turn on.
 - `fast_projection`: replace simple projections with a faster inlined projection that skips the expression engine.
 - `sort_collapse`: collapse several sorts after each other into one.
 - `pre_partition_hive`: use the directories of a partitioned dataset to group its rows.
+- `join_order`: reorder joins to make intermediate results smaller.
+- `row_estimate`: use row estimates to pick join build sides and keep useful caches.
 
 ```julia
 explain(lf; optimizations = QueryOptFlags(; predicate_pushdown = false))

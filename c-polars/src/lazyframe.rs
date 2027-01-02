@@ -41,6 +41,26 @@ lazy_frame_fn!(
     }
 );
 
+/// The columns of all frames side by side. With `strict`, they need the same number of rows, otherwise the shorter
+/// ones are filled up with nulls.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_concat_horizontal(
+    lfs: *const *mut polars_lazy_frame_t,
+    n: usize,
+    strict: bool,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let frames: Vec<LazyFrame> = (0..n).map(|i| (**lfs.add(i)).inner.clone()).collect();
+        let options = HConcatOptions {
+            strict,
+            ..Default::default()
+        };
+        *out = make_lazy_frame(concat_lf_horizontal(&frames, options)?);
+        Ok(())
+    })
+}
+
 /// `how` selects the concat mode.
 #[no_mangle]
 pub unsafe extern "C" fn polars_lazy_frame_concat(
@@ -166,33 +186,39 @@ lazy_frame_fn!(
     }
 );
 
+/// What `op` gives for a frame that may have no columns. Its number of rows would be lost, and so would the one
+/// row of a reduction: another column keeps them, as in Python. polars leaves it out when it runs the query.
+fn keeping_height(df: LazyFrame, op: impl FnOnce(LazyFrame) -> LazyFrame) -> LazyFrame {
+    const HEIGHT: &str = "__POLARS_INTERNAL_HEIGHT_COLUMN";
+    op(df.with_column(lit(0).alias(HEIGHT))).drop(by_name([HEIGHT], true, false))
+}
+
 lazy_frame_fn!(
-    /// Reductions of a whole frame. Unlike `select(all().sum())`, these methods of polars give a null
-    /// for a column whose dtype has no sum, such as `String`, instead of an error for the whole frame.
-    polars_lazy_frame_sum(df) => df.sum()
+    /// Reductions of a whole frame, and the like.
+    polars_lazy_frame_sum(df) => keeping_height(df, LazyFrame::sum)
 );
 
-lazy_frame_fn!(polars_lazy_frame_mean(df) => df.mean());
+lazy_frame_fn!(polars_lazy_frame_mean(df) => keeping_height(df, LazyFrame::mean));
 
-lazy_frame_fn!(polars_lazy_frame_min(df) => df.min());
+lazy_frame_fn!(polars_lazy_frame_min(df) => keeping_height(df, LazyFrame::min));
 
-lazy_frame_fn!(polars_lazy_frame_max(df) => df.max());
+lazy_frame_fn!(polars_lazy_frame_max(df) => keeping_height(df, LazyFrame::max));
 
-lazy_frame_fn!(polars_lazy_frame_median(df) => df.median());
+lazy_frame_fn!(polars_lazy_frame_median(df) => keeping_height(df, LazyFrame::median));
 
-lazy_frame_fn!(polars_lazy_frame_std(df, ddof: u8) => df.std(ddof));
+lazy_frame_fn!(polars_lazy_frame_std(df, ddof: u8) => keeping_height(df, |df| df.std(ddof)));
 
-lazy_frame_fn!(polars_lazy_frame_var(df, ddof: u8) => df.var(ddof));
+lazy_frame_fn!(polars_lazy_frame_var(df, ddof: u8) => keeping_height(df, |df| df.var(ddof)));
 
 lazy_frame_fn!(polars_lazy_frame_quantile(df, quantile: Expr, method: polars_quantile_method_t) => {
-    df.quantile(quantile, method.to_quantile_method())
+    keeping_height(df, |df| df.quantile(quantile, method.to_quantile_method()))
 });
 
-lazy_frame_fn!(polars_lazy_frame_reverse(df) => df.reverse());
+lazy_frame_fn!(polars_lazy_frame_reverse(df) => keeping_height(df, LazyFrame::reverse));
 
-lazy_frame_fn!(polars_lazy_frame_null_count(df) => df.null_count());
+lazy_frame_fn!(polars_lazy_frame_null_count(df) => keeping_height(df, LazyFrame::null_count));
 
-lazy_frame_fn!(polars_lazy_frame_count(df) => df.count());
+lazy_frame_fn!(polars_lazy_frame_count(df) => keeping_height(df, LazyFrame::count));
 
 lazy_frame_fn!(polars_lazy_frame_cache(df) => df.cache());
 
@@ -607,7 +633,7 @@ pub unsafe extern "C" fn polars_lazy_frame_optimizations(df: *mut polars_lazy_fr
 }
 
 /// What can be turned off, in the order of the bits.
-const OPTIMIZATIONS: [OptFlags; 11] = [
+const OPTIMIZATIONS: [OptFlags; 13] = [
     OptFlags::PREDICATE_PUSHDOWN,
     OptFlags::PROJECTION_PUSHDOWN,
     OptFlags::SIMPLIFY_EXPR,
@@ -619,12 +645,14 @@ const OPTIMIZATIONS: [OptFlags; 11] = [
     OptFlags::FAST_PROJECTION,
     OptFlags::SORT_COLLAPSE,
     OptFlags::PARTITION_HIVE,
+    OptFlags::JOIN_ORDER,
+    OptFlags::ROW_ESTIMATE,
 ];
 
 lazy_frame_fn!(
     /// Turns each of these optimizations on or off, by its bit from the lowest: predicate pushdown, projection pushdown,
     /// simplify expression, slice pushdown, common subplan elimination, common subexpression elimination, cluster with
-    /// columns, check order observe, fast projection, sort collapse, pre-partition hive.
+    /// columns, check order observe, fast projection, sort collapse, pre-partition hive, join order, row estimate.
     polars_lazy_frame_set_optimizations(df, on: u32) => {
         let mut flags = df.get_current_optimizations();
         for (i, flag) in OPTIMIZATIONS.iter().enumerate() {

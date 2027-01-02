@@ -56,3 +56,27 @@ end
     df = DataFrame((; A = [1], B = [2]))
     @test_throws PolarsError with_columns(select(df, "A", "B"), sort_by(col("B"), as_struct(exclude("A", "B"))))
 end
+
+# py-polars: 2.0, "Preserve the height of frames without columns"
+@testset "frames without columns keep their height" begin
+    df = DataFrame(; height = 3)
+    @test size(df) == (3, 0)
+    @test size(drop(DataFrame((; a = [1, 2, 3])), "a")) == (3, 0)
+    @test size(DataFrame(; height = [3])) == (1, 1) # a column of this name
+    for f in (reverse, shift, interpolate, unique, x -> fill_null(x, 0), to_dummies, x -> filter(x, lit(true)))
+        @test size(f(df), 2) == 0 && size(f(df), 1) == (f === unique ? 1 : 3)
+    end
+    for f in (sum, max, min, mean, median, std, var, count, null_count, x -> quantile(x, 0.5))
+        @test size(f(df)) == (1, 0)
+        @test size(collect(f(lazy(df)))) == (1, 0)
+    end
+    @test size(gather_every(df, 2)) == (2, 0)
+    @test size(with_row_index(df)) == (3, 1)
+    @test size(concat([df, df])) == (6, 0)
+    @test collect(is_duplicated(df)) == [true, true, true]
+    @test collect(is_unique(df)) == [false, false, false]
+    @test collect(is_unique(head(df, 1))) == [true]
+    @test size(with_columns(df, lit(1))) == (3, 1)
+    # the plan has no trace of the column that keeps the height
+    @test !occursin("HEIGHT", explain(sum(lazy(DataFrame((; a = [1]))))))
+end

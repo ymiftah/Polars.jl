@@ -355,3 +355,14 @@ end
     @test select(grouped, col("x") |> cumulative_eval(lit(1); min_samples = 1) |> over("g"))["x"] == [1, 1, 1]
     @test_throws PolarsError of([1, 2], element())
 end
+
+@testset "x_log_y, erf and erfc" begin
+    df = DataFrame((; x = [0.0, 1.0, 2.0, NaN, missing], y = [0.0, 2.0, 0.0, 1.0, 1.0], i = [0, 1, 2, -4, missing], s = ["a", "b", "c", "d", "e"]))
+    f(expr) = values_of(df, expr)
+    @test approx_or_missing(f(col("x") |> x_log_y("y")), [0, log(2), -Inf, NaN, missing])
+    @test approx_or_missing(f(x_log_y(col("x"), 2; base = 2)), [0, 1, 2, NaN, missing])
+    @test approx_or_missing(f(col("x") |> Polars.erf), [0, 0.8427007929, 0.995322265, NaN, missing]; atol = 1.0e-9)
+    @test approx_or_missing(f(col("i") |> Polars.erfc), [1, 0.1572992071, 0.004677734981, 1.999999985, missing]; atol = 1.0e-9)
+    @test_throws PolarsError f(col("s") |> Polars.erf)
+    @test_throws PolarsError f(col("s") |> x_log_y("y"))
+end

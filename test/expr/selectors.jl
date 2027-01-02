@@ -337,15 +337,15 @@ end
     @test names(select(df, n - S.integer())) == ["f"]
     @test names(select(df, n - S.by_name("i") + 1)) == ["f"]
 
-    # Next to an expression, `|`, `&` and `⊻` are the logical ones. A plain column could be meant either way.
+    # Next to an expression, `|`, `&` and `⊻` are the logical ones.
     @test vals(S.boolean() & (col("i") > 1)) == Dict("b" => [false, false, true])
     @test vals((col("i") > 1) & S.boolean()) == Dict("i" => [false, false, true])
     @test vals(S.boolean() ⊻ true) == vals(~S.as_expr(S.boolean())) == Dict("b" => [false, true, false])
     @test vals(true ⊻ S.boolean())["literal"] == [false, true, false]
-    for op in (|, &, ⊻)
-        @test_throws "Selectors.by_name(\"b\")" op(S.boolean(), col("b"))
-        @test_throws "Selectors.by_name(\"b\")" op(col("b"), S.boolean())
-    end
+    masked = DataFrame((; a = [1, 2], b = [3, 4], mask = [1, 0]))
+    @test columns_of(select(masked, S.integer() & col("mask"))) == (a = [1, 0], b = [1, 0], mask = [1, 0])
+    @test columns_of(select(masked, S.by_name("a", "b") | col("mask"))) == (a = [1, 2], b = [3, 4])
+    @test names(select(masked, S.integer() & S.by_name("mask"))) == ["mask"]
 end
 
 @testset "every function on expressions takes a selector" begin

@@ -361,7 +361,7 @@ export business_day_count
 Count the `unit` boundaries crossed from `start` to `stop`: how often the calendar or clock moves into a new `unit` on the way. So from 2024-01-31 to
 2024-02-01 it is 1 month, and from 2024-01-01 to 2024-01-31 it is 0 months. The count is negative if `stop` is before `start`.
 
-- `start`, `stop`: dates, times of day, both or expressions or names of columns with them. A date next to a `DateTime` is its midnight.
+- `start`, `stop`: dates, `DateTime`s, times of day, or expressions or names of columns with them. A date next to a `DateTime` is its midnight.
 - `unit`: `:year`, `:quarter`, `:month`, `:week` (which starts on Monday), `:day`, `:hour`, `:minute`, `:second`, `:millisecond`, `:microsecond` or
   `:nanosecond`. For times of day, it has to be shorter than a day.
 
@@ -369,7 +369,7 @@ Count the `unit` boundaries crossed from `start` to `stop`: how often the calend
 with_columns(df, date_diff("start", "stop", :month) |> alias("months"))
 ```
 """
-date_diff(start, stop, unit::OptionName) = Expr(API.polars_expr_date_diff(_as_expr(start), _as_expr(stop), unit))
+date_diff(start, stop, unit::OptionName) = Expr(API.polars_expr_date_diff(_column_or_value(start), _column_or_value(stop), unit))
 export date_diff
 
 const _WEEK_MASK = (true, true, true, true, true, false, false)

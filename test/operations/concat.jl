@@ -69,12 +69,13 @@ end
 end
 
 # py-polars: functions/test_concat.py::test_concat_horizontally_strict
-@testset "concat :horizontal pads shorter frames with nulls" begin
+@testset "concat :horizontal needs the same height, :horizontal_extend pads with nulls" begin
     d1 = DataFrame((; c = [11], d = [42]))
     d2 = DataFrame((; c = [11, 12], d = [42, 24]))
     d3 = DataFrame((; a = [0, 1, 2], b = [1, 2, 3]))
     for (left, c, d) in [(d1, [11, missing, missing], [42, missing, missing]), (d2, [11, 12, missing], [42, 24, missing])]
-        for out in (concat([left, d3]; how = :horizontal), collect(concat([lazy(left), lazy(d3)]; how = :horizontal)))
+        @test_throws PolarsError concat([left, d3]; how = :horizontal)
+        for out in (concat([left, d3]; how = :horizontal_extend), collect(concat([lazy(left), lazy(d3)]; how = "horizontal_extend")))
             @test names(out) == ["c", "d", "a", "b"]
             @test isequal(collect(out[:c]), c)
             @test isequal(collect(out[:d]), d)

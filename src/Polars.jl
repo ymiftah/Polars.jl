@@ -149,7 +149,8 @@ const _NAMES_IN_JULIA = (
     "cast_options=pl.ScanCastOptions(categorical_to_string='allow')" => "`cast_policy = CastPolicy(categorical_to_string = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(missing_struct_fields='insert')" => "`cast_policy = CastPolicy(missing_struct_fields_raise = false)` to `scan_parquet`",
     "strict=False" => "strict = false", "use_statistics=False" => "use_statistics = false", "pl.Expr.cast()" => "`cast`",
-    "Use pl.list(expr)" => "Use concat_list(expr)", "`.cast(" => "`cast(", "`.cat.to(Categorical)`" => "`Categoricals.to()`", "`.cat." => "`Categoricals.", "`Expr.map." => "`Maps.",
+    "Use pl.list(expr)" => "Use concat_list(expr)", "`.cast(Enum([...])`" => "`cast_enum([...])`", "`.cast(Categorical`" => "`cast_categorical()`",
+    "`.cast(" => "`cast(", "`.cat.to(Enum([...]))`" => "`Categoricals.to([...])`", "`.cat.to(Categorical)`" => "`Categoricals.to()`", "`.cat." => "`Categoricals.", "`Expr.map." => "`Maps.",
     "`str." => "`Strings.", "`dt." => "`Dt.", "`list." => "`Lists.", "`arr." => "`Arrays.", "`map." => "`Maps.",
 )
 _in_julia(message::String) = replace(message, _NAMES_IN_JULIA...)

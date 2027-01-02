@@ -350,3 +350,15 @@ end
     @test _us(_frame(t = us), cast_datetime(col("t"))) == us
     @test values_of(_frame(t = us), cast_datetime(col("t"))) == DateTime.([2600, 2800], 1, 1, 0, 0, 0, [123, 456])
 end
+
+@testset "date_diff" begin
+    df = DataFrame((; a = [Date(2024, 1, 31), Date(2024, 3, 1), missing], b = [Date(2024, 2, 29), Date(2023, 2, 28), Date(2024, 1, 1)]))
+    f(expr) = values_of(df, expr)
+    for (unit, days) in (:day => [29, -367], :week => [4, -52], :month => [1, -13], "quarter" => [0, -4], :year => [0, -1])
+        @test isequal(f(date_diff("a", "b", unit)), [days; missing])
+    end
+    @test f(date_diff(Date(2020, 1, 1), "b", :year)) == [4, 3, 4]
+    times = DataFrame((; a = [DateTime(2024, 1, 1, 23), DateTime(2024, 1, 2)], b = [DateTime(2024, 1, 2, 1), DateTime(2024, 1, 1)]))
+    @test values_of(times, date_diff(col("a"), "b", :day)) == [1, -1] # the days between the dates, whatever the time
+    @test_throws "unknown" f(date_diff("a", "b", :decade))
+end

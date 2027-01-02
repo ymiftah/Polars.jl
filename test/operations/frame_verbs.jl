@@ -385,16 +385,13 @@ end
 
     # upstream's hypothesis test_null_count carries two explicit (non-generated) @example cases:
     # a schema-only 0-row frame (null_count.shape == (1, ncols)) and a fully empty 0x0 frame
-    # (shape == (1, 0)). The 0-row/N-col case matches for both null_count and count; the 0x0 case
-    # does not -- see the note below.
+    # (shape == (1, 0)).
     df_schema_only = DataFrame((; x = Int[], y = Int[], z = Int[]))
     @test size(null_count(df_schema_only)) == (1, 3)
     @test size(count(df_schema_only)) == (1, 3)
 
-    # Without columns, there is no row either, as for a LazyFrame in py-polars. Only its eager
-    # `null_count` gives one: (1, 0).
     df_zero_cols = DataFrame(NamedTuple())
-    @test size(df_zero_cols) == size(null_count(df_zero_cols)) == size(count(df_zero_cols)) == (0, 0)
+    @test size(null_count(df_zero_cols)) == size(count(df_zero_cols)) == (1, 0)
 
     # fill_nan replaces only NaN, leaves `missing` untouched -- distinct concepts
     r_fn = fill_nan(df, 0.0)
@@ -856,8 +853,7 @@ end
     @test collect(is_duplicated(df)) == [false, true, true, true, true, false]
     @test collect(is_unique(df)) == [true, false, false, false, false, true]
     @test isempty(is_duplicated(head(df, 0)))
-    @test_throws PolarsError is_duplicated(DataFrame((;)))
-    @test_throws PolarsError is_unique(DataFrame((;)))
+    @test isempty(is_duplicated(DataFrame((;)))) && isempty(is_unique(DataFrame((;))))
 
     @test n_unique(df) === 4
     @test n_unique(df; subset = "a") == 3
@@ -938,4 +934,11 @@ end
     @test names(out) == ["x", "", "column_0"] && collect(out["x"]) == ["", "column_0"]
     @test size(cor(DataFrame(Series[]))) == (0, 0)
     @test collect(cor(DataFrame((; a = [true, false], b = [1, 2])))["b"]) ≈ [-1.0, 1.0]
+end
+
+@testset "shift and interpolate of a frame" begin
+    df = DataFrame((; a = [1, missing, 3], b = [2.0, 4.0, 6.0]))
+    @test isequal(columns_of(shift(df)), (a = [missing, 1, missing], b = [missing, 2, 4]))
+    @test isequal(columns_of(shift(df, -2; fill_value = 0)), (a = [3, 0, 0], b = [6, 0, 0]))
+    @test columns_of(interpolate(df)) == columns_of(collect(interpolate(lazy(df)))) == (a = [1, 2, 3], b = [2, 4, 6])
 end

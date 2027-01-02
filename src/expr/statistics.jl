@@ -533,9 +533,12 @@ export qcut_uniform
 _bin(expr, method, ends, labels, include_intervals, right_closed) = Expr(
     API.polars_expr_bin(
         expr, method, ends isa Integer ? C_NULL : ends isa Series ? ends : Series("ends", ends), ends isa Integer ? ends : 0,
-        labels !== false, _names(labels === false ? String[] : labels)..., include_intervals, right_closed
+        labels !== false, _names(_bin_labels(labels))..., include_intervals, right_closed
     )
 )
+_bin_labels(labels::AbstractVector) = labels
+_bin_labels(labels) = labels === false ? String[] :
+    throw(ArgumentError("labels must be a vector with a name for each bin, or `false` for the numbers of the bins, got $(repr(labels))"))
 
 """
     bin_intervals(expr::Polars.Expr, intervals; labels, include_intervals::Bool=false, right_closed::Bool=false)::Polars.Expr

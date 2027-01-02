@@ -274,3 +274,14 @@ end
     @test isequal(collect(rank(df["x"])), [3.0, 1.5, missing, 1.5])
     @test with_columns(df; r = rank(df["x"]))["r"] |> skipmissing |> collect == [3.0, 1.5, 1.5]
 end
+
+@testset "approx_quantile" begin
+    df = DataFrame((; x = [0.0, 2.0, 0.0, 1.0, 1.0, missing], i = [0, 1, 2, 3, -4, missing], s = ["a", "b", "c", "d", "e", missing]))
+    f(expr) = values_of(df, expr)
+    @test f(col("x") |> approx_quantile([0, 0.5, 1])) == [[0, 1, 2]]
+    @test f(col("s") |> approx_quantile(0.5)) == ["c"]
+    @test f(approx_quantile(col("i"), 0.25; method = "kll", error = 0.1)) == [0]
+    @test_throws PolarsError f(approx_quantile(col("i"), 0.25; method = "ddsketch"))
+    @test_throws PolarsError f(approx_quantile(col("x"), 0.5; error = 2))
+    @test_throws PolarsError f(approx_quantile(col("x"), 1.5))
+end

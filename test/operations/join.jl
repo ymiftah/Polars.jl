@@ -524,6 +524,18 @@ end
 
 # py-polars: dataframe/test_df.py::test_join_where, operations/test_inequality_join.py::test_self_join,
 # ::test_join_partial_column_name_overlap_19119, ::test_raise_invalid_input_join_where
+# py-polars: operations/test_inequality_join.py, `how`
+@testset "join_where: rows without a match" begin
+    a, b = DataFrame((; x = [1, 2, 3])), DataFrame((; y = [2, 3, 0]))
+    rows(how) = (r = sort(join_where(a, b, col("x") < col("y"); how), ["x", "y"]); collect(zip(r["x"], r["y"])))
+    matches, left, right = [(1, 2), (1, 3), (2, 3)], [(3, missing)], [(missing, 0)]
+    @test isequal(rows(:inner), matches)
+    @test isequal(rows(:left), [matches; left])
+    @test isequal(rows("right"), [right; matches])
+    @test isequal(rows(:full), [right; matches; left])
+    @test_throws ArgumentError rows(:semi)
+end
+
 @testset "join_where" begin
     east = DataFrame((; id = [100, 101, 102], dur = [120, 140, 160], rev = [12, 14, 16], cores = [2, 8, 4]))
     west = DataFrame((; t_id = [404, 498, 676, 742], time = [90, 130, 150, 170], cost = [9, 13, 15, 16], cores = [4, 2, 1, 4]))

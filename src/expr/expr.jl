@@ -630,9 +630,9 @@ Base.log(expr::ExprLike; base = ℯ) = log(_column_or_value(base), expr)
     x_log_y(x::Polars.Expr, y; base::Real=ℯ)::Polars.Expr
     x_log_y(y; base::Real=ℯ)::Base.Callable
 
-Compute `x * log(y)` to the given `base`. It is 0 where `x` is 0, unless `y` is `NaN`. `y` is an expression, or the name of a column.
+Compute `x * log(y)` to the given `base`. It is 0 where `x` is 0, unless `y` is `NaN`. `y` is a number, an expression, or the name of a column.
 """
-x_log_y(x::ExprLike, y; base::Real = ℯ) = Expr(API.polars_expr_x_log_y(x, _as_expr(y), base))
+x_log_y(x::ExprLike, y; base::Real = ℯ) = Expr(API.polars_expr_x_log_y(x, _column_or_value(y), base))
 @curry x_log_y(y; base::Real = ℯ)
 export x_log_y
 

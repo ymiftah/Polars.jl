@@ -152,20 +152,26 @@ pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_coalesce(
 }
 
 /// Joins `a` and `b` on the rows for which all of the `predicates` hold, which are evaluated on the columns
-/// of both: those of `b` that `a` has too under their name with the suffix.
+/// of both: those of `b` that `a` has too under their name with the suffix. `how` is for the rows without a match.
 #[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_join_where(
+pub unsafe extern "C" fn polars_lazy_frame_join_where_with_type(
     a: *mut polars_lazy_frame_t,
     b: *mut polars_lazy_frame_t,
     predicates: *const *const polars_expr_t,
     n_predicates: usize,
+    how: polars_join_type_t,
     suffix: *const u8,
     suffix_len: usize,
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
     guard_error(|| {
         let predicates = read_exprs(predicates, n_predicates);
-        let mut builder = (*a).inner.clone().join_builder().with((*b).inner.clone());
+        let mut builder = (*a)
+            .inner
+            .clone()
+            .join_builder()
+            .with((*b).inner.clone())
+            .how(how.to_join_type());
         if let Some(suffix) = read_opt_str(suffix, suffix_len)? {
             builder = builder.suffix(suffix);
         }

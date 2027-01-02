@@ -195,7 +195,8 @@ selects the mode:
 - `:diagonal`: stack rows, matching columns by *name* -- frames may have different columns
   (missing ones are filled with `missing`).
 - `:diagonal_relaxed`: `:diagonal` with the same supertype relaxation as `:vertical_relaxed`.
-- `:horizontal`: stack columns side by side. Shorter frames are filled up with `missing`.
+- `:horizontal`: stack columns side by side. The frames need the same number of rows.
+- `:horizontal_extend`: the same, but shorter frames are filled up with `missing`.
 - `:align`, `:align_full`, `:align_inner`, `:align_left`, `:align_right`: combines frames horizontally,
   auto-determining the common key columns and aligning rows with a join on them, of the kind that the
   name says (`:align` is the same as `:align_full`). The common columns are coalesced, and the rows
@@ -229,8 +230,15 @@ function concat(frames::Vector{DataFrame}; how::OptionName = :vertical)
     end
     return _collect_eager(concat(map(lazy, frames); how))
 end
-concat(frames::Vector{LazyFrame}; how::OptionName = :vertical) =
-    Symbol(how) in _ALIGN ? _concat_aligned(frames, Symbol(how)) : LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))
+function concat(frames::Vector{LazyFrame}; how::OptionName = :vertical)
+    how = Symbol(how)
+    how in _ALIGN && return _concat_aligned(frames, how)
+    return LazyFrame(
+        how in (:horizontal, :horizontal_extend) ?
+            polars_lazy_frame_concat_horizontal(frames, length(frames), how === :horizontal) :
+            polars_lazy_frame_concat(frames, length(frames), how)
+    )
+end
 
 # `[df1; df2]` and `[df1 df2]` would be a vector and a matrix of frames.
 """
@@ -585,8 +593,26 @@ end
 
 Take every `n`th row of the frame and return as a new frame. `offset` is the starting index, 0-based.
 """
-gather_every(df::Union{DataFrame, LazyFrame}, n::Integer; offset::Integer = 0) =
-    select(df, gather_every(col("*"), n; offset))
+gather_every(df::LazyFrame, n::Integer; offset::Integer = 0) = select(df, gather_every(col("*"), n; offset))
+gather_every(df::DataFrame, n::Integer; offset::Integer = 0) = size(df, 2) > 0 ? select(df, gather_every(col("*"), n; offset)) :
+    drop(gather_every(with_row_index(df), n; offset), "index")
+
+"""
+    shift(lf::LazyFrame, n=1; fill_value=nothing)::LazyFrame
+    shift(df::DataFrame, n=1; fill_value=nothing)::DataFrame
+
+Shift the values of all columns by `n` rows, down or, if `n` is negative, up. The rows this vacates are `missing`, or
+`fill_value` if there is one.
+"""
+shift(df::Union{DataFrame, LazyFrame}, n = 1; fill_value = nothing) = with_columns(df, shift(col("*"), n; fill_value))
+
+"""
+    interpolate(lf::LazyFrame)::LazyFrame
+    interpolate(df::DataFrame)::DataFrame
+
+Interpolate intermediate values of all columns. The interpolation method is linear.
+"""
+interpolate(df::Union{DataFrame, LazyFrame}) = with_columns(df, interpolate(col("*")))
 
 """
     is_duplicated(df::DataFrame)::Series
@@ -594,7 +620,8 @@ gather_every(df::Union{DataFrame, LazyFrame}, n::Integer; offset::Integer = 0) =
 Get a mask of all the duplicated rows in the `DataFrame`: `true` for every row that is equal to another
 one in all columns.
 """
-is_duplicated(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, false))
+is_duplicated(df::DataFrame) = size(df, 2) > 0 ? Series(polars_dataframe_is_duplicated(df, false)) :
+    Series("", fill(size(df, 1) > 1, size(df, 1))) # all rows are equal
 
 """
     is_unique(df::DataFrame)::Series
@@ -602,7 +629,8 @@ is_duplicated(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, false))
 Get a mask of all the unique rows in the `DataFrame`: `true` for every row that no other one is equal
 to in all columns.
 """
-is_unique(df::DataFrame) = Series(polars_dataframe_is_duplicated(df, true))
+is_unique(df::DataFrame) = size(df, 2) > 0 ? Series(polars_dataframe_is_duplicated(df, true)) :
+    Series("", fill(size(df, 1) == 1, size(df, 1)))
 
 """
     n_unique(df::DataFrame; subset=nothing)::Int

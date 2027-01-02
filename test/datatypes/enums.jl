@@ -40,8 +40,11 @@ end
     df = _enum([missing, "a", "b", "c"], ["a", "b", "c"])
     @test isequal(collect(select(df, cast_enum(col("x"), ["b", "a"]; strict = false))["x"]), [missing, "a", "b", missing])
     # py-polars: ::test_casting_to_an_enum_from_integer, ::test_casting_to_an_enum_oob_from_integer
-    @test isequal(collect(_enum(UInt32[1, 0, 2], ["a", "b", "c"])["x"]), ["b", "a", "c"])
-    @test_throws PolarsError _enum(UInt32[1, 0, 5], ["a", "b", "c"])
+    numbers = DataFrame((; x = UInt32[1, 0, 2]))
+    @test values_of(numbers, col("x") |> Categoricals.to(["a", "b", "c"])) == ["b", "a", "c"]
+    @test_throws PolarsError select(numbers, col("x") |> Categoricals.to(["a", "b"]))
+    @test isequal(values_of(numbers, col("x") |> Categoricals.to(["a", "b"]; strict = false)), ["b", "a", missing])
+    @test_throws "use `Categoricals.to([...])`" _enum(UInt32[1, 0, 2], ["a", "b", "c"])
     # py-polars: ::test_casting_from_an_enum_to_global
     @test isequal(collect(select(df, cast(col("x"), String))["x"]), [missing, "a", "b", "c"])
     @test isequal(collect(select(df, to_physical(col("x")))["x"]), [missing, 0, 1, 2])

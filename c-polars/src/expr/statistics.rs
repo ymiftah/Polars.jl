@@ -38,7 +38,7 @@ expr_fn!(
             alpha,
             adjust,
             bias: false,
-            min_samples: min_samples,
+            min_samples,
             ignore_nulls,
         };
         expr.ewm_mean(options)
@@ -59,7 +59,7 @@ expr_fn!(
             alpha,
             adjust,
             bias,
-            min_samples: min_samples,
+            min_samples,
             ignore_nulls,
         };
         expr.ewm_std(options)
@@ -80,7 +80,7 @@ expr_fn!(
             alpha,
             adjust,
             bias,
-            min_samples: min_samples,
+            min_samples,
             ignore_nulls,
         };
         expr.ewm_var(options)
@@ -325,7 +325,7 @@ expr_fn!(
             alpha,
             adjust: false,
             bias: false,
-            min_samples: min_samples,
+            min_samples,
             ignore_nulls,
         };
         expr.ewm_sum(options)

@@ -161,3 +161,26 @@ end
     @test isequal([r.breakpoint for r in f(col("g") |> qcut([0.5]; include_breaks = true))], [0.5, missing, Inf, 0.5])
     @test isequal([r.breakpoint for r in f(col("g") |> qcut_uniform(2; include_breaks = true))], [0.5, missing, Inf, 0.5])
 end
+
+@testset "bin_intervals, bin_quantiles and bin_ranks" begin
+    df = DataFrame((; v = [1, 5, 10, 18, 18, 70, missing], f = [0.5, NaN, 1, 2, 3, 4, 5]))
+    f(expr) = values_of(df, expr)
+    labels = ["lo", "mid", "hi"]
+    @test isequal(f(col("v") |> bin_intervals([5, 18]; labels)), ["lo", "mid", "mid", "hi", "hi", "hi", missing])
+    @test isequal(f(col("v") |> bin_intervals([5, 18]; labels, right_closed = true)), ["lo", "lo", "mid", "mid", "mid", "hi", missing])
+    @test isequal(f(bin_intervals(col("v"), 2; labels = false)), [0, 0, 0, 0, 0, 1, missing])
+    @test f(bin_intervals(col("f"), [1, 2]; labels = false)) == [0, 2, 1, 2, 2, 2, 2] # NaN is the largest
+    with_ends = f(col("v") |> bin_intervals([5, 18]; labels, include_intervals = true))
+    @test isequal(with_ends[[1, 2]], [(bin = "lo", left = missing, right = 5), (bin = "mid", left = 5, right = 18)])
+    @test isequal(f(col("v") |> bin_quantiles([0.5]; labels = ["l", "h"])), ["l", "l", "h", "h", "h", "h", missing])
+    @test isequal(f(col("v") |> bin_quantiles(3; labels = false)), [0, 1, 1, 2, 2, 2, missing])
+    @test isequal(f(col("v") |> bin_ranks(3; labels = false)), [0, 0, 1, 1, 2, 2, missing])
+    @test first_dtype(select(df, col("v") |> bin_ranks(2; labels = ["l", "h"]))) == "enum"
+    # the wrong number of names, breakpoints out of order, fractions above 1, no bins
+    @test_throws PolarsError f(col("v") |> bin_intervals([5, 18]; labels = ["a", "b"]))
+    @test_throws PolarsError f(col("v") |> bin_intervals([18, 5]; labels = false))
+    @test_throws PolarsError f(col("v") |> bin_quantiles([0.5, 1.5]; labels = false))
+    @test_throws PolarsError f(col("v") |> bin_ranks(0; labels = false))
+    @test_throws "labels must be" bin_ranks(col("v"), 2; labels = nothing)
+    @test_throws UndefKeywordError bin_ranks(col("v"), 2)
+end

@@ -52,22 +52,10 @@ non-numeric column.
 Base.:~(selector::Selector) = Selectors.all() - selector
 Base.:!(selector::Selector) = ~selector
 
-# With an expression, these are the logical operators, as for two expressions. But next to a selector, a
-# plain column could just as well be meant as one more column to select, or as the only one to keep.
-for (op, symbol) in ((:|, "|"), (:&, "&"), (:xor, "⊻"))
-    @eval Base.$op(a::Selector, b::Expr) = $op(a.expr, _not_a_column(b, $symbol))
-    @eval Base.$op(a::Expr, b::Selector) = $op(_not_a_column(a, $symbol), b.expr)
-end
-
-function _not_a_column(expr::Expr, symbol)
-    API.polars_expr_meta_is_column(expr) || return expr
-    name = repr(Meta.output_name(expr))
-    throw(
-        ArgumentError(
-            "`$symbol` of a selector and `col($name)` is ambiguous: write `Selectors.by_name($name)` to " *
-                "combine the two selections, or `Selectors.as_expr(selector)` to compute with the values"
-        )
-    )
+# With an expression, these are the logical operators, as for two expressions: a selector next to `col` isn't a set.
+for op in (:|, :&, :xor)
+    @eval Base.$op(a::Selector, b::Expr) = $op(a.expr, b)
+    @eval Base.$op(a::Expr, b::Selector) = $op(a, b.expr)
 end
 
 """

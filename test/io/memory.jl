@@ -39,7 +39,8 @@
     @test_throws PolarsError read_json(UInt8[])
     # the options that the other entry point of CSV has
     csv = codeunits("a,b\n1,2\n")
-    @test names(read_csv(csv; new_columns = ["p"], schema_overrides = Dict("b" => String))) == ["p", "b"]
+    @test names(read_csv(csv; new_columns = ["p", "q"], schema_overrides = Dict("q" => String))) == ["p", "q"]
+    @test_throws PolarsError read_csv(csv; new_columns = ["p"])
     @test read_csv(csv; schema_overrides = Dict("b" => String))[:b] == ["2"]
     @test collect(scan_csv(csv; include_file_paths = "path"))[:path] == ["in-mem"]
     # a string is a path, and text in its place says what to pass

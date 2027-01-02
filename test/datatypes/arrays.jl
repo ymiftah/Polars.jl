@@ -386,3 +386,11 @@ end
         end
     end
 end
+
+@testset "Arrays.dot" begin
+    df = DataFrame((; a = [[1.0, 2.0], [3.0, missing], missing], b = [[3.0, 4.0], [5.0, 6.0], [1.0, 1.0]]))
+    df = select(df, col("a") |> Lists.to_array(2), col("b") |> Lists.to_array(2))
+    @test isequal(values_of(df, col("a") |> Arrays.dot("b")), [11, 15, missing])
+    @test values_of(df, Arrays.dot(col("b"), [1.0, 2.0])) == [11, 17, 3]
+    @test_throws PolarsError select(df, col("b") |> Arrays.dot([1.0]))
+end
