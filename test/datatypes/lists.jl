@@ -298,7 +298,7 @@ end
     @test_throws PolarsError select(bad, Lists.gather(col("lists"), col("index")))
 
     s = DataFrame((; a = [[1, 2, 3], [4, 5], [6, 7, 8]], i = [[-1, 1], [-1, 1], [-1, -2]]))
-    @test isequal(values_of(s, Lists.gather(col("a"), lit(0))), [[1], [4], [6]])
+    @test_throws "must be a list of integers" select(s, Lists.gather(col("a"), lit(0)))
     @test isequal(values_of(s, Lists.gather(col("a"), implode(lit([0, 1])))), [[1, 2], [4, 5], [6, 7]])
     @test isequal(values_of(s, Lists.gather(col("a"), implode(lit([-1, 1])))), [[3, 2], [5, 5], [8, 7]])
     @test isequal(values_of(s, Lists.gather(col("a"), col("i"))), [[3, 2], [5, 5], [8, 7]])
@@ -470,7 +470,7 @@ end
     )
 
     null = DataFrame((; n = Union{Missing, Vector{Int}}[missing]))
-    @test isequal(values_of(null, Lists.to_struct(col("n"), ["a", "b", "c"])), [(a = missing, b = missing, c = missing)])
+    @test isequal(values_of(null, Lists.to_struct(col("n"), ["a", "b", "c"])), [missing])
 end
 
 # py-polars: operations/namespaces/list/test_list.py::test_list_gather_every, ::test_gather_every_nzero_22027

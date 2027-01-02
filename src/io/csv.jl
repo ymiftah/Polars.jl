@@ -42,47 +42,45 @@ _null_values_error(values) = throw(
 
 """
     scan_csv(source;
-             n_rows::Union{Nothing,Integer}=nothing,
-             row_index_name::Union{Nothing,AbstractString}=nothing,
-             row_index_offset::Integer=0,
              has_header::Bool=true,
              separator::Char=',',
-             quote_char::Union{Nothing,Char}='"',
              comment_prefix::Union{Nothing,AbstractString}=nothing,
+             quote_char::Union{Nothing,Char}='"',
              skip_rows::Integer=0,
              skip_lines::Integer=0,
-             skip_rows_after_header::Integer=0,
+             schema=nothing,
+             schema_overrides=nothing,
              null_values=nothing,
              null_value=nothing,
-             missing_is_null::Bool=true,
-             truncate_ragged_lines::Bool=false,
-             decimal_comma::Bool=false,
-             eol_char::Char='\n',
-             try_parse_dates::Bool=false,
+             empty_string_is_null::Bool=true,
+             ignore_errors::Bool=false,
+             with_column_names=nothing,
              infer_schema::Bool=true,
              infer_schema_length::Union{Nothing,Integer}=100,
-             ignore_errors::Bool=false,
-             low_memory::Bool=false,
-             rechunk::Bool=false,
-             cache::Bool=true,
-             glob::Bool=true,
-             include_file_paths::Union{Nothing,AbstractString}=nothing,
-             schema::Union{Nothing,AbstractDict,AbstractVector{<:Pair}}=nothing,
-             schema_overrides::Union{AbstractDict,AbstractVector{<:Pair}}=Dict{String,Type}(),
-             allow_missing_columns::Bool=schema !== nothing && has_header,
-             new_columns::Union{Nothing,AbstractVector}=nothing,
+             infer_schema_files::Union{Nothing,Integer}=10,
+             n_rows::Union{Nothing,Integer}=nothing,
              encoding=:utf8,
-             raise_if_empty::Bool=true,
-             storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
+             low_memory::Bool=false,
+             skip_rows_after_header::Integer=0,
+             row_index_name::Union{Nothing,AbstractString}=nothing,
+             row_index_offset::Integer=0,
+             try_parse_dates::Bool=false,
+             eol_char::Char='\n',
+             new_columns::Union{Nothing,AbstractVector}=nothing,
+             raise_if_empty::Bool=schema === nothing || has_header,
+             truncate_ragged_lines::Bool=extra_columns == :ignore,
+             decimal_comma::Bool=false,
+             glob::Bool=true,
+             storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing,
+             include_file_paths::Union{Nothing,AbstractString}=nothing,
+             extra_columns=:raise,
+             missing_columns=:raise)::LazyFrame
 
 Lazily scans a CSV file, glob pattern, or directory of CSV files, without reading it into memory.
 `source` is a path, a list of paths, or the contents of one file: a `Vector{UInt8}`, or an `IO`, which is
 read to its end right away. The files of a list are read one after the other into the same frame.
 
-- `n_rows`: only scan the first `n_rows` rows.
-- `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
-  that name, starting at `row_index_offset`.
-- `has_header`: whether the file has a header row.
+- `has_header`: whether the file has a header row. Without one, the columns are called `"column_0"`, `"column_1"`, ...
 - `separator`/`quote_char`: field separator and quote character (`quote_char = nothing` disables
   quote parsing entirely).
 - `comment_prefix`: lines starting with this prefix are ignored.
@@ -90,46 +88,49 @@ read to its end right away. The files of a list are read one after the other int
 - `skip_lines`: start reading after this many lines. Unlike `skip_rows`, this doesn't look at quotes: a
   new line inside of a quoted field counts too. The header is parsed after them. Not together with
   `skip_rows`.
+- `schema`: the names and types of all columns, as in `["id" => Int64, "price" => Float64]`. Then nothing is
+  inferred. The columns are found by their names in the header, and by their position in a file without one. The frame has
+  them in the order of `schema`. That is why it can't be a `Dict`, which has no order.
+- `schema_overrides`: the types of some columns, as in `Dict("id" => String, "price" => Float64)`,
+  which overwrite the inferred ones. The other columns are still inferred. Without names, as in `[Int64, String]`, it
+  needs a type for every column of the file. The type of a categorical column is the element type of a
+  vector of CategoricalArrays.jl, `CategoricalValue{String, UInt32}`.
 - `null_values`: what to interpret as null: a string (e.g. `"NA"`) or a vector of them for all columns, or
   one string for each of some columns, as in `Dict("price" => "-", "city" => "NA")`. `null_value` is
   another name for it.
-- `missing_is_null`: treat missing (short-row) fields as null.
+- `empty_string_is_null`: whether a missing string is null (default), or an empty string.
+- `ignore_errors`: a value that doesn't fit the type of its column becomes null instead of raising an error.
+- `with_column_names`: a function that gets the names of the columns, and returns those to use, as in
+  `names -> lowercase.(names)`. The names are read from the file for it right away.
+- `infer_schema`: if `false`, all columns are read as strings.
+- `infer_schema_length`: rows of each file to sample for schema inference (`nothing` does a full scan).
+- `infer_schema_files`: how many files to use when inferring the schema (`nothing` for all of them).
+- `n_rows`: only scan the first `n_rows` rows.
+- `encoding`: `:utf8` (default), or `:utf8_lossy`, where unknown bytes are replaced with `�`. [`read_csv`](@ref) reads
+  other encodings too.
+- `low_memory`: trade speed for lower peak memory use.
+- `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
+  that name, starting at `row_index_offset`.
+- `try_parse_dates`: attempt to parse date/datetime/time columns automatically.
+- `eol_char`: the character at the end of a line. A file with `"\r\n"` can be read with the default.
+- `new_columns`: an explicit list of column names to use, for example for a file without a header. They
+  replace the names of the header, if there is one. It has a name for each column of the file, or for the first ones with
+  `extra_columns = :ignore`, which leaves the others out. `schema_overrides` refers to the new names.
+- `raise_if_empty`: whether a file without any data raises an error. Otherwise it gives a frame without rows.
+  The default is `false` only for a file without a header and with a `schema`.
 - `truncate_ragged_lines`: truncate lines longer than the schema instead of erroring.
 - `decimal_comma`: parse floats using a comma as the decimal separator instead of a period. Then
   `separator` is another character, such as `';'`, or the numbers are in quotes.
-- `eol_char`: the character at the end of a line. A file with `"\r\n"` can be read with the default.
-- `try_parse_dates`: attempt to parse date/datetime/time columns automatically.
-- `infer_schema`: if `false`, all columns are read as strings.
-- `infer_schema_length`: rows to sample for schema inference (`nothing` does a full scan).
-- `schema`: the names and types of all columns, in the order of the file, as in
-  `["id" => Int64, "price" => Float64]`. Then nothing is inferred, and the names of the header are not used.
-  That is why it can't be a `Dict`, which has no order.
-  The last columns can be missing in the file, if it has a header: they are filled with nulls. Without a
-  header, that needs `allow_missing_columns = true`, or `truncate_ragged_lines = true` if later lines have
-  more fields than the first one.
-- `schema_overrides`: the types of some columns, as in `Dict("id" => String, "price" => Float64)`,
-  which overwrite the inferred ones. The other columns are still inferred. Without a header, the
-  names are `"column_1"`, `"column_2"`, ... Without names, `[Int64, String]` is for the first columns. The type of a categorical column is the element type of a
-  vector of CategoricalArrays.jl, `CategoricalValue{String, UInt32}`.
-- `new_columns`: an explicit list of column names to use, for example for a file without a header. They
-  replace the names of the header, if there is one. If the list is shorter than the width of the frame,
-  the remaining columns keep their original names. `schema_overrides` refers to the new names.
-- `encoding`: `:utf8` (default), or `:utf8_lossy`, where unknown bytes are replaced with `�`. [`read_csv`](@ref) reads
-  other encodings too.
-- `raise_if_empty`: whether a file without any data raises an error. If `false`, it gives a frame without
-  columns.
-- `ignore_errors`: continue with the next batch when a parse error is encountered.
-- `low_memory`: trade speed for lower peak memory use.
-- `rechunk`: rechunk each file's columns into contiguous memory after reading.
-- `cache`: cache the result of the scan (only relevant if reused within the same plan).
 - `glob`: expand `path` as a glob pattern.
-- `include_file_paths`: if given, adds a column with this name containing each row's source path.
-- `allow_missing_columns`: allow columns that are in `schema` or in the first file, but not in another file.
-  They are filled with nulls. The default is `true` only if there is a `schema` and a header.
 - `storage_options`: a `Dict` of cloud object-store configuration keys/values (e.g.
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
+- `include_file_paths`: if given, adds a column with this name containing each row's source path.
+- `extra_columns`: what to do with columns that are in a file, but not in `schema` or in the first file: `:raise` an error
+  (default), or `:ignore` them.
+- `missing_columns`: what to do with columns that are in `schema` or in the first file, but not in another file: `:raise` an
+  error (default), or `:insert` them with nulls.
 
 !!! note
     Unlike [`scan_parquet`](@ref)/[`scan_ipc`](@ref), CSV scanning has no `hive_partitioning`
@@ -137,55 +138,66 @@ read to its end right away. The files of a list are read one after the other int
 """
 function scan_csv(
         source;
-        n_rows::Union{Nothing, Integer} = nothing,
-        row_index_name::Union{Nothing, AbstractString} = nothing,
-        row_index_offset::Integer = 0,
         has_header::Bool = true,
         separator::CharLike = ',',
-        quote_char::Union{Nothing, CharLike} = '"',
         comment_prefix::Union{Nothing, AbstractString} = nothing,
+        quote_char::Union{Nothing, CharLike} = '"',
         skip_rows::Integer = 0,
         skip_lines::Integer = 0,
-        skip_rows_after_header::Integer = 0,
-        null_value = nothing,
+        schema::SchemaOption = nothing,
+        schema_overrides::Union{Nothing, AbstractDict, AbstractVector{<:Union{Pair, Type}}} = nothing,
         null_values = nothing,
-        missing_is_null::Bool = true,
-        truncate_ragged_lines::Bool = false,
-        decimal_comma::Bool = false,
-        eol_char::CharLike = '\n',
-        try_parse_dates::Bool = false,
+        null_value = nothing,
+        empty_string_is_null::Bool = true,
+        ignore_errors::Bool = false,
+        with_column_names = nothing,
         infer_schema::Bool = true,
         infer_schema_length::Union{Nothing, Integer} = 100,
-        ignore_errors::Bool = false,
-        low_memory::Bool = false,
-        rechunk::Bool = false,
-        cache::Bool = true,
-        glob::Bool = true,
-        include_file_paths::Union{Nothing, AbstractString} = nothing,
-        schema::SchemaOption = nothing,
-        schema_overrides::Union{AbstractDict, AbstractVector{<:Union{Pair, Type}}} = Dict{String, Type}(),
-        allow_missing_columns::Bool = schema !== nothing && has_header,
-        new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing,
+        infer_schema_files::Union{Nothing, Integer} = 10,
+        n_rows::Union{Nothing, Integer} = nothing,
         encoding::Union{Symbol, AbstractString} = :utf8,
-        raise_if_empty::Bool = true,
-        storage_options::StorageOptions = nothing
+        low_memory::Bool = false,
+        skip_rows_after_header::Integer = 0,
+        row_index_name::Union{Nothing, AbstractString} = nothing,
+        row_index_offset::Integer = 0,
+        try_parse_dates::Bool = false,
+        eol_char::CharLike = '\n',
+        new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing,
+        raise_if_empty::Union{Nothing, Bool} = nothing,
+        truncate_ragged_lines::Union{Nothing, Bool} = nothing,
+        decimal_comma::Bool = false,
+        glob::Bool = true,
+        storage_options::StorageOptions = nothing,
+        include_file_paths::Union{Nothing, AbstractString} = nothing,
+        extra_columns::OptionName = :raise,
+        missing_columns::OptionName = :raise
     )
     _check_source(source, storage_options)
     data = source isa IO ? read(source) : source
-    if schema_overrides isa AbstractVector{<:Type}
-        header = scan_csv(
-            data; has_header, separator, quote_char, comment_prefix, skip_rows, skip_lines, eol_char, glob, new_columns,
-            encoding, truncate_ragged_lines, raise_if_empty, storage_options, infer_schema = false,
-        )
-        schema_overrides = _by_name(schema_overrides, _column_names(header))
-    end
-    overrides = something(_schema_frame(schema_overrides, "schema_overrides"), C_NULL)
     schema isa Dict && length(schema) > 1 && throw(
         ArgumentError(
-            "`schema` needs the columns in the order of the file, but a `Dict` has no order: " *
-                "write `[\"a\" => Int64, \"b\" => String]`. For the types of some columns by name, use `schema_overrides`"
+            "`schema` has the columns in the order of the frame, but a `Dict` has no order: " *
+                "write `[\"a\" => Int64, \"b\" => String]`. For the types of some columns, use `schema_overrides`"
         )
     )
+    raise_if_empty = something(raise_if_empty, schema === nothing || has_header)
+    ignore_extra = _ignores_extra(extra_columns)
+    ignore_extra && truncate_ragged_lines === false &&
+        throw(ArgumentError("`extra_columns = :ignore` also cuts off long lines: leave `truncate_ragged_lines = false` out"))
+    truncate_ragged_lines = something(truncate_ragged_lines, ignore_extra)
+    if with_column_names !== nothing
+        new_columns === nothing || throw(ArgumentError("give only one of `with_column_names` and `new_columns`"))
+        header = scan_csv(
+            data; has_header, separator, comment_prefix, quote_char, skip_rows, skip_lines, schema, infer_schema = false, encoding,
+            infer_schema_files, eol_char, raise_if_empty, truncate_ragged_lines, glob, storage_options, extra_columns, missing_columns,
+        )
+        new_columns = with_column_names(_column_names(header))
+        new_columns isa AbstractVector{<:ColId} ||
+            throw(ArgumentError("`with_column_names` has to return a vector of names, not $(repr(new_columns))"))
+    end
+    by_position = schema_overrides isa AbstractVector{<:Type}
+    by_position && (schema_overrides = ["$i" => T for (i, T) in enumerate(schema_overrides)])
+    overrides = something(_schema_frame(schema_overrides, "schema_overrides"), C_NULL)
     types = something(_schema_frame(schema, "schema"), C_NULL)
     new_names = new_columns === nothing || isempty(new_columns) ? _NO_NAMES : _names(new_columns)
     rows_to_infer = Nullable(_rows_to_infer(infer_schema ? infer_schema_length : 0))
@@ -195,24 +207,16 @@ function scan_csv(
     utf8 = _encoding(encoding)
     utf8 isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
     out = _with_cloud_options(storage_options) do cloud_options
-        polars_lazy_frame_scan_csv_with_format(
+        polars_lazy_frame_scan_csv_with_schema(
             _sources(data)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
-            _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_for_all)..., missing_is_null,
-            truncate_ragged_lines, try_parse_dates, rows_to_infer, ignore_errors, low_memory,
-            rechunk, cache, glob, _str(include_file_paths)..., allow_missing_columns, overrides, new_names..., utf8,
-            skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, nulls..., types, cloud_options,
+            _str(comment_prefix)..., skip_rows, skip_lines, skip_rows_after_header, _csv_byte(eol_char, :eol_char), decimal_comma,
+            _str(null_for_all)..., nulls..., empty_string_is_null, truncate_ragged_lines, try_parse_dates, rows_to_infer,
+            something(infer_schema_files, typemax(Int)), ignore_errors, low_memory, glob, _str(include_file_paths)...,
+            types, overrides, by_position, new_names..., utf8, raise_if_empty, ignore_extra, _inserts_missing(missing_columns), cloud_options,
         )
     end
     return LazyFrame(out)
-end
-
-"""The types of the columns called `names`, of which those at the end can be left out."""
-function _by_name(types::AbstractVector{<:Type}, names)
-    isempty(names) && return Pair{String, Type}[] # an empty file
-    length(types) <= length(names) ||
-        throw(ArgumentError("`schema_overrides` has $(length(types)) types for $(length(names)) columns"))
-    return [name => T for (name, T) in zip(names, types)]
 end
 
 # polars 0.55 reserves memory for as many rows as this, and ends the process if it can't have it.
@@ -223,10 +227,7 @@ _rows_to_infer(n) = n !== nothing && n > 10_000_000 ? nothing : n
 
 Reads a dataframe stored in a CSV file. `source` is a path, a list of paths, a `Vector{UInt8}` with the contents of a
 file, or an `IO` to read them from. `columns` are those to read, by name or, counting from 0, by position. They come in
-the order of the file, after that of `row_index_name`. Accepts the same keyword options as [`scan_csv`](@ref).
-
-`columns` has the names in the file, and `new_columns` are those for the columns of the result, with that of
-`row_index_name`. `schema_overrides` can have either, and without names it is for the `columns` as they are given.
+the order of `columns`, after that of `row_index_name`. Accepts the same keyword options as [`scan_csv`](@ref).
 
 `encoding` can also be `"ascii"`, `"latin1"` (`"iso-8859-1"`), `"windows-1252"` (`"cp1252"`), `"iso-8859-15"`, `"utf-16"`,
 `"utf-16-le"` or `"utf-16-be"`. A single file is then converted to UTF-8 in memory before it is read. For any other
@@ -234,53 +235,14 @@ encoding, use StringEncodings.jl: `read_csv(StringDecoder(open(path), "SHIFT_JIS
 """
 function read_csv(
         source; columns = nothing, row_index_name::Union{Nothing, AbstractString} = nothing,
-        new_columns::Union{Nothing, AbstractVector{<:ColId}} = nothing, schema_overrides = nothing,
-        encoding::Union{Symbol, AbstractString} = :utf8, kwargs...
+        encoding::Union{Symbol, AbstractString} = :utf8, options...
     )
     if !(_encoding(encoding) isa Symbol)
         source, encoding = _decoded(source, encoding), :utf8
     end
-    source isa IO && (source = read(source))
-    columns === nothing || columns isa AbstractVector || (columns = [columns])
-    columns !== nothing && isempty(columns) && (columns = nothing) # all of them, as in Python
-    options = (; row_index_name, encoding, kwargs...)
-    if schema_overrides !== nothing && !isempty(schema_overrides) && (new_columns !== nothing || schema_overrides isa AbstractVector{<:Type})
-        header = scan_csv(source; options..., infer_schema = false)
-        schema_overrides = _overrides_in_file(schema_overrides, header, columns, row_index_name, new_columns)
-    end
-    schema_overrides === nothing || (options = (; options..., schema_overrides))
-    lf = scan_csv(source; options...)
-    df = collect(columns === nothing ? lf : _in_order_of_file(lf, _after_index(columns, row_index_name)))
-    return new_columns === nothing ? df : rename(df, _column_names(df), _renamed(_column_names(df), new_columns))
-end
-
-"""`names`, of which the first ones are `new_names` instead."""
-function _renamed(names, new_names)
-    length(new_names) <= length(names) ||
-        throw(ArgumentError("`new_columns` has $(length(new_names)) names for $(length(names)) columns"))
-    return [String.(new_names); names[(length(new_names) + 1):end]]
-end
-
-"""`overrides` by the names of the columns in the file, which `header` is a scan of, for the other options of `read_csv`."""
-function _overrides_in_file(overrides, header::LazyFrame, columns, index, new_names)
-    names = _column_names(header)
-    in_file = index === nothing ? names : names[2:end]
-    if overrides isa AbstractVector{<:Type}
-        given = columns === nothing ? in_file : all(column -> column isa Integer, columns) ?
-            [in_file[column < 0 ? end + 1 + column : column + 1] for column in columns] : _selected_names(header, columns)
-        overrides = _by_name(overrides, given)
-    end
-    new_names === nothing && return overrides
-    read = columns === nothing ? names : _column_names(_in_order_of_file(header, _after_index(columns, index)))
-    old_names = Dict(zip(String.(new_names), read))
-    return [get(old_names, String(name), String(name)) => T for (name, T) in overrides]
-end
-
-"""The columns to read, in the order of the file: that of `columns` doesn't matter, as in Python."""
-function _in_order_of_file(lf::LazyFrame, columns)
-    all(column -> column isa Union{Integer, ColId}, columns) && !isempty(columns) || return _only_columns(lf, columns)
-    selectors = [column isa Integer ? Selectors.by_index(column) : Selectors._selector(column) for column in columns]
-    return select(lf, Base.reduce(|, selectors))
+    columns isa Union{AbstractVector, Tuple} && isempty(columns) && (columns = nothing) # all of them, as in Python
+    lf = scan_csv(source; row_index_name, encoding, options...)
+    return collect(columns === nothing ? lf : _only_columns(lf, _after_index(columns, row_index_name)))
 end
 
 """

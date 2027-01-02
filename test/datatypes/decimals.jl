@@ -357,7 +357,7 @@ end
         # ties to even, as Python's `round` of a Decimal
         want = digits >= 2 ? expected(identity) : expected(v -> round(Int, v * 10^digits) // 10^digits)
         r = select(df, round(col("a"), digits))
-        @test decimal_dtype(r, "a") == "decimal[3,2]" && decimal_strings(r, "a") == want
+        @test decimal_dtype(r, "a") == (digits >= 2 ? "decimal[3,2]" : "decimal[4,2]") && decimal_strings(r, "a") == want
     end
 
     # there is no `truncate`; `round` towards zero is the same

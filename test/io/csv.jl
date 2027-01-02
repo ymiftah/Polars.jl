@@ -67,11 +67,11 @@ end
     # py-polars: io/test_csv.py::test_csv_missing_is_empty_string
     text = "\na,b,c,d,e,f,g\nna,,,,na,,\na,na,c,,,,g\n,,,\n,,,na,,,\n"
     M = missing
-    for (missing_is_null, rows) in (
+    for (empty_string_is_null, rows) in (
             (true, [(M, M, M, M, M, M, M), ("a", M, "c", M, M, M, "g"), (M, M, M, M, M, M, M), (M, M, M, M, M, M, M)]),
             (false, [(M, "", "", "", M, "", ""), ("a", M, "c", "", "", "", "g"), ("", "", "", "", "", "", ""), ("", "", "", M, "", "", "")]),
         )
-        df = read_csv_text(text; null_value = "na", missing_is_null)
+        df = read_csv_text(text; null_value = "na", empty_string_is_null)
         @test names(df) == ["a", "b", "c", "d", "e", "f", "g"]
         for (i, name) in enumerate(names(df))
             @test isequal(collect(df[name]), [row[i] for row in rows])
@@ -88,7 +88,7 @@ end
 @testset "read_csv: a comment prefix of two characters" begin
     # py-polars: io/test_csv.py::test_csv_multi_char_comment
     check_columns(
-        read_csv_text("#a,b\n##c,d\n"; has_header = false, comment_prefix = "##"), (column_1 = ["#a"], column_2 = ["b"])
+        read_csv_text("#a,b\n##c,d\n"; has_header = false, comment_prefix = "##"), (column_0 = ["#a"], column_1 = ["b"])
     )
 end
 
@@ -307,25 +307,27 @@ end
 
 @testset "read_csv: schema" begin
     # py-polars: io/test_csv.py::test_provide_schema
-    df = read_csv_text("A\nB,ragged\nC"; has_header = false, schema = ["A" => String, "B" => String, "C" => String], truncate_ragged_lines = true)
+    df = read_csv_text("A\nB,ragged\nC"; has_header = false, schema = ["A" => String, "B" => String, "C" => String], missing_columns = :insert)
     check_columns(df, (A = ["A", "B", "C"], B = [missing, "ragged", missing], C = Union{Missing, String}[missing, missing, missing]))
     # py-polars: io/test_csv.py::test_provided_schema_mismatch_raise, ::test_provided_schema_mismatch_truncate
     @test_throws PolarsError read_csv_text("A,B\n1,2"; schema = ["A" => Int])
-    check_columns(read_csv_text("A,B\n1,2"; schema = ["A" => Int], truncate_ragged_lines = true), (A = [1],))
-    # Missing columns are filled if there is a header, as in py-polars.
+    check_columns(read_csv_text("A,B\n1,2"; schema = ["A" => Int], extra_columns = :ignore), (A = [1],))
     three = ["a" => Int, "b" => Int, "c" => Int]
-    check_columns(read_csv_text("a,b\n1,2\n"; schema = three), (a = [1], b = [2], c = Union{Missing, Int}[missing]))
-    @test_throws PolarsError read_csv_text("a,b\n1,2\n"; schema = three, allow_missing_columns = false)
-    @test_throws PolarsError read_csv_text("1,2\n"; schema = three, has_header = false)
-    @test isequal(
-        read_csv_text("1,2\n"; schema = three, has_header = false, allow_missing_columns = true),
-        read_csv_text("a,b\n1,2\n"; schema = three)
-    )
+    for (text, has_header) in (("a,b\n1,2\n", true), ("1,2\n", false))
+        @test_throws "missing_columns = :insert" read_csv_text(text; has_header, schema = three)
+        check_columns(read_csv_text(text; has_header, schema = three, missing_columns = :insert), (a = [1], b = [2], c = Union{Missing, Int}[missing]))
+    end
+    # The columns are found by their names, if there is a header.
+    swapped = ["b" => String, "a" => Int]
+    check_columns(read_csv_text("a,b\n1,2\n"; schema = swapped), (b = ["2"], a = [1]))
+    check_columns(read_csv_text("1,2\n"; schema = swapped, has_header = false), (b = ["1"], a = [2]))
+    @test_throws "extra_columns = :ignore" read_csv_text("a,b\n1,2\n"; schema = ["b" => Int])
+    check_columns(read_csv_text("a,b\n1,2\n"; schema = ["b" => Int], extra_columns = "ignore"), (b = [2],))
     # A `Dict` has no order, and its names would end up at other columns.
     @test_throws ArgumentError read_csv_text("a,b\n1,2\n"; schema = Dict("a" => String, "b" => String))
     check_columns(read_csv_text("a\n1\n"; schema = Dict("a" => String)), (a = ["1"],))
     # the types and names are taken as they are
-    lf = scan_csv(csv_file("a,b\n1,2\n"); schema = [:x => Float64, :y => String])
+    lf = scan_csv(csv_file("a,b\n1,2\n"); schema = [:x => Float64, :y => String], has_header = false, skip_rows = 1)
     @test collect(collect(lf)["x"]) == [1.0] && collect(collect(lf)["y"]) == ["2"]
     @test names(collect(lf)) == ["x", "y"]
     # py-polars: io/test_csv.py::test_infer_schema_false
@@ -347,7 +349,7 @@ end
     @test isequal(read_csv(path; decimal_comma = true, separator = ';'), df)
     # py-polars: io/test_csv.py::test_different_eol_char
     df = read_csv_text("a,1,10;b,2,20;c,3,30"; eol_char = ';', has_header = false)
-    check_columns(df, (column_1 = ["a", "b", "c"], column_2 = [1, 2, 3], column_3 = [10, 20, 30]))
+    check_columns(df, (column_0 = ["a", "b", "c"], column_1 = [1, 2, 3], column_2 = [10, 20, 30]))
     # py-polars: io/test_csv.py::test_csv_skip_lines
     text = "Header line \"1\" -> quote count 2\nHeader line \"2\"\" -> quote count 3\n" *
         "Header line \"3\" -> quote count 2 => Total 7 quotes ERROR\n" *
@@ -413,11 +415,12 @@ end
     @test_throws "use `read_csv`" scan_csv(path; encoding = "latin1")
 end
 
-@testset "read_csv: the order of `columns` doesn't matter" begin # as in Python
+@testset "read_csv: the columns are in the order of `columns`" begin
     data() = IOBuffer("a,b,c\n1,2,3\n")
-    for columns in (["c", "a"], [:c, "a"], [2, 0], [-1, "a"], ["^[ac]\$"])
-        @test read_csv(data(); columns) == DataFrame((; a = [1], c = [3]))
+    for columns in (["c", "a"], [:c, "a"], [2, 0], [-1, "a"])
+        @test read_csv(data(); columns) == DataFrame((; c = [3], a = [1]))
     end
+    @test names(read_csv(data(); columns = ["^[ac]\$"])) == ["a", "c"]
     @test names(read_csv(data(); columns = [col("c"), col("a") |> alias("x")])) == ["c", "x"]
     @test_throws PolarsError read_csv(data(); columns = ["c", "z"])
 end

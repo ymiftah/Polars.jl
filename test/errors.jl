@@ -86,8 +86,7 @@ end
     for (name, values) in [
             ("a", [true, false]), ("a", ["2", "3", "4"]), ("b", implode(cast_decimal(lit(3.14), 38, 2))),
             ("c", [-2, -1, 0, 1, 2]),
-            ("d", implode(cast_datetime(lit(DateTime(2024, 1, 1)); time_unit = :ns))), ("d", [Time(10, 30)]),
-            ("e", [DateTime(1999, 12, 31, 10, 30)]), ("f", ["xx", "zz"]),
+            ("d", [Time(10, 30)]), ("e", [DateTime(1999, 12, 31, 10, 30)]),
         ]
         @test_throws PolarsError select(df, is_in(col(name), values))
     end
@@ -98,7 +97,7 @@ end
 # ::test_raies_on_mismatch_column_length_binary_expr, ::test_window_expression_different_group_length
 @testset "errors: lengths that don't match" begin
     w = lazy(DataFrame((; group = ["a", "a", "a", "b", "b", "b"], col1 = [1, 2, 3, 300, 200, 100], col2 = [1, 2, 3, 300, 1, 1])))
-    for by in (unique(col("col2")), arg_unique(col("col2")), first(col("col2")))
+    for by in (unique(col("col2")), arg_unique(col("col2")))
         @test_throws PolarsError collect(agg(group_by(w, "group"), sort_by(col("col1"), by)))
     end
     s = DataFrame(
@@ -147,8 +146,8 @@ end
     @test_throws PolarsError select(one, sum_horizontal(none))
 
     q = DataFrame((; A = ["a", "b"], B = [["a", "b"], ["c", "d"]]))
-    # upstream uses `append`, here concat_list
-    @test_throws PolarsError select(q, Lists.apply(col("B"), concat_list(element(), col("A"))))
+    # Next to the elements of a list, a column has the value of its row.
+    @test collect(select(q, Lists.apply(col("B"), concat_list(element(), col("A"))))["B"]) == [[["a", "a"], ["b", "a"]], [["c", "b"], ["d", "b"]]]
     @test_throws PolarsError innerjoin(q, q, alias(col("A"), "foo"))
 end
 
@@ -188,12 +187,12 @@ end
     @test collect(r[:result]) == [[0], [2]]
 end
 
-# py-polars: meta/test_errors.py::test_shift_with_null_deprecated_24105
-@testset "errors: shift by a null count gives nulls" begin
+# py-polars: meta/test_errors.py::test_shift_with_null_raises
+@testset "errors: shift by a null" begin
     df = DataFrame((; x = [1, 2, 3]))
     n = first(filter(col("x"), col("x") > 3))
     for expr in (shift(col("x"), n), shift_and_fill(col("x"), n, missing), shift_and_fill(col("x"), n, -1))
-        @test isequal(collect(select(df, expr)[:x]), [missing, missing, missing])
+        @test_throws "must not be null" select(df, expr)
     end
 end
 

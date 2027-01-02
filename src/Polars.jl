@@ -142,15 +142,15 @@ const _NAMES_IN_JULIA = (
     "cast_options=pl.ScanCastOptions(datetime_cast='nanosecond-downcast')" => "`cast_policy = CastPolicy(datetime_nanoseconds_downcast = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(datetime_cast='convert-timezone')" => "`cast_policy = CastPolicy(datetime_convert_timezone = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(integer_cast='allow-float')" => "`cast_policy = CastPolicy(integer_to_float_cast = true)` to `scan_parquet`",
-    "pass extra_columns='ignore' in scan options" => "pass `allow_extra_columns = true` to `scan_parquet`",
+    "extra_columns='ignore'" => "extra_columns = :ignore", "missing_columns='insert'" => "missing_columns = :insert",
     "cast_options=pl.ScanCastOptions(integer_cast='upcast')" => "`cast_policy = CastPolicy(integer_upcast = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(float_cast='downcast')" => "`cast_policy = CastPolicy(float_downcast = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(float_cast='upcast')" => "`cast_policy = CastPolicy(float_upcast = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(categorical_to_string='allow')" => "`cast_policy = CastPolicy(categorical_to_string = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(missing_struct_fields='insert')" => "`cast_policy = CastPolicy(missing_struct_fields_raise = false)` to `scan_parquet`",
-    "`missing_columns='insert'`" => "`allow_missing_columns = true`",
-    "strict=False" => "strict = false", "pl.Expr.cast()" => "`cast`", "`dt.combine`" => "`Dt.combine`",
-    "Use pl.list(expr)" => "Use concat_list(expr)", "`str.join` or `list.join`" => "`Strings.join` or `Lists.join`",
+    "strict=False" => "strict = false", "use_statistics=False" => "use_statistics = false", "pl.Expr.cast()" => "`cast`",
+    "Use pl.list(expr)" => "Use concat_list(expr)", "`.cast(" => "`cast(", "`.cat.to(Categorical)`" => "`Categoricals.to()`", "`.cat." => "`Categoricals.", "`Expr.map." => "`Maps.",
+    "`str." => "`Strings.", "`dt." => "`Dt.", "`list." => "`Lists.", "`arr." => "`Arrays.", "`map." => "`Maps.",
 )
 _in_julia(message::String) = replace(message, _NAMES_IN_JULIA...)
 

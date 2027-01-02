@@ -127,6 +127,6 @@ end
 
 # Text in quotes, and the other single values as `print` writes them: a date as 2020-01-01.
 _glimpse_value(io::IO, value) = print(io, value)
-_glimpse_value(io::IO, value::Union{AbstractString, AbstractVector, NamedTuple}) = _print_cell(io, value)
+_glimpse_value(io::IO, value::Union{AbstractString, _NestedCell}) = _print_cell(io, value)
 
 export glimpse

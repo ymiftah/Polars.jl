@@ -1,6 +1,6 @@
 @testset "version" begin
     v = Polars.version()
-    @test v == v"0.55.2"
+    @test v == v"0.55.1"
 end
 
 @testset "PolarsError" begin

@@ -69,6 +69,11 @@ end
 _check_local(path, writer, instead) =
     occursin("://", path) && error("$writer writes local files$instead")
 
+"""Whether columns that a file lacks are filled with nulls: `missing_columns` of a scan."""
+_inserts_missing(policy::OptionName) = _enum_lookup(Symbol(policy), "missing_columns", :raise => false, :insert => true)
+"""Whether columns that only a later file has are left out: `extra_columns` of a scan."""
+_ignores_extra(policy::OptionName) = _enum_lookup(Symbol(policy), "extra_columns", :raise => false, :ignore => true)
+
 """The columns to read, by name or, counting from 0, by position."""
 _only_columns(lf::LazyFrame, ::Nothing) = lf
 _only_columns(lf::LazyFrame, column) = _only_columns(lf, [column])

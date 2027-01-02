@@ -203,7 +203,7 @@ min_horizontal(df::DataFrame) = _select_column(df, min_horizontal(Selectors.all(
 sum_horizontal(df::DataFrame; options...) = _select_column(df, sum_horizontal(Selectors.all(); options...) |> alias("sum"))
 mean_horizontal(df::DataFrame; options...) = _select_column(df, mean_horizontal(Selectors.all(); options...) |> alias("mean"))
 
-export to_dicts, rows_by_key, to_struct, insert_column, replace_column, clear, equals, hash_rows, chunk_lengths, n_chunks
+export rechunk, to_dicts, rows_by_key, to_struct, insert_column, replace_column, clear, equals, hash_rows, chunk_lengths, n_chunks
 
 """
     align_frames(frames...; on, how::Symbol=:full, select=nothing, descending=false)::Vector

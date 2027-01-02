@@ -62,12 +62,12 @@ pub unsafe extern "C" fn polars_dataframe_write_csv(
 const CSV_WRITER_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 /// Scans the CSV files at `n_paths` paths. If `n_paths` is 0, the contents of one file are at `data`.
-/// `schema_overrides` is a frame whose columns have the types to use for the columns of these names.
-/// `n_new_columns` names replace those of the first columns. `null_values` take the place of `null_value`: those of all columns, or with as many `null_value_columns`, one for
-/// each of these. `schema` is an empty frame with the names and types of all columns.
+/// `null_values` take the place of `null_value`: those of all columns, or with as many `null_value_columns`, one for
+/// each of these. `schema` is an empty frame with the names and types of all columns, and `schema_overrides` one with those
+/// to change, whose names don't matter with `overrides_by_position`. `n_new_columns` names replace those of the first columns.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
+pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_schema(
     paths: *const *const u8,
     path_lens: *const usize,
     n_paths: usize,
@@ -83,43 +83,41 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
     comment_prefix: *const u8,
     comment_prefix_len: usize,
     skip_rows: usize,
-    skip_rows_after_header: usize,
-    null_value: *const u8,
-    null_value_len: usize,
-    missing_is_null: bool,
-    truncate_ragged_lines: bool,
-    try_parse_dates: bool,
-    infer_schema_length: *const usize,
-    ignore_errors: bool,
-    low_memory: bool,
-    rechunk: bool,
-    cache: bool,
-    glob: bool,
-    include_file_paths: *const u8,
-    include_file_paths_len: usize,
-    allow_missing_columns: bool,
-    schema_overrides: *const polars_dataframe_t,
-    new_columns: *const *const u8,
-    new_column_lens: *const usize,
-    n_new_columns: usize,
-    encoding: polars_csv_encoding_t,
     skip_lines: usize,
+    skip_rows_after_header: usize,
     eol_char: u8,
     decimal_comma: bool,
-    raise_if_empty: bool,
+    null_value: *const u8,
+    null_value_len: usize,
     null_values: *const *const u8,
     null_value_lens: *const usize,
     n_null_values: usize,
     null_value_columns: *const *const u8,
     null_value_column_lens: *const usize,
     n_null_value_columns: usize,
+    empty_string_is_null: bool,
+    truncate_ragged_lines: bool,
+    try_parse_dates: bool,
+    infer_schema_length: *const usize,
+    infer_schema_files: usize,
+    ignore_errors: bool,
+    low_memory: bool,
+    glob: bool,
+    include_file_paths: *const u8,
+    include_file_paths_len: usize,
     schema: *const polars_dataframe_t,
+    schema_overrides: *const polars_dataframe_t,
+    overrides_by_position: bool,
+    new_columns: *const *const u8,
+    new_column_lens: *const usize,
+    n_new_columns: usize,
+    encoding: polars_csv_encoding_t,
+    raise_if_empty: bool,
+    ignore_extra_columns: bool,
+    insert_missing_columns: bool,
     cloud_options: *const polars_cloud_options_t,
     out: *mut *mut polars_lazy_frame_t,
 ) -> *const polars_error_t {
-    // See the matching comment on `scan_parquet` above: `reader.finish()` is
-    // also purely lazy DSL node construction (no file content is read yet), but is guarded as
-    // defense-in-depth the same way.
     guard_error(|| {
         let row_index_name = read_opt_str(row_index_name, row_index_name_len)?;
         let comment_prefix = read_opt_str(comment_prefix, comment_prefix_len)?;
@@ -140,6 +138,9 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
             null_value.map(NullValues::AllColumnsSingle)
         };
         let include_file_paths = read_opt_str(include_file_paths, include_file_paths_len)?;
+        let Some(infer_schema_files) = NonZeroUsize::new(infer_schema_files) else {
+            return Err("infer_schema_files must be positive".into());
+        };
         let (sources, cloud_options) =
             read_sources(paths, path_lens, n_paths, data, datalen, cloud_options)?;
 
@@ -155,37 +156,47 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_csv_with_format(
             .with_comment_prefix(comment_prefix)
             .with_skip_rows(skip_rows)
             .with_skip_lines(skip_lines)
+            .with_skip_rows_after_header(skip_rows_after_header)
             .with_eol_char(eol_char)
             .with_decimal_comma(decimal_comma)
-            .with_raise_if_empty(raise_if_empty)
-            .with_schema(read_schema(schema))
-            .with_skip_rows_after_header(skip_rows_after_header)
             .with_null_values(null_values)
-            .with_missing_is_null(missing_is_null)
+            .with_missing_is_null(empty_string_is_null)
             .with_truncate_ragged_lines(truncate_ragged_lines)
             .with_try_parse_dates(try_parse_dates)
             .with_infer_schema_length(infer_schema_length.as_ref().copied())
+            .with_infer_schema_files(infer_schema_files)
             .with_ignore_errors(ignore_errors)
             .with_low_memory(low_memory)
-            .with_rechunk(rechunk)
-            .with_cache(cache)
             .with_glob(glob)
             .with_include_file_paths(include_file_paths)
-            .with_missing_columns_policy(Some(if allow_missing_columns {
+            .with_schema(read_schema(schema))
+            .with_encoding(encoding.to_csv_encoding())
+            .with_raise_if_empty(raise_if_empty)
+            .with_extra_columns_policy(if ignore_extra_columns {
+                ExtraColumnsPolicy::Ignore
+            } else {
+                ExtraColumnsPolicy::Raise
+            })
+            .with_missing_columns_policy(Some(if insert_missing_columns {
                 MissingColumnsPolicy::Insert
             } else {
                 MissingColumnsPolicy::Raise
             }))
-            .with_dtype_overwrite(read_schema(schema_overrides))
-            .with_encoding(encoding.to_csv_encoding())
             .with_cloud_options(cloud_options);
-        if !new_columns.is_null() {
+        let overrides = read_schema(schema_overrides);
+        reader = if overrides_by_position {
+            reader.with_dtype_overwrite_by_position(
+                overrides.map(|types| Arc::new(types.iter_values().cloned().collect())),
+            )
+        } else {
+            reader.with_dtype_overwrite(overrides)
+        };
+        if n_new_columns > 0 {
             let names = read_names(new_columns, new_column_lens, n_new_columns)?;
             reader = reader.with_column_names_overwrite(names.into_iter().collect());
         }
 
-        let lf = reader.finish()?;
-        *out = make_lazy_frame(lf);
+        *out = make_lazy_frame(reader.finish()?);
         Ok(())
     })
 }

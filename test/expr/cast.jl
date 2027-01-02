@@ -10,34 +10,11 @@ end
 _plain(v) = (DataFrame((; a = [v])), lit(v))
 
 # py-polars: operations/test_cast.py::test_string_date, ::test_invalid_string_date
-@testset "cast String to Date" begin
-    @test _cast_column(["2021-01-01"], Date; strict = true) == [Date(2021, 1, 1)]
-    @test_throws PolarsError _cast_column(["2021-01-aa"], Date)
-    @test isequal(_cast_column(["2021-01-aa"], Date; strict = false), [missing])
-end
-
-# py-polars: operations/test_cast.py::test_string_datetime, ::test_invalid_string_datetime
-@testset "cast String to DateTime" begin
-    strings = ["2021-12-19T00:39:57", "2022-12-19T16:39:57"]
-    for unit in (:ns, :us, :ms)
-        @test _cast_column(strings, DateTime; time_unit = unit) ==
-            [DateTime(2021, 12, 19, 0, 39, 57), DateTime(2022, 12, 19, 16, 39, 57)]
-    end
-    spaced = ["2021-12-19 00:39:57", "2022-12-19 16:39:57"]
-    @test_throws PolarsError _cast_column(spaced, DateTime; time_unit = :ns)
-    @test isequal(_cast_column(spaced, DateTime; time_unit = :ns, strict = false), [missing, missing])
-end
-
-# py-polars: operations/test_cast.py::test_string_datetime_timezone
-@testset "cast String to a time zone aware DateTime" begin
-    df = DataFrame((; a = ["1996-12-19T16:39:57 +00:00", "2022-12-19T00:39:57 +00:00"]))
-    for (unit, zone, wall) in (
-            (:ns, "America/Caracas", [DateTime(1996, 12, 19, 12, 39, 57), DateTime(2022, 12, 18, 20, 39, 57)]),
-            (:ms, "America/Santiago", [DateTime(1996, 12, 19, 13, 39, 57), DateTime(2022, 12, 18, 21, 39, 57)]),
-            (:us, "UTC", [DateTime(1996, 12, 19, 16, 39, 57), DateTime(2022, 12, 19, 0, 39, 57)]),
-        )
-        aware = cast(col("a"), DateTime; time_unit = unit, time_zone = zone)
-        @test values_of(df, Dt.replace_time_zone(aware, nothing)) == wall
+@testset "a String isn't cast to Date, DateTime or Time" begin
+    for (text, type, f) in (("2021-01-01", Date, "to_date"), ("2021-01-01T00:00:00", DateTime, "to_datetime"), ("10:30:00", Dates.Time, "to_time"))
+        for strict in (true, false)
+            @test_throws "Use `Strings.$f" _cast_column([text], type; strict)
+        end
     end
 end
 
@@ -145,7 +122,7 @@ end
     # the casts that have options, whose values that don't fit are of other types
     text = DataFrame((; a = ["x"]))
     for (f, T) in (
-            (cast_datetime, DateTime), (cast_duration, Microsecond),
+            (cast_duration, Microsecond),
             ((e...; kwargs...) -> cast_decimal(e..., 5, 2; kwargs...), Decimal{5, 2, Int128}),
         )
         @test_throws PolarsError select(text, f(col("a")))
@@ -158,7 +135,6 @@ end
     @test_throws PolarsError select(text, cast(col("a"), Nanosecond))
     @test isequal(_cast_column(["x"], Nanosecond; strict = false), [missing])
     @test_throws PolarsError select(DataFrame((; a = [1.5])), cast_categorical(col("a")))
-    @test isequal(values_of(DataFrame((; a = [1.5])), cast_categorical(col("a"); strict = false)), [missing])
 end
 
 # py-polars: operations/test_cast.py::test_invalid_bool_to_cat

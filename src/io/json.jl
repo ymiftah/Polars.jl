@@ -44,7 +44,6 @@ end
                 infer_schema_length::Union{Nothing,Integer}=100,
                 ignore_errors::Bool=false,
                 low_memory::Bool=false,
-                rechunk::Bool=false,
                 include_file_paths::Union{Nothing,AbstractString}=nothing,
                 schema=nothing,
                 schema_overrides=nothing,
@@ -62,7 +61,6 @@ other into the same frame.
   whole file, which is slow).
 - `ignore_errors`: turn a per-row schema mismatch into `null` instead of raising.
 - `low_memory`: reduce memory usage at the expense of performance.
-- `rechunk`: rechunk each file's columns into contiguous memory after reading.
 - `include_file_paths`: if given, adds a column with this name containing each row's source path.
 - `schema`: the names and types of all columns, in their order, as in
   `["id" => Int64, "name" => String]`. Nothing is inferred then, and a field that isn't among them is
@@ -82,7 +80,6 @@ function scan_ndjson(
         infer_schema_length::Union{Nothing, Integer} = 100,
         ignore_errors::Bool = false,
         low_memory::Bool = false,
-        rechunk::Bool = false,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         schema::SchemaOption = nothing,
         schema_overrides::SchemaOption = nothing,
@@ -94,7 +91,7 @@ function scan_ndjson(
     out = _with_cloud_options(storage_options) do cloud_options
         polars_lazy_frame_scan_ndjson_with_options(
             _sources(source)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, Nullable(infer_schema_length),
-            ignore_errors, low_memory, rechunk, _str(include_file_paths)..., something(schema, C_NULL),
+            ignore_errors, low_memory, false, _str(include_file_paths)..., something(schema, C_NULL),
             something(overrides, C_NULL), cloud_options
         )
     end

@@ -45,10 +45,10 @@ end
         @test_throws PolarsError read_ndjson(path)
     end
 
-    @testset "low_memory / rechunk accepted without error" begin
+    @testset "low_memory accepted without error" begin
         path = joinpath(dir, "flags.jsonl")
         write_ndjson(path, DataFrame((; a = [1, 2, 3])))
-        df = read_ndjson(path; low_memory = true, rechunk = true)
+        df = read_ndjson(path; low_memory = true)
         @test collect(df[:a]) == [1, 2, 3]
     end
 

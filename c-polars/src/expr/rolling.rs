@@ -215,25 +215,22 @@ try_expr_fn!(
     }
 );
 
-/// The options of `rolling_corr` and `rolling_cov`.
-fn read_rolling_cov_options(window_size: usize, min_samples: usize, ddof: u8) -> RollingCovOptions {
-    RollingCovOptions {
-        window_size: row_count(window_size),
-        min_samples: row_count(min_samples),
-        ddof: Some(ddof),
-    }
-}
-
 macro_rules! gen_rolling_cov {
-    ($n:ident, $f:path) => {
-        expr_fn!($n(a: Expr, b: Expr, window_size: usize, min_samples: usize, ddof: u8) => {
-            $f(a, b, read_rolling_cov_options(window_size, min_samples, ddof))
+    ($n:ident, $f:path, |$ddof:ident| $value:expr) => {
+        expr_fn!($n(a: Expr, b: Expr, window_size: usize, min_samples: usize, $ddof: u8) => {
+            let options = RollingCovOptions {
+                window_size: row_count(window_size),
+                min_samples: row_count(min_samples),
+                ddof: $value,
+            };
+            $f(a, b, options)
         });
     };
 }
 
-gen_rolling_cov!(polars_expr_rolling_corr, rolling_corr);
-gen_rolling_cov!(polars_expr_rolling_cov, rolling_cov);
+// A correlation has no use for `ddof` anymore, which polars used to ignore.
+gen_rolling_cov!(polars_expr_rolling_corr, rolling_corr, |_ddof| None);
+gen_rolling_cov!(polars_expr_rolling_cov, rolling_cov, |ddof| Some(ddof));
 
 c_enum! {
     pub enum polars_rolling_rank_method_t => RollingRankMethod, fn to_rolling_rank_method {

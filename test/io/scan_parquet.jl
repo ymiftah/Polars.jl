@@ -68,38 +68,38 @@ end
         @test length(unique(Vector(df[:src_path]))) == 2
     end
 
-    @testset "rechunk / cache / glob / low_memory / use_statistics" begin
-        flags = (; rechunk = true, cache = false, low_memory = true, use_statistics = false)
+    @testset "cache / glob / low_memory / use_statistics" begin
+        flags = (; cache = false, low_memory = true, use_statistics = false)
         @test read_parquet(dir; glob = false, flags...) == read_parquet(dir)
         # without `glob`, a pattern is the name of a file
         pattern = joinpath(dir, "*", "*.parquet")
         @test_throws PolarsError collect(scan_parquet(pattern; glob = false))
     end
 
-    @testset "allow_missing_columns" begin
+    @testset "missing_columns" begin
         multi = mkpath(joinpath(mktempdir(), "multi"))
         write_parquet(joinpath(multi, "f1.parquet"), DataFrame((; x = [1, 2], y = [3, 4])))
         write_parquet(joinpath(multi, "f2.parquet"), DataFrame((; x = [5, 6])))
         @test_throws Exception collect(scan_parquet(joinpath(multi, "*.parquet")))
-        df = read_parquet(joinpath(multi, "*.parquet"); allow_missing_columns = true)
+        df = read_parquet(joinpath(multi, "*.parquet"); missing_columns = :insert)
         @test size(df) == (4, 2)
         # missing column in f2 is filled with nulls
         @test isequal(sort(df, col("x"))[:y], [3, 4, missing, missing])
     end
 
-    @testset "allow_missing_columns doesn't also cover extra columns; allow_extra_columns does" begin
-        # allow_missing_columns only covers files *missing* a column present in the reference
+    @testset "missing_columns doesn't also cover extra columns; extra_columns does" begin
+        # missing_columns only covers files *missing* a column present in the reference
         # schema (whichever file is scanned first) -- it does not cover files with an *extra*
-        # column beyond the reference schema, which is the separate `allow_extra_columns` policy
+        # column beyond the reference schema, which is the separate `extra_columns` policy
         # tested below.
         multi = mkpath(joinpath(mktempdir(), "extra"))
         write_parquet(joinpath(multi, "f1.parquet"), DataFrame((; x = [1, 2])))  # reference: 1 col
         write_parquet(joinpath(multi, "f2.parquet"), DataFrame((; x = [3, 4], y = [5, 6])))  # extra col
         glob = joinpath(multi, "*.parquet")
-        @test_throws Exception collect(scan_parquet(glob; allow_missing_columns = true))
+        @test_throws Exception collect(scan_parquet(glob; missing_columns = :insert))
         @test_throws Exception collect(scan_parquet(glob)) # default: neither policy relaxed
 
-        df = read_parquet(glob; allow_extra_columns = true)
+        df = read_parquet(glob; extra_columns = :ignore)
         @test size(df) == (4, 1)
         @test Polars.names(df) == ["x"]
         @test sort(collect(df[:x])) == [1, 2, 3, 4] # f2's extra `y` column silently dropped
@@ -349,10 +349,10 @@ end
     @test rows(x == 4) == [4.0, 4.0]
     @test total(x == 2) == [2.0]
     @test rows(x == 5) == [5.0, 5.0]
-    @test rows(is_in(x, [5])) == [5.0, 5.0]
-    @test total(is_in(x, [5])) == [10.0]
-    @test total(is_in(x, [1, 2, 3])) == [9.0]
-    @test length(rows(is_in(x, [1, 2, 3, 4, 5]))) == 8
+    @test rows(is_in(x, [5.0])) == [5.0, 5.0]
+    @test total(is_in(x, [5.0])) == [10.0]
+    @test total(is_in(x, [1.0, 2, 3])) == [9.0]
+    @test length(rows(is_in(x, [1.0, 2, 3, 4, 5]))) == 8
 
     path = _scan_file(DataFrame((; code = [300964, 300972, 500_000, 26])); statistics = true)
     out = collect(filter(scan_parquet(path), is_in(fld(col("code"), 100_000), [0, 3])))
@@ -373,7 +373,7 @@ end
         DataFrame((; a = [1], b = [10])), DataFrame((; b = [11], a = [2])),
         DataFrame((; x = [3], a = [3], y = [3], b = [12])),
     )
-    lf = scan_parquet(dir; allow_extra_columns = true)
+    lf = scan_parquet(dir; extra_columns = :ignore)
     @test _scan_values(collect(select(lf, col("a")))) == ([1, 2, 3],)
     @test _scan_values(collect(select(with_row_index(lf), col("a")))) == ([1, 2, 3],)
     out = collect(select(lf, col("b"), col("a")))
@@ -394,24 +394,24 @@ end
     a = select(DataFrame((; a = [1], b = [1])), cast(col("a"), Int32), cast(col("b"), UInt8))
     b = select(a, col("a"), cast(col("b"), UInt64))
     dir = _scan_files(a, b)
-    for allow_missing_columns in (false, true)
-        out = collect(select(scan_parquet(dir; allow_missing_columns), col("a")))
+    for missing_columns in (:raise, :insert)
+        out = collect(select(scan_parquet(dir; missing_columns), col("a")))
         @test _scan_values(out) == ([1, 1],) && Polars.schema(out).types == (Int32,)
     end
 end
 
 # py-polars: io/test_parquet.py::test_allow_missing_columns,
 # ::test_scan_parquet_filter_statistics_load_missing_column_21391
-@testset "scan_parquet allow_missing_columns: strategies, engines, projections" begin
+@testset "scan_parquet missing_columns: strategies, engines, projections" begin
     dir = _scan_files(DataFrame((; a = [1], b = [1])), DataFrame((; a = [2])))
     full = ([1, 2], [1, missing])
     for parallel in (:columns, :row_groups, :none), engine in (:default, :streaming),
             (projection, expected) in ((col("*"), full), (col("b"), full[2:2]))
 
         @test_throws PolarsError collect(select(scan_parquet(dir; parallel), projection); engine)
-        out = collect(select(scan_parquet(dir; parallel, allow_missing_columns = true), projection); engine)
+        out = collect(select(scan_parquet(dir; parallel, missing_columns = :insert), projection); engine)
         @test isequal(_scan_values(out), expected)
-        read = select(read_parquet(dir; parallel, allow_missing_columns = true), projection)
+        read = select(read_parquet(dir; parallel, missing_columns = :insert), projection)
         @test isequal(_scan_values(read), expected)
     end
     @test_throws PolarsError read_parquet(dir)
@@ -419,7 +419,7 @@ end
     dir = mktempdir()
     write_parquet(joinpath(dir, "0.parquet"), DataFrame((; x = [1], y = [1])))
     write_parquet(joinpath(dir, "1.parquet"), DataFrame((; x = [2])))
-    out = collect(filter(scan_parquet(dir; allow_missing_columns = true), col("y") == 1))
+    out = collect(filter(scan_parquet(dir; missing_columns = :insert), col("y") == 1))
     @test _scan_values(out) == ([1], [1])
 end
 

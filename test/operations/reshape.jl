@@ -94,14 +94,13 @@ end
     listed = agg(group_by(lazy(listed_base), "g"), Polars.implode(col("x"))) |> collect
     @test_throws PolarsError transpose(listed)
 
-    # empty frame (0 rows, non-zero columns): errors rather than producing an empty result
+    # no rows, or no columns
     df = DataFrame((; a = [1, 2, 3], b = [10, 20, 30]))
     empty_df = filter(df, col("a") .> 999)
     @test size(empty_df) == (0, 2)
-    @test_throws PolarsError transpose(empty_df)
-
-    # truly empty (0 rows, 0 columns) frame also errors
-    @test_throws PolarsError transpose(DataFrame(NamedTuple()))
+    @test size(transpose(empty_df)) == (2, 0)
+    @test transpose(empty_df; include_header = true)["column"] == ["a", "b"]
+    @test size(transpose(DataFrame(NamedTuple()))) == (0, 0)
 end
 
 @testset "element" begin

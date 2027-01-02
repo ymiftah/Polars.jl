@@ -268,8 +268,9 @@ end
     # The codes are those of the global categories here, so the invalid ones are chosen far out.
     code = only(values_of(_cat_frame(:a; a = ["test"]), to_physical(col("a"))))
     codes = Int64[code, 3_000_000_000, 4_000_000_000, 4_100_000_000]
-    @test_throws PolarsError select(DataFrame((; a = codes)), cast_categorical(col("a")))
-    out = select(DataFrame((; a = codes)), cast_categorical(col("a"); strict = false))
+    @test_throws "use `Categoricals.to()`" select(DataFrame((; a = codes)), cast_categorical(col("a")))
+    @test_throws PolarsError select(DataFrame((; a = codes)), col("a") |> Categoricals.to())
+    out = select(DataFrame((; a = codes)), col("a") |> Categoricals.to(; strict = false))
     @test isequal(_cat_col(out, "a"), ["test", missing, missing, missing])
     @test values_of(out, null_count(col("a"))) == [3]
     @test _cat_names(out) == ["a"]
@@ -489,7 +490,7 @@ end
     vals = ["foo", "bar", missing, "moo", "bar", "moo", "foo", missing]
     df = _cat_frame(:x; x = vals)
     codes = values_of(df, to_physical(col("x")))
-    @test isequal(codes, values_of(df, cast(col("x"), UInt32)))
+    @test isequal(codes, values_of(df, Categoricals.physical(col("x"))))
     @test isequal(codes[[2, 4, 7, 3]], [codes[5], codes[6], codes[1], missing])
     @test allunique(codes[[1, 2, 4]])
     @test isequal(values_of(df, cast(col("x"), String)), vals)
@@ -502,7 +503,8 @@ end
     df = _cat_frame(:a; a = values)
     codes = values_of(df, to_physical(col("a")))
     @test eltype(codes) == Union{Missing, UInt32}
-    @test isequal(codes, values_of(df, cast(col("a"), UInt32)))
+    @test isequal(codes, values_of(df, Categoricals.physical(col("a"))))
+    @test_throws "use `Categoricals.physical()`" select(df, cast(col("a"), UInt32))
     @test codes[1] == codes[3] && allunique(codes[[1, 2, 4]]) && ismissing(codes[5])
     df = _enum_frame([1, 0, 1, 2, missing], ["barfoo", "foobar", "x"]; name = "a")
     @test isequal(_cat_col(df, "a"), values)

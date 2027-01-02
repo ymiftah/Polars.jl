@@ -10,10 +10,10 @@
 end
 
 # py-polars: operations/namespaces/string/test_pad.py::test_str_zfill_unicode_not_respected
-@testset "Strings.zfill: byte-based width (not character count), and null passthrough" begin
+@testset "Strings.zfill: the width is in characters, and null passthrough" begin
     df = DataFrame((; a = Union{Missing, String}["Café", "345", "東京", missing]))
     r = select(df, alias(Strings.zfill(col("a"), lit(6)), "z"))
-    @test isequal(collect(r[:z]), ["0Café", "000345", "東京", missing])
+    @test isequal(collect(r[:z]), ["00Café", "000345", "0000東京", missing])
 end
 
 @testset "Strings.to_datetime: an unknown time_unit raises" begin
@@ -983,8 +983,8 @@ end
     @test isequal(run(Strings.find_many(v, ["content", "tent", "onte"])), [[4], [], missing])
     df = DataFrame((; values = ["discontent", "rhapsody", "éa"], patterns = [["disco", "onte"], ["rhap", "ody"], ["a"]]))
     @test run(Strings.extract_many(v, col("patterns"))) == [["disco"], ["rhap", "ody"], ["a"]]
-    # in bytes, as in polars
-    @test run(Strings.find_many(v, col("patterns"))) == [[0], [0, 5], [2]]
+    # in characters, not in bytes
+    @test run(Strings.find_many(v, col("patterns"))) == [[0], [0, 5], [1]]
     # ::test_find_many_raises, ::test_extract_many_raises
     for f in (Strings.find_many, Strings.extract_many)
         @test_throws PolarsError run(f(v, patterns; leftmost = true, overlapping = true))
@@ -1064,9 +1064,9 @@ end
     @test_throws PolarsError f(col("t") |> Strings.split("[0-"; literal = false))
     @test isequal(f(col("t") |> Strings.split("[0-"; literal = false, strict = false)), [missing, missing, missing])
     @test isequal(f(col("t") |> Strings.split_exact("-", 1; inclusive = true))[2], (field_0 = "Aé-", field_1 = "2"))
-    @test isequal(f(col("t") |> Strings.find("[0-9]")), [1, 4, missing])
+    @test isequal(f(col("t") |> Strings.find("[0-9]")), [1, 3, missing])
     @test isequal(f(col("t") |> Strings.find("[0-9]"; literal = true)), [missing, missing, missing])
-    @test isequal(f(col("t") |> Strings.find("-"; literal = true)), [missing, 3, missing])
+    @test isequal(f(col("t") |> Strings.find("-"; literal = true)), [missing, 2, missing])
     @test isequal(f(col("t") |> Strings.find("[0-"; strict = false)), [missing, missing, missing])
     text = "a.b*c[1]\$#&-~ x\\+?(){}^|"
     @test values_of(DataFrame((; t = [text])), col("t") |> Strings.contains("^" * escape_regex(text) * "\$")) == [true]

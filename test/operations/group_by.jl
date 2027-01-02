@@ -301,8 +301,6 @@ end
     for (f, x, s) in (
             (min, [1, 2, 5, 6], ["p", "q", missing, "u"]),
             (max, [1, 4, 5, 6], ["r", "s", missing, "u"]),
-            (mean, [1.0, 3.0, 5.0, 6.0], [missing, missing, missing, missing]),
-            (median, [1.0, 3.0, 5.0, 6.0], [missing, missing, missing, missing]),
             (n_unique, [2, 2, 1, 1], [2, 2, 1, 1]),
         )
         out = f(gb)
@@ -311,15 +309,18 @@ end
         @test isequal(collect(out[:x]), x)
         @test isequal(collect(out[:s]), s)
     end
-    @test isequal(collect(mean(gb)[:y]), [2.25, NaN, 5.0, 6.0])
-    # a String column has no sum, as in Python
-    @test_throws PolarsError sum(gb)
+    # a String column has none of these, as in Python
+    for f in (sum, mean, median, x -> quantile(x, 0.5))
+        @test_throws PolarsError f(gb)
+    end
     numbers = group_by(select(df, "g", "x", "y"), "g"; maintain_order = true)
+    @test isequal(collect(mean(numbers)[:y]), [2.25, NaN, 5.0, 6.0])
+    @test isequal(collect(mean(numbers)[:x]), [1.0, 3.0, 5.0, 6.0]) && isequal(collect(median(numbers)[:x]), [1.0, 3.0, 5.0, 6.0])
     @test isequal(collect(sum(numbers)[:x]), [1, 6, 5, 6])
     @test isequal(collect(sum(numbers)[:y]), [4.5, NaN, 5.0, 6.0])
 
-    @test isequal(collect(quantile(gb, 0.5)[:x]), [1.0, 4.0, 5.0, 6.0])
-    @test isequal(collect(quantile(gb, 0.25; method = :linear)[:x]), [1.0, 2.5, 5.0, 6.0])
+    @test isequal(collect(quantile(numbers, 0.5)[:x]), [1.0, 4.0, 5.0, 6.0])
+    @test isequal(collect(quantile(numbers, 0.25; method = :linear)[:x]), [1.0, 2.5, 5.0, 6.0])
     @test isequal(collect(all(gb)[:x]), [[1, missing], [2, 4], [5], [6]])
 
     # `len` and `count` count rows, nulls included

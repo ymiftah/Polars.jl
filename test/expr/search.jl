@@ -126,18 +126,14 @@ end
     df = DataFrame((; a = [1, 2, 2, missing], s = ["x", "y", "y", missing]))
     run(e) = values_of(df, e)
 
-    # The values of py-polars 1.43.2: `pl.col("a").hash()`, `.hash(42)`, and `.hash(10, 20, 30, 40)`, where
-    # no two seeds can be swapped unnoticed.
+    # The values of py-polars 2.2.0: `pl.col("a").hash()`, `.hash(42)`
     @test run(col("a") |> hash_values) ==
-        [0xc311fe65a45e3a60, 0xb0eb594d6c76ac49, 0xb0eb594d6c76ac49, 0x6a4b2cdc0533e2d6]
+        [0x58156d8609e9465a, 0x2a5dc467fb232820, 0x2a5dc467fb232820, 0xbc397f68f6fcff43]
     @test run(col("a") |> hash_values(; seed = 42)) ==
-        [0x0f39b84131de58aa, 0xd2149f7fa88fd52f, 0xd2149f7fa88fd52f, 0x0eb1997148da75bd]
-    @test run(hash_values(col("a"); seed = 10, seed_1 = 20, seed_2 = 30, seed_3 = 40)) ==
-        [0x1dd438ac56b8275f, 0x7c44d0f5f7c8b5d1, 0x7c44d0f5f7c8b5d1, 0x1b33d827d3286ef0]
-    @test run(hash_values(col("s"); seed = 1, seed_1 = 2, seed_2 = 3, seed_3 = 4)) ==
-        [0xcf2cf055c5f91b1d, 0xfb89ad38364685f4, 0xfb89ad38364685f4, 0xc81fac13d1809085]
-    # A seed is any UInt64, and the others are `seed` unless given.
-    @test run(hash_values(col("a"); seed = 42)) == run(hash_values(col("a"); seed = 42, seed_1 = 42, seed_2 = 42, seed_3 = 42))
+        [0xbd2ad1557db94ac9, 0x01fbbc3000937ae1, 0x01fbbc3000937ae1, 0x17a667f347afa8f9]
+    @test run(hash_values(col("s"); seed = 1)) ==
+        [0xe106643cc86ca07b, 0xc0438d0a15b07be6, 0xc0438d0a15b07be6, 0x5df813585663579c]
+    # A seed is any UInt64.
     @test run(hash_values(col("a"); seed = typemax(UInt64))) isa Vector{UInt64}
     @test_throws InexactError hash_values(col("a"); seed = -1)
     # `Base.hash` of an expression stays what it is.

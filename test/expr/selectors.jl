@@ -321,7 +321,7 @@ end
             x -> x + col("i"), x -> x + x, x -> x * x, x -> x == x, x -> x - mean(x), x -> (x - Polars.min(x)) / std(x),
             sum, x -> std(x; ddof = 0), x -> fill_null(x, 0), fill_null(0), x -> cast(x, Float32), suffix("_x"),
             x -> over(sum(x), "b"), x -> filter(x, col("i") > 1), x -> sort(x; rev = true), sort_by("i"; rev = true),
-            x -> is_in(x, [1, 2]), x -> clip(x, 1, 2), x -> shift(x, 1), x -> rolling_mean(x, 2), x -> quantile(x, 0.5),
+            x -> is_in(cast(x, Int64), [1, 2]), x -> clip(x, 1, 2), x -> shift(x, 1), x -> rolling_mean(x, 2), x -> quantile(x, 0.5),
             x -> coalesce(x, 0), x -> when(x > 1, x, 0), lit, x -> (x > 1) | true,
         )
         @test isequal(vals(f(n)), vals(f(named)))

@@ -152,14 +152,11 @@ end
 
 # py-polars: datatypes/test_duration.py::test_duration_std_var, ::test_series_duration_std_var
 @testset "std and var of Duration columns" begin
-    r = select(_durations([1000, 5000, 3000]), suffix(std(col("td")), "_std"))
-    @test eltype(r[:td_std]) == Microsecond
-    @test collect(r[:td_std]) == [Microsecond(2000)]
-    @test_throws PolarsError select(_durations([1000, 5000, 3000]), var(col("td")))
-
-    days = _durations(86_400_000_000 .* [1, 2, 4])
-    @test collect(select(days, std(col("td")))[:td]) == [Microsecond(131_978_180_014)]
-    @test_throws PolarsError select(days, var(col("td")))
+    df = _durations([1000, 5000, 3000])
+    @test_throws PolarsError select(df, std(col("td")))
+    @test_throws PolarsError select(df, var(col("td")))
+    of_numbers = col("td") |> Dt.total_microseconds |> std |> cast(Microsecond)
+    @test values_of(df, of_numbers) == [Microsecond(2000)]
 end
 
 # py-polars: datatypes/test_duration.py::test_series_duration_div_multiply

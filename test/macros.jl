@@ -46,7 +46,7 @@ end
         m.sig.parameters[2].parameters[1] for m in methods(Base.cconvert)
             if m.module === Polars && m.sig <: Tuple{Any, Any, Symbol}
     ]
-    @test length(tables) == 33
+    @test length(tables) == 34
     for T in tables
         message = try
             Base.cconvert(T, :no_such_value)
@@ -141,7 +141,7 @@ end
     @test Strings.starts_with("-") isa Base.Fix2
     @test sprint(show, MIME("text/plain"), top_k(2)) |> startswith("(::Base.Fix2{typeof(top_k), Int64})")
     @test run(x |> is_in([1, 2])) == [false, true, true]
-    @test isequal(run(x |> is_in(implode(y))), run(is_in(x, implode(y))))
+    @test isequal(run(y |> is_in(implode(y))), run(is_in(y, implode(y))))
     @test run(y |> fill_null(1)) == [1.25, 1.0, 3.75]
     @test run(x |> top_k(2)) == run(top_k(x, 2))
     @test run(s |> Strings.head(1)) == ["a", "c", "d"]
@@ -199,11 +199,11 @@ end
         @test isequal(result, values(f(:n))) && isequal(result, values(f(col("n"))))
         expected === nothing || @test isequal(result, expected)
     end
-    @test values(gather(x, "m")) == [20, 10] && values(get(x, "m")) == [20, 10]
+    @test values(gather(x, "m")) == [20, 10]
     # These need a single number, which a column isn't. It was a null, and the result as well.
     for f in (
             n -> shift(x, n), n -> x |> shift(n), n -> shift_and_fill(x, n, 5), n -> shift_and_fill(x, n, lit(5)),
-            n -> diff(x, n), n -> pct_change(x, n), n -> sample_n(x, n), n -> extend_constant(x, 5, n),
+            n -> diff(x, n), n -> pct_change(x, n), n -> sample_n(x, n), n -> extend_constant(x, 5, n), n -> get(x, n),
         )
         @test_throws r"must be a (scalar|single) value" values(f("n"))
     end

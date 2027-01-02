@@ -261,8 +261,8 @@ ends at each row. `a` and `b` are expressions or names of columns. A row has a v
 with_columns(df, rolling_corr("price", "volume", 20) |> alias("corr"))
 ```
 """
-rolling_corr(a, b, window::Union{Nothing, Integer} = nothing; window_size::Union{Nothing, Integer} = window, options...) =
-    _rolling_cov(API.polars_expr_rolling_corr, a, b, window_size; options...)
+rolling_corr(a, b, window::Union{Nothing, Integer} = nothing; window_size::Union{Nothing, Integer} = window, min_samples::Union{Nothing, Integer} = nothing) =
+    _rolling_cov(API.polars_expr_rolling_corr, a, b, window_size; min_samples)
 
 """
     rolling_cov(a, b, window_size::Integer; min_samples::Integer=window_size, ddof::Integer=1)::Polars.Expr

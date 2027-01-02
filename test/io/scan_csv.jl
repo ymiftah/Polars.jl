@@ -62,21 +62,21 @@ end
         path2 = joinpath(dir, "noheader.csv")
         write(path2, "1,x\n2,y\n")
         df2 = read_(path2; has_header = false)
-        @test collect(df2[Symbol("column_1")]) == [1, 2]
+        @test collect(df2[Symbol("column_0")]) == [1, 2]
     end
 
-    @testset "null_value / missing_is_null" begin
+    @testset "null_value / empty_string_is_null" begin
         path = joinpath(dir, "nulls.csv")
         write(path, "a,b\n1,NA\n2,20\n")
         df = read_(path; null_value = "NA")
         @test isequal(collect(df[:b]), [missing, 20])
 
-        # missing_is_null: default true means an empty field is null; false keeps it as ""
+        # empty_string_is_null: default true means an empty field is null; false keeps it as ""
         empty_path = joinpath(dir, "empty_field.csv")
         write(empty_path, "a,b\n1,\n2,x\n")
         default_df = read_(empty_path)
         @test isequal(collect(default_df[:b]), [missing, "x"])
-        kept_df = read_(empty_path; missing_is_null = false)
+        kept_df = read_(empty_path; empty_string_is_null = false)
         @test collect(kept_df[:b]) == ["", "x"]
     end
 
@@ -121,14 +121,15 @@ end
         @test eltype(read_(path)[:d]) == String
     end
 
-    @testset "allow_missing_columns" begin
+    @testset "missing_columns and extra_columns" begin
         multi = mkpath(joinpath(dir, "multi"))
         write_csv(joinpath(multi, "f1.csv"), DataFrame((; x = [1, 2], y = [3, 4])))
         write_csv(joinpath(multi, "f2.csv"), DataFrame((; x = [5, 6])))
         @test_throws Exception collect(scan_(joinpath(multi, "*.csv")))
-        df = read_(joinpath(multi, "*.csv"); allow_missing_columns = true)
+        df = read_(joinpath(multi, "*.csv"); missing_columns = :insert)
         @test size(df) == (4, 2)
-        @test_throws PolarsError read_(joinpath(multi, "*.csv"); allow_missing_columns = true, glob = false)
+        @test_throws PolarsError read_(joinpath(multi, "*.csv"); missing_columns = :insert, glob = false)
+        @test_throws "unknown missing_columns nope" scan_(joinpath(multi, "*.csv"); missing_columns = :nope)
     end
 end
 
@@ -182,7 +183,7 @@ end
     # a name the file doesn't have changes nothing, as in the other bindings of polars
     @test names(read_csv(path; schema_overrides = Dict("nope" => String))) == names(df)
     # without a header
-    @test eltype(read_csv(path; has_header = false, skip_rows = 1, schema_overrides = Dict("column_4" => String))["column_4"]) == String
+    @test eltype(read_csv(path; has_header = false, skip_rows = 1, schema_overrides = Dict("column_3" => String))["column_3"]) == String
 
     # a value that isn't of the type
     @test_throws PolarsError column("f", Int64)
@@ -308,11 +309,11 @@ end
         end
     end
     # py-polars: io/test_lazy_csv.py::test_scan_csv_missing_columns_insert
-    df = collect(scan_csv(csv_glob("x,y\n1,2", "x,z\n3,4"); allow_missing_columns = true))
+    df = collect(scan_csv(csv_glob("x,y\n1,2", "x,z\n3,4"); missing_columns = :insert))
     @test names(df) == ["x", "y", "z"]
     @test isequal(column_values(df), [[1, 3], [2, missing], [missing, 4]])
     # py-polars: io/test_csv.py::test_scan_csv_missing_columns_27268
-    df = collect(scan_csv(csv_glob("b\nb1\n", "a,b\na1,b2\n"); allow_missing_columns = true))
+    df = collect(scan_csv(csv_glob("b\nb1\n", "a,b\na1,b2\n"); missing_columns = :insert))
     @test names(df) == ["b", "a"]
     @test isequal(column_values(df), [["b1", "b2"], [missing, "a1"]])
 end
@@ -346,13 +347,11 @@ end
     @test_throws PolarsError collect(lf)
 end
 
-@testset "scan_csv: cache, low_memory and rechunk don't change the result" begin
+@testset "scan_csv: low_memory doesn't change the result" begin
     path = joinpath(mktempdir(), "options.csv")
     write(path, "a,b\n1,x\n,y\n3,\n")
     want = scan_csv(path) |> collect
-    for flag in (false, true), kw in ((; cache = flag), (; low_memory = flag), (; rechunk = flag))
-        @test isequal(collect(scan_csv(path; kw...)), want)
-    end
+    @test isequal(collect(scan_csv(path; low_memory = true)), want)
 end
 
 # py-polars: io/test_lazy_csv.py::test_scan_csv_schema_new_columns_dtypes, ::test_scan_csv_new_columns_28343
@@ -369,22 +368,22 @@ end
         lf = scan_csv(path; new_columns = [:colw, :colx, :coly, :colz])
         @test Polars.collect_schema(lf).names == (:colw, :colx, :coly, :colz)
         @test column_values(collect(select(lf, "colz", "colx"))) == column_values(select(df, "sugars", cast(col("calories"), Int64)))
-        # fewer names than columns: the others keep theirs
-        @test names(read_csv(path; new_columns = ["category", "kcal"])) == ["category", "kcal", "fats_g", "sugars_g"]
-        @test names(read_csv(path; new_columns = String[])) == ["category", "calories", "fats_g", "sugars_g"]
-        @test_throws ArgumentError read_csv(path; new_columns = ["category", "calories", "c3", "c4", "c5"])
-        @test_throws PolarsError collect(scan_csv(path; new_columns = ["category", "calories", "c3", "c4", "c5"]))
+        # every column of the file needs a name, unless the others are ignored
+        for names in (["category", "kcal"], ["category", "calories", "c3", "c4", "c5"])
+            @test_throws "4 in file" read_csv(path; new_columns = names)
+            @test_throws PolarsError collect(scan_csv(path; new_columns = names))
+        end
+        @test names(read_csv(path; new_columns = ["category", "kcal"], extra_columns = :ignore)) == ["category", "kcal"]
     end
     csv_file(text) = (path = tempname(); write(path, text); path)
     path = csv_file("0,0\n1,2,3,4\n")
     df = read_csv(path; has_header = false, new_columns = ["x", "y", "z", "t"])
     @test names(df) == ["x", "y", "z", "t"]
     @test isequal(column_values(df), [[0, 1], [0, 2], [missing, 3], [missing, 4]])
-    # `read_csv` names the columns of the result, and `scan_csv` those of the file, as in Python
     options = (; has_header = false, new_columns = ["é", "日本"], row_index_name = "i")
     path = csv_file("1,2,3\n")
-    @test names(read_csv(path; options...)) == ["é", "日本", "column_2", "column_3"]
-    @test names(collect(scan_csv(path; options...))) == ["i", "é", "日本", "column_3"]
+    @test_throws "3 in file" read_csv(path; options...)
+    @test names(collect(scan_csv(path; options..., extra_columns = :ignore))) == ["i", "é", "日本"]
     @test_throws PolarsError collect(scan_csv("/non-existent"; new_columns = ["a", "b"]))
 end
 

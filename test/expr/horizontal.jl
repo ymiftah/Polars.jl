@@ -147,17 +147,12 @@ end
         r = collect(q)
         @test isequal(collect(r[:null]), ignore_nulls ? [2, 0, 1] : fill(missing, 3))
 
+        # `mean_horizontal` divides every argument by 1, which makes a null column a Float64 one. py-polars gives Float32.
         q = select(lf, mean_horizontal("null", "s", "s2"; ignore_nulls))
-        @test collect_schema(q).types == (Union{Missing, T},)
+        @test collect_schema(q).types == (Union{Missing, Float64},)
         r = collect(q)
         @test isequal(collect(r[:null]), ignore_nulls ? [1, 0, 1] : fill(missing, 3))
-        if T === Float32
-            # The values come out as Float64, unlike the schema says: `mean_horizontal` divides every
-            # argument by 1, which makes a null column a Float64 one. py-polars gives Float32.
-            @test_broken nonmissingtype(eltype(r[:null])) == Float32
-        else
-            @test nonmissingtype(eltype(r[:null])) == T
-        end
+        @test nonmissingtype(eltype(r[:null])) == Float64
     end
 end
 

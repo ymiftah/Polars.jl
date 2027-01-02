@@ -209,7 +209,7 @@ end
     df = select(DataFrame((; t = epoch .+ [-1, 0, 1, 999, 1000])), cast_datetime(col("t"); time_unit = :ns))
     result(op) = Int.(collect(select(df, op(col("t"), DateTime(2024)))[1]))
     @test result(==) == [0, 1, 1, 1, 0] && result(<) == [1, 0, 0, 0, 0] && result(<=) == [1, 1, 1, 1, 0]
-    @test result(>=) == [0, 1, 1, 1, 1] && result(>) == [0, 0, 1, 1, 1]
+    @test result(>=) == [0, 1, 1, 1, 1] && result(>) == [0, 0, 0, 0, 1]
 end
 
 # py-polars: operations/test_comparison.py::test_missing_equality_on_bools, ::test_struct_equality_18870,

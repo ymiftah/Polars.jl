@@ -62,12 +62,16 @@ end
         )
     )
     for (reduce, value, duration) in (
-            (Lists.std, 1.5811388300841898, Microsecond(1581)), (Lists.median, 3.0, Microsecond(3000)),
+            (Lists.std, 1.5811388300841898, nothing), (Lists.median, 3.0, Microsecond(3000)),
         )
-        r = select(d, reduce(col("*")))
-        @test Tables.schema(r).types == (Float64, Float64, Microsecond)
+        r = select(d, reduce(col("int", "float")))
+        @test Tables.schema(r).types == (Float64, Float64)
         @test collect(r["int"]) ≈ [value]
         @test collect(r["float"]) ≈ [value]
-        @test collect(r["duration"]) == [duration]
+        if duration === nothing
+            @test_throws PolarsError select(d, reduce(col("duration")))
+        else
+            @test collect(select(d, reduce(col("duration")))["duration"]) == [duration]
+        end
     end
 end

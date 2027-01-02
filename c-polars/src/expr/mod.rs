@@ -9,6 +9,7 @@ pub(crate) mod map;
 pub(crate) mod meta;
 pub(crate) mod operators;
 pub(crate) mod ranges;
+pub(crate) mod remainder;
 pub(crate) mod rolling;
 pub(crate) mod selectors;
 pub(crate) mod statistics;

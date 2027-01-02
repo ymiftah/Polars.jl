@@ -342,8 +342,7 @@ end
     x = [1, 2, 3, missing, 5]
     @test isequal(of(x, first(element()) - last(element())^2), [0, -3, -8, missing, -24])
     @test isequal(of(x, sum(element()); min_samples = 3), [missing, missing, 6, 6, 11])
-    # polars 0.55 loses the last row if `min_samples` is 0, in Python too.
-    @test_broken of([1, 2, 3], len(); min_samples = 0) == [1, 2, 3]
+    @test of([1, 2, 3], len(); min_samples = 0) == [1, 2, 3]
     @test isempty(of(Int[], sum(element())))
     # An evaluation that doesn't depend on the elements is repeated, from the first one with enough samples on.
     for (constant, value) in ((lit(1), 1), (lit(1) + lit(2), 3), (lit("a") |> Strings.uppercase, "A"), (when(lit(true), lit(1.5), lit(2.5)), 1.5))

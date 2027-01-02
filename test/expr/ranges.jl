@@ -21,8 +21,9 @@ _zdt(tz, dts...) = [ZonedDateTime(d, TimeZone(tz, TimeZones.Class(:ALL))) for d 
         [DateTime(2024, 1, 1), DateTime(2024, 1, 2)]
     @test _col1(datetime(2024, 1, 1; hour = 12, minute = 30)) == [DateTime(2024, 1, 1, 12, 30)]
 
-    # the output is always called "datetime" (see the docstring of `datetime`)
-    @test _names(datetime(col("year"), col("month"), col("day")); df) == ["datetime"]
+    # called like the first argument, whereas a date is always called "date"
+    @test _names(datetime(col("year"), col("month"), col("day")); df) == ["year"]
+    @test _names(date(col("year"), col("month"), col("day")); df) == ["date"]
 end
 
 # py-polars: functions/as_datatype/test_datetime.py::test_date_invalid_component

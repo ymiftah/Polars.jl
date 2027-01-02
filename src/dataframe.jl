@@ -431,8 +431,22 @@ function _print_cell(io::IO, cell::NamedTuple)
 end
 
 const _CELL_WIDTH = 32
+function _print_cell(io::IO, cell::AbstractDict)
+    print(io, "{")
+    for (i, (key, value)) in enumerate(cell)
+        i == 1 || print(io, ", ")
+        _print_cell(io, key)
+        print(io, " => ")
+        _print_cell(io, value)
+    end
+    return print(io, "}")
+end
+
+"""The values that `_print_cell` shows in another way than `show`."""
+const _NestedCell = Union{AbstractVector, NamedTuple, AbstractDict}
+
 _shown_cell(cell, row, column) = cell
-_shown_cell(cell::Union{AbstractVector, NamedTuple}, row, column) = sprint(_print_cell, cell; context = :compact => true)
+_shown_cell(cell::_NestedCell, row, column) = sprint(_print_cell, cell; context = :compact => true)
 
 """`df` for PrettyTables, with a `_TextColumn` where a column can't be read. Its type is the same for all
 tables, or Julia would compile PrettyTables anew for every one with other columns."""
@@ -531,7 +545,7 @@ _escape_html(text) = replace(text, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;",
 """A value as it is in the table of a terminal, with as much of a text as there is room for."""
 function _html_text(value)
     if !(value isa AbstractString)
-        write = value isa Union{AbstractVector, NamedTuple} ? _print_cell : print
+        write = value isa _NestedCell ? _print_cell : print
         value = sprint(write, value; context = :compact => true)
     end
     return length(value) > _CELL_WIDTH ? first(value, _CELL_WIDTH - 1) * "…" : value

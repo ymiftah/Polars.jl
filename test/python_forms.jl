@@ -54,7 +54,8 @@ end
         for f in (innerjoin, leftjoin, rightjoin, outerjoin, semijoin, antijoin)
             @test same(f(df, other; on = "k"), f(df, other, "k"))
             @test same(f(df, renamed; left_on = "k", right_on = :k2), f(df, renamed, "k", "k2"))
-            @test same(collect(f(lazy(df), lazy(other); on = ["k"])), f(df, other, "k"))
+            options = f in (semijoin, antijoin) ? (;) : (; maintain_order = :left_right)
+            @test same(collect(f(lazy(df), lazy(other); on = ["k"], options...)), f(df, other, "k"; options...))
         end
         @test names(innerjoin(df, renamed, "k", "k2"; coalesce = false)) == ["k", "v", "s", "k2", "w"]
         @test names(outerjoin(df, other, "k"; coalesce = true)) == ["k", "v", "s", "w"]
@@ -181,10 +182,8 @@ end
     for (write_f, read_f) in ((write_csv, read_csv), (write_parquet, read_parquet), (write_ipc, read_ipc))
         path = joinpath(dir, string(write_f))
         write_f(path, df)
-        # A CSV file gives them in its own order, in Python too.
-        expected = write_f === write_csv ? ["a", "c"] : ["c", "a"]
-        @test names(read_f(path; columns = ["c", "a"])) == expected
-        @test names(read_f(path; columns = [2, 0])) == expected # counting from 0
+        @test names(read_f(path; columns = ["c", "a"])) == ["c", "a"]
+        @test names(read_f(path; columns = [2, 0])) == ["c", "a"] # counting from 0
         @test names(read_f(path; columns = "b", n_rows = 1)) == ["b"]
         @test size(read_f(path; columns = nothing)) == (2, 3)
         @test_throws PolarsError read_f(path; columns = ["zz"])

@@ -145,8 +145,9 @@ _sn_various() =
 
     # py-polars: operations/namespaces/test_struct.py::test_rename_fields
     three = select(df, alias(as_struct(col("int"), col("str"), col("bool")), "s"))
-    out = select(three, Structs.rename_fields(col("s"), ["a", "b"]))
-    @test _sn_fields(out, "s") == (:a, :b)
+    out = select(three, Structs.rename_fields(col("s"), ["a", "b", "c"]))
+    @test _sn_fields(out, "s") == (:a, :b, :c)
+    @test_throws "(2 vs 3)" select(three, Structs.rename_fields(col("s"), ["a", "b"]))
 
     # py-polars: operations/namespaces/test_struct.py::test_struct_json_encode
     data = [(a = [1, 2], b = [45]), (a = [9, 1, 3], b = missing)]

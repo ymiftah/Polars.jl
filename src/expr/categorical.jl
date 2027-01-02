@@ -1,6 +1,6 @@
 module Categoricals
     import ..Polars
-    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, DataFrame, Expr, ExprLike, Nullable, Series, cast_enum, lit
+    using ..Polars: @wrap_simple_ops, @wrap_expr_method, @curry, API, DataFrame, Expr, ExprLike, Nullable, Series, cast_categorical, cast_enum, lit
 
     @wrap_simple_ops begin
         gen_impl_expr_cat!(polars_expr_cat_len_bytes, CategoricalNameSpace::len_bytes, "Length of the string of each value, in bytes.")
@@ -24,14 +24,17 @@ module Categoricals
 
     """
         to(expr::Polars.Expr, dtype; strict::Bool=true)::Polars.Expr
+        to(expr::Polars.Expr; strict::Bool=true)::Polars.Expr
 
     Convert the numbers of categories, as [`physical`](@ref Polars.Categoricals.physical) gives them, to the values of an Enum. `dtype` is a vector of its
-    categories, in order, or a Julia enum, as for [`cast_enum`](@ref Polars.cast_enum). With `strict` (default), a number that none of them has is an error,
-    otherwise it becomes `missing`.
+    categories, in order, or a Julia enum, as for [`cast_enum`](@ref Polars.cast_enum). Without it, they are converted to a Categorical. With `strict`
+    (default), a number that no category has is an error, otherwise it becomes `missing`.
     """
-    to(expr::ExprLike, dtype; strict::Bool = true) = Expr(API.polars_expr_cat_to(expr, _enum_series(dtype), strict))
-    @curry to(dtype; strict::Bool = true)
-    _enum_series(categories) = Polars._select_column(DataFrame(), cast_enum(lit(missing), categories))
+    to(expr::ExprLike, dtype = nothing; strict::Bool = true) = Expr(API.polars_expr_cat_to(expr, _category_series(dtype), strict))
+    to(; strict::Bool = true) = expr -> to(expr; strict)
+    to(dtype; strict::Bool = true) = expr -> to(expr, dtype; strict)
+    _category_series(::Nothing) = Polars._select_column(DataFrame(), cast_categorical(lit(missing)))
+    _category_series(categories) = Polars._select_column(DataFrame(), cast_enum(lit(missing), categories))
 
     """
         categories(series::Series)::Vector{String}

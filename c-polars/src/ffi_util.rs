@@ -183,7 +183,8 @@ pub(crate) fn row_count(n: usize) -> IdxSize {
 
 /// `length` rows from `offset` on, which counts from the end if it is negative.
 pub(crate) fn rows(offset: i64, length: usize) -> Slice {
-    // Without a length, it can be `None`, for all rows.
+    // polars has an error for a slice that ends after `i64::MAX`.
+    let length = length.min((i64::MAX - offset.max(0)) as usize);
     Slice::new(offset, Some(length)).unwrap_or(Slice::EMPTY)
 }
 

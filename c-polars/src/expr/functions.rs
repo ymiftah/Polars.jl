@@ -1,6 +1,7 @@
 use polars_plan::dsl::functions::{
     all_horizontal, any_horizontal, as_struct, coalesce, concat_arr, concat_list, concat_str,
-    cum_fold_exprs, format_str, max_horizontal, mean_horizontal, min_horizontal, sum_horizontal,
+    cum_sum_horizontal, format_str, max_horizontal, mean_horizontal, min_horizontal,
+    sum_horizontal,
 };
 
 use super::*;
@@ -112,16 +113,6 @@ expr_fn!(
 try_expr_fn!(
     /// The sums of the first, the first two, ... of `exprs` in each row, as the fields of a struct.
     polars_expr_cum_sum_horizontal(exprs: *const *const polars_expr_t, n: usize) => {
-        let exprs = read_exprs(exprs, n);
-        let total = DataTypeExpr::OfExpr(Box::new(sum_horizontal(&exprs, true)?));
-        let add = PlanCallback::new(|(sum, next): (Series, Series)| {
-            // polars would add the number of days or of units of a time to another number.
-            let (a, b) = (sum.dtype(), next.dtype());
-            if a.is_temporal() && b.is_primitive_numeric() || a.is_primitive_numeric() && b.is_temporal() {
-                polars_bail!(InvalidOperation: "`cum_sum_horizontal` can't add {} and {}", a, b);
-            }
-            sum + next
-        });
-        cum_fold_exprs(lit(0).cast(total), add, &exprs, false, None, false)
+        cum_sum_horizontal(read_exprs(exprs, n))?
     }
 );

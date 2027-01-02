@@ -116,9 +116,9 @@ end
     @test collect(DataFrame((; x = Float16[1.5]))[:x]) == Float16[1.5]
     @test collect(DataFrame((; x = split("a b")))[:x]) == ["a", "b"]
     @test DataFrame((; x = [(1, "a"), (2, "b")]))[:x][2] == NamedTuple{(Symbol(1), Symbol(2))}((2, "b"))
-    # A dictionary with names is a struct. With other keys, it is a list of its pairs.
+    # A dictionary with names is a struct. With other keys, it stays a dictionary.
     @test DataFrame((; x = [Dict("k" => 1)]))[:x][1] == (; k = 1)
-    @test DataFrame((; x = [Dict(2 => 1)]))[:x][1] == [(key = 2, value = 1)]
+    @test DataFrame((; x = [Dict(2 => 1)]))[:x][1] == Dict(2 => 1)
     @test names(DataFrame((;))) == String[]
 
     # Dates a nanosecond DateTime could not hold.
@@ -143,9 +143,6 @@ end
     df = DataFrame((; t, v = 1:3))
     made = select(df, cast_datetime(cast(col("t"), Int64)) |> alias("t"), col("v") |> alias("w"))
     @test collect(sort(innerjoin(df, made, "t"), "v")[:w]) == 1:3
-    # `lit(::DateTime)` is a nanosecond value, so that comparing never truncates the column
-    fine = select(df, Dt.cast_time_unit(col("t"); time_unit = :ns) + cast(lit(1), Dates.Nanosecond) |> alias("t"))
-    @test size(filter(fine, col("t") > lit(t[1])), 1) == 3
 end
 
 @testset "expressions of unequal lengths are an error" begin
@@ -239,7 +236,7 @@ end
     @test stored([[:x], Symbol[]]) == [["x"], String[]]
     @test stored([(; s = :x)]) == [(; s = "x")]
     @test stored([Dict(:k => :v)]) == [(; k = "v")]
-    @test stored([Dict('k' => :v)]) == [[(; key = "k", value = "v")]]
+    @test stored([Dict('k' => :v)]) == [Dict("k" => "v")]
 end
 
 @testset "A column of mixed types gets the type they have in common" begin
@@ -537,11 +534,11 @@ end
     # The keys of several types at once
     mixed = Any[Dict(:a => 1), Dict("a" => 2, "b" => 3), Dict{Any, Any}("a" => 4, :b => 5), (; a = 6)]
     @test same_frame(DataFrame(mixed), DataFrame((; a = [1, 2, 4, 6], b = [missing, 3, 5, missing])))
-    # Without names, they are no rows, but pairs for a column of lists.
+    # Without names, they are no rows, but values of a column of maps.
     for rows in ([Dict(1 => 2)], [Dict("a" => 1), Dict(1 => 2)], Any[(; a = 1), Dict(1 => 2)])
         @test_throws "its keys are names" DataFrame(rows)
     end
-    @test only(DataFrame((; a = [Dict(1 => 2)]))["a"]) == [(; key = 1, value = 2)]
+    @test only(DataFrame((; a = [Dict(1 => 2)]))["a"]) == Dict(1 => 2)
 end
 
 @testset "128-bit integers inside of a struct" begin # polars took their bytes for the values

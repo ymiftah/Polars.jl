@@ -97,9 +97,11 @@ end
 end
 
 # py-polars: functions/test_functions.py::test_spearman_propagate_nans_with_all_nulls_does_not_panic
-@testset "spearman_rank_corr of all-null columns, propagating NaN" begin
+@testset "spearman_rank_corr of all-null columns, with and without propagating NaN" begin
     nulls = select(DataFrame((; z = [0])), alias(cast(lit(missing), Float64), "x"), alias(cast(lit(missing), Float64), "y"))
-    @test isnan(only(select(nulls, spearman_rank_corr(col("x"), col("y"); propagate_nans = true))[:x]))
+    for propagate_nans in (true, false)
+        @test ismissing(only(select(nulls, spearman_rank_corr(col("x"), col("y"); propagate_nans))[:x]))
+    end
 end
 
 # py-polars: functions/test_functions.py::test_corr_spearman_float_dtype_26335

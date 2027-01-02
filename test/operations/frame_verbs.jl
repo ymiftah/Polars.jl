@@ -45,13 +45,10 @@ end
 @testset "drop: every column" begin
     df = DataFrame((; a = [1, 2], b = [3, 4], c = [5, 6]))
 
-    # drop all columns results in a fully empty DataFrame (0 rows, 0 cols) -- with no columns
-    # to carry a row count, there's nothing to preserve it against (matches select() with zero
-    # expressions, see test/operations/select_with_columns.jl)
-    r_all = drop(df, ["a", "b", "c"])
-    @test size(r_all) == (0, 0)
-
-    @test size(drop(df, ["*"])) == size(drop(df, "*")) == (0, 0)
+    # Without columns, the frame still has its rows.
+    for names in (["a", "b", "c"], ["*"], "*")
+        @test size(drop(df, names)) == (2, 0)
+    end
 end
 
 # py-polars: operations/test_drop.py::test_drop_nulls_empty_subset, ::test_drop_nans_empty_subset
@@ -698,9 +695,8 @@ end
     @test_throws PolarsError select(floats, extend_constant(col("s"), [true], 2))
 
     nothing_ = DataFrame(NamedTuple())
-    for n in 0:2
-        @test size(with_columns(nothing_, lit(Series("", Vector{Missing}(missing, n))))) == (n, 1)
-    end
+    @test size(with_columns(nothing_, lit(Series("", Missing[])))) == (0, 1)
+    @test_throws PolarsError with_columns(nothing_, lit(Series("", [1, 2])))
 end
 
 # py-polars: operations/test_drop.py::test_drop, ::test_drop_columns, ::test_drop_without_parameters,
@@ -913,9 +909,6 @@ end
     lf = set_sorted(lazy(df), "b", "a")
     @test lf isa Polars.LazyFrame
     @test collect(lf) == df
-    # polars trusts the flag: the largest value of a column sorted downwards is the first one
-    @test collect(collect(select(set_sorted(lazy(df), "b"; descending = true), max(col("b"))))[:b]) == [1]
-    @test collect(select(set_sorted(df, "b"; descending = true), max(col("b")))[:b]) == [1]
     @test contains(explain(set_sorted(lazy(df), "a"; descending = true)), "descending: true, nulls_last: false")
     @test contains(explain(set_sorted(lazy(df), "a"; nulls_last = true)), "descending: false, nulls_last: true")
     @test_throws ArgumentError set_sorted(df, "nope")

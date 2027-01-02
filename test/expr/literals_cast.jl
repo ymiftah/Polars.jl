@@ -174,12 +174,12 @@ end
         @test vals(lit(p))[1] == p
     end
     # All but a `Nanosecond` are in microseconds, as a `timedelta` is. Next to a column in nanoseconds, polars
-    # rounds that to microseconds, except in `<` and the like. Use a `Nanosecond` for exact results.
+    # rounds that to microseconds. Use a `Nanosecond` for exact results.
     ns = DataFrame((; n = [Nanosecond(1500), Nanosecond(1000), missing]))
     r(e) = values_of(ns, e)
     @test isequal(r(col("n") == Microsecond(1)), [true, true, missing])
     @test isequal(r(col("n") == Nanosecond(1000)), [false, true, missing])
-    @test isequal(r(col("n") > Microsecond(1)), [true, false, missing])
+    @test isequal(r(col("n") > Microsecond(1)), [false, false, missing])
     @test isequal(r(col("n") + Second(1)), [Microsecond(1_000_001), Microsecond(1_000_001), missing])
     @test isequal(r(col("n") + Nanosecond(Second(1))), [Nanosecond(1_000_001_500), Nanosecond(1_000_001_000), missing])
     @test isequal(r(fill_null(col("n"), Second(1))), [Microsecond(1), Microsecond(1), Microsecond(10^6)])
@@ -205,9 +205,8 @@ end
     @test isequal(vals(Int(big2) <= col("id")), [false, true, false, true, missing])
     @test isequal(vals(is_between(col("id"), Int(big2), Int(big2))), [false, true, false, false, missing])
     @test size(filter(df, col("id") == Int(big1))) == (1, 2)
-    # Next to a negative number, polars compares in Int64, where the largest value is missing.
-    @test isequal(vals(col("id") == -1), [false, false, false, missing, missing])
-    @test isequal(vals(col("id") > typemin(Int)), [true, true, true, missing, missing])
+    @test isequal(vals(col("id") == -1), [false, false, false, false, missing])
+    @test isequal(vals(col("id") > typemin(Int)), [true, true, true, true, missing])
 
     # Picking the literal for some of the rows leaves the others as they are.
     @test isequal(vals(fill_null(col("id"), 0)), UInt64[big1, big2, 5, typemax(UInt64), 0])

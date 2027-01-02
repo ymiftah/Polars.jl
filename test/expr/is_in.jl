@@ -101,7 +101,7 @@ end
     @test collect(out[:struct_elem]) == [s(1, 11)]
     @test collect(out[:struct_list]) == [[s(1, 11), s(2, 12), s(3, 13)]]
 
-    @test isequal(_is_in(DataFrame((; a = Union{Missing, Float32}[missing])), [42]), [missing])
+    @test isequal(_is_in(DataFrame((; a = Union{Missing, Float32}[missing])), [42.0]), [missing])
     for T in (Float32, Bool)
         structs = DataFrame((; a = Union{Missing, @NamedTuple{a::Union{Missing, T}}}[(a = missing,), missing], b = [42, 42]))
         set = implode(as_struct(alias(cast(col("b"), T), "a")))
@@ -112,7 +112,7 @@ end
 # py-polars: operations/test_is_in.py::test_is_in_9070, ::test_is_in_large_uint64_21966
 @testset "is_in compares large and fractional numbers exactly" begin
     frame(v) = DataFrame((; a = v))
-    @test _is_in(frame([1]), [1.99]) == [false]
+    @test_throws "explicitly cast" _is_in(frame([1]), [1.99])
     big = UInt64(2)^53
     @test _is_in(frame(UInt64[58830407606777880]), UInt64[58830407606777883]) == [false]
     @test _is_in(frame(UInt64[58830407606777880]), UInt64[58830407606777880]) == [true]
@@ -143,7 +143,7 @@ end
     @test _is_in(s, String[]) == [false, false, false]
     @test _is_in(s, ["x", "y", "z"]) == [false, false, false]
     df = DataFrame((; a = [1.0, 2.0], b = [1, 4], c = ["e", "d"]))
-    @test values_of(df, is_in(col("a"), col("b"))) == [true, false]
+    @test values_of(df, is_in(col("a"), cast(col("b"), Float64))) == [true, false]
     @test values_of(df, is_in(col("b"), Int[])) == [false, false]
     @test_throws PolarsError select(df, is_in(col("b"), ["x", "x"]))
     a = DataFrame((; a = [1, 2]))
@@ -237,14 +237,14 @@ end
 @testset "is_in of a Decimal" begin
     decimals(v) = select(DataFrame((; a = v)), cast_decimal(col("a"), 2, 1))
     df = decimals(["0.0", "0.2", "0.1"])
-    @test _is_in(df, [0.0, 0.1]) == [true, false, true]
+    @test_throws "Decimal(2, 1) values in List(Float64)" _is_in(df, [0.0, 0.1])
     @test values_of(df, is_in(col("a"), implode(cast_decimal(lit(["0.0", "0.1"]), 2, 1)))) == [true, false, true]
     @test _is_in(df, [1, 0, 2]) == [true, false, false]
     nulls = decimals(["0.0", "0.2", missing])
-    @test isequal(_is_in(nulls, [0.0, 0.1, missing]), [true, false, missing])
-    @test _is_in_nulls_equal(nulls, [0.0, 0.1, missing]) == [true, false, true]
-    @test isequal(_is_in(nulls, [0.0, 0.1]), [true, false, missing])
-    @test _is_in_nulls_equal(nulls, [0.0, 0.1]) == [true, false, false]
+    @test isequal(_is_in(nulls, [0, 1, missing]), [true, false, missing])
+    @test _is_in_nulls_equal(nulls, [0, 1, missing]) == [true, false, true]
+    @test isequal(_is_in(nulls, [0, 1]), [true, false, missing])
+    @test _is_in_nulls_equal(nulls, [0, 1]) == [true, false, false]
 end
 
 @testset "is_in: nulls_equal" begin

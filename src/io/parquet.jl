@@ -5,12 +5,11 @@
                  row_index_offset::Integer=0,
                  parallel::Symbol=:auto,
                  low_memory::Bool=false,
-                 rechunk::Bool=false,
                  cache::Bool=true,
                  glob::Bool=true,
                  use_statistics::Bool=true,
-                 allow_missing_columns::Bool=false,
-                 allow_extra_columns::Bool=false,
+                 missing_columns=:raise,
+                 extra_columns=:raise,
                  include_file_paths::Union{Nothing,AbstractString}=nothing,
                  hidden_file_prefix=nothing,
                  schema::Union{Nothing,AbstractDict,AbstractVector{<:Pair}}=nothing,
@@ -30,15 +29,13 @@ list are read one after the other into the same frame.
   that name, starting at `row_index_offset`.
 - `parallel`: how to parallelize reading — one of `:auto`, `:none`, `:columns`, `:row_groups`.
 - `low_memory`: trade speed for lower peak memory use.
-- `rechunk`: rechunk each file's columns into contiguous memory after reading.
 - `cache`: cache the result of the scan (only relevant if reused within the same plan).
 - `glob`: expand `path` as a glob pattern.
 - `use_statistics`: use row-group statistics to skip reading unneeded row groups.
-- `allow_missing_columns`: allow columns present in some files but not others (filled with nulls).
-- `allow_extra_columns`: allow columns present in a scanned file but absent from the reference
-  schema (the first file scanned) to be silently dropped, rather than raising. The converse of
-  `allow_missing_columns`. Only available here — `scan_csv`/`scan_ipc` have no equivalent, see
-  [Limitations](@ref).
+- `missing_columns`: what to do with columns that are in `schema` or in the first file, but not in another file: `:raise` an
+  error (default), or `:insert` them with nulls.
+- `extra_columns`: what to do with columns that are in a file, but not in `schema` or in the first file: `:raise` an error
+  (default), or `:ignore` them.
 - `include_file_paths`: if given, adds a column with this name containing each row's source path.
 - `hidden_file_prefix`: a string or several of them. Files whose names start with one of them are left out when `source` is
   a directory or a pattern.
@@ -77,12 +74,11 @@ function scan_parquet(
         row_index_offset::Integer = 0,
         parallel::OptionName = :auto,
         low_memory::Bool = false,
-        rechunk::Bool = false,
         cache::Bool = true,
         glob::Bool = true,
         use_statistics::Bool = true,
-        allow_missing_columns::Bool = false,
-        allow_extra_columns::Bool = false,
+        missing_columns::OptionName = :raise,
+        extra_columns::OptionName = :raise,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         hidden_file_prefix::Union{Nothing, AbstractString, AbstractVector{<:AbstractString}} = nothing,
         schema::SchemaOption = nothing,
@@ -95,8 +91,8 @@ function scan_parquet(
         cast_policy isa CastPolicy ? cast_policy :
         _dict_to_cast_policy(cast_policy)
     options = (
-        Nullable(n_rows), _str(row_index_name)..., row_index_offset, parallel, low_memory, rechunk, cache, glob,
-        use_statistics, allow_missing_columns, allow_extra_columns, _str(include_file_paths)...,
+        Nullable(n_rows), _str(row_index_name)..., row_index_offset, parallel, low_memory, false, cache, glob,
+        use_statistics, _inserts_missing(missing_columns), _ignores_extra(extra_columns), _str(include_file_paths)...,
         Nullable(hive_partitioning), Ref(_to_api_struct(policy)),
     )
     _check_source(source, storage_options)

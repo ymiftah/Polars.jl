@@ -49,12 +49,12 @@ end
         @test Set(Tables.columnnames(without_hive)) == Set([:x])
     end
 
-    @testset "allow_missing_columns" begin
+    @testset "missing_columns" begin
         multi = mkpath(joinpath(mktempdir(), "multi"))
         write_ipc(joinpath(multi, "f1.arrow"), DataFrame((; x = [1, 2], y = [3, 4])))
         write_ipc(joinpath(multi, "f2.arrow"), DataFrame((; x = [5, 6])))
         @test_throws Exception collect(scan_ipc(joinpath(multi, "*.arrow")))
-        df = read_ipc(joinpath(multi, "*.arrow"); allow_missing_columns = true)
+        df = read_ipc(joinpath(multi, "*.arrow"); missing_columns = :insert)
         @test size(df) == (4, 2)
     end
 

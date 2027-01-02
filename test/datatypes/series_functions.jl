@@ -4,7 +4,7 @@
     # These make no sense without a frame, or for the name of a single column.
     without = (
         :exclude, :inspect, :keep_name, :map_batches, :map_fields, :map_name, :over, :prefix, :prefix_fields, :remove, :replace_name, :rolling,
-        :suffix, :suffix_fields, :time, :to_lowercase, :to_uppercase, :when,
+        :strip_name_prefix, :strip_name_suffix, :suffix, :suffix_fields, :time, :to_lowercase, :to_uppercase, :when,
     )
     types_of(method) = Base.unwrap_unionall(method.sig).parameters[2:end]
     lacking = Symbol[]

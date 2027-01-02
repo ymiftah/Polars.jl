@@ -397,11 +397,11 @@ end
     @test_throws PolarsError run(u, d, :many_to_one)
 end
 
-# py-polars: operations/test_join.py::test_join_on_wildcard_error, ::test_join_on_nth_error
-@testset "join keys can't be a multi-column selection" begin
+# py-polars: operations/test_join.py::test_join_on_wildcard_error
+@testset "join keys that aren't names" begin
     df, df2 = DataFrame((; x = [1])), DataFrame((; x = [1], y = [2]))
     @test_throws PolarsError innerjoin(df, df2, col("*"))
-    @test_throws PolarsError innerjoin(df, df2, nth(0))
+    @test innerjoin(df, df2, nth(0)) == df2
 end
 
 # py-polars: operations/test_join.py::test_join_results_in_duplicate_names

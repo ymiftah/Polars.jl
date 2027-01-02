@@ -3,14 +3,12 @@
              n_rows::Union{Nothing,Integer}=nothing,
              row_index_name::Union{Nothing,AbstractString}=nothing,
              row_index_offset::Integer=0,
-             rechunk::Bool=false,
-             cache::Bool=true,
              glob::Bool=true,
              include_file_paths::Union{Nothing,AbstractString}=nothing,
              hive_partitioning::Union{Nothing,Bool}=nothing,
              hive_schema::Union{Nothing,AbstractDict,AbstractVector{<:Pair}}=nothing,
              try_parse_hive_dates::Bool=true,
-             allow_missing_columns::Bool=false,
+             missing_columns=:raise,
              storage_options::Union{Nothing,AbstractDict{<:AbstractString,<:AbstractString}}=nothing)::LazyFrame
 
 Lazily scans an Arrow IPC (Feather) file, glob pattern, or directory of (optionally
@@ -21,8 +19,6 @@ read to its end right away. The files of a list are read one after the other int
 - `n_rows`: only scan the first `n_rows` rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, adds a row-index column with
   that name, starting at `row_index_offset`.
-- `rechunk`: rechunk each file's columns into contiguous memory after reading.
-- `cache`: cache the result of the scan (only relevant if reused within the same plan).
 - `glob`: expand `path` as a glob pattern.
 - `include_file_paths`: if given, adds a column with this name containing each row's source path.
 - `hive_partitioning`: force Hive-style partition-column detection on (`true`) or off (`false`);
@@ -30,7 +26,8 @@ read to its end right away. The files of a list are read one after the other int
 - `hive_schema`: the names and types of the partition columns, as `["year" => Int32]` or a `Dict`, with all of
   them. By default, the types are inferred, so that `"001"` becomes `1`.
 - `try_parse_hive_dates`: whether to try parsing the values of the partition columns as dates and times.
-- `allow_missing_columns`: allow columns present in some files but not others (filled with nulls).
+- `missing_columns`: what to do with columns that are in the first file, but not in another file: `:raise` an error
+  (default), or `:insert` them with nulls.
 - `storage_options`: a `Dict` of cloud object-store configuration keys/values (e.g.
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
@@ -41,19 +38,17 @@ function scan_ipc(
         n_rows::Union{Nothing, Integer} = nothing,
         row_index_name::Union{Nothing, AbstractString} = nothing,
         row_index_offset::Integer = 0,
-        rechunk::Bool = false,
-        cache::Bool = true,
         glob::Bool = true,
         include_file_paths::Union{Nothing, AbstractString} = nothing,
         hive_partitioning::Union{Nothing, Bool} = nothing,
         hive_schema::SchemaOption = nothing, try_parse_hive_dates::Bool = true,
-        allow_missing_columns::Bool = false,
+        missing_columns::OptionName = :raise,
         storage_options::StorageOptions = nothing
     )
     # The last one is `allow_extra_columns`, which polars 0.55 ignores for IPC files.
     options = (
-        Nullable(n_rows), _str(row_index_name)..., row_index_offset, rechunk, cache, glob,
-        _str(include_file_paths)..., Nullable(hive_partitioning), allow_missing_columns, false,
+        Nullable(n_rows), _str(row_index_name)..., row_index_offset, false, true, glob,
+        _str(include_file_paths)..., Nullable(hive_partitioning), _inserts_missing(missing_columns), false,
     )
     _check_source(source, storage_options)
     out = _with_cloud_options(storage_options) do cloud_options
@@ -68,10 +63,10 @@ end
 Reads a dataframe stored in an Arrow IPC (Feather) file. `source` is a path, a list of paths, a
 `Vector{UInt8}` with the contents of a file, or an `IO` to read them from. `columns` are those to read, by name or,
 counting from 0, by position. That of `row_index_name` comes before them. Accepts the same keyword options as
-[`scan_ipc`](@ref), but `rechunk` is `true` by default.
+[`scan_ipc`](@ref).
 """
-function read_ipc(source; columns = nothing, row_index_name::Union{Nothing, AbstractString} = nothing, rechunk::Bool = true, kwargs...)
-    lf = scan_ipc(source; row_index_name, rechunk, kwargs...)
+function read_ipc(source; columns = nothing, row_index_name::Union{Nothing, AbstractString} = nothing, kwargs...)
+    lf = scan_ipc(source; row_index_name, kwargs...)
     return collect(columns === nothing ? lf : _only_columns(lf, _after_index(columns, row_index_name)))
 end
 
@@ -189,8 +184,7 @@ end
 
 """
     read_ipc_stream(source; columns=nothing, n_rows::Union{Nothing,Integer}=nothing,
-                    row_index_name::Union{Nothing,AbstractString}=nothing, row_index_offset::Integer=0,
-                    rechunk::Bool=true)::DataFrame
+                    row_index_name::Union{Nothing,AbstractString}=nothing, row_index_offset::Integer=0)::DataFrame
 
 Read into a DataFrame from Arrow IPC record batch stream. See "Streaming format" on https://arrow.apache.org/docs/python/ipc.html.
 `source` is the path of a file, or its contents: a `Vector{UInt8}`, or an `IO`, which is read to its end.
@@ -199,13 +193,12 @@ Read into a DataFrame from Arrow IPC record batch stream. See "Streaming format"
 - `n_rows`: stop reading after this number of rows.
 - `row_index_name`/`row_index_offset`: if `row_index_name` is given, a column with that name and the number of each row comes
   first, starting at `row_index_offset`.
-- `rechunk`: whether to make all data contiguous.
 
 See also [`read_ipc`](@ref) for the format of files, and [`write_ipc_stream`](@ref).
 """
 function read_ipc_stream(
         source; columns = nothing, n_rows::Union{Nothing, Integer} = nothing,
-        row_index_name::Union{Nothing, AbstractString} = nothing, row_index_offset::Integer = 0, rechunk::Bool = true
+        row_index_name::Union{Nothing, AbstractString} = nothing, row_index_offset::Integer = 0
     )
     _check_source(source, nothing; several = false)
     source isa AbstractString && _check_local(_path(source), "read_ipc_stream", " only")
@@ -216,7 +209,7 @@ function read_ipc_stream(
     df = DataFrame(
         API.polars_dataframe_read_ipc_stream(
             data, length(data), (names === nothing ? (C_NULL, C_NULL, 0) : _names(names))..., Nullable(n_rows),
-            _str(row_index_name)..., row_index_offset, rechunk
+            _str(row_index_name)..., row_index_offset, false
         )
     )
     names === nothing && columns !== nothing || return df

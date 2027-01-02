@@ -228,8 +228,8 @@ end
 
         wide = ["a" => Int64, "b" => String]
         @test read_parquet(path; schema = ["a" => Int32, "b" => String]) |> names == ["a", "b"]
-        @test_throws "allow_extra_columns = true" read_parquet(path; schema = ["a" => Int32])
-        @test names(read_parquet(path; schema = ["a" => Int32], allow_extra_columns = true)) == ["a"]
+        @test_throws "extra_columns = :ignore" read_parquet(path; schema = ["a" => Int32])
+        @test names(read_parquet(path; schema = ["a" => Int32], extra_columns = :ignore)) == ["a"]
         @test_throws "integer_upcast = true" read_parquet(path; schema = wide)
         @test eltype(read_parquet(path; schema = wide, cast_policy = CastPolicy(integer_upcast = true))["a"]) == Int64
 

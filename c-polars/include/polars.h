@@ -2418,7 +2418,7 @@ const struct polars_expr_t *polars_expr_rolling_corr(const struct polars_expr_t 
                                                      const struct polars_expr_t *b,
                                                      uintptr_t window_size,
                                                      uintptr_t min_samples,
-                                                     uint8_t ddof);
+                                                     uint8_t _ddof);
 
 const struct polars_expr_t *polars_expr_rolling_cov(const struct polars_expr_t *a,
                                                     const struct polars_expr_t *b,
@@ -3633,12 +3633,12 @@ const struct polars_error_t *polars_lazy_frame_rolling(
 
 /**
  * Scans the CSV files at `n_paths` paths. If `n_paths` is 0, the contents of one file are at
- * `data`. `schema_overrides` is a frame whose columns have the types to use for the columns of
- * these names. `n_new_columns` names replace those of the first columns. `null_values` take the
- * place of `null_value`: those of all columns, or with as many `null_value_columns`, one for each
- * of these. `schema` is an empty frame with the names and types of all columns.
+ * `data`. `null_values` take the place of `null_value`: those of all columns, or with as many
+ * `null_value_columns`, one for each of these. `schema` is an empty frame with the names and types
+ * of all columns, and `schema_overrides` one with those to change, whose names don't matter with
+ * `overrides_by_position`. `n_new_columns` names replace those of the first columns.
  */
-const struct polars_error_t *polars_lazy_frame_scan_csv_with_format(
+const struct polars_error_t *polars_lazy_frame_scan_csv_with_schema(
     const uint8_t *const *paths,
     const uintptr_t *path_lens,
     uintptr_t n_paths,
@@ -3654,37 +3654,38 @@ const struct polars_error_t *polars_lazy_frame_scan_csv_with_format(
     const uint8_t *comment_prefix,
     uintptr_t comment_prefix_len,
     uintptr_t skip_rows,
-    uintptr_t skip_rows_after_header,
-    const uint8_t *null_value,
-    uintptr_t null_value_len,
-    bool missing_is_null,
-    bool truncate_ragged_lines,
-    bool try_parse_dates,
-    const uintptr_t *infer_schema_length,
-    bool ignore_errors,
-    bool low_memory,
-    bool rechunk,
-    bool cache,
-    bool glob,
-    const uint8_t *include_file_paths,
-    uintptr_t include_file_paths_len,
-    bool allow_missing_columns,
-    const struct polars_dataframe_t *schema_overrides,
-    const uint8_t *const *new_columns,
-    const uintptr_t *new_column_lens,
-    uintptr_t n_new_columns,
-    enum polars_csv_encoding_t encoding,
     uintptr_t skip_lines,
+    uintptr_t skip_rows_after_header,
     uint8_t eol_char,
     bool decimal_comma,
-    bool raise_if_empty,
+    const uint8_t *null_value,
+    uintptr_t null_value_len,
     const uint8_t *const *null_values,
     const uintptr_t *null_value_lens,
     uintptr_t n_null_values,
     const uint8_t *const *null_value_columns,
     const uintptr_t *null_value_column_lens,
     uintptr_t n_null_value_columns,
+    bool empty_string_is_null,
+    bool truncate_ragged_lines,
+    bool try_parse_dates,
+    const uintptr_t *infer_schema_length,
+    uintptr_t infer_schema_files,
+    bool ignore_errors,
+    bool low_memory,
+    bool glob,
+    const uint8_t *include_file_paths,
+    uintptr_t include_file_paths_len,
     const struct polars_dataframe_t *schema,
+    const struct polars_dataframe_t *schema_overrides,
+    bool overrides_by_position,
+    const uint8_t *const *new_columns,
+    const uintptr_t *new_column_lens,
+    uintptr_t n_new_columns,
+    enum polars_csv_encoding_t encoding,
+    bool raise_if_empty,
+    bool ignore_extra_columns,
+    bool insert_missing_columns,
     const struct polars_cloud_options_t *cloud_options,
     struct polars_lazy_frame_t **out);
 

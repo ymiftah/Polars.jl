@@ -155,7 +155,7 @@ end
         function side(k)
             cols = (; key = raw(k), group0 = [mod(k * j, 3) for j in 1:n], group1 = [isodd(div(j, k)) for j in 1:n])
             lf = with_row_index(sort(select(lazy(DataFrame(cols)), f(col("key")), map(col, groups)...), col("key")), "index")
-            return n_groups == 0 ? lf : sort(lf, map(col, groups)...; rev = isodd(i), nulls_last = isodd(k))
+            return n_groups == 0 ? lf : sort(lf, map(col, groups)...; rev = isodd(i), nulls_last = isodd(k), stable = true)
         end
         left, right = side(7), side(11)
         for strategy in (:backward, :forward, :nearest), allow_eq in (false, true)

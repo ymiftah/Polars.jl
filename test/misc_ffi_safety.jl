@@ -178,7 +178,7 @@ end
         any_in_list = [Any[t]], any_in_dict = [Dict{String, Any}("k" => [t])], any_in_tuple = Any[(t, missing)],
     )
     @test exported_formats(table) == [
-        "tsu:", "tsu:", "+L(tsu:)", "+L(+L(tsu:))", "+s(tsu:,l)", "+s(tsu:,l)", "+s(tsu:)", "+L(+s(l,tsu:))",
+        "tsu:", "tsu:", "+L(tsu:)", "+L(+L(tsu:))", "+s(tsu:,l)", "+s(tsu:,l)", "+s(tsu:)", "+m(+s(l,tsu:))",
         "tsu:", "+L(tsu:)", "tsu:UTC", "+L(tsu:)", "+s(+L(tsu:))", "+s(tsu:,n)",
     ]
     df = DataFrame(table)
@@ -186,7 +186,7 @@ end
     @test only(df[:list][1]) == t
     @test df[:named][1] == (a = t, b = 1)
     @test df[:dict][1] == (k = t,)
-    @test df[:int_dict][1][1] == (key = 1, value = t)
+    @test df[:int_dict][1] == Dict(1 => t)
     @test df[:zoned][1] == ZonedDateTime(t, tz"UTC")
 end
 
@@ -441,6 +441,6 @@ end
             end
         end
     end
-    @test all(readable, ["+l", "+L", "+w:2", "+s"])
-    @test !any(readable, ["+m", "+vl", "+vL", "+r", "+ud:0", "+us:0"])
+    @test all(readable, ["+l", "+L", "+w:2", "+s", "+m"])
+    @test !any(readable, ["+vl", "+vL", "+r", "+ud:0", "+us:0"])
 end

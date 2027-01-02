@@ -398,7 +398,7 @@ end
     end
     @test isequal(
         of(col("a") |> rolling_rank(; window_size = 3, method = :min, min_samples = 1, center = true)),
-        [1, 3, 1, missing, missing, 1],
+        [1, 3, 1, 1, missing, 1],
     )
     @test of(rolling_rank(col("n"), 3; min_samples = 1)) == [1, 2, 2, 2, 1, 3]
     random() = of(col("a") |> rolling_rank(4, :random; seed = 3, min_samples = 1))

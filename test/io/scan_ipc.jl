@@ -181,11 +181,3 @@ end
     end
     @test collect(slice(scan_ipc(dir), 50, 100)) == slice(concat(frames), 50, 100)
 end
-
-@testset "scan_ipc: cache and rechunk don't change the result" begin
-    dir = _foods_ipc_dir()
-    want = concat([foods1(), foods2()])
-    for flag in (false, true), kw in ((; cache = flag), (; rechunk = flag))
-        @test collect(scan_ipc(dir; kw...)) == want
-    end
-end

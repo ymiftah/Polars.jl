@@ -106,10 +106,11 @@ end
 @testset "pct_change: lag as a number or an expression" begin
     # py-polars: operations/test_pct_change.py::test_pct_change
     df = DataFrame((; a = [1, 2, 4, 8, 16, 32, 64]))
-    for n in (2, lit(Series("n", [2])))
+    for n in (2, lit(2), first(lit(Series("n", [2]))))
         r = select(df, pct_change(col("a"), n))
         @test isequal(collect(r[:a]), [missing, missing, 3.0, 3.0, 3.0, 3.0, 3.0])
     end
+    @test_throws "must be a scalar value" select(df, pct_change(col("a"), lit(Series("n", [2]))))
 end
 
 @testset "reverse: columns, empty nested schema" begin
@@ -136,15 +137,11 @@ end
 end
 
 @testset "shift: null and non-scalar arguments" begin
-    # py-polars: operations/test_shift.py::test_shift_n_null
     df = DataFrame((; a = Int32[1, 2, 3]))
     for e in (shift(col("a"), missing), shift_and_fill(col("a"), missing, Int32(1)))
-        r = select(df, e)
-        @test isequal(collect(r[:a]), [missing, missing, missing])
-        @test only(Tables.schema(r).types) == Union{Missing, Int32}
+        @test_throws "must not be null" select(df, e)
     end
     # a plain integer as fill value leaves the column's type as it is
-    @test only(Tables.schema(select(df, shift_and_fill(col("a"), missing, 1))).types) == Union{Missing, Int32}
     @test only(Tables.schema(select(df, shift_and_fill(col("a"), 1, 0))).types) == Int32
 
     # py-polars: operations/test_shift.py::test_shift_n_nonscalar
