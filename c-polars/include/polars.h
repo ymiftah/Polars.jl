@@ -14,6 +14,16 @@ typedef enum polars_asof_strategy_t {
   PolarsAsofStrategyNearest,
 } polars_asof_strategy_t;
 
+/**
+ * What the ends of the bins of [`polars_expr_bin`] are: values, quantiles, or positions in sorted
+ * order.
+ */
+typedef enum polars_bin_method_t {
+  PolarsBinMethodIntervals,
+  PolarsBinMethodQuantiles,
+  PolarsBinMethodRanks,
+} polars_bin_method_t;
+
 typedef enum polars_closed_interval_t {
   PolarsClosedIntervalBoth,
   PolarsClosedIntervalLeft,
@@ -47,6 +57,20 @@ typedef enum polars_csv_encoding_t {
   PolarsCsvEncodingUtf8Lossy,
 } polars_csv_encoding_t;
 
+typedef enum polars_date_diff_unit_t {
+  PolarsDateDiffUnitYear,
+  PolarsDateDiffUnitQuarter,
+  PolarsDateDiffUnitMonth,
+  PolarsDateDiffUnitWeek,
+  PolarsDateDiffUnitDay,
+  PolarsDateDiffUnitHour,
+  PolarsDateDiffUnitMinute,
+  PolarsDateDiffUnitSecond,
+  PolarsDateDiffUnitMillisecond,
+  PolarsDateDiffUnitMicrosecond,
+  PolarsDateDiffUnitNanosecond,
+} polars_date_diff_unit_t;
+
 /**
  * Zero-argument `DataTypeSelector` leaves. `Datetime`/`Duration`/`List`/`Array` match any
  * unit/timezone rather than a specific one; List/Array do not support inner-selector composition.
@@ -75,6 +99,16 @@ typedef enum polars_engine_t {
   PolarsEngineStreaming,
   PolarsEngineInMemory,
 } polars_engine_t;
+
+/**
+ * What [`polars_expr_meta_shape`] can tell about an expression.
+ */
+typedef enum polars_expr_shape_t {
+  PolarsExprShapeScalar,
+  PolarsExprShapeLengthPreserving,
+  PolarsExprShapeKnownLength,
+  PolarsExprShapeRowSeparable,
+} polars_expr_shape_t;
 
 typedef enum polars_fill_null_strategy_t {
   PolarsFillNullStrategyBackward,
@@ -500,12 +534,9 @@ const struct polars_error_t *polars_dataframe_get(struct polars_dataframe_t *df,
 /**
  * A hash of each row, as a series of `UInt64`.
  */
-const struct polars_error_t *polars_dataframe_hash_rows(struct polars_dataframe_t *df,
-                                                        uint64_t k0,
-                                                        uint64_t k1,
-                                                        uint64_t k2,
-                                                        uint64_t k3,
-                                                        struct polars_series_t **out);
+const struct polars_error_t *polars_dataframe_hash_rows_with_seed(struct polars_dataframe_t *df,
+                                                                  uint64_t seed,
+                                                                  struct polars_series_t **out);
 
 /**
  * Attaches loose `Series` as new columns. A length mismatch between `series` and `df`'s existing
@@ -781,6 +812,17 @@ const struct polars_expr_t *polars_expr_append(const struct polars_expr_t *a,
 
 const struct polars_expr_t *polars_expr_approx_n_unique(const struct polars_expr_t *expr);
 
+/**
+ * `method` is the name of one in Python, such as `"auto"` or `"req_lo"`.
+ */
+const struct polars_error_t *polars_expr_approx_quantile(const struct polars_expr_t *expr,
+                                                         const struct polars_expr_t *quantile,
+                                                         const uint8_t *method,
+                                                         uintptr_t method_len,
+                                                         double error,
+                                                         bool use_formal_bound,
+                                                         const struct polars_expr_t **out);
+
 const struct polars_expr_t *polars_expr_arccos(const struct polars_expr_t *expr);
 
 const struct polars_expr_t *polars_expr_arccosh(const struct polars_expr_t *expr);
@@ -836,6 +878,9 @@ const struct polars_expr_t *polars_expr_arr_contains(const struct polars_expr_t 
 
 const struct polars_expr_t *polars_expr_arr_count_matches(const struct polars_expr_t *a,
                                                           const struct polars_expr_t *element);
+
+const struct polars_expr_t *polars_expr_arr_dot(const struct polars_expr_t *a,
+                                                const struct polars_expr_t *other);
 
 /**
  * The result has the same number of values for each row, or, `as_list`, a list of them.
@@ -917,6 +962,22 @@ const struct polars_error_t *polars_expr_as_struct(const struct polars_expr_t *c
                                                    uintptr_t n,
                                                    const struct polars_expr_t **out);
 
+/**
+ * `bin_intervals`, `bin_quantiles` and `bin_ranks`. The bins end at `ends`, or there are `n_bins`
+ * of them if it is null. Without `labels`, the result has the numbers of the bins.
+ */
+const struct polars_error_t *polars_expr_bin(const struct polars_expr_t *expr,
+                                             enum polars_bin_method_t method,
+                                             const struct polars_series_t *ends,
+                                             uintptr_t n_bins,
+                                             bool has_labels,
+                                             const uint8_t *const *labels,
+                                             const uintptr_t *label_lens,
+                                             uintptr_t n_labels,
+                                             bool include_intervals,
+                                             bool right_closed,
+                                             const struct polars_expr_t **out);
+
 const struct polars_expr_t *polars_expr_bin_base64_decode(const struct polars_expr_t *a,
                                                           bool strict);
 
@@ -927,6 +988,15 @@ const struct polars_expr_t *polars_expr_bin_contains(const struct polars_expr_t 
 
 const struct polars_expr_t *polars_expr_bin_ends_with(const struct polars_expr_t *a,
                                                       const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_bin_find(const struct polars_expr_t *a,
+                                                 const struct polars_expr_t *pattern);
+
+const struct polars_expr_t *polars_expr_bin_find_many(const struct polars_expr_t *a,
+                                                      const struct polars_expr_t *patterns,
+                                                      bool ascii_case_insensitive,
+                                                      bool overlapping,
+                                                      bool leftmost);
 
 const struct polars_expr_t *polars_expr_bin_get(const struct polars_expr_t *a,
                                                 const struct polars_expr_t *index,
@@ -1068,8 +1138,6 @@ const struct polars_error_t *polars_expr_cat_ends_with(const struct polars_expr_
                                                        uintptr_t len,
                                                        const struct polars_expr_t **out);
 
-const struct polars_expr_t *polars_expr_cat_get_categories(const struct polars_expr_t *a);
-
 const struct polars_expr_t *polars_expr_cat_len_bytes(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_cat_len_chars(const struct polars_expr_t *a);
@@ -1087,6 +1155,15 @@ const struct polars_error_t *polars_expr_cat_starts_with(const struct polars_exp
                                                          const uint8_t *prefix,
                                                          uintptr_t len,
                                                          const struct polars_expr_t **out);
+
+/**
+ * The values of the type of `dtype`, a series of which only the type matters, whose numbers are in
+ * `a`.
+ */
+const struct polars_error_t *polars_expr_cat_to(const struct polars_expr_t *a,
+                                                const struct polars_series_t *dtype,
+                                                bool strict,
+                                                const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_cbrt(const struct polars_expr_t *expr);
 
@@ -1201,6 +1278,10 @@ const struct polars_error_t *polars_expr_cut_with_breaks(const struct polars_exp
                                                          uintptr_t n_labels,
                                                          bool left_closed,
                                                          const struct polars_expr_t **out);
+
+const struct polars_expr_t *polars_expr_date_diff(const struct polars_expr_t *start,
+                                                  const struct polars_expr_t *end,
+                                                  enum polars_date_diff_unit_t unit);
 
 /**
  * Generates a `Date` column from `start` to `end`, spaced `interval` apart (a duration-literal
@@ -1361,8 +1442,6 @@ const struct polars_error_t *polars_expr_dt_convert_time_zone(const struct polar
 
 const struct polars_expr_t *polars_expr_dt_date(const struct polars_expr_t *a);
 
-const struct polars_expr_t *polars_expr_dt_datetime(const struct polars_expr_t *a);
-
 const struct polars_expr_t *polars_expr_dt_day(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_dt_days_in_month(const struct polars_expr_t *a);
@@ -1482,15 +1561,6 @@ const struct polars_expr_t *polars_expr_dt_week(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_dt_weekday(const struct polars_expr_t *a);
 
-/**
- * Relabels the underlying `TimeUnit` without touching the data (e.g. reinterpreting `:ms` values
- * as `:ns` without rescaling). Compare [`polars_expr_dt_cast_time_unit`], which rescales.
- * Fallible for the same reason as [`polars_expr_dt_timestamp`] above.
- */
-const struct polars_error_t *polars_expr_dt_with_time_unit(const struct polars_expr_t *expr,
-                                                           enum polars_time_unit_t unit,
-                                                           const struct polars_expr_t **out);
-
 const struct polars_expr_t *polars_expr_dt_year(const struct polars_expr_t *a);
 
 /**
@@ -1526,6 +1596,10 @@ const struct polars_expr_t *polars_expr_eq(const struct polars_expr_t *a,
 
 const struct polars_expr_t *polars_expr_eq_missing(const struct polars_expr_t *a,
                                                    const struct polars_expr_t *b);
+
+const struct polars_expr_t *polars_expr_erf(const struct polars_expr_t *expr);
+
+const struct polars_expr_t *polars_expr_erfc(const struct polars_expr_t *expr);
 
 /**
  * Exponentially-weighted moving average. `alpha` must already be resolved to a concrete decay
@@ -1658,12 +1732,8 @@ const struct polars_expr_t *polars_expr_get(const struct polars_expr_t *expr,
 const struct polars_expr_t *polars_expr_gt(const struct polars_expr_t *a,
                                            const struct polars_expr_t *b);
 
-const struct polars_error_t *polars_expr_hash(const struct polars_expr_t *expr,
-                                              uint64_t k0,
-                                              uint64_t k1,
-                                              uint64_t k2,
-                                              uint64_t k3,
-                                              const struct polars_expr_t **out);
+const struct polars_expr_t *polars_expr_hash_with_seed(const struct polars_expr_t *expr,
+                                                       uint64_t seed);
 
 /**
  * `Expr::head` -- the first `length` elements of `expr`'s result (`length: null` = upstream's
@@ -1924,6 +1994,11 @@ const struct polars_expr_t *polars_expr_list_to_array(const struct polars_expr_t
                                                       uintptr_t width);
 
 /**
+ * A map from a list of structs with the fields `key` and `value`.
+ */
+const struct polars_expr_t *polars_expr_list_to_map(const struct polars_expr_t *a);
+
+/**
  * Converts a `List` column to a `Struct` column, one field per list position, named `names[i]`.
  * `names.len()` fixes the field count (and so the schema) -- a row whose list is shorter gets
  * `null` for the missing trailing fields; longer is a runtime error (upstream's own behavior).
@@ -2022,6 +2097,20 @@ const struct polars_error_t *polars_expr_map_columns(const struct polars_expr_t 
                                                      bool expand,
                                                      const struct polars_expr_t **out);
 
+const struct polars_expr_t *polars_expr_map_contains_key(const struct polars_expr_t *a,
+                                                         const struct polars_expr_t *key);
+
+const struct polars_expr_t *polars_expr_map_entries(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_map_get(const struct polars_expr_t *a,
+                                                const struct polars_expr_t *key);
+
+const struct polars_expr_t *polars_expr_map_keys(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_map_lengths(const struct polars_expr_t *a);
+
+const struct polars_expr_t *polars_expr_map_values(const struct polars_expr_t *a);
+
 const struct polars_expr_t *polars_expr_max(const struct polars_expr_t *expr);
 
 const struct polars_expr_t *polars_expr_max_by(const struct polars_expr_t *expr,
@@ -2083,6 +2172,15 @@ const struct polars_error_t *polars_expr_meta_root_names_get(const struct polars
 uintptr_t polars_expr_meta_root_names_len(const struct polars_expr_t *expr);
 
 /**
+ * Whether the result of `expr` has the given shape. `schema` is a frame with the columns that it is
+ * for, or null.
+ */
+const struct polars_error_t *polars_expr_meta_shape(const struct polars_expr_t *expr,
+                                                    enum polars_expr_shape_t shape,
+                                                    const struct polars_dataframe_t *schema,
+                                                    bool *out);
+
+/**
  * Backs both `tree_format` (`display_as_dot = false`) and `show_graph` (`true`). No schema is
  * threaded through, so unresolved column types show as untyped.
  */
@@ -2135,6 +2233,16 @@ const struct polars_error_t *polars_expr_name_replace(const struct polars_expr_t
                                                       uintptr_t value_len,
                                                       bool literal,
                                                       const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_name_strip_prefix(const struct polars_expr_t *a,
+                                                           const uint8_t *prefix,
+                                                           uintptr_t len,
+                                                           const struct polars_expr_t **out);
+
+const struct polars_error_t *polars_expr_name_strip_suffix(const struct polars_expr_t *a,
+                                                           const uint8_t *suffix,
+                                                           uintptr_t len,
+                                                           const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_nan_max(const struct polars_expr_t *expr);
 
@@ -2255,8 +2363,6 @@ const struct polars_expr_t *polars_expr_rank_random(const struct polars_expr_t *
                                                     bool descending,
                                                     const uint64_t *seed);
 
-const struct polars_expr_t *polars_expr_rechunk(const struct polars_expr_t *expr);
-
 /**
  * The same bits as another type: that of `dtype`, or the signed or unsigned integer of the same
  * size if it is null.
@@ -2311,77 +2417,77 @@ const struct polars_error_t *polars_expr_rolling(const struct polars_expr_t *exp
 const struct polars_expr_t *polars_expr_rolling_corr(const struct polars_expr_t *a,
                                                      const struct polars_expr_t *b,
                                                      uintptr_t window_size,
-                                                     uintptr_t min_periods,
+                                                     uintptr_t min_samples,
                                                      uint8_t ddof);
 
 const struct polars_expr_t *polars_expr_rolling_cov(const struct polars_expr_t *a,
                                                     const struct polars_expr_t *b,
                                                     uintptr_t window_size,
-                                                    uintptr_t min_periods,
+                                                    uintptr_t min_samples,
                                                     uint8_t ddof);
 
 const struct polars_expr_t *polars_expr_rolling_kurtosis(const struct polars_expr_t *expr,
                                                          uintptr_t window_size,
-                                                         uintptr_t min_periods,
+                                                         uintptr_t min_samples,
                                                          bool center,
                                                          bool fisher,
                                                          bool bias);
 
 const struct polars_expr_t *polars_expr_rolling_max(const struct polars_expr_t *expr,
                                                     uintptr_t window_size,
-                                                    uintptr_t min_periods,
+                                                    uintptr_t min_samples,
                                                     bool center);
 
 const struct polars_error_t *polars_expr_rolling_max_by(const struct polars_expr_t *expr,
                                                         const struct polars_expr_t *by,
                                                         const uint8_t *window_size,
                                                         uintptr_t window_size_len,
-                                                        uintptr_t min_periods,
+                                                        uintptr_t min_samples,
                                                         enum polars_closed_window_t closed,
                                                         const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_rolling_mean(const struct polars_expr_t *expr,
                                                      uintptr_t window_size,
-                                                     uintptr_t min_periods,
+                                                     uintptr_t min_samples,
                                                      bool center);
 
 const struct polars_error_t *polars_expr_rolling_mean_by(const struct polars_expr_t *expr,
                                                          const struct polars_expr_t *by,
                                                          const uint8_t *window_size,
                                                          uintptr_t window_size_len,
-                                                         uintptr_t min_periods,
+                                                         uintptr_t min_samples,
                                                          enum polars_closed_window_t closed,
                                                          const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_rolling_median(const struct polars_expr_t *expr,
                                                        uintptr_t window_size,
-                                                       uintptr_t min_periods,
+                                                       uintptr_t min_samples,
                                                        bool center);
 
 const struct polars_error_t *polars_expr_rolling_median_by(const struct polars_expr_t *expr,
                                                            const struct polars_expr_t *by,
                                                            const uint8_t *window_size,
                                                            uintptr_t window_size_len,
-                                                           uintptr_t min_periods,
+                                                           uintptr_t min_samples,
                                                            enum polars_closed_window_t closed,
                                                            const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_rolling_min(const struct polars_expr_t *expr,
                                                     uintptr_t window_size,
-                                                    uintptr_t min_periods,
+                                                    uintptr_t min_samples,
                                                     bool center);
 
 const struct polars_error_t *polars_expr_rolling_min_by(const struct polars_expr_t *expr,
                                                         const struct polars_expr_t *by,
                                                         const uint8_t *window_size,
                                                         uintptr_t window_size_len,
-                                                        uintptr_t min_periods,
+                                                        uintptr_t min_samples,
                                                         enum polars_closed_window_t closed,
                                                         const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_rolling_quantile(const struct polars_expr_t *expr,
                                                          uintptr_t window_size,
-                                                         uintptr_t min_periods,
+                                                         uintptr_t min_samples,
                                                          bool center,
                                                          double quantile,
                                                          enum polars_quantile_method_t method);
@@ -2390,7 +2496,7 @@ const struct polars_error_t *polars_expr_rolling_quantile_by(const struct polars
                                                              const struct polars_expr_t *by,
                                                              const uint8_t *window_size,
                                                              uintptr_t window_size_len,
-                                                             uintptr_t min_periods,
+                                                             uintptr_t min_samples,
                                                              enum polars_closed_window_t closed,
                                                              double quantile,
                                                              enum polars_quantile_method_t method,
@@ -2401,7 +2507,7 @@ const struct polars_error_t *polars_expr_rolling_quantile_by(const struct polars
  */
 const struct polars_expr_t *polars_expr_rolling_rank(const struct polars_expr_t *expr,
                                                      uintptr_t window_size,
-                                                     uintptr_t min_periods,
+                                                     uintptr_t min_samples,
                                                      bool center,
                                                      enum polars_rolling_rank_method_t method,
                                                      const uint64_t *seed);
@@ -2413,7 +2519,7 @@ const struct polars_error_t *polars_expr_rolling_rank_by(const struct polars_exp
                                                          const struct polars_expr_t *by,
                                                          const uint8_t *window_size,
                                                          uintptr_t window_size_len,
-                                                         uintptr_t min_periods,
+                                                         uintptr_t min_samples,
                                                          enum polars_closed_window_t closed,
                                                          enum polars_rolling_rank_method_t method,
                                                          const uint64_t *seed,
@@ -2421,13 +2527,13 @@ const struct polars_error_t *polars_expr_rolling_rank_by(const struct polars_exp
 
 const struct polars_expr_t *polars_expr_rolling_skew(const struct polars_expr_t *expr,
                                                      uintptr_t window_size,
-                                                     uintptr_t min_periods,
+                                                     uintptr_t min_samples,
                                                      bool center,
                                                      bool bias);
 
 const struct polars_expr_t *polars_expr_rolling_std(const struct polars_expr_t *expr,
                                                     uintptr_t window_size,
-                                                    uintptr_t min_periods,
+                                                    uintptr_t min_samples,
                                                     bool center,
                                                     uint8_t ddof);
 
@@ -2435,27 +2541,27 @@ const struct polars_error_t *polars_expr_rolling_std_by(const struct polars_expr
                                                         const struct polars_expr_t *by,
                                                         const uint8_t *window_size,
                                                         uintptr_t window_size_len,
-                                                        uintptr_t min_periods,
+                                                        uintptr_t min_samples,
                                                         enum polars_closed_window_t closed,
                                                         uint8_t ddof,
                                                         const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_rolling_sum(const struct polars_expr_t *expr,
                                                     uintptr_t window_size,
-                                                    uintptr_t min_periods,
+                                                    uintptr_t min_samples,
                                                     bool center);
 
 const struct polars_error_t *polars_expr_rolling_sum_by(const struct polars_expr_t *expr,
                                                         const struct polars_expr_t *by,
                                                         const uint8_t *window_size,
                                                         uintptr_t window_size_len,
-                                                        uintptr_t min_periods,
+                                                        uintptr_t min_samples,
                                                         enum polars_closed_window_t closed,
                                                         const struct polars_expr_t **out);
 
 const struct polars_expr_t *polars_expr_rolling_var(const struct polars_expr_t *expr,
                                                     uintptr_t window_size,
-                                                    uintptr_t min_periods,
+                                                    uintptr_t min_samples,
                                                     bool center,
                                                     uint8_t ddof);
 
@@ -2463,7 +2569,7 @@ const struct polars_error_t *polars_expr_rolling_var_by(const struct polars_expr
                                                         const struct polars_expr_t *by,
                                                         const uint8_t *window_size,
                                                         uintptr_t window_size_len,
-                                                        uintptr_t min_periods,
+                                                        uintptr_t min_samples,
                                                         enum polars_closed_window_t closed,
                                                         uint8_t ddof,
                                                         const struct polars_expr_t **out);
@@ -2477,7 +2583,7 @@ const struct polars_expr_t *polars_expr_rolling_weighted(const struct polars_exp
                                                          enum polars_rolling_function_t function,
                                                          uintptr_t window_size,
                                                          const double *weights,
-                                                         uintptr_t min_periods,
+                                                         uintptr_t min_samples,
                                                          bool center,
                                                          uint8_t ddof,
                                                          double quantile,
@@ -2586,6 +2692,8 @@ const struct polars_error_t *polars_expr_selector_exclusive_or(const struct pola
 const struct polars_error_t *polars_expr_selector_intersect(const struct polars_expr_t *a,
                                                             const struct polars_expr_t *b,
                                                             const struct polars_expr_t **out);
+
+const struct polars_expr_t *polars_expr_selector_map(void);
 
 /**
  * Backs `matches` (verbatim regex) and the regex-sugar `starts_with`/`ends_with`/`contains`
@@ -2754,6 +2862,8 @@ const struct polars_error_t *polars_expr_str_find_many(const struct polars_expr_
                                                        bool overlapping,
                                                        bool leftmost,
                                                        const struct polars_expr_t **out);
+
+const struct polars_expr_t *polars_expr_str_from_code_point(const struct polars_expr_t *a);
 
 const struct polars_expr_t *polars_expr_str_head(const struct polars_expr_t *a,
                                                  const struct polars_expr_t *b);
@@ -2977,6 +3087,20 @@ const struct polars_error_t *polars_expr_strict_cast_duration(const struct polar
                                                               enum polars_time_unit_t unit,
                                                               const struct polars_expr_t **out);
 
+const struct polars_error_t *polars_expr_struct_drop(const struct polars_expr_t *a,
+                                                     const uint8_t *const *names,
+                                                     const uintptr_t *lens,
+                                                     uintptr_t n,
+                                                     bool strict,
+                                                     const struct polars_expr_t **out);
+
+/**
+ * `polars_expr_struct_with_fields`, but the result only has the fields that `fields` makes.
+ */
+const struct polars_expr_t *polars_expr_struct_eval(const struct polars_expr_t *a,
+                                                    const struct polars_expr_t *const *fields,
+                                                    uintptr_t n_fields);
+
 const struct polars_expr_t *polars_expr_struct_field_by_index(const struct polars_expr_t *a,
                                                               int64_t fieldidx);
 
@@ -3123,6 +3247,10 @@ const struct polars_expr_t *polars_expr_when_then(const struct polars_expr_t *co
 const struct polars_expr_t *polars_expr_when_then_otherwise(const struct polars_expr_t *cond,
                                                             const struct polars_expr_t *then,
                                                             const struct polars_expr_t *otherwise);
+
+const struct polars_expr_t *polars_expr_x_log_y(const struct polars_expr_t *x,
+                                                const struct polars_expr_t *y,
+                                                double base);
 
 const struct polars_expr_t *polars_expr_xor(const struct polars_expr_t *a,
                                             const struct polars_expr_t *b);
@@ -3475,23 +3603,6 @@ const struct polars_error_t *polars_lazy_frame_pivot(
     uintptr_t separator_len,
     enum polars_pivot_column_naming_t column_naming,
     struct polars_lazy_frame_t **out);
-
-/**
- * Runs `df` and measures how long each step takes. `out` receives an array of two frames, the
- * result and the times, to be freed like that of [`polars_lazy_frame_collect_all`].
- */
-const struct polars_error_t *polars_lazy_frame_profile(struct polars_lazy_frame_t *df,
-                                                       struct polars_dataframe_t ***out);
-
-/**
- * [`polars_lazy_frame_profile`](crate::lazyframe::polars_lazy_frame_profile) on another thread, as
- * [`polars_lazy_frame_collect_async`] is for a query that isn't measured.
- */
-const struct polars_error_t *polars_lazy_frame_profile_async(struct polars_lazy_frame_t *df,
-                                                             CollectNotify notify,
-                                                             void *handle,
-                                                             struct polars_dataframe_t ***out,
-                                                             const struct polars_error_t **out_err);
 
 void polars_lazy_frame_quantile(struct polars_lazy_frame_t *df,
                                 const struct polars_expr_t *quantile,
@@ -4059,6 +4170,12 @@ uintptr_t polars_series_chunk_lengths(struct polars_series_t *series,
 void polars_series_destroy(struct polars_series_t *series);
 
 /**
+ * The categories of an Enum, in order.
+ */
+const struct polars_error_t *polars_series_enum_categories(struct polars_series_t *series,
+                                                           struct polars_series_t **out);
+
+/**
  * Whether two series have the same values and, if asked for, the same type and name.
  */
 const struct polars_error_t *polars_series_equals(struct polars_series_t *a,
@@ -4230,7 +4347,8 @@ const struct polars_error_t *polars_value_get_u64(struct polars_value_t *value, 
 const struct polars_error_t *polars_value_get_u8(struct polars_value_t *value, uint8_t *out);
 
 /**
- * Returns the value as a Series when the dtype of the value is a list or an array.
+ * Returns the value as a Series when the dtype of the value is a list, an array or a map, whose
+ * series has a struct for each entry.
  */
 const struct polars_error_t *polars_value_list_get(struct polars_value_t *value,
                                                    struct polars_series_t **out);

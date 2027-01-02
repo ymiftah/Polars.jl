@@ -54,3 +54,20 @@ expr_fn!(
         a.struct_().with_fields(fields)
     }
 );
+
+try_expr_fn!(polars_expr_struct_drop(
+    a: Expr,
+    names: *const *const u8,
+    lens: *const usize,
+    n: usize,
+    strict: bool,
+) => {
+    a.struct_().drop(read_names(names, lens, n)?, strict)
+});
+
+expr_fn!(
+    /// `polars_expr_struct_with_fields`, but the result only has the fields that `fields` makes.
+    polars_expr_struct_eval(a: Expr, fields: *const *const polars_expr_t, n_fields: usize) => {
+        a.struct_().eval(read_exprs(fields, n_fields))
+    }
+);

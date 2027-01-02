@@ -24,7 +24,6 @@ Polars.Dt.weekday
 Polars.Dt.ordinal_day
 Polars.Dt.date
 Polars.Dt.time
-Polars.Dt.datetime
 Polars.Dt.epoch
 Polars.Dt.timestamp
 Polars.Dt.iso_year
@@ -118,6 +117,7 @@ select(
 Polars.Dt.is_business_day
 Polars.Dt.add_business_days
 business_day_count
+date_diff
 ```
 
 ```@example dt
@@ -131,10 +131,7 @@ end
 
 ```@docs
 Polars.Dt.cast_time_unit
-Polars.Dt.with_time_unit
 ```
-
-`Dt.cast_time_unit` rescales underlying values to the target unit (`:ns`, `:us`, `:ms`), whereas `Dt.with_time_unit` relabels the unit without rescaling.
 
 ## Duration components
 

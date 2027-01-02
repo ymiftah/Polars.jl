@@ -70,6 +70,9 @@ path -- the bulk `collect` path never reaches here), immediately `collect`ed int
 this returns."""
 _load_value(value::Value{V}) where {V <: Vector} = collect(Series(polars_value_list_get(value)))
 
+"""The value of a Map is a series of its entries."""
+_load_value(value::Value{D}) where {D <: Dict} = D(key => x for (key, x) in collect(Series(polars_value_list_get(value))))
+
 function _load_value(value::Value{NT}) where {NT <: NamedTuple}
     field_values = map(enumerate(fieldtypes(NT))) do (i, T)
         load_value(Value{nomissing(T)}(polars_value_struct_get(value, i - 1), value))

@@ -93,7 +93,7 @@ instead, use [`as_expr`](@ref Selectors.as_expr): `(integer() |> as_expr) - (int
 | `date()`, `time()`, `datetime()`, `duration()` | temporal dtypes (`datetime`/`duration` match any time unit/zone) |
 | `temporal()` | any of the above temporal dtypes |
 | `categorical()`, `enum()`, `decimal()` | Categorical/Enum/Decimal columns |
-| `struct_()`, `list()`, `array()`, `nested()` | nested dtypes (`struct_`/`list`/`array` match any inner type) |
+| `struct_()`, `list()`, `array()`, `map()`, `nested()` | nested dtypes (all match any inner type) |
 | `by_dtype(dtypes...)` | explicit Julia dtype(s), e.g. `by_dtype(Int64, String)` |
 | `by_name(names...; strict=true)` | explicit column names |
 | `by_index(indices...; strict=true)` | explicit column positions, counting from 0 |
@@ -220,7 +220,7 @@ module Selectors
     """
         nested()::Selector
 
-    Selects columns of any nested dtype (List, Array, or Struct).
+    Selects columns of any nested dtype (List, Array, Struct or Map).
     """
     nested() = _dtype_simple(API.PolarsDtypeSelectorKindNested)
 
@@ -231,6 +231,13 @@ module Selectors
     word in Julia.
     """
     struct_() = _dtype_simple(API.PolarsDtypeSelectorKindStruct)
+
+    """
+        map()::Selector
+
+    Select all map columns.
+    """
+    map() = _wrap(API.polars_expr_selector_map())
 
     """
         datetime(time_unit=nothing, time_zone=("*", nothing))::Selector
@@ -252,7 +259,7 @@ module Selectors
     """Whether nanoseconds, microseconds and milliseconds are among the `units`, all of them if it is `nothing`."""
     function _units(units)
         units === nothing && return (true, true, true)
-        units = map(Symbol, units isa Union{Symbol, AbstractString} ? [units] : collect(units))
+        units = Base.map(Symbol, units isa Union{Symbol, AbstractString} ? [units] : collect(units))
         for unit in units
             unit in (:ns, :us, :ms) || throw(ArgumentError("unknown time unit $unit, expected one of :ns, :us and :ms"))
         end
@@ -353,7 +360,7 @@ module Selectors
 
     `by_dtype()` selects no columns.
     """
-    by_dtype(dtypes...) = reduce(|, map(_dtype_selector, dtypes); init = empty())
+    by_dtype(dtypes...) = reduce(|, Base.map(_dtype_selector, dtypes); init = empty())
     by_dtype(dtypes::AbstractVector) = by_dtype(dtypes...)
 
     function _dtype_selector(dtype)
@@ -364,6 +371,7 @@ module Selectors
         dtype === Decimal && return decimal()
         dtype in (Vector, AbstractVector) && return list()
         dtype === NamedTuple && return struct_()
+        dtype === Dict && return map()
         dtype isa _DType || throw(ArgumentError("Selectors.by_dtype: expected a type, not `$(repr(dtype))`"))
         series = _dtype_series(dtype, "dtype"; option = "dtype")
         return _wrap(API.polars_expr_selector_dtypes_of([series], 1))
@@ -527,7 +535,7 @@ module Selectors
         temporal, categorical, date, datetime, duration, decimal, struct_, list, array, nested,
         by_dtype, by_name, by_index, matches, starts_with, ends_with, alpha, alphanumeric, digit
     # `exclude` isn't either, as `Polars` exports a function of that name.
-    # `all`/`float`/`string`/`time`/`contains`/`empty`/`first`/`last` are deliberately *not* exported -- each
+    # `all`/`float`/`string`/`time`/`contains`/`empty`/`first`/`last`/`map` are deliberately *not* exported -- each
     # collides with an exported `Base` binding, so `using Polars.Selectors` would otherwise clash with those
     # (same reasoning as `Lists`' `get`/`contains`/`head`, `Strings`' none, `Dt`'s none -- this
     # namespace collides the most since it mirrors so much of `Base`'s own vocabulary). Qualified

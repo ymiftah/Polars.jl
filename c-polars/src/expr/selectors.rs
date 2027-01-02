@@ -45,7 +45,7 @@ pub enum polars_selector_match_kind_t {
 /// (reached via `polars_utils::regex_cache`, which backs `Selector::Matches`' own regex
 /// compilation), not a direct one, so this small inline table avoids adding it just for
 /// `regex::escape`.
-fn escape_regex_literal(s: &str) -> String {
+pub(super) fn escape_regex_literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(
@@ -126,6 +126,10 @@ pub enum polars_dtype_selector_kind_t {
     PolarsDtypeSelectorKindList,
     PolarsDtypeSelectorKindArray,
 }
+
+expr_fn!(
+    polars_expr_selector_map() => Expr::Selector(Selector::ByDType(DataTypeSelector::Map))
+);
 
 expr_fn!(polars_expr_selector_dtype_simple(kind: polars_dtype_selector_kind_t) => {
     use polars_dtype_selector_kind_t::*;

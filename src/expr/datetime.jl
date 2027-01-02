@@ -18,7 +18,6 @@ module Dt
         gen_impl_expr_dt!(polars_expr_dt_nanosecond, DateLikeNameSpace::nanosecond, "Extracts the nanosecond component (0-999999999, the sub-second part) of each Datetime/Time value in `expr`. See [`total_nanoseconds`](@ref) for the Duration-typed equivalent.")
         gen_impl_expr_dt!(polars_expr_dt_date, DateLikeNameSpace::date, "Extracts the `Date` component of each Datetime value in `expr` (drops the time-of-day).")
         gen_impl_expr_dt!(polars_expr_dt_time, DateLikeNameSpace::time, "Extracts the `Dates.Time` component of each Datetime value in `expr` (drops the date).")
-        gen_impl_expr_dt!(polars_expr_dt_datetime, DateLikeNameSpace::datetime, "Returns the local (wall-clock) `DateTime` value of each value in `expr`, stripping any time zone label without changing the wall-clock value -- identical to `expr |> Dt.replace_time_zone(nothing)`, which is the preferred spelling.")
         gen_impl_expr_dt!(polars_expr_dt_iso_year, DateLikeNameSpace::iso_year, "ISO 8601 year of each Date/Datetime value in `expr` -- may differ from the calendar year for dates near a year boundary.")
         gen_impl_expr_dt!(polars_expr_dt_is_leap_year, DateLikeNameSpace::is_leap_year, "Whether the calendar year of each Date/Datetime value in `expr` is a leap year.")
         gen_impl_expr_dt!(polars_expr_dt_century, DateLikeNameSpace::century, "Century (e.g. `21` for years 2001-2100) of each Date/Datetime value in `expr`.")
@@ -75,27 +74,15 @@ module Dt
         cast_time_unit(expr::Polars.Expr; time_unit::Symbol)::Polars.Expr
 
     Changes the underlying `time_unit` (one of `:ns`, `:us`, `:ms`) of `expr` and **rescales the
-    data** accordingly (e.g. casting `:ms` to `:ns` multiplies each value by `1_000_000`). Compare
-    [`with_time_unit`](@ref), which relabels without rescaling.
+    data** accordingly (e.g. casting `:ms` to `:ns` multiplies each value by `1_000_000`).
+    To change what the numbers mean instead, cast to `Int64` and then to the new type:
+    `expr |> cast(Int64) |> cast(Polars.Datetime(:ns))`.
     """
     @wrap_expr_method cast_time_unit(expr::Expr; time_unit::OptionName) polars_expr_dt_cast_time_unit curried = true
     cast_time_unit(expr::ExprLike, time_unit::OptionName) = cast_time_unit(expr; time_unit)
     cast_time_unit(time_unit::OptionName) = cast_time_unit(; time_unit)
 
     export cast_time_unit
-
-    """
-        with_time_unit(expr::Polars.Expr; time_unit::Symbol)::Polars.Expr
-
-    Relabels the underlying `time_unit` (one of `:ns`, `:us`, `:ms`) of `expr` **without touching the
-    data** -- e.g. reinterpreting values already at `:ms` as if they were `:ns`, changing what they
-    mean rather than converting them. Compare [`cast_time_unit`](@ref), which rescales.
-    """
-    @wrap_expr_method with_time_unit(expr::Expr; time_unit::OptionName) polars_expr_dt_with_time_unit curried = true
-    with_time_unit(expr::ExprLike, time_unit::OptionName) = with_time_unit(expr; time_unit)
-    with_time_unit(time_unit::OptionName) = with_time_unit(; time_unit)
-
-    export with_time_unit
 
     """
         combine(expr::Polars.Expr, time; time_unit::Symbol=:us)::Polars.Expr

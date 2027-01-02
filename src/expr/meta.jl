@@ -127,6 +127,42 @@ is_column_selection(expr; allow_aliasing::Bool = false) =
     API.polars_expr_meta_is_column_selection(_as_expr(expr), allow_aliasing)
 
 """
+    is_scalar(expr; schema=nothing)::Bool
+
+Whether or not `expr` produces a scalar, such as `col("x") |> sum`.
+
+`schema` is that of the frame the expression is evaluated on: one that has all of the columns it reads, or their types, as in `["x" => Int64]`. The
+expression is then resolved as in `select`.
+"""
+is_scalar(expr; schema = nothing) = _has_shape(expr, API.PolarsExprShapeScalar, schema)
+
+"""
+    is_length_preserving(expr; schema=nothing)::Bool
+
+Whether or not the result of `expr` has as many values as its input. See [`is_scalar`](@ref Polars.Meta.is_scalar) for `schema`.
+"""
+is_length_preserving(expr; schema = nothing) = _has_shape(expr, API.PolarsExprShapeLengthPreserving, schema)
+
+"""
+    is_known_length(expr; schema=nothing)::Bool
+
+Whether or not we can define the length of the result of `expr`, which is that of a column, 1, or that of a range. See
+[`is_scalar`](@ref Polars.Meta.is_scalar) for `schema`.
+"""
+is_known_length(expr; schema = nothing) = _has_shape(expr, API.PolarsExprShapeKnownLength, schema)
+
+"""
+    is_row_separable(expr; schema=nothing)::Bool
+
+Whether `expr` can be evaluated in batches of rows: doing so and concatenating the results gives the same as evaluating it on the whole frame.
+Without a `schema` (see [`is_scalar`](@ref Polars.Meta.is_scalar)), the answer is `false` where only that could tell.
+"""
+is_row_separable(expr; schema = nothing) = _has_shape(expr, API.PolarsExprShapeRowSeparable, schema)
+
+_has_shape(expr, shape, schema) =
+    API.polars_expr_meta_shape(_as_expr(expr), shape, something(Polars._schema_frame(schema, "schema"), C_NULL))
+
+"""
     eq(expr, other)::Bool
 
 Indicates if this expression is the same as another expression.
@@ -169,6 +205,7 @@ Turn a selector into an expression, like [`Selectors.as_expr`](@ref Polars.Selec
 as_expression(expr) = _as_expr(expr)
 
 export output_name, is_column, is_literal, has_multiple_outputs, undo_aliases, root_names,
-    tree_format, show_graph, is_regex_projection, is_column_selection, as_selector, as_expression
+    tree_format, show_graph, is_regex_projection, is_column_selection, as_selector, as_expression, is_scalar,
+    is_length_preserving, is_known_length, is_row_separable
 
 end # module Meta

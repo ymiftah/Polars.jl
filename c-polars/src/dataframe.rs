@@ -3,10 +3,10 @@ use std::io::Write;
 
 use either::Either;
 use polars::prelude::*;
-use polars_core::utils::arrow;
-use polars_core::utils::arrow::array::StructArray;
-use polars_core::utils::arrow::ffi;
-use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
+use polars_core::utils::polars_arrow as arrow;
+use polars_core::utils::polars_arrow::array::StructArray;
+use polars_core::utils::polars_arrow::ffi;
+use polars_core::utils::polars_arrow::ffi::{ArrowArray, ArrowSchema};
 
 use crate::ffi_util::*;
 use crate::series::make_series;
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn polars_dataframe_estimated_size(
     out: *mut usize,
 ) -> *const polars_error_t {
     guard_error(|| {
-        *out = (*df).inner.estimated_size();
+        *out = (*df).inner.estimated_size(false);
         Ok(())
     })
 }
@@ -412,18 +412,12 @@ pub unsafe extern "C" fn polars_dataframe_rechunk(
 
 /// A hash of each row, as a series of `UInt64`.
 #[no_mangle]
-pub unsafe extern "C" fn polars_dataframe_hash_rows(
+pub unsafe extern "C" fn polars_dataframe_hash_rows_with_seed(
     df: *mut polars_dataframe_t,
-    k0: u64,
-    k1: u64,
-    k2: u64,
-    k3: u64,
+    seed: u64,
     out: *mut *mut polars_series_t,
 ) -> *const polars_error_t {
     guard_error(|| {
-        use std::hash::BuildHasher;
-        // As in Python polars.
-        let seed = PlFixedStateQuality::default().hash_one((k0, k1, k2, k3));
         let state = PlSeedableRandomStateQuality::seed_from_u64(seed);
         let mut df = (*df).inner.clone();
         *out = make_series(df.hash_rows(Some(state))?.into_series());

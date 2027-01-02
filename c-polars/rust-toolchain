@@ -1,5 +1,5 @@
 [toolchain]
 # The one that the release of polars in Cargo.toml pins in its own rust-toolchain.toml, for its `nightly`
 # feature. When upgrading polars, take over the new one.
-channel = "nightly-2026-04-01"
+channel = "nightly-2026-09-01"
 components = ["clippy", "rustfmt"]

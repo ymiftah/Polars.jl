@@ -57,6 +57,30 @@ Statistics.quantile(expr::ExprLike, q, method::OptionName) = quantile(expr, q; m
 export mean, median, std, var, quantile
 
 """
+    approx_quantile(expr::Polars.Expr, q; method::Symbol=:auto, error::Real=0.001, error_tightness::Symbol=:empirical)::Polars.Expr
+    approx_quantile(q; options...)::Base.Callable
+
+Compute approximate quantile(s): `q` is a number in `[0, 1]`, a vector of them, for a list, or an expression or the name of a column with one or the other.
+
+- `method`: `:kll` is generally the most efficient algorithm, but not for a quantile near 0 or 1. `:req_lo` is accurate near 0, `:req_hi` near 1,
+  and `:req_both` at both ends. `:auto` (default) chooses the one that suits `q`.
+- `error`: how far the value may be from the actual quantile, in ranks and as a fraction of the number of rows. With 1000 rows
+  and `0.01`, it is at most 10 rows apart, in over 99.7% of cases.
+- `error_tightness`: the error is that for values in random order. With `:formal` instead of `:empirical`, it holds in any order, which takes longer.
+
+With less than 100 million values, [`quantile`](@ref) is generally more efficient. `NaN` counts as larger than any other number.
+"""
+approx_quantile(
+    expr::ExprLike, q; method::OptionName = :auto, error::Real = 0.001, error_tightness::OptionName = :empirical
+) = Expr(
+    API.polars_expr_approx_quantile(
+        expr, _quantile_expr(q), _str(String(method))..., error, _enum_lookup(Symbol(error_tightness), "error_tightness", :empirical => false, :formal => true)
+    )
+)
+@curry approx_quantile(q; method::OptionName = :auto, error::Real = 0.001, error_tightness::OptionName = :empirical)
+export approx_quantile
+
+"""
     cov(a, b; ddof::Integer=1)::Polars.Expr
 
 Compute the covariance between two columns: two expressions, or one and the name of a column.
@@ -505,6 +529,69 @@ end
 )
 
 export qcut_uniform
+
+_bin(expr, method, ends, labels, include_intervals, right_closed) = Expr(
+    API.polars_expr_bin(
+        expr, method, ends isa Integer ? C_NULL : ends isa Series ? ends : Series("ends", ends), ends isa Integer ? ends : 0,
+        labels !== false, _names(labels === false ? String[] : labels)..., include_intervals, right_closed
+    )
+)
+
+"""
+    bin_intervals(expr::Polars.Expr, intervals; labels, include_intervals::Bool=false, right_closed::Bool=false)::Polars.Expr
+    bin_intervals(intervals; options...)::Base.Callable
+
+Bin values into discrete intervals delimited by breakpoints.
+
+- `intervals`: the breakpoints, in order, or the number of bins, which are then equally wide and go from the minimum to the maximum. The first and
+  the last bin have no other end, so there is one bin more than there are breakpoints. These can be of any type with an order, such as `Date`.
+- `labels`: a vector with the names of the bins, or `false` for their numbers, counting from 0.
+- `include_intervals`: whether the result is a [Struct](@ref expr-struct) with the fields `bin`, `left` and `right`, the ends of the bin.
+- `right_closed`: whether a bin has its right end, `(left, right]`, instead of its left one, `[left, right)`.
+
+```julia
+with_columns(df, col("age") |> bin_intervals([18, 65]; labels = ["child", "adult", "senior"]) |> alias("group"))
+```
+
+See also [`bin_quantiles`](@ref) and [`bin_ranks`](@ref).
+
+Note: the names are those of an Enum, whose values are read as `String`s, and which has the order of `labels`.
+"""
+bin_intervals(
+    expr::ExprLike, intervals::Union{Integer, AbstractVector};
+    labels, include_intervals::Bool = false, right_closed::Bool = false
+) = _bin(expr, API.PolarsBinMethodIntervals, intervals, labels, include_intervals, right_closed)
+@curry bin_intervals(intervals; labels, include_intervals::Bool = false, right_closed::Bool = false)
+
+"""
+    bin_quantiles(expr::Polars.Expr, quantiles; labels, include_intervals::Bool=false, right_closed::Bool=false)::Polars.Expr
+    bin_quantiles(quantiles; options...)::Base.Callable
+
+Bin values into discrete intervals delimited by quantiles of the data. `quantiles` are numbers in `[0, 1]`, in order, or the number of bins.
+See [`bin_intervals`](@ref) for the options.
+
+Equal values are all in the same bin, so that one can be empty. [`bin_ranks`](@ref) makes bins of a given size.
+"""
+bin_quantiles(
+    expr::ExprLike, quantiles::Union{Integer, AbstractVector};
+    labels, include_intervals::Bool = false, right_closed::Bool = false
+) = _bin(expr, API.PolarsBinMethodQuantiles, quantiles, labels, include_intervals, right_closed)
+@curry bin_quantiles(quantiles; labels, include_intervals::Bool = false, right_closed::Bool = false)
+
+"""
+    bin_ranks(expr::Polars.Expr, ranks; labels, include_intervals::Bool=false)::Polars.Expr
+    bin_ranks(ranks; options...)::Base.Callable
+
+Bin values by their position in sorted order. `ranks` are the fractions of the values up to the end of each bin, numbers in `[0, 1]` in order, or the
+number of bins, whose sizes are then as equal as possible. See [`bin_intervals`](@ref) for the options.
+
+Equal values can be in different bins, in their own order. With [`bin_quantiles`](@ref), they never are.
+"""
+bin_ranks(expr::ExprLike, ranks::Union{Integer, AbstractVector}; labels, include_intervals::Bool = false) =
+    _bin(expr, API.PolarsBinMethodRanks, ranks, labels, include_intervals, false)
+@curry bin_ranks(ranks; labels, include_intervals::Bool = false)
+
+export bin_intervals, bin_quantiles, bin_ranks
 
 """
     ewm_mean_by(expr::Polars.Expr, by; half_life)::Polars.Expr

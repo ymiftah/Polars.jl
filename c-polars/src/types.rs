@@ -1,6 +1,6 @@
 use polars::prelude::*;
 use polars_core::frame::PivotColumnNaming;
-use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
+use polars_core::utils::polars_arrow::ffi::{ArrowArray, ArrowSchema};
 use polars_utils::compression::ZstdLevel;
 
 use crate::io::sink_file::SinkState;

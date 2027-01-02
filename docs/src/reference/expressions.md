@@ -32,6 +32,7 @@ median
 std
 var
 quantile
+approx_quantile
 cov
 cor
 spearman_rank_corr
@@ -254,6 +255,9 @@ dot
 entropy
 Base.log10
 Base.log1p
+x_log_y
+erf
+erfc
 pow
 add
 sub
@@ -591,6 +595,9 @@ select(df_rle, col("x"), col("x") |> rle_id |> alias("run_id"))
 Polars.cut
 qcut
 qcut_uniform
+bin_intervals
+bin_quantiles
+bin_ranks
 hist
 ```
 
@@ -620,6 +627,8 @@ to_uppercase
 keep_name
 map_name
 replace_name
+strip_name_prefix
+strip_name_suffix
 map_fields
 ```
 

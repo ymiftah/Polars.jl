@@ -445,6 +445,9 @@ module Strings
 
     @wrap_expr_method extract_groups(expr::Expr, pat::AbstractString) polars_expr_str_extract_groups "Extracts every named capture group of the regex `pat` from the first match within each string of `expr`, into a `Struct` (see [Struct](@ref expr-struct)) with one field per named group. `pat` must be a plain string (not an `Expr`): the regex is compiled once, at plan time, to determine the output `Struct`'s field names." curried = true
 
+    @wrap_expr_method from_code_point(expr::Expr) polars_expr_str_from_code_point "Convert integer Unicode code points to strings of one character. It is an error if one isn't valid."
+    export from_code_point
+
     # `encode`, `decode` and `normalize` aren't exported either, as other packages have functions of these names.
     # `contains`/`replace`/`join`/`reverse` are intentionally not exported -- they collide with
     # `Base.contains`/`Base.replace`/`Base.join`/`Base.reverse` and are designed for qualified use

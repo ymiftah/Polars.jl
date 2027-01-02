@@ -14,7 +14,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 use polars::prelude::*;
-use polars_core::utils::arrow::ffi::{ArrowArray, ArrowSchema};
+use polars_core::utils::polars_arrow::ffi::{ArrowArray, ArrowSchema};
 
 use crate::dataframe::*;
 use crate::expr::functions::polars_expr_sum_horizontal;

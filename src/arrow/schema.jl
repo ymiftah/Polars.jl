@@ -124,6 +124,12 @@ function parse_format(schema)
         return MaybeMissing{Vector{T}}
     end
 
+    if fmt == "+m" # a list of structs with two fields
+        entries = unsafe_load(unsafe_load(schema.children))
+        K, V = map(parse_format, _children(entries))
+        return MaybeMissing{Dict{nomissing(K), V}} # the keys are never null
+    end
+
     error("unknown schema format $fmt")
 end
 

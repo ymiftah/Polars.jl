@@ -3,9 +3,9 @@ pub(crate) mod binary;
 pub(crate) mod cast;
 pub(crate) mod categorical;
 pub(crate) mod datetime;
-pub(crate) mod division;
 pub(crate) mod functions;
 pub(crate) mod list;
+pub(crate) mod map;
 pub(crate) mod meta;
 pub(crate) mod operators;
 pub(crate) mod ranges;
@@ -21,8 +21,7 @@ use std::sync::Arc;
 
 use polars::prelude::*;
 use polars_core::series::ops::NullBehavior;
-use polars_ops::series::round::RoundMode;
-use polars_ops::series::InterpolationMethod;
+use polars_defs::expr::{InterpolationMethod, RoundMode};
 use polars_plan::dsl::functions::{arg_sort_by, datetime};
 use polars_plan::dsl::DataTypeExpr;
 use polars_plan::prelude::Literal;
@@ -311,6 +310,9 @@ expr_fn!(polars_expr_cbrt(expr: Expr) => expr.cbrt());
 expr_fn!(polars_expr_sign(expr: Expr) => expr.sign());
 expr_fn!(polars_expr_exp(expr: Expr) => expr.exp());
 expr_fn!(polars_expr_log1p(expr: Expr) => expr.log1p());
+expr_fn!(polars_expr_x_log_y(x: Expr, y: Expr, base: f64) => x.x_log_y(y, base));
+expr_fn!(polars_expr_erf(expr: Expr) => expr.erf());
+expr_fn!(polars_expr_erfc(expr: Expr) => expr.erfc());
 
 expr_fn!(polars_expr_rle(expr: Expr) => rle(expr));
 expr_fn!(polars_expr_rle_id(expr: Expr) => expr.rle_id());
@@ -631,12 +633,9 @@ expr_fn!(
     /// The values of `a` and then those of `b`. With `upcast`, both get a type that holds all of them.
     polars_expr_append(a: Expr, b: Expr, upcast: bool) => a.append(b, upcast)
 );
-expr_fn!(polars_expr_rechunk(expr: Expr) => expr.rechunk());
 expr_fn!(polars_expr_is_empty(expr: Expr, ignore_nulls: bool) => expr.is_empty(ignore_nulls));
 
-try_expr_fn!(polars_expr_hash(expr: Expr, k0: u64, k1: u64, k2: u64, k3: u64) => {
-    expr.hash(k0, k1, k2, k3)
-});
+expr_fn!(polars_expr_hash_with_seed(expr: Expr, seed: u64) => expr.hash(seed));
 
 c_enum! {
     pub enum polars_search_sorted_side_t => SearchSortedSide, fn to_search_sorted_side {
@@ -781,3 +780,13 @@ try_expr_fn!(
         arg_sort_by(by, options)
     }
 );
+
+try_expr_fn!(polars_expr_name_strip_prefix(a: Expr, prefix: *const u8, len: usize) => {
+    let pattern = format!("^{}", selectors::escape_regex_literal(read_str(prefix, len)?));
+    a.name().replace(&pattern, "", false)
+});
+
+try_expr_fn!(polars_expr_name_strip_suffix(a: Expr, suffix: *const u8, len: usize) => {
+    let pattern = format!("{}$", selectors::escape_regex_literal(read_str(suffix, len)?));
+    a.name().replace(&pattern, "", false)
+});

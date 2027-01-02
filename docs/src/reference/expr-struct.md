@@ -34,6 +34,8 @@ Polars.Structs.rename_fields
 Polars.Structs.with_fields
 field
 Polars.Structs.unnest
+Polars.Structs.apply
+Polars.Structs.drop
 Polars.Structs.json_encode
 ```
 

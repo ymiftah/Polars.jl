@@ -10,7 +10,7 @@ _enum(values, categories; strict = true) = select(DataFrame((; x = values)), cas
     df = _enum(["a", "b", missing, "b"], ["a", "b"])
     @test isequal(collect(df["x"]), ["a", "b", missing, "b"])
     @test names(select(df, Selectors.categorical())) == [] && names(select(df, Selectors.string())) == []
-    @test collect(unique(select(df, Categoricals.get_categories(col("x"))))["x"]) |> sort == ["a", "b"]
+    @test Categoricals.categories(df["x"]) == ["a", "b"]
 
     # py-polars: ::test_enum_non_existent, ::test_enum_non_existent_non_strict
     @test_throws PolarsError _enum([missing, "a", "b", "c"], ["a", "b"])

@@ -50,7 +50,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join(
         let slice = slice_offset
             .as_ref()
             .zip(slice_len.as_ref())
-            .map(|(&offset, &len)| (offset, len));
+            .map(|(&offset, &len)| rows(offset, len));
         let args = JoinArgs {
             suffix,
             coalesce: coalesce.to_join_coalesce(),
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join(
             exprs_a,
             exprs_b,
             args,
-        );
+        )?;
         *out = make_lazy_frame(df);
         Ok(())
     })
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn polars_lazy_frame_join_asof_with_coalesce(
             vec![on_a],
             vec![on_b],
             args,
-        );
+        )?;
         *out = make_lazy_frame(df);
         Ok(())
     })

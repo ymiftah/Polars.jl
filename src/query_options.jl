@@ -69,30 +69,6 @@ function explain_all(lazy_frames::AbstractVector; optimizations::Union{Nothing, 
 end
 
 """
-    profile(lf::LazyFrame; optimizations=nothing)::Tuple{DataFrame, DataFrame}
-
-Run a `LazyFrame` and get its result and how long each step took: a [`DataFrame`](@ref) with the `node`s of the plan, and their `start` and
-`end` in microseconds since the query began.
-
-`optimizations` are those of [`explain`](@ref).
-
-Note: this uses the in-memory engine. The streaming engine runs the steps at the same time, so there are no such times.
-
-```julia
-df, times = profile(group_by(scan_parquet("sales.parquet"), "store") |> agg(col("amount") |> sum))
-```
-"""
-function profile(lf::LazyFrame; optimizations::Union{Nothing, QueryOptFlags} = nothing)
-    lf = _optimized(lf, optimizations)
-    array = _can_wait_as_task() ? _wait_for_result(
-            (args...) -> API.polars_lazy_frame_profile_async(lf, args...), array -> _take_frames(array, 2), Ptr{Ptr{polars_dataframe_t}}
-        ) : polars_lazy_frame_profile(lf)
-    result, times = _take_frames(array, 2)
-    _collect_garbage_if_memory_grew()
-    return result, times
-end
-
-"""
     set_random_seed(seed::Integer)
 
 Set the global random seed for Polars. This random seed is used to determine things such as shuffle ordering, for the functions that get no
@@ -110,4 +86,4 @@ has another number when Polars.jl is loaded. The option `-t` of Julia is for the
 """
 thread_pool_size() = Int(API.polars_thread_pool_size())
 
-export QueryOptFlags, explain_all, profile, set_random_seed, thread_pool_size
+export QueryOptFlags, explain_all, set_random_seed, thread_pool_size

@@ -7,13 +7,14 @@ using Polars
 ```
 
 ```@docs
-Polars.Categoricals.get_categories
 Polars.Categoricals.len_bytes
 Polars.Categoricals.len_chars
 Polars.Categoricals.starts_with
 Polars.Categoricals.ends_with
 Polars.Categoricals.slice
 Polars.Categoricals.physical
+Polars.Categoricals.to
+Polars.Categoricals.categories
 ```
 
 ```@example categoricals

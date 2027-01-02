@@ -308,3 +308,5 @@ try_expr_fn!(polars_expr_str_normalize(expr: Expr, form: polars_unicode_form_t) 
 });
 
 expr_fn!(polars_expr_str_to_decimal(expr: Expr, scale: usize) => expr.str().to_decimal(scale));
+
+expr_fn!(polars_expr_str_from_code_point(a: Expr) => a.str().from_code_point());

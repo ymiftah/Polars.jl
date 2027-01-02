@@ -63,8 +63,8 @@ below), and `Dates.Nanosecond`/`Dates.Microsecond`/`Dates.Millisecond` (Duration
 implied by the chosen `Period` subtype). Any other target raises an error.
 
 A `Decimal{P, S}` of DataDecimals.jl is a target too, short for [`cast_decimal`](@ref), as are lists, such as
-`Vector{String}`, and structs, such as `@NamedTuple{a::Int64, b::String}`. For a Categorical, see
-[`cast_categorical`](@ref).
+`Vector{String}`, structs, such as `@NamedTuple{a::Int64, b::String}`, and maps, such as `Dict{String, Int64}`. For a
+Categorical, see [`cast_categorical`](@ref).
 
 `time_unit`/`time_zone` only apply to a `DateTime` target (ignored otherwise), and [`Polars.Datetime`](@ref) is one with both
 of them:
@@ -103,7 +103,7 @@ function cast(
     end
     dtype isa Type && Missing <: dtype && dtype !== Missing && dtype !== Any &&
         return cast(expr, nonmissingtype(dtype); time_unit, time_zone, strict)
-    dtype isa Type && dtype <: Union{AbstractVector, NamedTuple, Tuple} && dtype !== Vector{UInt8} &&
+    dtype isa Type && dtype <: Union{AbstractVector, NamedTuple, Tuple, AbstractDict} && dtype !== Vector{UInt8} &&
         return Expr(polars_expr_cast_to_dtype_of(expr, _dtype_series(dtype, "dtype"; option = "dtype"), strict))
 
     value_type = _plain_value_type_code(dtype)
@@ -265,7 +265,7 @@ function _empty_nullable_series(::Type{T}, name, option) where {T}
         ArgumentError("`$option` must be a concrete type such as `Float64` or `Vector{Int64}`, not `$T`")
     )
     return try
-        Series(name, Union{Missing, T}[])
+        Series(name, Union{Missing, _has_maps(T) ? _maptype(T) : T}[])
     catch err
         throw(ArgumentError("`$option = $T` has no counterpart in polars: $(sprint(showerror, err))"))
     end

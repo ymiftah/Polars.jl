@@ -1,5 +1,6 @@
 use polars_compute::ewm::EWMOptions;
 use polars_plan::dsl::functions::{cov, pearson_corr, spearman_rank_corr};
+use polars_plan::dsl::{BinMethod, BinOptions, DslIntervalSpec, FractionSpec};
 
 use super::*;
 
@@ -37,7 +38,7 @@ expr_fn!(
             alpha,
             adjust,
             bias: false,
-            min_periods: min_samples,
+            min_samples: min_samples,
             ignore_nulls,
         };
         expr.ewm_mean(options)
@@ -58,7 +59,7 @@ expr_fn!(
             alpha,
             adjust,
             bias,
-            min_periods: min_samples,
+            min_samples: min_samples,
             ignore_nulls,
         };
         expr.ewm_std(options)
@@ -79,7 +80,7 @@ expr_fn!(
             alpha,
             adjust,
             bias,
-            min_periods: min_samples,
+            min_samples: min_samples,
             ignore_nulls,
         };
         expr.ewm_var(options)
@@ -324,7 +325,7 @@ expr_fn!(
             alpha,
             adjust: false,
             bias: false,
-            min_periods: min_samples,
+            min_samples: min_samples,
             ignore_nulls,
         };
         expr.ewm_sum(options)
@@ -347,3 +348,74 @@ macro_rules! gen_ewm_by {
 
 gen_ewm_by!(polars_expr_ewm_mean_by, ewm_mean_by);
 gen_ewm_by!(polars_expr_ewm_sum_by, ewm_sum_by);
+
+/// What the ends of the bins of [`polars_expr_bin`] are: values, quantiles, or positions in sorted order.
+#[repr(C)]
+#[allow(dead_code)] // the values are made in Julia
+pub enum polars_bin_method_t {
+    PolarsBinMethodIntervals,
+    PolarsBinMethodQuantiles,
+    PolarsBinMethodRanks,
+}
+
+try_expr_fn!(
+    /// `bin_intervals`, `bin_quantiles` and `bin_ranks`. The bins end at `ends`, or there are `n_bins` of them if it
+    /// is null. Without `labels`, the result has the numbers of the bins.
+    polars_expr_bin(
+        expr: Expr,
+        method: polars_bin_method_t,
+        ends: *const polars_series_t,
+        n_bins: usize,
+        has_labels: bool,
+        labels: *const *const u8,
+        label_lens: *const usize,
+        n_labels: usize,
+        include_intervals: bool,
+        right_closed: bool,
+    ) => {
+        let fractions = || match ends.as_ref() {
+            None => FractionSpec::from_count(n_bins),
+            Some(ends) => {
+                let ends = ends.inner.strict_cast(&DataType::Float64)?;
+                let Some(fractions) = ends.f64()?.iter().collect() else {
+                    polars_bail!(ComputeError: "the ends of bins must not be null")
+                };
+                FractionSpec::from_fractions(fractions)
+            }
+        };
+        let method = match method {
+            polars_bin_method_t::PolarsBinMethodIntervals => BinMethod::Intervals {
+                spec: match ends.as_ref() {
+                    None => DslIntervalSpec::from_count(n_bins)?,
+                    Some(ends) => DslIntervalSpec::from_breaks(ends.inner.clone()),
+                },
+                right_closed,
+            },
+            polars_bin_method_t::PolarsBinMethodQuantiles => BinMethod::Quantiles {
+                spec: fractions()?,
+                right_closed,
+            },
+            polars_bin_method_t::PolarsBinMethodRanks => BinMethod::Ranks { spec: fractions()? },
+        };
+        let labels = match has_labels {
+            true => Some(read_names(labels, label_lens, n_labels)?),
+            false => None,
+        };
+        expr.bin(BinOptions { method, labels, include_intervals })
+    }
+);
+
+try_expr_fn!(
+    /// `method` is the name of one in Python, such as `"auto"` or `"req_lo"`.
+    polars_expr_approx_quantile(
+        expr: Expr,
+        quantile: Expr,
+        method: *const u8,
+        method_len: usize,
+        error: f64,
+        use_formal_bound: bool,
+    ) => {
+        let method = read_str(method, method_len)?.parse()?;
+        expr.approx_quantile(quantile, error, use_formal_bound, method)
+    }
+);

@@ -206,7 +206,7 @@ module Lists
     item(; allow_empty::Bool = false) = expr -> item(expr; allow_empty)
 
     """
-        explode(expr::Polars.Expr; empty_as_null::Bool=true, keep_nulls::Bool=true)::Polars.Expr
+        explode(expr::Polars.Expr; empty_as_null::Bool=false, keep_nulls::Bool=true)::Polars.Expr
 
     Returns a column with a separate row for every list element. This is [`Polars.explode`](@ref), which says what the options do.
     """
@@ -245,6 +245,9 @@ module Lists
     end
     to_struct(names::AbstractVector{<:ColId}) = expr -> to_struct(expr, names)
     to_struct(; options...) = expr -> to_struct(expr; options...)
+    @wrap_expr_method to_map(expr::Expr) polars_expr_list_to_map "Convert the list of structs with the fields `key` and `value`, and no others, to a map, for the functions of [`Maps`](@ref expr-map). Keys must not be `missing`. Of several with the same one in a list, the value of the last one is taken. The inverse is [`Maps.entries`](@ref Polars.Maps.entries)."
+    export to_map
+
     export to_struct
 
     # `get`/`contains`/`head` are intentionally not exported -- they collide with

@@ -69,8 +69,9 @@ The namespaces of expressions are modules, and `polars.selectors` is `Selectors`
 | `.dt.year()`, `.dt.truncate("1mo")` | `\|> Dt.year`, `\|> Dt.truncate("1mo")` |
 | `.list.len()`, `.list.get(0)` | `\|> Lists.lengths`, `\|> Lists.get(0)` |
 | `.arr.len()`, `.arr.get(0)`, `.arr.to_list()` | `\|> Arrays.lengths`, `\|> Arrays.get(0)`, `\|> Arrays.to_list` |
-| `.cat.get_categories()`, `.cat.len_chars()` | `\|> Categoricals.get_categories`, `\|> Categoricals.len_chars` |
+| `.cat.len_chars()`, `series.dtype.categories` | `\|> Categoricals.len_chars`, `Categoricals.categories(series)` |
 | `.list.eval(...)`, `.arr.eval(...)` | `\|> Lists.apply(...)`, `\|> Arrays.apply(...)` |
+| `.map.get("a")`, `.map.keys()` | `\|> Maps.get("a")`, `\|> Maps.keys` |
 | `.bin.size()`, `.bin.encode("hex")` | `\|> Binaries.size`, `\|> Binaries.encode("hex")` |
 | `.struct.field("x")` | `\|> Structs.field("x")` |
 | `.name.suffix("_x")`, `.name.keep()`, `.name.to_uppercase()` | `\|> suffix("_x")`, `\|> keep_name`, `\|> to_uppercase` |

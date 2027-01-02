@@ -28,6 +28,7 @@ Polars.Arrays.tail
 Polars.Arrays.slice
 Polars.Arrays.contains
 Polars.Arrays.count_matches
+Polars.Arrays.dot
 Polars.Arrays.join
 Polars.Arrays.sort
 Polars.Arrays.reverse

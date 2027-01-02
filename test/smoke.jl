@@ -174,8 +174,6 @@ import Arrow
         @test collect(select(DataFrame((; x = [b"ab", b"c"])), col("x") |> Binaries.encode("hex"))["x"]) == ["6162", "63"]
         plan = lazy(sales) |> filter(col("items") > 1)
         @test explain(plan; optimizations = QueryOptFlags(false)) != explain(plan)
-        result, times = profile(plan)
-        @test size(result, 1) == 4 && "node" in names(times)
         io = IOBuffer()
         write_ipc_stream(io, sales)
         @test read_ipc_stream(take!(io)) == sales

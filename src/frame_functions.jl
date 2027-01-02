@@ -139,14 +139,13 @@ equals(series::Series, other::Series; check_dtypes::Bool = false, check_names::B
     polars_series_equals(series, other, check_dtypes, check_names, null_equal)
 
 """
-    hash_rows(df::DataFrame, seed::Integer=0, seed_1=seed, seed_2=seed, seed_3=seed)::Series
+    hash_rows(df::DataFrame, seed::Integer=0)::Series
 
 Hash and combine the rows in this `DataFrame`: a [`Series`](@ref) of `UInt64`.
 
 Note: polars doesn't guarantee that the hashes stay the same from one version to the next.
 """
-hash_rows(df::DataFrame, seed::Integer = 0, seed_1::Integer = seed, seed_2::Integer = seed, seed_3::Integer = seed) =
-    Series(polars_dataframe_hash_rows(df, seed, seed_1, seed_2, seed_3))
+hash_rows(df::DataFrame, seed::Integer = 0) = Series(polars_dataframe_hash_rows_with_seed(df, seed))
 
 """
     rechunk(df::DataFrame)::DataFrame
@@ -305,7 +304,7 @@ function match_to_schema(
     )
     return LazyFrame(out)
 end
-match_to_schema(df::DataFrame, schema; options...) = collect(match_to_schema(lazy(df), schema; options...))
+match_to_schema(df::DataFrame, schema; options...) = _collect_eager(match_to_schema(lazy(df), schema; options...))
 
 """The value that a dictionary has for a column, whose name can be a `String` or a `Symbol` in it."""
 _of_column(values::AbstractDict, column::String, default) = get(() -> get(values, Symbol(column), default), values, column)

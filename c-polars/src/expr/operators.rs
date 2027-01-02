@@ -24,3 +24,6 @@ expr_fn!(polars_expr_mul(a: Expr, b: Expr) => a * b);
 expr_fn!(polars_expr_div(a: Expr, b: Expr) => a.true_div(b));
 expr_fn!(polars_expr_floor_div(a: Expr, b: Expr) => a.floor_div(b));
 expr_fn!(polars_expr_rem(a: Expr, b: Expr) => a % b);
+// The two of Julia, which round toward zero.
+expr_fn!(polars_expr_trunc_div(a: Expr, b: Expr) => a.trunc_div(b));
+expr_fn!(polars_expr_trunc_rem(a: Expr, b: Expr) => a.clone() - a.trunc_div(b.clone()) * b);

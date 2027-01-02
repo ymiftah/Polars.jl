@@ -1,6 +1,6 @@
 module Arrays
     import ..Polars
-    using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _column_or_value, _names, cast
+    using ..Polars: @curry, @wrap_simple_ops, @wrap_expr_method, API, Expr, ExprLike, _column_or_value, _names, cast, implode, Lists
 
     @wrap_simple_ops begin
         gen_impl_expr_arr!(polars_expr_arr_max, ArrayNameSpace::max, "Compute the maximum of the items in every subarray.")
@@ -64,6 +64,19 @@ module Arrays
     export count_matches
 
     """
+        dot(expr::Polars.Expr, other)::Polars.Expr
+
+    Compute row-wise dot product with another Array: an expression or the name of a column, or a vector of numbers, which is the same for
+    every row. Pairs in which an item is `missing` don't count. The result is `missing` if one of the arrays is.
+
+    Note: integers wrap around if a product doesn't fit into their type. Cast both to a wider one first if it might not.
+    """
+    dot(expr::ExprLike, other) = Expr(API.polars_expr_arr_dot(expr, _column_or_value(other)))
+    dot(expr::ExprLike, other::AbstractVector) = dot(expr, implode(convert(Expr, other)) |> Lists.to_array(length(other)))
+    @curry dot(other)
+    export dot
+
+    """
         slice(expr::Polars.Expr, offset, length=nothing; as_array::Bool=false)::Polars.Expr
         slice(offset, length=nothing; as_array::Bool=false)::Base.Callable
 
@@ -111,7 +124,7 @@ module Arrays
     _from_end(n) = 0 - cast(_column_or_value(n), Int64)
 
     """
-        explode(expr::Polars.Expr; empty_as_null::Bool=true, keep_nulls::Bool=true)::Polars.Expr
+        explode(expr::Polars.Expr; empty_as_null::Bool=false, keep_nulls::Bool=true)::Polars.Expr
 
     Returns a column with a separate row for every array element. This is [`Polars.explode`](@ref), which says what the options do.
     """

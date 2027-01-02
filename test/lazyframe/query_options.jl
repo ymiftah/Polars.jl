@@ -41,15 +41,6 @@ end
     @test_throws PolarsError explain_all([select(lf, "nope")])
 end
 
-@testset "profile" begin
-    lf = lazy(DataFrame((; a = [3, 1, 2])))
-    result, times = profile(sort(filter(lf, col("a") > 1), "a"))
-    @test collect(result["a"]) == [2, 3]
-    @test names(times) == ["node", "start", "end"]
-    @test "optimization" in collect(times["node"])
-    @test_throws PolarsError profile(select(lf, "nope"))
-end
-
 @testset "the seed and the threads" begin
     df = DataFrame((; a = 1:50))
     draw() = collect(sample_n(df["a"], 10))

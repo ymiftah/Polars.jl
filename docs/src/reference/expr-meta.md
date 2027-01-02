@@ -21,6 +21,10 @@ Polars.Meta.ne
 Polars.Meta.pop
 Polars.Meta.is_regex_projection
 Polars.Meta.is_column_selection
+Polars.Meta.is_scalar
+Polars.Meta.is_length_preserving
+Polars.Meta.is_known_length
+Polars.Meta.is_row_separable
 Polars.Meta.as_selector
 Polars.Meta.as_expression
 ```

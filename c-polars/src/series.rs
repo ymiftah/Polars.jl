@@ -1,11 +1,11 @@
 use std::ffi::c_void;
 
 use polars::prelude::*;
-use polars_core::utils::arrow::array::BooleanArray;
-use polars_core::utils::arrow::bitmap::Bitmap;
-use polars_core::utils::arrow::ffi::{self, ArrowArray, ArrowSchema};
+use polars_core::utils::polars_arrow::array::BooleanArray;
+use polars_core::utils::polars_arrow::bitmap::Bitmap;
+use polars_core::utils::polars_arrow::ffi::{self, ArrowArray, ArrowSchema};
 
-use crate::ffi_util::{export_field, read_bool_mask};
+use crate::ffi_util::*;
 use crate::{guard_error, polars_error_t, types::*, value::polars_value_type_t};
 
 pub(crate) fn make_series(series: Series) -> *mut polars_series_t {
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn polars_series_slice(
     offset: i64,
     length: usize,
 ) -> *mut polars_series_t {
-    make_series((*series).inner.slice(offset, length))
+    make_series((*series).inner.slice(rows(offset, length)))
 }
 
 /// Borrowed pointer into the series' name, valid only as long as `series` is alive.
@@ -242,4 +242,28 @@ pub unsafe extern "C" fn polars_series_chunk_lengths(
         *lengths.add(i) = length;
     }
     (*series).inner.n_chunks()
+}
+
+/// The categories of an Enum, in order.
+#[no_mangle]
+pub unsafe extern "C" fn polars_series_enum_categories(
+    series: *mut polars_series_t,
+    out: *mut *mut polars_series_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let series = &(*series).inner;
+        let DataType::Enum(categories, _) = series.dtype() else {
+            return Err(format!(
+                "only an Enum has a list of categories, not a {}",
+                series.dtype()
+            )
+            .into());
+        };
+        let categories = categories.categories().clone();
+        *out = make_series(Series::from_arrow(
+            series.name().clone(),
+            categories.boxed(),
+        )?);
+        Ok(())
+    })
 }

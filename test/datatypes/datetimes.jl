@@ -77,24 +77,7 @@ end
     @test_throws PolarsError select(dt_df, alias(Dt.to_string(col("dt"), "%z"), "s"))
 end
 
-@testset "Dt.datetime (py-polars test_dt_datetime_deprecated)" begin
-    # Deprecated upstream in favor of `replace_time_zone(expr, nothing)`, which it is exactly
-    # equivalent to: strips a time-zone label back to naive, keeping the *wall-clock* value.
-    df = DataFrame((; d = [DateTime(2022, 1, 1, 23)]))
-    tz_col = Dt.replace_time_zone(col("d"), "Asia/Kathmandu")
-    r = select(df, alias(Dt.datetime(tz_col), "stripped"))
-    @test collect(r[:stripped]) == [DateTime(2022, 1, 1, 23)]
-    @test eltype(collect(r[:stripped])) == DateTime # naive again, not a ZonedDateTime
-
-    # on an already-naive column it's an identity op
-    r_naive = select(df, alias(Dt.datetime(col("d")), "same"))
-    @test collect(r_naive[:same]) == df[:d]
-end
-
-@testset "Dt.cast_time_unit / Dt.with_time_unit" begin
-    # `cast_time_unit` rescales the underlying integer; `with_time_unit` only relabels it. A
-    # `Vector{DateTime}`-built column is `:us`, so relabeling as `:ms` without rescaling reads the
-    # raw microsecond count back out as if it were a millisecond count -- 1000x too large.
+@testset "Dt.cast_time_unit" begin
     df = DataFrame((; d = [DateTime(2024, 1, 15, 10, 0, 0, 123)]))
 
     r_ts_ms = select(df, alias(Dt.timestamp(col("d"); time_unit = :ms), "ts"))
@@ -103,14 +86,7 @@ end
     )
     @test collect(r_cast[:ts]) == collect(r_ts_ms[:ts])
 
-    r_with = select(
-        df, alias(Dt.timestamp(Dt.with_time_unit(col("d"); time_unit = :ms); time_unit = :ms), "ts")
-    )
-    r_ts_us = select(df, alias(Dt.timestamp(col("d"); time_unit = :us), "ts"))
-    @test collect(r_with[:ts]) == collect(r_ts_us[:ts]) # relabeled raw us count read back as if ms
-
     @test_throws ErrorException Dt.cast_time_unit(col("d"); time_unit = :bogus)
-    @test_throws ErrorException Dt.with_time_unit(col("d"); time_unit = :bogus)
 
     # curried forms
     r_cast_curried = select(df, alias(col("d") |> Dt.cast_time_unit(time_unit = :ms), "d"))

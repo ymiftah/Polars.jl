@@ -318,6 +318,23 @@ replace_name(expr::ExprLike, pattern::AbstractString, value::AbstractString; lit
 export replace_name
 
 """
+    strip_name_prefix(expr::Polars.Expr, prefix::AbstractString)::Polars.Expr
+
+Remove a prefix from the root column name of the expression, once. Names that don't start with it are unchanged. This is
+`name.strip_prefix` of polars. That of the values is [`Strings.strip_prefix`](@ref Polars.Strings.strip_prefix).
+"""
+@wrap_expr_method strip_name_prefix(expr::Expr, prefix::AbstractString) polars_expr_name_strip_prefix curried = true
+
+"""
+    strip_name_suffix(expr::Polars.Expr, suffix::AbstractString)::Polars.Expr
+
+Remove a suffix from the root column name of the expression, once. Names that don't end with it are unchanged. This is
+`name.strip_suffix` of polars. That of the values is [`Strings.strip_suffix`](@ref Polars.Strings.strip_suffix).
+"""
+@wrap_expr_method strip_name_suffix(expr::Expr, suffix::AbstractString) polars_expr_name_strip_suffix curried = true
+export strip_name_prefix, strip_name_suffix
+
+"""
     lit(x; dtype=nothing)::Polars.Expr
 
 Transforms a literal value as an expression which will broadcast when used with other
@@ -372,6 +389,9 @@ lit(v, dtype) = lit(v; dtype)
     gen_impl_expr!(polars_expr_sign, Expr::sign, "Sign of each value of `expr`: `-1`, `0`, or `1` (float dtypes only; `NaN` maps to `NaN`).")
     gen_impl_expr!(polars_expr_exp, Expr::exp, "`e` raised to each value of `expr`.")
     gen_impl_expr!(polars_expr_log1p, Expr::log1p, "Natural logarithm of `1 + expr`, elementwise -- more accurate than `log(lit(ℯ), expr + 1)` for values near zero.")
+
+    gen_impl_expr!(polars_expr_erf, Expr::erf, "Error function of each value of `expr`.")
+    gen_impl_expr!(polars_expr_erfc, Expr::erfc, "Complementary error function of each value of `expr`: `1 - erf(x)`, also exact where that is near 0.")
 
     gen_impl_expr!(polars_expr_rle, Expr::rle, "Run-length-encodes `expr`: collapses each run of consecutive identical values into one row, a `Struct{len, value}` (see [Struct](@ref expr-struct)) holding the run's length and the repeated value. Consecutive `null`s form a run like any other value.")
     gen_impl_expr!(polars_expr_rle_id, Expr::rle_id, "Maps each value of `expr` to a 0-indexed run ID: rows in the same run of consecutive identical values share an ID, which increments at each run boundary. Unlike [`rle`](@ref), the column keeps its length -- one output row per input row.")
@@ -489,11 +509,9 @@ The Shannon entropy of `expr`'s value distribution, as a single row. `base` is t
 
 @wrap_expr_method append(expr::Expr, other::ColumnOrValue; upcast::Bool = true) polars_expr_append "Append expressions: the values of `expr`, and then those of `other`. With `upcast` (default), both get a type that holds the values of the other. Without it, they have to be of the same type." curried = true
 
-@wrap_expr_method rechunk(expr::Expr) polars_expr_rechunk "Collect all chunks into a single chunk before continuing. This changes how the values are kept in memory, not the values."
-
 @wrap_expr_method is_empty(expr::Expr; ignore_nulls::Bool = false) polars_expr_is_empty "Returns whether the column is empty: a single `true` or `false`. If `ignore_nulls` is `true`, a column with nothing but nulls is empty too." curried = true
 
-export append, rechunk, is_empty
+export append, is_empty
 
 """
     extend_constant(expr::Polars.Expr, value, n)::Polars.Expr
@@ -552,16 +570,16 @@ implode(expr::ExprLike; maintain_order::Bool = true) =
 @curry implode(; maintain_order::Bool = true)
 export implode
 
-@wrap_expr_method flatten(expr::Expr; empty_as_null::Bool = true, keep_nulls::Bool = true) polars_expr_flatten "Explodes a `List`-typed `expr` back into one row per element -- the expression-level inverse of [`implode`](@ref). `empty_as_null`: an empty list produces one `null` row when `true` (default), rather than disappearing. `keep_nulls`: a `null` list entry produces one `null` row when `true` (default), rather than disappearing." curried = true
+@wrap_expr_method flatten(expr::Expr; empty_as_null::Bool = false, keep_nulls::Bool = true) polars_expr_flatten "Explodes a `List`-typed `expr` back into one row per element -- the expression-level inverse of [`implode`](@ref). `empty_as_null`: an empty list produces one `null` row when `true`, rather than disappearing (default). `keep_nulls`: a `null` list entry produces one `null` row when `true` (default), rather than disappearing." curried = true
 export flatten
 
 """
-    explode(expr::Polars.Expr; empty_as_null::Bool=true, keep_nulls::Bool=true)::Polars.Expr
+    explode(expr::Polars.Expr; empty_as_null::Bool=false, keep_nulls::Bool=true)::Polars.Expr
 
 The same as [`flatten`](@ref).
 """
-explode(expr::ExprLike; empty_as_null::Bool = true, keep_nulls::Bool = true) = flatten(expr; empty_as_null, keep_nulls)
-@curry explode(; empty_as_null::Bool = true, keep_nulls::Bool = true)
+explode(expr::ExprLike; empty_as_null::Bool = false, keep_nulls::Bool = true) = flatten(expr; empty_as_null, keep_nulls)
+@curry explode(; empty_as_null::Bool = false, keep_nulls::Bool = true)
 
 """
     all(expr::Polars.Expr; ignore_nulls::Bool=true)::Polars.Expr
@@ -607,6 +625,16 @@ Base.log(base::Union{Real, ColId}, x::ExprLike) = log(_column_or_value(base), x)
 Compute the logarithm of `expr` to the given `base`, which is a number, an expression or the name of a column.
 """
 Base.log(expr::ExprLike; base = ℯ) = log(_column_or_value(base), expr)
+
+"""
+    x_log_y(x::Polars.Expr, y; base::Real=ℯ)::Polars.Expr
+    x_log_y(y; base::Real=ℯ)::Base.Callable
+
+Compute `x * log(y)` to the given `base`. It is 0 where `x` is 0, unless `y` is `NaN`. `y` is an expression, or the name of a column.
+"""
+x_log_y(x::ExprLike, y; base::Real = ℯ) = Expr(API.polars_expr_x_log_y(x, _as_expr(y), base))
+@curry x_log_y(y; base::Real = ℯ)
+export x_log_y
 
 """
     log10(expr::Polars.Expr)::Polars.Expr
@@ -1134,22 +1162,17 @@ Curried form of [`repeat_by`](@ref) for use with `|>`. `by` is a number or the n
 repeat_by(by::Union{Integer, ColId, Missing}) = expr -> repeat_by(expr, by)
 
 """
-    hash_values(expr::Polars.Expr; seed::Integer=0, seed_1::Integer=seed, seed_2::Integer=seed,
-                seed_3::Integer=seed)::Polars.Expr
+    hash_values(expr::Polars.Expr; seed::Integer=0)::Polars.Expr
 
-Compute the hash of every element, as a `UInt64`. The four seeds make another hash function.
+Compute the hash of every element, as a `UInt64`. Another `seed` makes another hash function.
 
 Note: this is `Expr.hash` of polars. `Base.hash` is the hash of the expression itself.
 
 The hashes are not guaranteed to be the same in another version of polars.
 """
-function hash_values(
-        expr::ExprLike; seed::Integer = 0, seed_1::Integer = seed, seed_2::Integer = seed, seed_3::Integer = seed
-    )
-    return Expr(API.polars_expr_hash(expr, seed, seed_1, seed_2, seed_3))
-end
+hash_values(expr::ExprLike; seed::Integer = 0) = Expr(API.polars_expr_hash_with_seed(expr, seed))
 
-@curry hash_values(; seed::Integer = 0, seed_1::Integer = seed, seed_2::Integer = seed, seed_3::Integer = seed)
+@curry hash_values(; seed::Integer = 0)
 
 export index_of, arg_true, arg_where, search_sorted, repeat_by, hash_values
 

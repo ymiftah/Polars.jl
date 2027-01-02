@@ -1,4 +1,7 @@
 use super::ranges::read_week_mask;
+use polars_defs::time::date_diff::DateDiffUnit;
+use polars_plan::dsl::functions::date_diff;
+
 use super::*;
 
 expr_fn!(polars_expr_dt_month_start(a: Expr) => a.dt().month_start());
@@ -21,7 +24,6 @@ expr_fn!(polars_expr_dt_nanosecond(a: Expr) => a.dt().nanosecond());
 // `dtype-duration` feature is needed for these two.
 expr_fn!(polars_expr_dt_date(a: Expr) => a.dt().date());
 expr_fn!(polars_expr_dt_time(a: Expr) => a.dt().time());
-expr_fn!(polars_expr_dt_datetime(a: Expr) => a.dt().datetime());
 expr_fn!(polars_expr_dt_iso_year(a: Expr) => a.dt().iso_year());
 expr_fn!(polars_expr_dt_is_leap_year(a: Expr) => a.dt().is_leap_year());
 expr_fn!(polars_expr_dt_century(a: Expr) => a.dt().century());
@@ -85,16 +87,6 @@ try_expr_fn!(
     polars_expr_dt_cast_time_unit(expr: Expr, unit: polars_time_unit_t) => {
         let unit = unit.to_time_unit()?;
         expr.dt().cast_time_unit(unit)
-    }
-);
-
-try_expr_fn!(
-    /// Relabels the underlying `TimeUnit` without touching the data (e.g. reinterpreting `:ms` values
-    /// as `:ns` without rescaling). Compare [`polars_expr_dt_cast_time_unit`], which rescales.
-    /// Fallible for the same reason as [`polars_expr_dt_timestamp`] above.
-    polars_expr_dt_with_time_unit(expr: Expr, unit: polars_time_unit_t) => {
-        let unit = unit.to_time_unit()?;
-        expr.dt().with_time_unit(unit)
     }
 );
 
@@ -175,4 +167,24 @@ try_expr_fn!(polars_expr_dt_is_business_day(
     holidays: Expr,
 ) => {
     expr.dt().is_business_day(read_week_mask(week_mask), holidays)
+});
+
+c_enum! {
+    pub enum polars_date_diff_unit_t => DateDiffUnit, fn to_date_diff_unit {
+        PolarsDateDiffUnitYear => Year,
+        PolarsDateDiffUnitQuarter => Quarter,
+        PolarsDateDiffUnitMonth => Month,
+        PolarsDateDiffUnitWeek => Week,
+        PolarsDateDiffUnitDay => Day,
+        PolarsDateDiffUnitHour => Hour,
+        PolarsDateDiffUnitMinute => Minute,
+        PolarsDateDiffUnitSecond => Second,
+        PolarsDateDiffUnitMillisecond => Millisecond,
+        PolarsDateDiffUnitMicrosecond => Microsecond,
+        PolarsDateDiffUnitNanosecond => Nanosecond,
+    }
+}
+
+expr_fn!(polars_expr_date_diff(start: Expr, end: Expr, unit: polars_date_diff_unit_t) => {
+    date_diff(start, end, unit.to_date_diff_unit())
 });

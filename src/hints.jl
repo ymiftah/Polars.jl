@@ -4,7 +4,7 @@
 
 const _NAMESPACES = (
     str = "Strings", dt = "Dt", list = "Lists", var"struct" = "Structs", meta = "Polars.Meta", name = nothing,
-    arr = "Arrays", cat = "Categoricals", bin = "Binaries",
+    arr = "Arrays", cat = "Categoricals", bin = "Binaries", map = "Maps",
 )
 
 const _FRAME_PROPERTIES = (
@@ -45,7 +45,7 @@ end
         ArgumentError(
             _NAMESPACES[name] === nothing ?
                 "Polars.jl has no `.$name` namespace, but plain functions: `prefix`, `suffix`, `keep_name`, `map_name`, `replace_name`, " *
-                "`prefix_fields`, `suffix_fields`, `map_fields`, `to_uppercase` and `to_lowercase`" :
+                "`strip_name_prefix`, `strip_name_suffix`, `prefix_fields`, `suffix_fields`, `map_fields`, `to_uppercase` and `to_lowercase`" :
                 "Polars.jl has modules for the namespaces of polars: write `$(_NAMESPACES[name]).f($x, ...)` " *
                 "or `$x |> $(_NAMESPACES[name]).f(...)` for `$x.$name.f(...)`"
         )
@@ -161,7 +161,7 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
     f = exc.f
     argtypes = collect(Any, argtypes)
     # `eval` is a name that each module of Julia has already.
-    (f === Lists.eval || f === Arrays.eval) && return print(io, "\n\nThe `eval` of polars is called `apply` here: `Lists.apply(expr, element() * 2)`.")
+    (f === Lists.eval || f === Arrays.eval || f === Structs.eval) && return print(io, "\n\nThe `eval` of polars is called `apply` here: `Lists.apply(expr, element() * 2)`.")
     if f isa Union{Number, AbstractString, Missing} && length(argtypes) == 1 && argtypes[1] isa Type && argtypes[1] <: ExprLike
         return print(
             io, "\n\nWhat comes after `|>` has to be a function, and this is the value `$(_short(f))`. Functions of Julia, such as " *
@@ -191,7 +191,7 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
                 "`$name` has no piped form with these arguments. For an expression, write `$call`."
         )
     end
-    in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Binaries, Selectors, Meta)
+    in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Binaries, Maps, Selectors, Meta)
     any(_is_polars_type, argtypes) || in_polars || return nothing
     hints = String[]
     for (keyword, _) in kwargs

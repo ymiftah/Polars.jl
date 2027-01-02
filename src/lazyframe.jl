@@ -59,8 +59,8 @@ Ctrl-C stops the query, and with it all others that are running. The streaming e
 in-memory engine first finishes the step that it is at, or sometimes several.
 
 Note: `engine` is `:default` (let polars choose, as upstream's own `collect` does), `:in_memory`
-or `:streaming`. At the moment polars chooses the in-memory engine. The streaming engine can return
-the rows in another order, and a few operations give another result: see the limitations page of the
+or `:streaming`. polars chooses the streaming engine. It can return the rows in another order if nothing
+in the query asks for one, such as `maintain_order = true` or a `sort`: see the limitations page of the
 documentation. Setting the environment variable
 `POLARS_FORCE_STREAMING` to `1` makes every query use the streaming engine, including the eager
 `DataFrame` operations and those that ask for `:in_memory`.
@@ -72,15 +72,20 @@ function Base.collect(df::LazyFrame; engine::OptionName = :default, optimization
 end
 
 """
+    _collect_eager(lf)
     _collect_eager(lf, df)
 
-Runs a query on `df` alone. If that is small, there is no point in letting another thread do it: that takes
+Runs the query of a function of a `DataFrame`: with the in-memory engine, as in Python, which keeps the order of
+the rows.
+
+With `df`, the query is on that alone. If it is small, there is no point in letting another thread do it: that takes
 longer than such a query, which also needn't be interrupted. Not for what can make a large frame of a small one,
-such as a join or `explode`: these use `collect`.
+such as a join or `explode`.
 """
+_collect_eager(lf::LazyFrame) = _collect(lf, :in_memory, _can_wait_as_task())
 function _collect_eager(lf::LazyFrame, df::DataFrame)
     small = size(df, 1) <= 10_000 && !_may_call_julia()
-    return _collect(lf, :default, !small && _can_wait_as_task())
+    return _collect(lf, :in_memory, !small && _can_wait_as_task())
 end
 _collect_eager(df::DataFrame) = Base.Fix2(_collect_eager, df)
 

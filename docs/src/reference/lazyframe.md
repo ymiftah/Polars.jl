@@ -100,17 +100,6 @@ inspect
 println(explain(lf))
 ```
 
-To see how long each step of a query takes:
-
-```@docs
-profile
-```
-
-```@example lazyframe
-result, times = profile(sort(lf, "x"; rev = true))
-times
-```
-
 ## Optimizations
 
 ```@docs

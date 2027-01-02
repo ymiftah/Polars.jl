@@ -22,7 +22,7 @@ ex_flat(values; kw...) = collect(select(DataFrame((; a = values)), flatten(col("
     end
     df = DataFrame((; a = [[1], Int[]]))
     for out in (explode(df, "a"), explode(df, ["a"]), collect(explode(lazy(df), "a")), collect(explode(lazy(df), ["a"])))
-        @test isequal(collect(out["a"]), [1, missing])
+        @test isequal(collect(out["a"]), [1])
     end
 
     df = DataFrame((; a = Union{Missing, Vector{Int}}[[1, 2, 3], missing, [4, 5, 6], []], b = [1, 2, 3, 4]))
@@ -61,10 +61,10 @@ end
     V = Union{Missing, Vector{Union{Missing, Int}}}
     @test ex_flat(V[[1, 2, 3]]) == [1, 2, 3]
     @test isequal(ex_flat(V[[1, 2, 3], missing]), [1, 2, 3, missing])
-    @test isequal(ex_flat(V[[1, 2, 3], []]), [1, 2, 3, missing])
+    @test isequal(ex_flat(V[[1, 2, 3], []]), [1, 2, 3])
+    @test isequal(ex_flat(V[[1, 2, 3], []]; empty_as_null = true), [1, 2, 3, missing])
     @test ex_flat(V[[1, 2, 3]]; empty_as_null = false, keep_nulls = false) == [1, 2, 3]
     @test ex_flat(V[[1, 2, 3], missing]; keep_nulls = false) == [1, 2, 3]
     @test isequal(ex_flat(V[[1, 2, 3], [missing]]; keep_nulls = false), [1, 2, 3, missing])
-    @test ex_flat(V[[1, 2, 3], []]; empty_as_null = false) == [1, 2, 3]
     @test isequal(ex_flat(V[[1, 2, 3], [missing]]; empty_as_null = false), [1, 2, 3, missing])
 end

@@ -2,7 +2,7 @@ use std::ffi::c_void;
 use std::num::NonZeroUsize;
 
 use polars::prelude::*;
-use polars_core::utils::arrow::ffi;
+use polars_core::utils::polars_arrow::ffi;
 
 use crate::types::{polars_dataframe_t, polars_expr_t, polars_series_t};
 use crate::Failed;
@@ -41,6 +41,9 @@ pub(crate) fn export_field(field: ArrowField) -> ffi::ArrowSchema {
             ArrowDataType::LargeList(item) => ArrowDataType::LargeList(Box::new(rename(*item))),
             ArrowDataType::FixedSizeList(item, width) => {
                 ArrowDataType::FixedSizeList(Box::new(rename(*item)), width)
+            }
+            ArrowDataType::Map(entries, is_sorted) => {
+                ArrowDataType::Map(Box::new(rename(*entries)), is_sorted)
             }
             dtype => dtype,
         };
@@ -176,6 +179,12 @@ pub(crate) unsafe fn read_rows_to_infer(n: *const usize) -> Result<Option<NonZer
 /// A number of rows for polars. No frame has more of them than an `IdxSize`.
 pub(crate) fn row_count(n: usize) -> IdxSize {
     IdxSize::try_from(n).unwrap_or(IdxSize::MAX)
+}
+
+/// `length` rows from `offset` on, which counts from the end if it is negative.
+pub(crate) fn rows(offset: i64, length: usize) -> Slice {
+    // Without a length, it can be `None`, for all rows.
+    Slice::new(offset, Some(length)).unwrap_or(Slice::EMPTY)
 }
 
 /// How to sort by several expressions, with a value in `descending` and `nulls_last` for each.

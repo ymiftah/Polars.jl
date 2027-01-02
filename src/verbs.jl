@@ -221,13 +221,13 @@ end
 _type_name(x) = nameof(typeof(x))
 function concat(frames::Vector{DataFrame}; how::OptionName = :vertical)
     how = Symbol(how)
-    how in _ALIGN && return collect(_concat_aligned(map(lazy, frames), how))
+    how in _ALIGN && return _collect_eager(_concat_aligned(map(lazy, frames), how))
     # As in `vstack`, any frame can follow one without columns.
     if how in (:vertical, :vertical_relaxed)
         start = findfirst(frame -> size(frame, 2) > 0, frames)
         start === nothing || (frames = frames[start:end])
     end
-    return collect(concat(map(lazy, frames); how))
+    return _collect_eager(concat(map(lazy, frames); how))
 end
 concat(frames::Vector{LazyFrame}; how::OptionName = :vertical) =
     Symbol(how) in _ALIGN ? _concat_aligned(frames, Symbol(how)) : LazyFrame(polars_lazy_frame_concat(frames, length(frames), how))

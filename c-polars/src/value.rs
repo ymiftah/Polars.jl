@@ -248,7 +248,8 @@ pub unsafe extern "C" fn polars_value_get_int128(
     })
 }
 
-/// Returns the value as a Series when the dtype of the value is a list or an array.
+/// Returns the value as a Series when the dtype of the value is a list, an array or a map, whose
+/// series has a struct for each entry.
 #[no_mangle]
 pub unsafe extern "C" fn polars_value_list_get(
     value: *mut polars_value_t,
@@ -256,7 +257,7 @@ pub unsafe extern "C" fn polars_value_list_get(
 ) -> *const polars_error_t {
     guard_error(|| {
         match &(*value).inner {
-            AnyValue::List(series) | AnyValue::Array(series, _) => {
+            AnyValue::List(series) | AnyValue::Array(series, _) | AnyValue::Map(series) => {
                 *out = make_series(series.clone())
             }
             other => return Err(format!("expected a list value, got {other:?}").into()),

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use polars::prelude::*;
 use polars_core::query_result::QueryResult;
-use polars_core::utils::arrow;
-use polars_core::utils::arrow::ffi::ArrowSchema;
+use polars_core::utils::polars_arrow as arrow;
+use polars_core::utils::polars_arrow::ffi::ArrowSchema;
 use polars_plan::dsl::functions::int_range;
 use polars_plan::plans::{HintIR, Sorted};
 
@@ -115,14 +115,14 @@ lazy_frame_fn!(polars_lazy_frame_slice(df, offset: i64, len: usize) => {
     if offset == 0 {
         first_rows(df, len)
     } else if dropped == 0 || len == 0 {
-        df.slice(offset, row_count(len))
+        df.slice(rows(offset, len))
     } else {
         // A slice that both begins and ends at a distance from the end. The streaming engine of
         // polars 0.55, and with it every sink, may add rows after it (tested in `sort.jl`). Only the start is safe there,
         // so take everything from it on, then drop the last rows.
         let height = polars::prelude::len().cast(DataType::Int64);
         let row = int_range(lit(0i64), height.clone(), 1, DataType::Int64);
-        df.slice(offset, IdxSize::MAX).filter(row.lt(height - lit(dropped)))
+        df.slice(rows(offset, usize::MAX)).filter(row.lt(height - lit(dropped)))
     }
 });
 
@@ -633,24 +633,6 @@ lazy_frame_fn!(
         df.with_optimizations(flags)
     }
 );
-
-/// Runs `df` and measures how long each step takes. `out` receives an array of two frames, the result and the times, to
-/// be freed like that of [`polars_lazy_frame_collect_all`].
-#[no_mangle]
-pub unsafe extern "C" fn polars_lazy_frame_profile(
-    df: *mut polars_lazy_frame_t,
-    out: *mut *mut *mut polars_dataframe_t,
-) -> *const polars_error_t {
-    guard_error(|| {
-        if (*df).sink.is_some() {
-            return Err("a query that writes to a file can't be profiled".into());
-        }
-        let (result, times) = (*df).inner.clone().profile()?;
-        let handles: Box<[_]> = Box::new([make_dataframe(result), make_dataframe(times)]);
-        *out = Box::into_raw(handles).cast();
-        Ok(())
-    })
-}
 
 /// What `match_to_schema` does for a column, as a sum of these.
 const INSERT_MISSING: u8 = 1;

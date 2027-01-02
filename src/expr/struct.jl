@@ -75,12 +75,38 @@ module Structs
     with_fields(; named_fields...) = expr -> with_fields(expr; named_fields...)
 
     """
+        apply(expr::Polars.Expr, fields::Polars.Expr...; named_fields...)::Polars.Expr
+        apply(; named_fields...)::Base.Callable
+
+    As [`with_fields`](@ref Polars.Structs.with_fields), but the result only has these fields, as with [`select`](@ref Polars.select) of a frame. This is
+    `struct.eval` of polars.
+    """
+    function apply(expr::ExprLike, fields::ExprLike...; named_fields...)
+        fields = Expr[fields..., _named_exprs(named_fields)...]
+        return Expr(API.polars_expr_struct_eval(expr, fields, length(fields)))
+    end
+    apply(; named_fields...) = expr -> apply(expr; named_fields...)
+
+    """
+        drop(expr::Polars.Expr, names...; strict::Bool=true)::Polars.Expr
+        drop(names...; strict::Bool=true)::Base.Callable
+
+    Drop one or more fields from the struct. With `strict`, it is an error if it has no field of such a name.
+    """
+    drop(expr::ExprLike, name::ColId, names::ColId...; strict::Bool = true) = drop(expr, ColId[name, names...]; strict)
+    drop(expr::ExprLike, names::AbstractVector{<:ColId}; strict::Bool = true) =
+        Expr(API.polars_expr_struct_drop(expr, _names(names)..., strict))
+    drop(name::ColId, names::ColId...; strict::Bool = true) = expr -> drop(expr, name, names...; strict)
+    drop(names::AbstractVector{<:ColId}; strict::Bool = true) = expr -> drop(expr, names; strict)
+
+    """
         json_encode(expr::Polars.Expr)::Polars.Expr
 
     Encodes each struct value of `expr` as a JSON string.
     """
     @wrap_expr_method json_encode(expr::Expr) polars_expr_struct_json_encode
 
+    # `apply` and `drop` have names of `Lists` and of `Polars`.
     export field, field_by_name, field_by_index, rename_fields, with_fields, json_encode
 
 end # module Structs

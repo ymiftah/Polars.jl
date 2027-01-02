@@ -130,8 +130,8 @@ end
 @testset "flatten: empty_as_null / keep_nulls kwargs" begin
     df = DataFrame((; a = Union{Missing, Vector{Int}}[[1, 2], missing, Int[]]))
 
-    # defaults (both true): both a whole-row-null list and an empty list produce one `missing`
-    r_default = select(df, alias(flatten(col("a")), "f"))
+    # both true: both a whole-row-null list and an empty list produce one `missing`
+    r_default = select(df, alias(flatten(col("a"); empty_as_null = true), "f"))
     @test isequal(collect(r_default[:f]), [1, 2, missing, missing])
 
     # empty_as_null=false: the empty list row contributes nothing at all
@@ -139,7 +139,7 @@ end
     @test isequal(collect(r_no_empty[:f]), [1, 2, missing])
 
     # keep_nulls=false: the whole-row-null list row contributes nothing at all
-    r_no_nulls = select(df, alias(flatten(col("a"); keep_nulls = false), "f"))
+    r_no_nulls = select(df, alias(flatten(col("a"); empty_as_null = true, keep_nulls = false), "f"))
     @test isequal(collect(r_no_nulls[:f]), [1, 2, missing])
 
     # both false: neither special row contributes anything

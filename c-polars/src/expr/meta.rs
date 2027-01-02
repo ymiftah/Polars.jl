@@ -145,3 +145,37 @@ pub unsafe extern "C" fn polars_expr_meta_inputs_get(
         Ok(())
     })
 }
+
+/// What [`polars_expr_meta_shape`] can tell about an expression.
+#[repr(C)]
+#[allow(dead_code)] // the values are made in Julia
+pub enum polars_expr_shape_t {
+    PolarsExprShapeScalar,
+    PolarsExprShapeLengthPreserving,
+    PolarsExprShapeKnownLength,
+    PolarsExprShapeRowSeparable,
+}
+
+/// Whether the result of `expr` has the given shape. `schema` is a frame with the columns that it is for, or null.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_meta_shape(
+    expr: *const polars_expr_t,
+    shape: polars_expr_shape_t,
+    schema: *const polars_dataframe_t,
+    out: *mut bool,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let meta = (*expr).inner.clone().meta();
+        let schema = read_schema(schema);
+        let schema = schema.as_deref();
+        *out = match shape {
+            polars_expr_shape_t::PolarsExprShapeScalar => meta.is_scalar(schema),
+            polars_expr_shape_t::PolarsExprShapeLengthPreserving => {
+                meta.is_length_preserving(schema)
+            }
+            polars_expr_shape_t::PolarsExprShapeKnownLength => meta.is_known_length(schema),
+            polars_expr_shape_t::PolarsExprShapeRowSeparable => meta.is_row_separable(schema),
+        }?;
+        Ok(())
+    })
+}

@@ -56,11 +56,19 @@ Note: a `Vector` of plain numbers is shared with the `DataFrame` rather than cop
 modify it afterwards. Pass a `copy` of it if you need to.
 """
 DataFrame(@nospecialize(table); options...) =
-    _with_schema(_from_table(table; _strict(options)...), table; options...)::DataFrame
+    _with_schema(_from_table(table; _conversion(options)...), table; options...)::DataFrame
 DataFrame(::Nothing; options...) = DataFrame((;); options...)
-_strict(options) = haskey(options, :strict) ? (; strict = options[:strict]) : (;)
-function _from_table(@nospecialize(table); strict::Bool = true)
-    table = WireTable(table; strict)
+"""The options of `DataFrame` that matter for how values are sent to polars."""
+function _conversion(options)
+    maps = _MapTypes()
+    for option in (:schema, :schema_overrides), (name, T) in _types_in(get(options, option, nothing))
+        T isa Type && _has_maps(nonmissingtype(T)) && (maps[Symbol(name)] = T)
+    end
+    return (; strict = get(options, :strict, true)::Bool, maps)
+end
+_types_in(schema) = _has_types(schema) ? _schema_pairs(schema) : ()
+function _from_table(@nospecialize(table); conversion...)
+    table = WireTable(table; conversion...)
     names, columns = getfield(table, :names), getfield(table, :columns)
     own = findall(column -> column isa Series, columns)
     isempty(own) && return _import_table(table)
@@ -74,7 +82,7 @@ function _from_table(@nospecialize(table); strict::Bool = true)
     end
     return _from_series(String.(names), Series[column for column in columns])
 end
-DataFrame(df::DataFrame; options...) = _with_schema(collect(lazy(df)), df; options...)
+DataFrame(df::DataFrame; options...) = _with_schema(_collect_eager(lazy(df)), df; options...)
 # For Tables.jl, a vector of pairs is a table with the columns `first` and `second`.
 DataFrame(columns::AbstractVector{<:Pair{<:ColId, <:AbstractVector}}; options...) = DataFrame(columns...; options...)
 # The same, where the type of the vector doesn't say it, such as that of `["a" => [1], "b" => ["x"]]`.
@@ -84,7 +92,7 @@ function DataFrame(columns::Union{Vector{<:Pair}, Vector{Any}}; options...)
 end
 _is_column(x) = x isa Pair && first(x) isa ColId && last(x) isa AbstractVector
 DataFrame(column::Pair{<:ColId}, columns::Pair{<:ColId}...; options...) =
-    _with_schema(_from_columns((column, columns...); _strict(options)...), columns; options...)
+    _with_schema(_from_columns((column, columns...); _conversion(options)...), columns; options...)
 function DataFrame(; columns...)
     columns = values(columns)
     # These can be the names of columns too: they are options if they have types, or if there are no other columns.
@@ -106,13 +114,13 @@ DataFrame(columns::AbstractVector{<:AbstractVector}, ::Nothing = nothing; option
     DataFrame(columns, ["column_$(i - 1)" for i in eachindex(columns)]; options...)
 function DataFrame(columns::AbstractVector{<:AbstractVector}, names::AbstractVector{<:ColId}; options...)
     length(names) == length(columns) || throw(ArgumentError("DataFrame: $(length(names)) names for $(length(columns)) columns"))
-    df = _from_columns([name => column for (name, column) in zip(names, columns)]; _strict(options)...)
+    df = _from_columns([name => column for (name, column) in zip(names, columns)]; _conversion(options)...)
     return _with_schema(df, columns; options...)
 end
-function _from_columns(columns; strict::Bool = true)
+function _from_columns(columns; conversion...)
     names = [Symbol(first(column)) for column in columns]
     allunique(names) || throw(ArgumentError("DataFrame: several columns have the same name, in $names"))
-    return _from_table(NamedTuple{Tuple(names)}(map(last, Tuple(columns))); strict)
+    return _from_table(NamedTuple{Tuple(names)}(map(last, Tuple(columns))); conversion...)
 end
 
 _has_names(schema) = schema isa AbstractVector{<:ColId} && !isempty(schema)

@@ -23,6 +23,7 @@ This section provides the API reference for all public types, functions, and exp
 - [String](@ref expr-string) — the `Strings` namespace for `String` columns.
 - [Datetime](@ref expr-datetime) — the `Dt` namespace for `Date`, `Datetime`, `Time`, and `Duration` columns.
 - [Struct](@ref expr-struct) — the `Structs` namespace for `Struct` columns.
+- [Map](@ref expr-map) — the `Maps` namespace for `Map` columns, whose values are dictionaries.
 - [Binary](@ref expr-binary) — the `Binaries` namespace for `Binary` columns.
 - [Meta](@ref expr-meta) — the `Polars.Meta` namespace for inspecting expression trees.
 

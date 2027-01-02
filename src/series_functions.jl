@@ -16,7 +16,7 @@ const _GIVE_A_COUNT = (approx_n_unique, len, null_count)
 # What makes no sense without a frame, changes names of several columns, or has a method in this file.
 const _NOT_FOR_A_SERIES = (
     :exclude, :fill_null, :hist, :inspect, :keep_name, :map_batches, :map_elements, :map_fields, :map_name, :over, :prefix, :prefix_fields, :remove, :replace_name,
-    :replace_strict, :rolling, :rolling_map, :search_sorted, :sort_by, :spearman_rank_corr, :suffix, :suffix_fields, :time, :to_lowercase,
+    :replace_strict, :rolling, :rolling_map, :search_sorted, :sort_by, :spearman_rank_corr, :strip_name_prefix, :strip_name_suffix, :suffix, :suffix_fields, :time, :to_lowercase,
     :to_uppercase, :when, :unnest,
 )
 
@@ -50,7 +50,7 @@ _has_series_method(f) = any(methods(f)) do method
     length(parameters) > 1 && parameters[2] == Series
 end
 
-for mod in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Binaries), name in names(mod; all = true)
+for mod in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Binaries, Maps), name in names(mod; all = true)
     isdefined(mod, name) && !startswith(String(name), r"[_#]") && !(mod === Polars && name in _NOT_FOR_A_SERIES) || continue
     f = getfield(mod, name)
     f isa Function && parentmodule(f) === mod && !_has_series_method(f) || continue
@@ -118,6 +118,7 @@ Base.rename(series::Series, name::ColId) = alias(series, name)
 Base.reinterpret(series::Series; options...) = _on_series(reinterpret, series; options...)
 Base.reinterpret(series::Series, type::Type) = _on_series(reinterpret, series, type)
 unnest(series::Series; options...) = unnest(DataFrame(series); options...)
+rechunk(series::Series) = rechunk(DataFrame(series))[1]
 estimated_size(series::Series, unit::OptionName = :b) = estimated_size(DataFrame(series), unit)
 
 """

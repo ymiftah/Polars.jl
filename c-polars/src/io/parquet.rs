@@ -99,6 +99,7 @@ pub(crate) unsafe fn build_parquet_write_options(
         key_value_metadata: None,
         arrow_schema: None,
         compat_level: None,
+        encryption: None,
     })
 }
 
@@ -191,6 +192,7 @@ unsafe fn scan_parquet(
             parallel: parallel.to_parallel_strategy(),
             low_memory,
             use_statistics,
+            decryption: None,
         };
 
         let unified_scan_args = UnifiedScanArgs {
@@ -203,8 +205,10 @@ unsafe fn scan_parquet(
             rechunk,
             cache,
             glob,
+            expand_paths: true,
             hidden_file_prefix: None,
             projection: None,
+            field_selection: None,
             column_mapping: None,
             default_values: None,
             // Row index is applied via `with_row_index()` below, matching upstream's own approach.
@@ -231,7 +235,10 @@ unsafe fn scan_parquet(
             include_file_paths,
             deletion_files: None,
             table_statistics: None,
+            hive_partitions: None,
             row_count: None,
+            source_sizes: None,
+            resolve_heavy_sources: None,
         };
 
         let mut lf: LazyFrame =

@@ -1,5 +1,5 @@
 module Binaries
-    using ..Polars: @curry, @wrap_expr_method, API, Expr, ExprLike, OptionName, _DType, _column_or_value, _dtype_series
+    using ..Polars: @curry, @wrap_expr_method, API, Expr, ExprLike, OptionName, _DType, _column_or_value, _dtype_series, implode
 
     # A vector of bytes is one value here, like `b"ab"`, and not a column of numbers.
     _bytes(x::Vector{UInt8}) = convert(Expr, codeunits(String(copy(x))))
@@ -28,6 +28,32 @@ module Binaries
     """
     ends_with(expr::ExprLike, suffix) = Expr(API.polars_expr_bin_ends_with(expr, _bytes(suffix)))
     @curry ends_with(suffix)
+
+    """
+        find(expr::Polars.Expr, literal)::Polars.Expr
+
+    Return the position of the first occurrence of a binary substring, in bytes and counting from 0, or `missing` if there is none:
+    `literal`, a vector of bytes such as `b"ab"`, or an expression.
+    """
+    find(expr::ExprLike, literal) = Expr(API.polars_expr_bin_find(expr, _bytes(literal)))
+    @curry find(literal)
+
+    """
+        find_many(expr::Polars.Expr, patterns; ascii_case_insensitive::Bool=false,
+                  overlapping::Bool=false, leftmost::Bool=false)::Polars.Expr
+
+    Use the Aho-Corasick algorithm to find many matches: a list of the positions where a match starts, in bytes and counting from 0.
+    `patterns` is a vector of vectors of bytes, such as `[b"ab", b"c"]`, or an expression that evaluates to a list of them. The options are
+    those of [`Strings.extract_many`](@ref Polars.Strings.extract_many).
+    """
+    function find_many(
+            expr::ExprLike, patterns;
+            ascii_case_insensitive::Bool = false, overlapping::Bool = false, leftmost::Bool = false
+        )
+        patterns isa AbstractVector && (patterns = implode(convert(Expr, Vector{UInt8}[Vector{UInt8}(x) for x in patterns])))
+        return Expr(API.polars_expr_bin_find_many(expr, patterns, ascii_case_insensitive, overlapping, leftmost))
+    end
+    @curry find_many(patterns; ascii_case_insensitive::Bool = false, overlapping::Bool = false, leftmost::Bool = false)
 
     """
         size(expr::Polars.Expr, unit::Symbol=:b)::Polars.Expr

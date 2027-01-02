@@ -63,7 +63,7 @@ function Base.iterate(gb::GroupBy)
     row = _unused_name(key_names)
     numbered = select(lazy(gb.df), gb.by..., alias(int_range(0, len()), row))
     by = Expr[_plain_col(name) for name in key_names]
-    all_groups = collect(agg(gb.group(numbered, by)::LazyGroupBy, _exact_col(row)))
+    all_groups = _collect_eager(agg(gb.group(numbered, by)::LazyGroupBy, _exact_col(row)))
     key_names = filter(!=(row), names(all_groups)) # also the boundaries of windows, if included
     # The conditions need the other columns, which `numbered` doesn't have.
     groups = isempty(gb.having) ? all_groups :

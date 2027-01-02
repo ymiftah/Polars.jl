@@ -649,19 +649,21 @@ end
     @test isequal(cut_of(Categoricals.slice(a, 2, 4), words), ["obar", "rfoo", "obar", "", missing])
     @test isequal(cut_of(a |> Categoricals.slice(2, 1), words), ["o", "r", "o", "", missing])
 
-    # ::test_categorical_get_categories_deprecated: also those of other columns
-    @test cut_of(Categoricals.get_categories(a), ["foo", "bar", "foo", "foo", "ham"]) ⊇ ["foo", "bar", "ham"]
-
     # ::test_cat_to_from_physical
     enum = _enum_frame([1, 0, 1, 2], ["barfoo", "foobar", "x"]; name = "a")
     @test collect(select(enum, Categoricals.physical(a))["a"]) == [1, 0, 1, 2]
     @test collect(select(enum, Categoricals.len_chars(a))["a"]) == [6, 6, 6, 1]
-    @test collect(select(enum, Categoricals.get_categories(a))["a"]) == ["barfoo", "foobar", "x"]
+    @test Categoricals.categories(enum["a"]) == ["barfoo", "foobar", "x"]
+    @test_throws PolarsError Categoricals.categories(Series("a", ["x"]))
+    codes = select(enum, a |> Categoricals.physical)
+    @test select(codes, a |> Categoricals.to(["barfoo", "foobar", "x"])) == enum
+    @test_throws PolarsError select(codes, a |> Categoricals.to(["barfoo"]))
+    @test isequal(collect(select(codes, a |> Categoricals.to(["barfoo"]; strict = false))["a"]), [missing, "barfoo", missing, missing])
     codes = cut_of(Categoricals.physical(a), words)
     @test eltype(codes) == Union{Missing, UInt32}
     @test codes[1] == codes[3] != codes[2] && ismissing(codes[5])
 
-    for f in (Categoricals.len_bytes, Categoricals.len_chars, Categoricals.get_categories, Categoricals.physical, Categoricals.starts_with("x"), Categoricals.slice(1))
+    for f in (Categoricals.len_bytes, Categoricals.len_chars, Categoricals.physical, Categoricals.starts_with("x"), Categoricals.slice(1))
         @test_throws PolarsError select(DataFrame((; a = ["x"])), f(a))
     end
 end

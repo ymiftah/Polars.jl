@@ -402,7 +402,7 @@ timezone-aware one (which needs the TimeZones extension).
 function _bulk_readable(schema::CArrowSchema)
     schema.dictionary == C_NULL || return false
     fmt = unsafe_string(schema.format)
-    (fmt in ("+l", "+L", "+s") || startswith(fmt, "+w:")) && return all(_bulk_readable, _children(schema))
+    (fmt in ("+l", "+L", "+s", "+m") || startswith(fmt, "+w:")) && return all(_bulk_readable, _children(schema))
     startswith(fmt, "ts") && return length(fmt) == 4 # "tsX:", nothing after the colon
     return fmt == "b" || fmt == "n" || _plain_type(fmt) !== nothing ||
         fmt in ("vu", "vz", "u", "U", "z", "Z", "tdD", "ttu", "ttn", "tDn", "tDu", "tDm")
@@ -426,6 +426,8 @@ function _read_tree(::Type{T}, schema::CArrowSchema, ca::CArrowArray) where {T}
         return _read_list(Int64, T, schema, ca)
     elseif startswith(fmt, "+w:")
         return _read_array(parse(Int, fmt[4:end]), T, schema, ca)
+    elseif fmt == "+m"
+        return _read_map(T, schema, ca)
     elseif fmt == "+s"
         columns = ntuple(i -> _read_child(fieldtype(T, i), schema, ca, i, Int(ca.offset), Int(ca.length)), Val(fieldcount(T)))
         return _read_struct(T, columns, ca)
@@ -480,6 +482,24 @@ function _read_array(width::Int, ::Type{T}, schema::CArrowSchema, ca::CArrowArra
 end
 _read_array_rows(width::Int, values::Vector{T}, ca::CArrowArray) where {T} =
     _read_rows(i -> values[(i * width + 1):((i + 1) * width)], Vector{T}, ca)
+
+"""A Map: what polars exports is its LargeList of structs, whose two fields are the key and the value. That of Arrow has 32-bit offsets."""
+function _read_map(::Type{D}, schema::CArrowSchema, ca::CArrowArray) where {K, V, D <: Dict{K, V}}
+    ca.length == 0 && return D[]
+    offsets = Ptr{Int64}(unsafe_load(ca.buffers, 2)) + Int(ca.offset) * sizeof(Int64)
+    first = Int(unsafe_load(offsets))
+    n = Int(unsafe_load(offsets, Int(ca.length) + 1)) - first
+    entries, pairs = unsafe_load(unsafe_load(schema.children)), unsafe_load(unsafe_load(ca.children))
+    first_pair = Int(pairs.offset) + first
+    return _read_map_rows(
+        D, offsets, first, _read_child(K, entries, pairs, 1, first_pair, n), _read_child(V, entries, pairs, 2, first_pair, n), ca
+    )
+end
+_read_map_rows(::Type{D}, offsets::Ptr, first::Int, keys::Vector, values::Vector, ca::CArrowArray) where {D} =
+    _read_rows(D, ca) do i
+    rows = (Int(unsafe_load(offsets, i + 1)) - first + 1):(Int(unsafe_load(offsets, i + 2)) - first)
+    D(keys[row] => values[row] for row in rows)
+end
 
 """Arrow's Struct: row `i` is made of row `i` of each child. The struct array's own offset applies to
 its children, on top of theirs."""

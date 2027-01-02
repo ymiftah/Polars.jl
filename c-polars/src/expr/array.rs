@@ -72,3 +72,5 @@ try_expr_fn!(
         }
     }
 );
+
+expr_fn!(polars_expr_arr_dot(a: Expr, other: Expr) => a.arr().dot(other));

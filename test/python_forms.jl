@@ -201,7 +201,7 @@ end
         x -> select(df, is_between(k, 1, 2; closed = x("none"))), x -> select(df, interpolate(v; method = x("nearest"))),
         x -> select(df, Strings.encode(s, x("hex"))), x -> select(df, Strings.decode(Strings.encode(s, "base64"), x("base64"))),
         x -> select(df, Dt.epoch(at, x("ms"))), x -> select(df, at |> Dt.epoch(x("d"))), x -> select(df, Dt.timestamp(at, x("ns"))),
-        x -> select(df, Dt.cast_time_unit(at, x("ms"))), x -> select(df, at |> Dt.with_time_unit(x("ns"))),
+        x -> select(df, Dt.cast_time_unit(at, x("ms"))),
         x -> select(df, cast(day, DateTime; time_unit = x("ns"))), x -> select(df, from_epoch(k, x("d"))),
         x -> select(df, date_range(Date(2024), Date(2024, 1, 3); closed = x("left"))),
         x -> select(df, datetime_range(DateTime(2024), DateTime(2024, 1, 3); interval = "1d", time_unit = x("ms"))),

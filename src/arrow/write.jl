@@ -10,6 +10,13 @@ itself, and every `time_unit` keyword in this package, defaults to.
 """
 const WireDateTime = Durations.Timestamp{Dates.Microsecond}
 
+"""The dictionary that the values of a Map column are sent as. It has the order of the one it is made from."""
+struct WireMap{K, V} <: AbstractDict{K, V}
+    entries::Vector{Pair{K, V}}
+end
+Base.length(map::WireMap) = length(map.entries)
+Base.iterate(map::WireMap, state...) = iterate(map.entries, state...)
+
 """
     _wiretype(T::Type)::Type
 
@@ -30,7 +37,7 @@ it at some depth.
   becomes null: `dec"10.5"`, a `Decimal{3, 1}`, plus `dec"1.25"`, a `Decimal{3, 2}`, is null.
 - A `DecimalValue`, whose scale isn't part of its type: `Any`.
 - A dictionary whose keys are names, or can be, as they don't show in its type: `Any`. It becomes a struct,
-  as in Python (see [`_is_record`](@ref)). Any other dictionary becomes a list of its pairs.
+  as in Python (see [`_is_record`](@ref)). Any other dictionary becomes a map.
 - What polars has no type for, though Arrow.jl would take it: an error that says so.
 
 `outer` holds the struct types `T` was reached through. A type that contains itself has no Arrow
@@ -46,6 +53,7 @@ function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     T <: AbstractIrrational && return Float64
     T <: Decimal && return _wiredecimal(T)
     T <: DataDecimals.DecimalValue && return Any
+    T <: WireMap && return T
     T <: AbstractDict && (!isconcretetype(T) || keytype(T) <: ColId || keytype(T) === Any) && return Any
     T <: Union{Month, Dates.Quarter, Year} &&
         throw(ArgumentError("a `$T` can't be a value of a column, as months and years differ in length. `Dt.offset_by` adds them to dates"))
@@ -62,7 +70,7 @@ function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     elseif T <: AbstractDict
         K, W = _wiretype(keytype(T), outer), _wiretype(valtype(T), outer)
         (K === Any || W === Any) && return Any
-        return K === keytype(T) && W === valtype(T) ? T : Vector{@NamedTuple{key::K, value::W}}
+        return K === keytype(T) && W === valtype(T) ? T : WireMap{K, W}
     elseif T <: Tuple || T <: NamedTuple || _is_plain_struct(T)
         T in outer && return T
         types = map(F -> _wiretype(F, (outer..., T)), fieldtypes(T))
@@ -72,6 +80,17 @@ function _wiretype(::Type{T}, outer::Tuple = ()) where {T}
     end
     return T
 end
+
+"""The type that values of `T`, a type that the user asks for, are sent as. Each dictionary is a map there, whatever its keys."""
+_maptype(::Type{T}) where {T} =
+    T === Any || T === Missing ? _wiretype(T) :
+    Missing <: T ? Union{Missing, _maptype(nonmissingtype(T))} :
+    T <: AbstractDict ? WireMap{_maptype(keytype(T)), Union{Missing, _maptype(valtype(T))}} :
+    T <: AbstractVector ? Vector{_maptype(eltype(T))} :
+    T <: NamedTuple ? NamedTuple{fieldnames(T), Tuple{map(_maptype, fieldtypes(T))...}} : _wiretype(T)
+_has_maps(::Type{T}) where {T} =
+    T <: AbstractDict || T <: AbstractVector && _has_maps(nonmissingtype(eltype(T))) ||
+    T <: NamedTuple && T !== Union{} && isconcretetype(T) && any(F -> _has_maps(nonmissingtype(F)), fieldtypes(T))
 
 const _DECIMAL_DIGITS = 38
 _wiredecimal(::Type{<:Decimal{P, S}}) where {P, S} = _wiredecimal(S) # also without the third parameter
@@ -142,8 +161,8 @@ _wirenonmissing(::Type{W}, x::Number) where {W <: Number} = convert(W, x)
 _wirenonmissing(::Type{String}, x::AbstractString) = String(x)
 _wirenonmissing(::Type{String}, x::Real) = replace(string(x), r"\.0$" => "") # see `_wiretypeof_records`
 _wirenonmissing(::Type{Vector{W}}, x::AbstractVector) where {W} = W[_wirevalue(W, e) for e in x]
-_wirenonmissing(::Type{Vector{W}}, x::AbstractDict) where {W} =
-    W[W((_wirevalue(fieldtype(W, 1), k), _wirevalue(fieldtype(W, 2), v))) for (k, v) in x]
+_wirenonmissing(::Type{WireMap{K, V}}, x::AbstractDict) where {K, V} =
+    WireMap{K, V}(Pair{K, V}[_wirevalue(K, k) => _wirevalue(V, v) for (k, v) in x])
 _wirenonmissing(::Type{W}, x) where {W <: NamedTuple} =
     W(ntuple(i -> _wirevalue(fieldtype(W, i), getfield(x, i)), Val(fieldcount(W))))
 _wirenonmissing(::Type{W}, x::Union{NamedTuple, AbstractDict}) where {W <: NamedTuple} =
@@ -257,6 +276,7 @@ _nulls_if_empty(::Type{Union{}}) = Missing
 function _nulls_if_empty(::Type{W}) where {W}
     Missing <: W && return Union{Missing, _nulls_if_empty(nonmissingtype(W))}
     W <: Vector && return Vector{_nulls_if_empty(eltype(W))}
+    W <: WireMap && return WireMap{_nulls_if_empty(keytype(W)), _nulls_if_empty(valtype(W))}
     W <: NamedTuple && return NamedTuple{fieldnames(W), Tuple{map(_nulls_if_empty, fieldtypes(W))...}}
     return W
 end
@@ -304,7 +324,7 @@ function _wiretypeof(x::T) where {T}
         return E === Any ? Any : Vector{E}
     elseif x isa AbstractDict
         K, V = _wiretypeof_all(keys(x)), _wiretypeof_all(values(x))
-        return K === Any || V === Any ? Any : Vector{@NamedTuple{key::K, value::V}}
+        return K === Any || V === Any ? Any : WireMap{K, V}
     end
     # Only a composite of abstractly typed fields is left.
     types = ntuple(i -> _wiretypeof(getfield(x, i)), fieldcount(T))
@@ -366,8 +386,10 @@ function _commontype(::Type{A}, ::Type{B}) where {A, B}
         T = _commontype(nonmissingtype(A), nonmissingtype(B))
         return T === Any ? Any : Union{Missing, T}
     end
-    A <: AbstractDict && return _commontype(Vector{@NamedTuple{key::keytype(A), value::valtype(A)}}, B)
-    B <: AbstractDict && return _commontype(B, A)
+    if A <: AbstractDict && B <: AbstractDict
+        K, V = _commontype(keytype(A), keytype(B)), _commontype(valtype(A), valtype(B))
+        return K === Any || V === Any ? Any : WireMap{K, V}
+    end
     if A <: AbstractVector && B <: AbstractVector
         T = _commontype(eltype(A), eltype(B))
         return T === Any ? Any : Vector{T}
@@ -403,17 +425,26 @@ Tables.getcolumn(t::WireTable, i::Int) = getfield(t, :columns)[i]
 Tables.getcolumn(t::WireTable, name::Symbol) =
     getfield(t, :columns)[findfirst(==(name), getfield(t, :names))::Int]
 
-function WireTable(@nospecialize(table); strict::Bool = true)
+"""The types of the columns that `DataFrame` has a type with a map for. Without it, a dictionary with names would become a struct."""
+const _MapTypes = Dict{Symbol, Type}
+"""`column`, whose dictionaries are sent as maps if `maps` has a type for the column `name`."""
+function _with_maps(column, name::Symbol, maps::_MapTypes)
+    haskey(maps, name) && column isa AbstractVector && !(column isa Series) || return column
+    W = Union{Missing, _maptype(maps[name])}
+    return W[_wirevalue(W, x) for x in column]
+end
+
+function WireTable(@nospecialize(table); strict::Bool = true, maps::_MapTypes = _MapTypes())
     table isa Base.Generator && (table = collect(table))
     if table isa AbstractVector
-        _are_records(table) && return _records_table(table; strict)
+        _are_records(table) && return _records_table(table; strict, maps)
         # Tables.jl would take a dictionary for an object with the fields that `Dict` has inside.
         any(row -> row isa AbstractDict, table) && throw(
             ArgumentError("a dictionary can only be a row if its keys are names, strings or symbols. For a column of dictionaries, give it a name, as in `DataFrame((; a = values))`")
         )
     end
     # Tables.jl would take the values of a `NamedTuple` for the rows of the table.
-    (table isa NamedTuple || (table isa AbstractDict && (isempty(table) || _is_record(table)))) && return _columns_table(table; strict)
+    (table isa NamedTuple || (table isa AbstractDict && (isempty(table) || _is_record(table)))) && return _columns_table(table; strict, maps)
     # Through the `AbstractColumns` interface rather than by iterating the columns object, which
     # only happens to work for a `NamedTuple`.
     columns = Tables.columns(table)
@@ -421,11 +452,11 @@ function WireTable(@nospecialize(table); strict::Bool = true)
     return WireTable(
         names, AbstractVector[
             column isa Series ? column : _wirecolumn(column, strict)
-                for column in (Tables.getcolumn(columns, n) for n in names)
+                for column in (_with_maps(Tables.getcolumn(columns, n), n, maps) for n in names)
         ]
     )
 end
-WireTable(table::WireTable; strict::Bool = true) = table
+WireTable(table::WireTable; options...) = table
 
 """Whether the rows of a table are records whose fields can differ: dictionaries, or `NamedTuple`s of several types."""
 _are_records(rows::AbstractVector) =
@@ -434,10 +465,14 @@ _are_records(rows::AbstractVector) =
 
 """The table with these rows, and a column for each field in any of them. Tables.jl would take the columns
 from the first row."""
-function _records_table(rows; strict::Bool = true)
+function _records_table(rows; strict::Bool = true, maps::_MapTypes = _MapTypes())
     names = _field_names(rows)
-    W = _wiretypeof_records(rows, names; in_rows = true)
     column(name) = (text = String(name); [_field(row, name, text) for row in Iterators.map(row -> coalesce(row, (;)), rows)])
+    if any(name -> haskey(maps, name), names)
+        columns = [_with_maps(column(name), name, maps) for name in names]
+        return WireTable(names, AbstractVector[_wirecolumn(column, strict) for column in columns])
+    end
+    W = _wiretypeof_records(rows, names; in_rows = true)
     # With a type for all of them. Without one, `_wirecolumn` says which column doesn't have any.
     W === Any && return WireTable(names, AbstractVector[_wirecolumn(column(name), strict) for name in names])
     W = nonmissingtype(_nulls_if_empty(W))
@@ -452,10 +487,11 @@ _convert_all(::Type{W}, values) where {W} = identity.(W[_wirevalue(W, x) for x i
 const SingleValue = Union{Missing, Number, AbstractString, Symbol, Char, Enum, Dates.AbstractTime}
 
 """The table with these columns by name. As in Python, a single value is repeated to the length of the others."""
-function _columns_table(columns; strict::Bool = true)
+function _columns_table(columns; strict::Bool = true, maps::_MapTypes = _MapTypes())
     names = Symbol[Symbol(name) for name in _names_of(columns)]
     allunique(names) || throw(ArgumentError("DataFrame: several columns have the same name, in $names"))
     values = Any[_column_or_value_of(name, column) for (name, column) in zip(names, (columns[key] for key in _names_of(columns)))]
+    values = Any[_with_maps(column, name, maps) for (name, column) in zip(names, values)]
     i = findfirst(column -> column isa AbstractVector, values)
     height = i === nothing ? 1 : length(values[i])
     return WireTable(

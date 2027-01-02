@@ -236,6 +236,20 @@ Base.cconvert(::Type{polars_csv_encoding_t}, encoding::Symbol) = _enum_lookup(
     :utf8 => API.PolarsCsvEncodingUtf8,
     :utf8_lossy => API.PolarsCsvEncodingUtf8Lossy,
 )
+Base.cconvert(::Type{polars_date_diff_unit_t}, unit::Symbol) = _enum_lookup(
+    unit, "unit",
+    :year => API.PolarsDateDiffUnitYear,
+    :quarter => API.PolarsDateDiffUnitQuarter,
+    :month => API.PolarsDateDiffUnitMonth,
+    :week => API.PolarsDateDiffUnitWeek,
+    :day => API.PolarsDateDiffUnitDay,
+    :hour => API.PolarsDateDiffUnitHour,
+    :minute => API.PolarsDateDiffUnitMinute,
+    :second => API.PolarsDateDiffUnitSecond,
+    :millisecond => API.PolarsDateDiffUnitMillisecond,
+    :microsecond => API.PolarsDateDiffUnitMicrosecond,
+    :nanosecond => API.PolarsDateDiffUnitNanosecond,
+)
 Base.cconvert(::Type{polars_engine_t}, engine::Symbol) = _enum_lookup(
     _our_name(engine, :auto => :default, Symbol("in-memory") => :in_memory), "engine",
     :default => API.PolarsEngineAuto,

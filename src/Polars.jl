@@ -185,6 +185,7 @@ include("./verbs.jl")
 
 include("./expr/struct.jl")
 include("./expr/binary.jl")
+include("./expr/map.jl")
 
 include("./expr/selectors.jl")
 include("./expr/meta.jl")

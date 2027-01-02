@@ -11,6 +11,8 @@ Polars.Binaries.size
 Polars.Binaries.contains
 Polars.Binaries.starts_with
 Polars.Binaries.ends_with
+Polars.Binaries.find
+Polars.Binaries.find_many
 Polars.Binaries.encode
 Polars.Binaries.decode
 Polars.Binaries.reinterpret

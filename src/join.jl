@@ -78,7 +78,7 @@ for (jl_name, how, description) in (
     end
     @eval begin
         $jl_name(a::DataFrame, b::DataFrame, exprs_a, exprs_b; kwargs...) =
-            $jl_name(lazy(a), lazy(b), exprs_a, exprs_b; kwargs...) |> collect
+            $jl_name(lazy(a), lazy(b), exprs_a, exprs_b; kwargs...) |> _collect_eager
         $jl_name(a::LazyFrame, b::LazyFrame, expr_a, expr_b; kwargs...) =
             $jl_name(a, b, [expr_a], [expr_b]; kwargs...)
         $jl_name(a::LazyFrame, b::LazyFrame, exprs_a::Vector, exprs_b::Vector; kwargs...) =
@@ -106,7 +106,7 @@ one (upstream default: `"_right"`, applied when `suffix` is left `nothing`). `ma
 selects which side's row order to preserve -- `:none` (default), `:left`, `:right`,
 `:left_right`, or `:right_left` -- see [`innerjoin`](@ref).
 """
-crossjoin(a::DataFrame, b::DataFrame; kwargs...) = crossjoin(lazy(a), lazy(b); kwargs...) |> collect
+crossjoin(a::DataFrame, b::DataFrame; kwargs...) = crossjoin(lazy(a), lazy(b); kwargs...) |> _collect_eager
 crossjoin(
     a::LazyFrame, b::LazyFrame; suffix::Union{Nothing, AbstractString} = nothing,
     maintain_order::OptionName = :none
@@ -134,7 +134,7 @@ join_where(east, west, col("dur") < col("time"), col("rev") < col("cost"))
 ```
 """
 join_where(a::DataFrame, b::DataFrame, predicates...; suffix::Union{Nothing, AbstractString} = nothing) =
-    join_where(lazy(a), lazy(b), predicates...; suffix) |> collect
+    join_where(lazy(a), lazy(b), predicates...; suffix) |> _collect_eager
 function join_where(a::LazyFrame, b::LazyFrame, predicates...; suffix::Union{Nothing, AbstractString} = nothing)
     foreach(predicates) do predicate
         predicate isa AbstractVector ? foreach(_check_join_predicate, predicate) : _check_join_predicate(predicate)
@@ -185,7 +185,7 @@ join_asof(a, b, on; kwargs...) = join_asof(a, b, on, on; kwargs...)
 join_asof(a, b; on = nothing, left_on = nothing, right_on = nothing, kwargs...) =
     join_asof(a, b, _join_keys(:join_asof, on, left_on, right_on)...; kwargs...)
 join_asof(a::DataFrame, b::DataFrame, on_a, on_b; kwargs...) =
-    join_asof(lazy(a), lazy(b), on_a, on_b; kwargs...) |> collect
+    join_asof(lazy(a), lazy(b), on_a, on_b; kwargs...) |> _collect_eager
 function join_asof(
         a::LazyFrame, b::LazyFrame, on_a, on_b;
         by::Union{ColId, Vector{<:ColId}} = String[],
@@ -250,7 +250,7 @@ last, which the documentation of polars asks for, polars 0.55 puts them between 
 merge_sorted(a::DataFrame, b::DataFrame; key, maintain_order::Bool = false) = merge_sorted(a, b, key; maintain_order)
 merge_sorted(a::LazyFrame, b::LazyFrame; key, maintain_order::Bool = false) = merge_sorted(a, b, key; maintain_order)
 merge_sorted(a::DataFrame, b::DataFrame, key; maintain_order::Bool = false) =
-    merge_sorted(lazy(a), lazy(b), key; maintain_order) |> collect
+    merge_sorted(lazy(a), lazy(b), key; maintain_order) |> _collect_eager
 merge_sorted(a::LazyFrame, b::LazyFrame, key::Union{ColId, Vector{<:ColId}}; maintain_order::Bool = false) =
     LazyFrame(polars_lazy_frame_merge_sorted(a, b, _names(_name_vector(key))..., maintain_order))
 
@@ -277,7 +277,7 @@ Note: a row of `a` is repeated if several rows of `b` have its key.
 update(prices, changes, "product")
 ```
 """
-update(a::DataFrame, b::DataFrame, on...; kwargs...) = update(lazy(a), lazy(b), on...; kwargs...) |> collect
+update(a::DataFrame, b::DataFrame, on...; kwargs...) = update(lazy(a), lazy(b), on...; kwargs...) |> _collect_eager
 update(a::LazyFrame, b::LazyFrame, on; kwargs...) = update(a, b, on, on; kwargs...)
 function update(a::LazyFrame, b::LazyFrame; on = nothing, left_on = nothing, right_on = nothing, kwargs...)
     on === left_on === right_on === nothing || return update(a, b, _join_keys(:update, on, left_on, right_on)...; kwargs...)

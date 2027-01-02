@@ -1,14 +1,16 @@
 """
-    explode(lf::LazyFrame, columns...; empty_as_null::Bool=true, keep_nulls::Bool=true)::LazyFrame
-    explode(df::DataFrame, columns...; empty_as_null::Bool=true, keep_nulls::Bool=true)::DataFrame
+    explode(lf::LazyFrame, columns...; empty_as_null::Bool=false, keep_nulls::Bool=true)::LazyFrame
+    explode(df::DataFrame, columns...; empty_as_null::Bool=false, keep_nulls::Bool=true)::DataFrame
 
 Explode `df` to long format by exploding list-typed `columns` (names, selectors, or vectors of these), turning
 each list element into its own row (other columns are repeated to match). `empty_as_null`: an empty list
-produces one `null` row when `true` (default), rather than disappearing. `keep_nulls`: a `null` list entry
+produces one `null` row when `true`, rather than disappearing (default). `keep_nulls`: a `null` list entry
 produces one `null` row when `true` (default), rather than disappearing.
+
+Note: before Polars.jl 0.19, `empty_as_null` was `true` by default, as in Python before 2.0.
 """
-explode(df::DataFrame, columns...; kwargs...) = explode(lazy(df), columns...; kwargs...) |> collect
-function explode(lf::LazyFrame, columns...; empty_as_null::Bool = true, keep_nulls::Bool = true)
+explode(df::DataFrame, columns...; kwargs...) = explode(lazy(df), columns...; kwargs...) |> _collect_eager
+function explode(lf::LazyFrame, columns...; empty_as_null::Bool = false, keep_nulls::Bool = true)
     names = _selected_names(lf, columns)
     return LazyFrame(polars_lazy_frame_explode(lf, _names(names)..., empty_as_null, keep_nulls))
 end
@@ -52,7 +54,7 @@ function unpivot(
     )
     return _collect_as(df, LazyFrame(out))
 end
-_collect_as(::DataFrame, lf::LazyFrame) = collect(lf)
+_collect_as(::DataFrame, lf::LazyFrame) = _collect_eager(lf)
 _collect_as(::LazyFrame, lf::LazyFrame) = lf
 
 """What `unpivot` gives for no columns: no rows."""
@@ -73,7 +75,7 @@ silently no-op-ing. If `separator` is given, each new field is named `"<column><
 colliding with an existing column -- errors rather than silently overwriting.
 """
 unnest(df::DataFrame, columns...; separator::Union{Nothing, AbstractString} = nothing) =
-    unnest(lazy(df), columns...; separator) |> collect
+    unnest(lazy(df), columns...; separator) |> _collect_eager
 unnest(lf::LazyFrame; separator::Union{Nothing, AbstractString} = nothing) = unnest(lf, Selectors.struct_(); separator)
 unnest(lf::LazyFrame, columns...; separator::Union{Nothing, AbstractString} = nothing) =
     LazyFrame(polars_lazy_frame_unnest(lf, _names(_selected_names(lf, columns))..., _str(separator)...))
@@ -114,7 +116,7 @@ function pivot(
         on_columns = unique(select(df, map(_exact_col, on)); maintain_order = true)
         sort_columns && (on_columns = sort(on_columns, map(_exact_col, on)))
     end
-    return collect(pivot(lazy(df), on, index, values; on_columns, maintain_order, options...))
+    return _collect_eager(pivot(lazy(df), on, index, values; on_columns, maintain_order, options...))
 end
 function pivot(
         lf::LazyFrame, on, positional_index = nothing, positional_values = nothing; on_columns,

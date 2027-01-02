@@ -21,3 +21,14 @@ try_expr_fn!(
         a.binary().reinterpret((*dtype).inner.dtype().clone(), little_endian)
     }
 );
+
+expr_fn!(polars_expr_bin_find(a: Expr, pattern: Expr) => a.binary().find(pattern));
+expr_fn!(polars_expr_bin_find_many(
+    a: Expr,
+    patterns: Expr,
+    ascii_case_insensitive: bool,
+    overlapping: bool,
+    leftmost: bool,
+) => {
+    a.binary().find_many(patterns, ascii_case_insensitive, overlapping, leftmost)
+});
