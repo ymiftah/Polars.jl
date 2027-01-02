@@ -43,6 +43,19 @@ with_columns(
 )
 ```
 
+!!! note "Why the function calls collect"
+    The function gets its column as a [`Series`](@ref), and `collect(changes)` turns that into an array of Julia, a `Vector`. Unlike `collect` of a `LazyFrame`, it doesn't run a query.
+
+    The `Vector` is required
+
+    - to change values in place, as `sort!` does: a `Series` is read-only;
+    - for functions that only take a `Vector`, as those of some packages do;
+    - for Julia's rules for `missing`: `sum(series)` skips missing values, `sum(collect(series))` is `missing`.
+
+    It is also much faster for a loop that reads `series[i]` one by one. A `Series` is an `AbstractVector`, so `cumsum(series)`, `sort(series)` or `series .* 2` work without `collect`. The examples on this page collect first, because a `Vector` works everywhere.
+
+    `map_elements` needs none of this, as its function gets one Julia value at a time.
+
 **One group at a time (`over`):** pipe into [`over`](@ref) to invoke the function once per partition:
 
 ```@example udfs
@@ -84,6 +97,39 @@ select(
         alias("label"),
 )
 ```
+
+## Lazy queries
+
+Both functions work the same way on a `LazyFrame`. Building the query doesn't call your function. `collect`, or a function such as [`sink_parquet`](@ref), does:
+
+```@example udfs
+cd(mktempdir()) # hide
+write_parquet("changes.parquet", df)
+
+query = @chain scan_parquet("changes.parquet") begin
+    with_columns(
+        col("change") |> map_elements(x -> x^2; return_type = Int64) |> alias("squared"),
+    )
+    filter(col("account") == "a")
+end
+print(explain(query))
+```
+
+The plan shows the function as `julia_udf()`. Here, Polars applies the filter while it reads the file (`SELECTION`), so the function is only called for the rows that are left:
+
+```@example udfs
+collect(query)
+```
+
+What the optimizer can do depends on what it knows about the function:
+
+- **Unused columns:** if the result doesn't need the new column, the function isn't called.
+- **`map_elements`:** a filter on other columns can run first, as above.
+- **`map_batches`:** the function gets the whole column, before any later filter, because it may need every row, as a running total does. If each row is independent of the others, `elementwise = true` lets the filter run first.
+- **Streaming:** `collect(query; engine = :streaming)` and the `sink_*` functions pass the column in parts to `map_elements`, and to `map_batches` with `elementwise = true`. Otherwise, `map_batches` needs the whole column in memory.
+- **`return_type`:** without it, `explain`, `collect_schema` or `collect` first calls the function on made-up data, to find the type of the column.
+
+For a function of a whole frame, `map_batches(f, query)` is lazy too: `f` gets a `DataFrame` and returns one.
 
 ## Example: fitting a curve per group
 
