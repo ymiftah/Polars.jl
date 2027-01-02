@@ -45,7 +45,10 @@ function _arguments_needed(f)
     return isempty(needed) ? nothing : minimum(needed)
 end
 
-_has_series_method(f) = any(method -> any(==(Series), Base.unwrap_unionall(method.sig).parameters), methods(f))
+_has_series_method(f) = any(methods(f)) do method
+    parameters = Base.unwrap_unionall(method.sig).parameters
+    length(parameters) > 1 && parameters[2] == Series
+end
 
 for mod in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Binaries), name in names(mod; all = true)
     isdefined(mod, name) && !startswith(String(name), r"[_#]") && !(mod === Polars && name in _NOT_FOR_A_SERIES) || continue

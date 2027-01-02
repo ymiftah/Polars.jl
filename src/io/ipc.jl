@@ -76,6 +76,14 @@ function read_ipc(source; columns = nothing, row_index_name::Union{Nothing, Abst
 end
 
 """
+    read_ipc_schema(source)::Tables.Schema
+
+The names and types of the columns of an Arrow IPC (Feather) file, without reading its data. `source` is that of
+[`scan_ipc`](@ref).
+"""
+read_ipc_schema(source) = collect_schema(scan_ipc(source))
+
+"""
     write_ipc(io::IO, df::DataFrame;
               compression::Symbol=:uncompressed,
               compression_level::Union{Nothing,Integer}=nothing,
@@ -127,6 +135,7 @@ Accepts the same `compression`/`compression_level`/`record_batch_size` keywords 
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
+- `optimizations`: a [`QueryOptFlags`](@ref) with the optimizations of the query.
 
 Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
 also be one that the query reads.
@@ -139,11 +148,12 @@ function sink_ipc(
         record_batch_size::Union{Nothing, Integer} = nothing,
         mkdir::Bool = false,
         maintain_order::Bool = true,
-        storage_options::StorageOptions = nothing
+        storage_options::StorageOptions = nothing,
+        optimizations::Union{Nothing, QueryOptFlags} = nothing
     )
     return _sink_file(path, storage_options) do path, cloud_options
         polars_lazy_frame_sink_ipc(
-            lf, _str(path)..., compression, Nullable(compression_level), Nullable(record_batch_size), mkdir,
+            _optimized(lf, optimizations), _str(path)..., compression, Nullable(compression_level), Nullable(record_batch_size), mkdir,
             maintain_order, cloud_options
         )
     end
@@ -166,12 +176,76 @@ function sink_ipc(
         compression_level::Union{Nothing, Integer} = nothing,
         record_batch_size::Union{Nothing, Integer} = nothing,
         maintain_order::Bool = true,
-        storage_options::StorageOptions = nothing
+        storage_options::StorageOptions = nothing,
+        optimizations::Union{Nothing, QueryOptFlags} = nothing
     )
     return _sink_partitions(target, storage_options) do partitions, cloud_options
         polars_lazy_frame_sink_ipc_partitioned(
-            lf, partitions..., compression, Nullable(compression_level), Nullable(record_batch_size),
+            _optimized(lf, optimizations), partitions..., compression, Nullable(compression_level), Nullable(record_batch_size),
             maintain_order, cloud_options
         )
     end
 end
+
+"""
+    read_ipc_stream(source; columns=nothing, n_rows::Union{Nothing,Integer}=nothing,
+                    row_index_name::Union{Nothing,AbstractString}=nothing, row_index_offset::Integer=0,
+                    rechunk::Bool=true)::DataFrame
+
+Read into a DataFrame from Arrow IPC record batch stream. See "Streaming format" on https://arrow.apache.org/docs/python/ipc.html.
+`source` is the path of a file, or its contents: a `Vector{UInt8}`, or an `IO`, which is read to its end.
+
+- `columns`: those to read, by name or, counting from 0, by position.
+- `n_rows`: stop reading after this number of rows.
+- `row_index_name`/`row_index_offset`: if `row_index_name` is given, a column with that name and the number of each row comes
+  first, starting at `row_index_offset`.
+- `rechunk`: whether to make all data contiguous.
+
+See also [`read_ipc`](@ref) for the format of files, and [`write_ipc_stream`](@ref).
+"""
+function read_ipc_stream(
+        source; columns = nothing, n_rows::Union{Nothing, Integer} = nothing,
+        row_index_name::Union{Nothing, AbstractString} = nothing, row_index_offset::Integer = 0, rechunk::Bool = true
+    )
+    _check_source(source, nothing; several = false)
+    source isa AbstractString && _check_local(_path(source), "read_ipc_stream", " only")
+    data = source isa InMemory ? _bytes(source) : read(_path(source))
+    columns = columns isa Union{ColId, Integer} ? [columns] : columns
+    # Rust takes names only, and it can leave out the other columns while it reads.
+    names = columns !== nothing && !isempty(columns) && all(column -> column isa ColId, columns) ? String.(columns) : nothing
+    df = DataFrame(
+        API.polars_dataframe_read_ipc_stream(
+            data, length(data), (names === nothing ? (C_NULL, C_NULL, 0) : _names(names))..., Nullable(n_rows),
+            _str(row_index_name)..., row_index_offset, rechunk
+        )
+    )
+    names === nothing && columns !== nothing || return df
+    return collect(_only_columns(lazy(df), _after_index(columns, row_index_name)))
+end
+
+"""
+    write_ipc_stream(io::IO, df::DataFrame; compression::Symbol=:uncompressed, compression_level::Union{Nothing,Integer}=nothing)
+    write_ipc_stream(path::AbstractString, df::DataFrame; kwargs...)
+
+Write to Arrow IPC record batch stream, in a file or an `IO`. See "Streaming format" on
+https://arrow.apache.org/docs/python/ipc.html. The frame can also come first, as in `write_ipc_stream(df, path)`.
+
+- `compression`: one of `:uncompressed` (default), `:lz4`, `:zstd`. `compression_level` tunes zstd
+  (ignored/rejected for the others).
+
+See also [`write_ipc`](@ref) for the format of files, and [`read_ipc_stream`](@ref).
+"""
+function write_ipc_stream(
+        io::IO, df::DataFrame; compression::OptionName = :uncompressed, compression_level::Union{Nothing, Integer} = nothing
+    )
+    return _write_through(io) do user, callback
+        API.polars_dataframe_write_ipc_stream(df, user, callback, compression, Nullable(compression_level))
+    end
+end
+function write_ipc_stream(path::AbstractString, df::DataFrame; options...)
+    _check_local(path, "write_ipc_stream", " only")
+    return _overwriting(path -> open(io -> write_ipc_stream(io, df; options...), path, "w"), path)
+end
+write_ipc_stream(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_ipc_stream(target, df; options...) # as in Python
+
+export read_ipc_schema, read_ipc_stream, write_ipc_stream

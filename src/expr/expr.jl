@@ -662,7 +662,7 @@ end
 is_in(values; nulls_equal::Bool = false) = expr -> is_in(expr, values; nulls_equal)
 
 """Whether a series has a list for each row, and not a value."""
-_has_lists(series::Series) = dtype(series) in (API.PolarsValueTypeList, API.PolarsValueTypeArray)
+_has_lists(series::Series) = startswith(series.fmt, r"\+[lLw]")
 
 # A vector is a single list. `convert(Expr, ::AbstractVector)` has a row for each value instead.
 _list_of(values::AbstractVector) = implode(convert(Expr, values))

@@ -37,6 +37,7 @@ pub unsafe extern "C" fn polars_lazy_frame_scan_lines(
             pre_slice: n_rows
                 .as_ref()
                 .map(|&len| Slice::Positive { offset: 0, len }),
+            hive_options: HiveOptions::new_disabled(),
             include_file_paths: read_opt_str(include_file_paths, include_file_paths_len)?,
             ..Default::default()
         };

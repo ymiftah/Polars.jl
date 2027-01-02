@@ -142,6 +142,7 @@ const _NAMES_IN_JULIA = (
     "cast_options=pl.ScanCastOptions(datetime_cast='nanosecond-downcast')" => "`cast_policy = CastPolicy(datetime_nanoseconds_downcast = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(datetime_cast='convert-timezone')" => "`cast_policy = CastPolicy(datetime_convert_timezone = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(integer_cast='allow-float')" => "`cast_policy = CastPolicy(integer_to_float_cast = true)` to `scan_parquet`",
+    "pass extra_columns='ignore' in scan options" => "pass `allow_extra_columns = true` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(integer_cast='upcast')" => "`cast_policy = CastPolicy(integer_upcast = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(float_cast='downcast')" => "`cast_policy = CastPolicy(float_downcast = true)` to `scan_parquet`",
     "cast_options=pl.ScanCastOptions(float_cast='upcast')" => "`cast_policy = CastPolicy(float_upcast = true)` to `scan_parquet`",
@@ -204,6 +205,7 @@ include("./io/encoding.jl")
 include("./io/csv.jl")
 include("./io/ipc.jl")
 include("./io/json.jl")
+include("./io/lines.jl")
 
 # Most functions are exported next to their definitions.
 export Series, DataFrame, PolarsError, PartitionByKey, CastPolicy,
