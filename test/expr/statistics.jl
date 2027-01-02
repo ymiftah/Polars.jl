@@ -190,7 +190,7 @@ end
                 Polars.kurtosis(col("a"); bias, fisher = false),
             )
         q = select(lazy(df), e)
-        in_memory = only(collect(q)[:a])
+        in_memory = only(collect(q; engine = :in_memory)[:a])
         streaming = only(collect(q; engine = :streaming)[:a])
         @test isequal(in_memory, streaming) || isapprox(in_memory, streaming; rtol = 1.0e-5, nans = true)
     end
