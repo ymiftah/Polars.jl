@@ -256,7 +256,7 @@ function _concat_aligned(frames::Vector{LazyFrame}, how::Symbol)
     isempty(frames) && throw(ArgumentError("concat needs at least one frame"))
     length(frames) == 1 && return only(frames)
     names = [_column_names(frame) for frame in frames]
-    all_names = unique(reduce(vcat, names))
+    all_names = unique(Base.reduce(vcat, names))
     common = filter(name -> all(frame -> name in frame, names), all_names)
     isempty(common) && throw(ArgumentError("`how = :$how` requires at least one column that all frames have"))
     for name in all_names
@@ -273,7 +273,7 @@ function _concat_aligned(frames::Vector{LazyFrame}, how::Symbol)
         how === :align_right ? rightjoin : outerjoin
     joined(a, b) = join_frames(a, b, on, on; maintain_order = :right_left, coalesce = :coalesce_columns)
     # A full or an inner join gives the same whatever the order, so these are joined as a balanced tree.
-    out = how in (:align_left, :align_right) ? reduce(joined, frames) : _reduce_balanced(joined, frames)
+    out = how in (:align_left, :align_right) ? Base.reduce(joined, frames) : _reduce_balanced(joined, frames)
     return select(sort(out, on; stable = true), map(_exact_col, all_names))
 end
 

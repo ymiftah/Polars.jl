@@ -235,6 +235,11 @@ Others work on its rows: `sort`, `top_k`, `bottom_k`, `head`, `tail`, `slice`, `
 null_count(orders)
 ```
 
+```@docs
+fold(::Any, ::DataFrame)
+hash_rows
+```
+
 ## Aggregation and group-by
 
 `group_by` returns a `GroupBy` (or a [`LazyGroupBy`](@ref Polars.LazyGroupBy) for a `LazyFrame`). Pass it to `agg` to evaluate expressions per group:
@@ -387,10 +392,31 @@ update
 update(stores, DataFrame((; store = ["b"], city = ["Lausanne"])), "store")
 ```
 
+### Columns by position
+
+```@docs
+insert_column
+replace_column
+```
+
+## Rows as values of Julia
+
+```@docs
+rows_by_key
+to_dicts
+```
+
+```@example dataframe
+rows_by_key(orders, "store")
+```
+
+`Tables.rowtable(df)` gives the rows as named tuples.
+
 ## Combining frames
 
 ```@docs
 concat
+align_frames
 ```
 
 ```@example dataframe
@@ -455,6 +481,7 @@ Without an explicit `agg`, duplicate `(index, on)` pairs raise an error. Pass `a
 
 ```@docs
 unnest
+to_struct
 ```
 
 ```@example dataframe

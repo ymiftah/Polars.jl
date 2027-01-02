@@ -208,6 +208,25 @@ pub unsafe extern "C" fn polars_version(out: *mut *const u8) -> usize {
     v.len()
 }
 
+/// Sets the seed for everything random that has no seed of its own.
+#[no_mangle]
+pub unsafe extern "C" fn polars_set_random_seed(seed: u64) -> *const polars_error_t {
+    guard_error(|| {
+        polars_core::random::set_global_random_seed(seed);
+        Ok(())
+    })
+}
+
+/// The number of threads that run queries.
+#[no_mangle]
+pub unsafe extern "C" fn polars_thread_pool_size(out: *mut usize) -> *const polars_error_t {
+    guard_error(|| {
+        // Starting the threads can fail.
+        *out = polars_core::runtime::THREAD_POOL.current_num_threads();
+        Ok(())
+    })
+}
+
 pub struct polars_error_t {
     msg: String,
 }

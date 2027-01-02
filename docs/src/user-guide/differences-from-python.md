@@ -71,9 +71,13 @@ The namespaces of expressions are modules, and `polars.selectors` is `Selectors`
 | `.arr.len()`, `.arr.get(0)`, `.arr.to_list()` | `\|> Arrays.lengths`, `\|> Arrays.get(0)`, `\|> Arrays.to_list` |
 | `.cat.get_categories()`, `.cat.len_chars()` | `\|> Categoricals.get_categories`, `\|> Categoricals.len_chars` |
 | `.list.eval(...)`, `.arr.eval(...)` | `\|> Lists.apply(...)`, `\|> Arrays.apply(...)` |
-| `.struct.field("x")` | `\|> Structs.field_by_name("x")` |
+| `.bin.size()`, `.bin.encode("hex")` | `\|> Binaries.size`, `\|> Binaries.encode("hex")` |
+| `.struct.field("x")` | `\|> Structs.field("x")` |
 | `.name.suffix("_x")`, `.name.keep()`, `.name.to_uppercase()` | `\|> suffix("_x")`, `\|> keep_name`, `\|> to_uppercase` |
+| `.name.map(f)`, `.name.replace("a", "b")`, `.name.map_fields(f)` | `\|> map_name(f)`, `\|> replace_name("a", "b")`, `\|> map_fields(f)` |
 | `cs.numeric()`, `cs.by_name("a")`, `cs.first()` | `Selectors.numeric()`, `Selectors.by_name("a")`, `Selectors.first()` |
+
+A `Series` has these functions too: `s.cum_sum()` is `s |> cum_sum` and `s.dt.year()` is `s |> Dt.year`. The exceptions are functions that Julia has for every vector, such as `unique`, `sort` and `replace`: they do what they do for any vector.
 
 !!! warning "`to_uppercase` changes the name of the column"
     `expr |> to_uppercase` and `expr |> to_lowercase` are Python's `.name.to_uppercase()` and `.name.to_lowercase()`. For the values, use `Strings.uppercase` and `Strings.lowercase`.
@@ -92,10 +96,13 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `.is_nan()`, `.is_null()` | `\|> is_nan`, `\|> is_null` |
 | `.cast(pl.Int64)`, `pl.String`, `pl.Date`, `pl.Datetime` | `\|> cast(Int64)`, `String`, `Date`, `DateTime` |
 | `pl.Datetime("ms", "UTC")` | `Polars.Datetime(:ms, "UTC")` |
-| `df1.equals(df2)` | `df1 == df2` |
+| `df1.equals(df2)` | `df1 == df2`, or `equals(df1, df2)` |
 | `df.join(other, on="k", how="left")` | `leftjoin(df, other, "k")`, and `innerjoin`, `rightjoin`, `outerjoin`, `semijoin`, `antijoin`, `crossjoin` |
 | `df.update(other, on="k")`, `df.merge_sorted(other, key="k")` | `update(df, other, "k")`, `merge_sorted(df, other, "k")` |
-| `pl.fold(acc, f, exprs)` | `fold(f, acc, exprs)` |
+| `pl.fold(acc, f, exprs)`, `pl.reduce(f, exprs)` | `fold(f, acc, exprs)`, `Polars.reduce(f, exprs)` |
+| `pl.repeat(0, 3)`, `pl.ones(3)`, `pl.zeros(3)` | `Polars.repeat(0, 3)`, `Polars.ones(3)`, `Polars.zeros(3)` |
+| `s.rolling_map(f, 3)`, `gb.map_groups(f)`, `lf.map_batches(f)` | `rolling_map(f, s, 3)`, `map_groups(f, gb)`, `map_batches(f, lf)` |
+| `s.set(mask, 0)`, `s.scatter([0, 1], 5)` | `Polars.set(s, mask, 0)`, `scatter(s, [0, 1], 5)` |
 | `df.sort("a", descending=True)` | `sort(df, "a"; rev = true)`, or `descending = true` |
 | `df.unpivot(["a", "b"], index="id")` | `unpivot(df, ["a", "b"]; index = "id")` |
 | `df.pivot("k", index="id", values="v")` | `pivot(df, "k"; index = "id", values = "v")` |
@@ -109,7 +116,8 @@ Functions that Julia already has keep Julia's name and its meaning:
 | `pl.DataFrame(data, schema={"a": pl.Int8, "b": pl.List(pl.String)})` | `DataFrame(data; schema = (a = Int8, b = Vector{String}))`, or `["a" => Int8, ...]` |
 | `pl.DataFrame({"a": [1, "x"]}, strict=False)` | `DataFrame((; a = [1, "x"]); strict = false)` |
 | `pl.read_csv(path, encoding="cp1252")` | `read_csv(path; encoding = "cp1252")`. For encodings that it doesn't know: `read_csv(StringDecoder(open(path), "SHIFT_JIS"))`, with StringEncodings.jl |
-| `df.rows(named=True)`, `df.to_dicts()` | `Tables.rowtable(df)` |
+| `df.rows(named=True)`, `df.to_dicts()` | `Tables.rowtable(df)`, which has named tuples, and `to_dicts(df)` |
+| `df.rows_by_key("k")`, `df.hash_rows()` | `rows_by_key(df, "k")`, `hash_rows(df)` |
 
 Julia's `÷` and `%` round towards zero, as they do for numbers: `-7 ÷ 2` is `-3` and `-7 % 2` is `-1`, where Python's `//` and `%` give `-4` and `1`. For positive numbers, both are the same.
 
@@ -120,6 +128,8 @@ select(
     (col("a") ÷ 2) |> alias("÷"), (col("a") % 2) |> alias("%"),
 )
 ```
+
+Nothing changes the frame or the series it is given. `insert_column(df, 1, s)`, `replace_column(df, 1, s)`, `append(s, other)`, `scatter(s, [0, 1], 5)` and the like return a new one, where the methods of Python change theirs. So write `df = insert_column(df, 1, s)`.
 
 ```@example python
 select(
@@ -243,4 +253,4 @@ Polars.jl reads and writes Parquet, CSV, IPC (Arrow, Feather), JSON and NDJSON, 
 | `df.to_pandas()`, `df.to_numpy()` | `DataFrames.DataFrame(df)`, `Tables.matrix(df)`, or `collect(df["qty"])` for the vector of one column |
 | `df.plot` | any plotting package, with the columns as vectors: `collect(df["price"])` |
 
-There is no counterpart yet for Delta Lake and Iceberg tables, or for `pl.Config`. [Limitations](@ref) lists what else behaves differently.
+There is no counterpart for Delta Lake and Iceberg tables, `pl.Config`, and queries on a GPU or in Polars Cloud. [Limitations](@ref) lists what else behaves differently.

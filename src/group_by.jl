@@ -271,6 +271,7 @@ tail(gb::LazyGroupBy, n::Integer = 5) =
 
 """
     map_groups(f, gb::GroupBy)::DataFrame
+    map_groups(f, gb::LazyGroupBy; schema=nothing)::LazyFrame
 
 Apply a function over the groups as a new DataFrame: `f` gets the rows of each group as a `DataFrame`
 and returns a `DataFrame`. The results are stacked on each other, so they need the same columns.
@@ -288,7 +289,8 @@ end
 Note: the groups come in the order of `maintain_order` of [`group_by`](@ref). A frame without rows has
 no groups, which is an error, as nothing says which columns `f` would return.
 
-Note: only for the groups of a `DataFrame`. Those of a `LazyFrame` have no such function here.
+For the groups of a `LazyFrame`, polars has to know the columns that `f` returns before it calls it: `schema` has their names and
+types, as for [`DataFrame`](@ref). Without it, they are those of the `LazyFrame`. See also the notes of [`map_batches`](@ref).
 """
 function map_groups(f, gb::GroupBy)
     results = DataFrame[]
@@ -303,6 +305,13 @@ function map_groups(f, gb::GroupBy)
     return concat(results)
 end
 map_groups(gb::GroupBy, f::Base.Callable) = map_groups(f, gb) # as in `gb.map_groups(f)`
+function map_groups(f, gb::LazyGroupBy; schema = nothing)
+    schema = something(_schema_frame(schema, "schema"), C_NULL)
+    return _give_to_rust(f, _frame_callback()) do call, release, user
+        LazyFrame(polars_lazy_group_by_map_groups(gb, call, release, user, schema))
+    end
+end
+map_groups(gb::LazyGroupBy, f::Base.Callable; options...) = map_groups(f, gb; options...)
 
 """
     group_by_dynamic(df::LazyFrame, index_column, group_by=[];
@@ -392,7 +401,7 @@ function rolling(
 end
 
 """
-    partition_by(df::DataFrame, columns...; include_key::Bool=true, maintain_order::Bool=true)::Vector{DataFrame}
+    partition_by(df::DataFrame, columns...; include_key::Bool=true, maintain_order::Bool=true, as_dict::Bool=false)::Vector{DataFrame}
     partition_by(df::DataFrame; by, kwargs...)::Vector{DataFrame}
 
 Split into multiple DataFrames partitioned by groups: one for each distinct combination of values in
@@ -401,13 +410,22 @@ Split into multiple DataFrames partitioned by groups: one for each distinct comb
 - `include_key`: whether the results have the `columns` themselves too.
 - `maintain_order`: return the groups in the order they first appear in. Otherwise the order can be
   different every time.
+- `as_dict`: return a dictionary, whose keys are `Tuple`s of the values of `columns`, as in `parts[("a",)]`.
 
-To get the values of `columns` along with each part, loop over a [`group_by`](@ref) instead.
+To get the values of `columns` along with each part, you can also loop over a [`group_by`](@ref).
 """
-function partition_by(df::DataFrame, columns...; by = (), include_key::Bool = true, maintain_order::Bool = true)
+function partition_by(
+        df::DataFrame, columns...; by = (), include_key::Bool = true, maintain_order::Bool = true, as_dict::Bool = false
+    )
     columns = _selected_names(df, (by, columns...))
     isempty(columns) && throw(ArgumentError("partition_by needs at least one column"))
     out, n = Ref{Ptr{Ptr{polars_dataframe_t}}}(), Ref{Csize_t}()
+    as_dict && !maintain_order && !include_key &&
+        throw(ArgumentError("partition_by needs `maintain_order` or `include_key` for `as_dict`, to find the values of each part"))
     polars_error(polars_dataframe_partition_by(df, _names(columns)..., maintain_order, include_key, out, n))
-    return _take_frames(out[], n[])
+    parts = _take_frames(out[], n[])
+    as_dict || return parts
+    keys = include_key ? [Tuple(part[name][1] for name in columns) for part in parts] :
+        _row_tuples(unique(select(df, map(_exact_col, columns)); maintain_order = true))
+    return Dict{Tuple, DataFrame}(zip(keys, parts))
 end

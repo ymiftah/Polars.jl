@@ -8,7 +8,7 @@ DataFrame/LazyFrame it might later be applied to, so no schema is consulted (e.g
 [`tree_format`](@ref)/[`show_graph`](@ref) render unresolved column types as untyped).
 """
 module Meta
-using ..Polars: API, Expr, _written_bytes, _as_expr
+using ..Polars: API, Expr, Selector, _written_bytes, _as_expr
 
 """
     output_name(expr)::String
@@ -110,7 +110,65 @@ rendering of the same tree.
 """
 show_graph(expr) = _tree_format(expr, true)
 
+"""
+    is_regex_projection(expr)::Bool
+
+Returns `true` if `expr` selects columns by a regular expression, e.g. `col("^price_.*\$")`.
+"""
+is_regex_projection(expr) = API.polars_expr_meta_is_regex_projection(_as_expr(expr))
+
+"""
+    is_column_selection(expr; allow_aliasing::Bool=false)::Bool
+
+Returns `true` if `expr` only selects columns, by name, by regular expression or with a [`Selectors`](@ref) expression, without
+computing anything. If `allow_aliasing`, renaming them (`alias`, `prefix` and the like) is fine; otherwise it is not.
+"""
+is_column_selection(expr; allow_aliasing::Bool = false) =
+    API.polars_expr_meta_is_column_selection(_as_expr(expr), allow_aliasing)
+
+"""
+    eq(expr, other)::Bool
+
+Indicates if this expression is the same as another expression.
+
+Note: `col("x") == col("y")` is an expression too, which compares the values of the columns.
+"""
+eq(expr, other) = API.polars_expr_meta_equal(_as_expr(expr), _as_expr(other))
+
+"""
+    ne(expr, other)::Bool
+
+Indicates if this expression is NOT the same as another expression. See [`eq`](@ref Polars.Meta.eq).
+"""
+ne(expr, other) = !eq(expr, other)
+
+"""
+    pop(expr)::Vector{Polars.Expr}
+
+Pop the latest expression and return the input(s) of the popped expression: those of `col("x") |> sum` are `[col("x")]`. If there are
+several, the last one comes first, as in Python. A column or a literal has none.
+"""
+function pop(expr)
+    expr = _as_expr(expr)
+    n = Int(API.polars_expr_meta_inputs_len(expr))
+    return Expr[Expr(API.polars_expr_meta_inputs_get(expr, i)) for i in 0:(n - 1)]
+end
+
+"""
+    as_selector(expr)::Selector
+
+Try to turn this expression in a selector. Raises if the underlying expression is not a column or a selector.
+"""
+as_selector(expr) = Selector(Expr(API.polars_expr_as_selector(_as_expr(expr))))
+
+"""
+    as_expression(expr)::Polars.Expr
+
+Turn a selector into an expression, like [`Selectors.as_expr`](@ref Polars.Selectors.as_expr). An expression stays as it is.
+"""
+as_expression(expr) = _as_expr(expr)
+
 export output_name, is_column, is_literal, has_multiple_outputs, undo_aliases, root_names,
-    tree_format, show_graph
+    tree_format, show_graph, is_regex_projection, is_column_selection, as_selector, as_expression
 
 end # module Meta

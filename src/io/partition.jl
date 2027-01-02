@@ -54,13 +54,12 @@ end
 Runs the query that `sink(partitions, cloud_options)` makes, which writes to the partitions of `target`.
 `partitions` are the C arguments that all of these functions have in common.
 """
-function _sink_partitions(sink::F, target::PartitionByKey, storage_options) where {F}
+function _sink_partitions(sink::F, target::PartitionByKey, storage_options; settings...) where {F}
     return _overwriting_directory(target.base_path) do base_path
         partitions = (
             _str(base_path)..., target.by, length(target.by), target.include_key,
             Nullable(target.max_rows_per_file), Nullable(target.approximate_bytes_per_file),
         )
-        out = _with_cloud_options(cloud_options -> sink(partitions, cloud_options), storage_options)
-        collect(LazyFrame(out); engine = :streaming)
+        _run_sink(cloud_options -> sink(partitions, cloud_options), storage_options; settings...)
     end
 end

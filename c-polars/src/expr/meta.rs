@@ -93,3 +93,55 @@ pub unsafe extern "C" fn polars_expr_meta_root_names_get(
         Ok(())
     })
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_meta_is_regex_projection(expr: *const polars_expr_t) -> bool {
+    (*expr).inner.clone().meta().is_regex_projection()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_meta_is_column_selection(
+    expr: *const polars_expr_t,
+    allow_aliasing: bool,
+) -> bool {
+    (*expr)
+        .inner
+        .clone()
+        .meta()
+        .is_column_selection(allow_aliasing)
+}
+
+/// Whether both are the same expression, without computing anything.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_meta_equal(
+    a: *const polars_expr_t,
+    b: *const polars_expr_t,
+) -> bool {
+    (*a).inner == (*b).inner
+}
+
+/// The number of expressions that `expr` is directly made of.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_meta_inputs_len(expr: *const polars_expr_t) -> usize {
+    let mut inputs = Vec::new();
+    (*expr).inner.clone().nodes_owned(&mut inputs);
+    inputs.len()
+}
+
+/// The `index`-th expression that `expr` is directly made of, counting from 0.
+#[no_mangle]
+pub unsafe extern "C" fn polars_expr_meta_inputs_get(
+    expr: *const polars_expr_t,
+    index: usize,
+    out: *mut *const polars_expr_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let mut inputs = Vec::new();
+        (*expr).inner.clone().nodes_owned(&mut inputs);
+        let Some(input) = inputs.into_iter().nth(index) else {
+            return Err(format!("the expression has no input {index}").into());
+        };
+        *out = make_expr(input);
+        Ok(())
+    })
+}

@@ -162,6 +162,46 @@ try_expr_fn!(
     }
 );
 
+try_expr_fn!(
+    /// `polars_expr_cut` as a struct: the category and, before it, the right end of its interval.
+    polars_expr_cut_with_breaks(
+        expr: Expr,
+        breaks: *const f64,
+        n_breaks: usize,
+        labels: *const *const u8,
+        label_lens: *const usize,
+        n_labels: usize,
+        left_closed: bool,
+    ) => {
+        let breaks = read_f64_array(breaks, n_breaks);
+        let labels = read_opt_labels(labels, label_lens, n_labels)?;
+        expr.cut(breaks, labels, left_closed, true)
+    }
+);
+
+try_expr_fn!(
+    /// `polars_expr_qcut` as a struct, as `polars_expr_cut_with_breaks`. Without `probs`, the quantiles are those of
+    /// `n_probs` bins with the same number of values.
+    polars_expr_qcut_with_breaks(
+        expr: Expr,
+        probs: *const f64,
+        n_probs: usize,
+        labels: *const *const u8,
+        label_lens: *const usize,
+        n_labels: usize,
+        left_closed: bool,
+        allow_duplicates: bool,
+    ) => {
+        let labels = read_opt_labels(labels, label_lens, n_labels)?;
+        if probs.is_null() {
+            expr.qcut_uniform(n_probs, labels, left_closed, allow_duplicates, true)
+        } else {
+            let probs = read_f64_array(probs, n_probs);
+            expr.qcut(probs, labels, left_closed, allow_duplicates, true)
+        }
+    }
+);
+
 expr_fn!(polars_expr_quantile(expr: Expr, quantile: Expr, method: polars_quantile_method_t) => {
     expr.quantile(quantile, method.to_quantile_method())
 });

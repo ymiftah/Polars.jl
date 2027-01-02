@@ -24,7 +24,30 @@ Polars.name
 Polars.dtype
 ```
 
+```@docs
+is_empty
+equals
+```
+
 [`Polars.item`](@ref) also accepts a length-1 `Series` and returns its sole value.
+
+## Functions of expressions
+
+Functions for expressions take a `Series` as well, and so do those of [`Strings`](@ref expr-string), [`Dt`](@ref expr-datetime), [`Lists`](@ref expr-list) and the other modules. They give a new `Series`, or a single value where there is only one, such as for `arg_max`, `null_count` and `index_of`:
+
+```@example series
+df[:x] |> cum_sum
+```
+
+```@example series
+df[:x] |> fill_null(strategy = :forward), Strings.uppercase(df[:y]), null_count(df[:x])
+```
+
+What Julia has for every vector, such as `unique`, `sort`, `replace`, `vcat` and `copy`, does here what it does for any vector, and gives a `Vector`. Two functions give a [`DataFrame`](@ref): `value_counts` and `describe`.
+
+```@example series
+value_counts(df[:y]; sort = true)
+```
 
 ## Statistics
 
@@ -36,15 +59,35 @@ Base.sum(::Polars.Series)
 sum(df[:x]), mean(df[:x]), maximum(df[:x]), count(ismissing, df[:x])
 ```
 
-These functions take a `Series` as well, and give what the expressions of the same name do:
+## Changing values
 
-- `n_unique(series)` is a number, and `rank(series)` another `Series`.
-- `value_counts(series)` and `describe(series)` give a `DataFrame`.
+These return a new `Series`, and leave the one they are given as it is.
 
-For any other expression, write it in a query: `select(df, col("x") |> cum_sum)["x"]`. The functions that Julia has for every vector, such as `unique`, `sort`, `filter`, `vcat` and `copy`, work too, and give a `Vector`.
+```@docs
+append
+scatter
+Polars.set
+zip_with
+new_from_index
+shrink_dtype
+```
 
 ```@example series
-value_counts(df[:y]; sort = true)
+scatter(df[:x], [0, -1], 10)
+```
+
+## Conversion
+
+```@docs
+to_frame
+```
+
+## Parts in memory
+
+```@docs
+chunk_lengths
+n_chunks
+rechunk
 ```
 
 ## Indexing and slicing

@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.18.0
+
+This version adds the functions of Python that were still missing for data frames, queries, columns and files.
+
+### Added
+
+**Columns (`Series`)**
+
+- **A `Series` has the functions of expressions,** also those of `Strings`, `Dt`, `Lists`, `Arrays`, `Structs`, `Categoricals` and `Binaries`: `s |> cum_sum`, `is_in(s, [1, 2])`, `s |> Dt.year`. What Julia has for every vector, such as `sort` and `unique`, stays as it is, and what it only has for numbers, such as `abs`, `round` and `log`, works on each value. Until now, most of these calls were errors.
+- `append`, `scatter`, `Polars.set`, `zip_with`, `new_from_index`, `shrink_dtype`, `to_frame`, `equals`, `is_empty`, `chunk_lengths`, `n_chunks` and `rechunk`. They return a new `Series`, and don't change the one they are given.
+
+**Expressions**
+
+- **Functions for binary columns,** in the new module `Binaries`: `size`, `contains`, `starts_with`, `ends_with`, `encode`, `decode`, `reinterpret`, `get`, `slice`, `head` and `tail`.
+- `Polars.repeat`, `Polars.ones`, `Polars.zeros` and `row_index`.
+- `Polars.reduce`, `cum_fold`, `cum_reduce` and `rolling_map`, which call a function of Julia, and `rolling_rank_by`.
+- `map_name`, `replace_name` and `map_fields` for the names of columns and fields.
+- `Structs.field`, also for several fields or a pattern, `Structs.unnest`, and `field("a")` for a field inside of `Structs.with_fields`.
+- `Lists.explode`, `Lists.concat`, `Arrays.explode` and `escape_regex`.
+- `weights` for `rolling_mean`, `rolling_sum` and the other functions of a window of rows.
+- `include_breaks` for `cut`, `qcut` and `qcut_uniform`, `nulls_equal` for `is_in`, `wrap_numerical` for `cast`, `maintain_order` for `implode`, `strict` and `literal` for `Strings.find` and `Strings.split`, and `inclusive` for `Strings.split_exact`.
+- `Selectors.is_selector`, `Selectors.expand_selector`, and in `Polars.Meta`: `eq`, `ne`, `pop`, `is_regex_projection`, `is_column_selection`, `as_selector` and `as_expression`.
+
+**Frames and queries**
+
+- `align_frames`, `match_to_schema`, `to_dicts`, `rows_by_key`, `to_struct`, `hash_rows`, `insert_column`, `replace_column`, `clear`, `equals`, `is_empty` and `fold(f, df)`.
+- `partition_by(df, "g"; as_dict = true)`.
+- **`map_batches(f, lf)` and `map_groups(f, group_by(lf, "g"))`:** a function of Julia for the frames of a query.
+- **`profile(lf)`** for the time that each step of a query takes, `inspect`, `explain_all`, and `explain(lf; format = :tree)`.
+- **`QueryOptFlags`** turns off some of the optimizations: `collect(lf; optimizations = QueryOptFlags(; predicate_pushdown = false))`.
+- `set_random_seed` and `thread_pool_size`.
+
+**Files**
+
+- **`scan_lines` and `read_lines`** for lines of text, **`read_ipc_stream` and `write_ipc_stream`** for the stream format of Arrow, and **`json_normalize`** for nested dictionaries.
+- `read_parquet_schema`, `read_parquet_metadata` and `read_ipc_schema`.
+- `metadata` for writing Parquet, and `schema` and `hidden_file_prefix` for reading it.
+- `compression` for `write_ndjson` and `sink_ndjson`, and for `write_csv` to an `IO`. `float_scientific` for CSV.
+
+### Changed
+
+- The message for a method of Python, such as `df.glimpse()`, knows the new functions.
+
 ## 0.17.0
 
 About 65,000 pairs of queries were run with Python and with Polars.jl, and their results, types, names and times compared. This version fixes what differed.

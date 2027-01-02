@@ -329,8 +329,8 @@ end
 @testset "a name of Python that we have no function for" begin
     df = DataFrame((; a = [1]))
     for (f, text) in (
-            (() -> df.pipe) => "x |> f", (() -> df.map_rows) => "map_elements(f)", (() -> lazy(df).profile) => "has no function `profile`",
-            (() -> df.rechunk) => "Differences from Python", (() -> df["a"].to_list()) => "collect(series)",
+            (() -> df.pipe) => "x |> f", (() -> df.map_rows) => "map_elements(f)", (() -> lazy(df).remote) => "has no function `remote`",
+            (() -> df.flags) => "Differences from Python", (() -> df["a"].to_list()) => "collect(series)",
         )
         @test_throws text f()
     end

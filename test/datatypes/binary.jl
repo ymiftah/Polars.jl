@@ -82,3 +82,34 @@ end
     @test values_of(filter(df, col("b") == [bytes]), col("b")) == [b"ab"]
     @test isequal(values_of(df, fill_null(col("b"), [bytes])), [b"ab", b"c", b"ab"])
 end
+
+# py-polars: operations/namespaces/test_binary.py
+@testset "Binaries" begin
+    df = DataFrame((; b = [b"abcd", missing, UInt8[0xff, 0, 1, 2]], hex = [b"6162", b"zz", missing], n = [1, 0, 3]))
+    f(expr) = values_of(df, expr)
+    b = col("b")
+    @test isequal(f(b |> Binaries.contains(b"bc")), [true, missing, false])
+    @test isequal(f(b |> Binaries.contains(UInt8[0xff, 0])), [false, missing, true])
+    @test isequal(f(Binaries.contains(b, b)), [true, missing, true])
+    @test isequal(f(b |> Binaries.starts_with(b"ab")), [true, missing, false])
+    @test isequal(f(b |> Binaries.ends_with(UInt8[2])), [false, missing, true])
+    @test isequal(f(b |> Binaries.size), [4, missing, 4])
+    @test isequal(f(b |> Binaries.size(:kb)), [4 / 1024, missing, 4 / 1024])
+    @test_throws "must be :b" Binaries.size(b, :pb)
+    @test isequal(f(b |> Binaries.encode(:hex)), ["61626364", missing, "ff000102"])
+    @test isequal(f(b |> Binaries.encode("base64")), ["YWJjZA==", missing, "/wABAg=="])
+    @test_throws PolarsError f(col("hex") |> Binaries.decode(:hex))
+    @test isequal(f(col("hex") |> Binaries.decode(:hex; strict = false)), [b"ab", missing, missing])
+    @test_throws "must be :hex or :base64" Binaries.encode(b, :utf8)
+    @test isequal(f(b |> Binaries.reinterpret(Int32)), [0x64636261, missing, 0x020100ff])
+    @test isequal(f(b |> Binaries.reinterpret(UInt32; endianness = :big)), [0x61626364, missing, 0xff000102])
+    @test isequal(f(b |> Binaries.reinterpret(Int64)), [missing, missing, missing])
+    @test isequal(f(b |> Binaries.get(-1)), [0x64, missing, 0x02])
+    @test_throws PolarsError f(b |> Binaries.get(9))
+    @test isequal(f(b |> Binaries.get(9; null_on_oob = true)), [missing, missing, missing])
+    @test isequal(f(b |> Binaries.head(2)), [b"ab", missing, [0xff, 0]])
+    @test isequal(f(b |> Binaries.tail("n")), [b"d", missing, [0, 1, 2]])
+    @test isequal(f(b |> Binaries.slice(1)), [b"bcd", missing, [0, 1, 2]])
+    @test isequal(f(b |> Binaries.slice(-3, 2)), [b"bc", missing, [0, 1]])
+    @test_throws PolarsError f(col("n") |> Binaries.size)
+end

@@ -452,3 +452,31 @@ end
     @test values_of(df, col("x") |> rolling_sum_by("t", "2d")) == [0, 1]
     @test isequal(values_of(df, col("x") |> rolling_sum_by("t", "2d"; min_samples = 1)), [missing, 1])
 end
+
+# py-polars: operations/rolling/test_rolling.py::test_rolling_mean_weights and others
+@testset "rolling_*: weights" begin
+    df = DataFrame((; g = [0.5, 0.25, 1.0, 0.1, 0.9], i = [3, 1, missing, 2, 2], n = 1:5))
+    f(expr) = values_of(df, expr)
+    g = col("g")
+    @test approx_or_missing(f(g |> rolling_sum(2; weights = [1, 3])), [missing, 1.25, 3.25, 1.3, 2.8])
+    @test approx_or_missing(f(g |> rolling_mean(3; weights = [0.25, 0.5, 0.25])), [missing, missing, 0.5, 0.5875, 0.525])
+    @test approx_or_missing(f(g |> rolling_mean(2; weights = [1, 3], min_samples = 1)), [0.5, 0.3125, 0.8125, 0.325, 0.7])
+    @test approx_or_missing(f(g |> rolling_min(2; weights = [1, 3])), [missing, 0.5, 0.25, 0.3, 0.1])
+    @test approx_or_missing(f(g |> rolling_max(2; weights = [1, 3], center = true)), [missing, 0.75, 3.0, 1.0, 2.7])
+    @test approx_or_missing(f(g |> rolling_std(3; weights = [1, 3, 2])), [missing, missing, 0.3359274061791063, 0.4279310692155922, 0.4179978734661485])
+    @test approx_or_missing(f(g |> rolling_var(3; weights = [0.2, 0.3, 0.5], ddof = 0)), [missing, missing, 0.113125, 0.1575, 0.1456])
+    @test approx_or_missing(f(g |> rolling_median(3; weights = [1, 3, 2])), [missing, missing, 0.625, 0.5, 0.7])
+    @test approx_or_missing(f(g |> rolling_quantile(3, 0.3; method = :linear, weights = [1, 3, 2])), [missing, missing, 0.475, 0.3, 0.46])
+    @test approx_or_missing(f(col("n") |> rolling_sum(2; weights = [1, 3])), [missing, 7, 11, 15, 19])
+    @test_throws PolarsError f(col("i") |> rolling_sum(2; weights = [1, 3])) # not with nulls
+    @test_throws ArgumentError f(g |> rolling_mean(3; weights = [1, 3]))
+end
+
+@testset "rolling_rank_by" begin
+    df = DataFrame((; at = DateTime(2024) .+ Hour.([0, 1, 2, 5, 6]), v = [3, 1, missing, 2, 2], q = [1, 2, 3, 5, 9]))
+    f(expr) = values_of(df, expr)
+    @test isequal(f(col("v") |> rolling_rank_by("at", "3h")), [1.0, 1.0, missing, 1.0, 1.5])
+    @test isequal(f(col("v") |> rolling_rank_by("at", Hour(3), :min; closed = :both)), [1, 1, missing, 1, 1])
+    @test isequal(f(col("v") |> rolling_rank_by("q", "3i"; method = :dense, min_samples = 2)), [missing, 1, missing, missing, missing])
+    @test_throws Exception f(col("v") |> rolling_rank_by("at", "3h"; method = :nope))
+end

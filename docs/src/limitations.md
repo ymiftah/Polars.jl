@@ -38,7 +38,7 @@ Known gaps, upstream Polars caveats, and sharp edges in Polars.jl.
 - **No `slice` keyword on joins:** upstream Polars panics on `JoinArgs.slice` in this version; apply `head`, `tail`, or `slice` after the join instead.
 - **`select` after `crossjoin` + `filter` on suffixed columns:** filtering on a suffixed column from a `crossjoin` and dropping that column in an immediately following `select` can raise a "not found" error. Keep the filtered column in `select` or `collect` before selecting.
 - **`arg_sort_by` with several columns in groups:** in `agg` and `over`, the positions are wrong, or `gather` fails with them, in Python too. For the order by several columns, combine these in a struct: `arg_sort_by(as_struct("a", "b"))`.
-- **No `rolling_rank_by`:** upstream Polars gives wrong ranks if rows share a time and one of them is null, or if the time column isn't sorted. For a window of a number of rows, use [`rolling_rank`](@ref). For one of a length of time, use [`rank`](@ref) with [`rolling`](@ref) of an expression: `col("x") |> rank(; method = :average) |> last |> rolling("t"; period = "2d")`, on a sorted column without equal times.
+- **`rolling_rank_by` with equal times or an unsorted column:** the ranks are wrong if rows share a time and one of them is null, or if the time column isn't sorted, in Python too. Sort the frame first, and drop the nulls.
 - **`cumulative_eval` with `min_samples = 0`:** the result has one row less than the column, in Python too. Use 1, the default.
 - **`Polars.Meta.is_literal` on temporal literals:** returns `false` for `lit(Date(...))`, `lit(Time(...))`, `lit(DateTime(...))`, and `lit(::Period)` because they are represented as casts over integer literals. Query results and optimization are unaffected.
 - **`Polars.Meta.tree_format` and `show_graph` on UDFs:** fail on `map_batches` and `map_elements` expressions because Polars cannot resolve their input types without a schema.
@@ -81,6 +81,7 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `version` | `Polars.version()` | Generic, collision-prone name |
 | `kurtosis` | `Polars.kurtosis(...)` | Left open for StatsBase.jl |
 | `sample`, `mode` | `Polars.sample(df; ...)`, `Polars.mode(expr)` | Left open for StatsBase.jl |
+| `reduce`, `repeat`, `ones`, `zeros`, `set` | `Polars.reduce(...)`, ... | Collide with `Base` names, or are generic |
 | `cut` | `Polars.cut(...)` | Left open for CategoricalArrays.jl |
 | `time` | `Polars.time("h", 30)` | `Base.time` is the clock. It works for expressions, as in `time(col("h"), 30)` |
 | `lt` | `Base.lt(...)` | Collides with unexported `Base.lt` |
@@ -88,6 +89,7 @@ Several functions and the `Polars.Meta` submodule are intentionally not exported
 | `Strings.contains`, `replace`, `join`, `reverse` | `Strings.foo(...)` | Collide with `Base` names |
 | `Lists.head`, `tail`, `shift`, `gather`, `gather_every`, `sample_n`, `union`, `std`, `var`, `agg`, `get`, `contains`, `filter`, `item`, `apply` | `Lists.foo(...)` | Collide with `Base` or top-level `Polars` names (and `apply` is qualified-only) |
 | `Arrays.head`, `tail`, `slice`, `shift`, `get`, `contains`, `mean`, `std`, `var`, `agg`, `apply`, `unique`, ... | `Arrays.foo(...)` | As for `Lists` |
+| `Binaries.size`, `contains`, `get`, `head`, `slice`, ... | `Binaries.foo(...)` | As for `Lists` |
 | `Categoricals.slice` | `Categoricals.slice(...)` | Collides with the top-level `slice` |
 | `Selectors.all`, `float`, `string`, `time`, `contains`, `empty`, `first`, `last` | `Selectors.foo(...)` | Collide with `Base` names |
 | `Selectors.enum`, `exclude`, `as_expr` | `Selectors.foo(...)` | Only have the qualified form. The [`exclude`](@ref) that is exported is for expressions |

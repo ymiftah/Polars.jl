@@ -559,6 +559,167 @@ lazy_frame_fn!(polars_lazy_frame_tail(df, n: usize) => {
     df.tail(row_count(n))
 });
 
+/// The plan as a tree, in the text that [`polars_lazy_frame_explain`] writes.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_explain_tree(
+    df: *mut polars_lazy_frame_t,
+    optimized: bool,
+    user: *const c_void,
+    callback: IOCallback,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let df = (*df).inner.clone();
+        let text = if optimized {
+            df.describe_optimized_plan_tree()?
+        } else {
+            df.describe_plan_tree()?
+        };
+        UserIOCallback(callback, user).write_all(text.as_bytes())?;
+        Ok(())
+    })
+}
+
+/// The optimized plan that [`polars_lazy_frame_collect_all`] runs for the `n` `frames`.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_explain_all(
+    frames: *const *mut polars_lazy_frame_t,
+    n: usize,
+    user: *const c_void,
+    callback: IOCallback,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let text = all_frames(frames, n)?.inner.explain(true)?;
+        UserIOCallback(callback, user).write_all(text.as_bytes())?;
+        Ok(())
+    })
+}
+
+/// The optimizations of `df`, as a bit for each one: see [`polars_lazy_frame_set_optimizations`].
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_optimizations(df: *mut polars_lazy_frame_t) -> u32 {
+    let flags = (*df).inner.get_current_optimizations();
+    OPTIMIZATIONS
+        .iter()
+        .enumerate()
+        .filter(|(_, flag)| flags.contains(**flag))
+        .map(|(i, _)| 1 << i)
+        .sum()
+}
+
+/// What can be turned off, in the order of the bits.
+const OPTIMIZATIONS: [OptFlags; 11] = [
+    OptFlags::PREDICATE_PUSHDOWN,
+    OptFlags::PROJECTION_PUSHDOWN,
+    OptFlags::SIMPLIFY_EXPR,
+    OptFlags::SLICE_PUSHDOWN,
+    OptFlags::COMM_SUBPLAN_ELIM,
+    OptFlags::COMM_SUBEXPR_ELIM,
+    OptFlags::CLUSTER_WITH_COLUMNS,
+    OptFlags::CHECK_ORDER_OBSERVE,
+    OptFlags::FAST_PROJECTION,
+    OptFlags::SORT_COLLAPSE,
+    OptFlags::PARTITION_HIVE,
+];
+
+lazy_frame_fn!(
+    /// Turns each of these optimizations on or off, by its bit from the lowest: predicate pushdown, projection pushdown,
+    /// simplify expression, slice pushdown, common subplan elimination, common subexpression elimination, cluster with
+    /// columns, check order observe, fast projection, sort collapse, pre-partition hive.
+    polars_lazy_frame_set_optimizations(df, on: u32) => {
+        let mut flags = df.get_current_optimizations();
+        for (i, flag) in OPTIMIZATIONS.iter().enumerate() {
+            flags.set(*flag, on & (1 << i) != 0);
+        }
+        df.with_optimizations(flags)
+    }
+);
+
+/// Runs `df` and measures how long each step takes. `out` receives an array of two frames, the result and the times, to
+/// be freed like that of [`polars_lazy_frame_collect_all`].
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_profile(
+    df: *mut polars_lazy_frame_t,
+    out: *mut *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        if (*df).sink.is_some() {
+            return Err("a query that writes to a file can't be profiled".into());
+        }
+        let (result, times) = (*df).inner.clone().profile()?;
+        let handles: Box<[_]> = Box::new([make_dataframe(result), make_dataframe(times)]);
+        *out = Box::into_raw(handles).cast();
+        Ok(())
+    })
+}
+
+/// What `match_to_schema` does for a column, as a sum of these.
+const INSERT_MISSING: u8 = 1;
+const INSERT_MISSING_FIELDS: u8 = 2;
+const IGNORE_EXTRA_FIELDS: u8 = 4;
+const UPCAST_INTEGERS: u8 = 8;
+const UPCAST_FLOATS: u8 = 16;
+
+/// Makes the columns of `df` those of `schema`, a frame whose rows don't matter. `options` and `defaults` have a value for
+/// each of its columns: whether to insert nulls if it is missing (1), for missing fields of structs (2), whether to ignore extra
+/// fields (4), and whether integers (8) and floats (16) may become larger ones. A column with a `default` that isn't null gets this
+/// expression if it is missing.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_match_to_schema(
+    df: *mut polars_lazy_frame_t,
+    schema: *const polars_dataframe_t,
+    options: *const u8,
+    defaults: *const *const polars_expr_t,
+    ignore_extra_columns: bool,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let schema = (*schema).inner.schema().clone();
+        let policy = |on: bool| {
+            if on {
+                MissingColumnsPolicy::Insert
+            } else {
+                MissingColumnsPolicy::Raise
+            }
+        };
+        let extra = |on: bool| {
+            if on {
+                ExtraColumnsPolicy::Ignore
+            } else {
+                ExtraColumnsPolicy::Raise
+            }
+        };
+        let cast = |on: bool| {
+            if on {
+                UpcastOrForbid::Upcast
+            } else {
+                UpcastOrForbid::Forbid
+            }
+        };
+        let per_column = (0..schema.len()).map(|i| {
+            let (options, default) = (*options.add(i), *defaults.add(i));
+            let has = |option| options & option != 0;
+            MatchToSchemaPerColumn {
+                missing_columns: match default.as_ref() {
+                    Some(default) => MissingColumnsPolicyOrExpr::InsertWith(default.inner.clone()),
+                    None if has(INSERT_MISSING) => MissingColumnsPolicyOrExpr::Insert,
+                    None => MissingColumnsPolicyOrExpr::Raise,
+                },
+                missing_struct_fields: policy(has(INSERT_MISSING_FIELDS)),
+                extra_struct_fields: extra(has(IGNORE_EXTRA_FIELDS)),
+                integer_cast: cast(has(UPCAST_INTEGERS)),
+                float_cast: cast(has(UPCAST_FLOATS)),
+            }
+        });
+        let per_column: Arc<[_]> = per_column.collect();
+        *out = make_lazy_frame((*df).inner.clone().match_to_schema(
+            schema,
+            per_column,
+            extra(ignore_extra_columns),
+        ));
+        Ok(())
+    })
+}
+
 /// One plan that runs all the `frames`, so that what they have in common is computed once.
 pub(crate) unsafe fn all_frames(
     frames: *const *mut polars_lazy_frame_t,

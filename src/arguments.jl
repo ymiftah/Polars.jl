@@ -356,6 +356,17 @@ Base.cconvert(::Type{polars_rolling_rank_method_t}, method::Symbol) = _enum_look
     :dense => API.PolarsRollingRankMethodDense,
     :random => API.PolarsRollingRankMethodRandom,
 )
+Base.cconvert(::Type{polars_rolling_function_t}, f::Symbol) = _enum_lookup(
+    f, "rolling function",
+    :mean => API.PolarsRollingFunctionMean,
+    :sum => API.PolarsRollingFunctionSum,
+    :min => API.PolarsRollingFunctionMin,
+    :max => API.PolarsRollingFunctionMax,
+    :median => API.PolarsRollingFunctionMedian,
+    :quantile => API.PolarsRollingFunctionQuantile,
+    :std => API.PolarsRollingFunctionStd,
+    :var => API.PolarsRollingFunctionVar,
+)
 Base.cconvert(::Type{polars_round_mode_t}, mode::Symbol) = _enum_lookup(
     mode, "round mode",
     :half_to_even => API.PolarsRoundModeHalfToEven,

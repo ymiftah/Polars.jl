@@ -246,3 +246,12 @@ end
     @test isequal(_is_in(nulls, [0.0, 0.1]), [true, false, missing])
     @test _is_in_nulls_equal(nulls, [0.0, 0.1]) == [true, false, false]
 end
+
+@testset "is_in: nulls_equal" begin
+    df = DataFrame((; i = [1, missing, 3], l = [[1], [missing], [missing]]))
+    f(expr) = values_of(df, expr)
+    @test isequal(f(col("i") |> is_in([1, missing])), [true, missing, false])
+    @test isequal(f(col("i") |> is_in([1, missing]; nulls_equal = true)), [true, true, false])
+    @test isequal(f(col("i") |> is_in([1, 2]; nulls_equal = true)), [true, false, false])
+    @test isequal(f(col("i") |> is_in("l"; nulls_equal = true)), [true, true, false])
+end

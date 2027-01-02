@@ -211,3 +211,63 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_ipc_partitioned(
         Ok(())
     })
 }
+
+/// Reads the `datalen` bytes at `data`, a stream of Arrow record batches. Without `columns` (`n_columns` 0), all of them.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn polars_dataframe_read_ipc_stream(
+    data: *const u8,
+    datalen: usize,
+    columns: *const *const u8,
+    column_lens: *const usize,
+    n_columns: usize,
+    n_rows: *const usize,
+    row_index_name: *const u8,
+    row_index_name_len: usize,
+    row_index_offset: u32,
+    rechunk: bool,
+    out: *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let bytes = if data.is_null() {
+            &[]
+        } else {
+            std::slice::from_raw_parts(data, datalen)
+        };
+        let columns = read_names(columns, column_lens, n_columns)?;
+        let columns =
+            (!columns.is_empty()).then(|| columns.iter().map(|c| c.to_string()).collect());
+        let row_index = read_opt_str(row_index_name, row_index_name_len)?.map(|name| RowIndex {
+            name,
+            offset: row_index_offset,
+        });
+        let df = IpcStreamReader::new(std::io::Cursor::new(bytes))
+            .set_rechunk(rechunk)
+            .with_n_rows(n_rows.as_ref().copied())
+            .with_columns(columns)
+            .with_row_index(row_index)
+            .finish()?;
+        *out = make_dataframe(df);
+        Ok(())
+    })
+}
+
+/// Writes `df` as a stream of Arrow record batches.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_write_ipc_stream(
+    df: *mut polars_dataframe_t,
+    user: *const c_void,
+    callback: IOCallback,
+    compression: polars_ipc_compression_t,
+    compression_level: *const i32,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let df = &mut (*df).inner.clone(); // writers rechunk in place, see lib.rs
+        let level = compression_level.as_ref().copied();
+        IpcStreamWriter::new(UserIOCallback(callback, user))
+            .with_compression(compression.to_ipc_compression(level)?)
+            .with_compat_level(CompatLevel::newest())
+            .finish(df)?;
+        Ok(())
+    })
+}

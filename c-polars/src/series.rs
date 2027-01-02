@@ -206,3 +206,40 @@ pub unsafe extern "C" fn polars_series_new_primitive(
         Ok(())
     })
 }
+
+/// Whether two series have the same values and, if asked for, the same type and name.
+#[no_mangle]
+pub unsafe extern "C" fn polars_series_equals(
+    a: *mut polars_series_t,
+    b: *mut polars_series_t,
+    check_dtypes: bool,
+    check_names: bool,
+    null_equal: bool,
+    out: *mut bool,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let (a, b) = (&(*a).inner, &(*b).inner);
+        *out = if (check_dtypes && a.dtype() != b.dtype()) || (check_names && a.name() != b.name())
+        {
+            false
+        } else if null_equal {
+            a.equals_missing(b)
+        } else {
+            a.equals(b)
+        };
+        Ok(())
+    })
+}
+
+/// The number of chunks of `series`. Writes the lengths of the first `n` to `lengths`.
+#[no_mangle]
+pub unsafe extern "C" fn polars_series_chunk_lengths(
+    series: *mut polars_series_t,
+    lengths: *mut usize,
+    n: usize,
+) -> usize {
+    for (i, length) in (*series).inner.chunk_lengths().take(n).enumerate() {
+        *lengths.add(i) = length;
+    }
+    (*series).inner.n_chunks()
+}

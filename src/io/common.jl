@@ -23,12 +23,37 @@ end
 
 """
 Runs the query that `sink(path, cloud_options)` makes, which writes to the file `path`. For a directory of
-files, see `_sink_partitions`.
+files, see `_sink_partitions`. `settings` are those of `_run_sink`.
 """
-function _sink_file(sink::F, path::AbstractString, storage_options) where {F}
-    return _overwriting(path) do path
-        out = _with_cloud_options(cloud_options -> sink(path, cloud_options), storage_options)
-        collect(LazyFrame(out); engine = :streaming)
+function _sink_file(sink::F, path::AbstractString, storage_options; settings...) where {F}
+    return _overwriting(path -> _run_sink(cloud_options -> sink(path, cloud_options), storage_options; settings...), path)
+end
+
+"""Runs the query that `sink(cloud_options)` makes, with the settings that have their own function in Rust."""
+function _run_sink(
+        sink::F, storage_options; compression::OptionName = :uncompressed, compression_level = nothing,
+        float_scientific::Union{Nothing, Bool} = nothing, metadata = nothing
+    ) where {F}
+    lf = LazyFrame(_with_cloud_options(sink, storage_options))
+    Symbol(compression) === :uncompressed && compression_level === nothing ||
+        polars_error(API.polars_lazy_frame_sink_set_compression(lf, compression, Nullable(compression_level)))
+    float_scientific === nothing || polars_error(API.polars_lazy_frame_sink_set_float_scientific(lf, float_scientific))
+    if metadata !== nothing
+        metadata = metadata isa AbstractVector ? metadata : collect(pairs(metadata))
+        names, name_lens, n = _names(String[String(name) for (name, _) in metadata])
+        values, value_lens, _ = _names(String[value for (_, value) in metadata])
+        polars_error(API.polars_lazy_frame_sink_set_metadata(lf, names, name_lens, values, value_lens, n))
+    end
+    return collect(lf; engine = :streaming)
+end
+
+"""Writes `df` to `io` with `sink`, by way of a temporary file, for what polars' writer doesn't have."""
+function _sink_to_io(sink::F, io::IO, df::DataFrame; options...) where {F}
+    return mktempdir() do dir
+        path = joinpath(dir, "f")
+        sink(df, path; options...)
+        open(file -> write(io, file), path)
+        return nothing
     end
 end
 
@@ -82,3 +107,9 @@ function _set_hive_types(lf::LazyFrame, schema, try_parse_dates::Bool)
     schema = something(_schema_frame(schema, "hive_schema"), C_NULL)
     return LazyFrame(polars_lazy_frame_scan_set_hive_types(lf, schema, try_parse_dates))
 end
+
+"""The scan `lf` without the files whose names start with one of these prefixes, see `scan_parquet`."""
+_set_hidden_prefixes(lf::LazyFrame, ::Nothing) = lf
+_set_hidden_prefixes(lf::LazyFrame, prefix::AbstractString) = _set_hidden_prefixes(lf, [prefix])
+_set_hidden_prefixes(lf::LazyFrame, prefixes) =
+    LazyFrame(API.polars_lazy_frame_scan_set_hidden_prefixes(lf, _names(collect(String, prefixes))...))

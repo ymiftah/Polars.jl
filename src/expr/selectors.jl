@@ -122,6 +122,21 @@ module Selectors
     as_expr(selector::Selector) = selector.expr
 
     """
+        is_selector(x)::Bool
+
+    Indicate whether the given object is a selector.
+    """
+    is_selector(x) = x isa Selector
+
+    """
+        expand_selector(frame, selector)::Vector{String}
+
+    Expand `selector` to the names of the columns of `frame`, a [`DataFrame`](@ref Polars.DataFrame) or a
+    [`LazyFrame`](@ref Polars.LazyFrame), that it stands for. It can also be anything else that stands for columns, such as a name.
+    """
+    expand_selector(frame, selector) = Polars._selected_names(frame, selector)
+
+    """
         all()::Selector
 
     Selects every column (`Selector::Wildcard` upstream) -- the identity element for
@@ -508,7 +523,7 @@ module Selectors
     """Whether polars takes a name for a regular expression."""
     _is_pattern(name::ColId) = (text = String(name)::String; startswith(text, '^') && endswith(text, '$'))
 
-    export numeric, integer, unsigned_integer, signed_integer, boolean, binary,
+    export is_selector, expand_selector, numeric, integer, unsigned_integer, signed_integer, boolean, binary,
         temporal, categorical, date, datetime, duration, decimal, struct_, list, array, nested,
         by_dtype, by_name, by_index, matches, starts_with, ends_with, alpha, alphanumeric, digit
     # `exclude` isn't either, as `Polars` exports a function of that name.

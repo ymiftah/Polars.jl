@@ -272,10 +272,6 @@ end
 rank(expr::ExprLike, method::OptionName; options...) = rank(expr; method, options...)
 rank(; options...) = expr -> rank(expr; options...)
 rank(method::OptionName; options...) = rank(; method, options...)
-# Without these, a `Series` would be taken for the first argument of the piped form, and the result would be a function.
-for f in (:rank, :shift, :pct_change, :top_k, :bottom_k)
-    @eval $f(series::Series, args...; options...) = _select_column(series, $f(nth(0), args...; options...))
-end
 
 export rank
 
@@ -417,7 +413,7 @@ end
 
 """
     cut(expr::Polars.Expr, breaks::AbstractVector{<:Real}; labels::Union{Nothing,Vector{String}}=nothing,
-        left_closed::Bool=false)::Polars.Expr
+        left_closed::Bool=false, include_breaks::Bool=false)::Polars.Expr
 
 Bin continuous values into discrete categories, given explicit cut points. `breaks` are the
 interior cut points (not including the implicit `-inf`/`inf` ends), so the result has
@@ -431,26 +427,28 @@ Returns a labelled Enum column, which materializes as `String` (see [`cast_categ
 
 With CategoricalArrays.jl loaded, the bare `cut(expr, breaks)` also works.
 
-!!! note
-    `include_breaks` (returning a `Struct` of breakpoint and category together) is not
-    implemented.
+With `include_breaks`, the result is a [Struct](@ref expr-struct) with the fields `breakpoint`, the right end of the interval
+of each value, and `category`.
 
 See also [`qcut`](@ref)/[`qcut_uniform`](@ref) for quantile-based binning.
 """
 function cut(
         expr::ExprLike, breaks::AbstractVector{<:Real};
-        labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false
+        labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false, include_breaks::Bool = false
     )
     breaks = Vector{Float64}(breaks)
-    out = API.polars_expr_cut(expr, breaks, length(breaks), _cut_labels(labels)..., left_closed)
-    return Expr(out)
+    f = include_breaks ? API.polars_expr_cut_with_breaks : API.polars_expr_cut
+    return Expr(f(expr, breaks, length(breaks), _cut_labels(labels)..., left_closed))
 end
 
-@curry cut(breaks::AbstractVector{<:Real}; labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false)
+@curry cut(
+    breaks::AbstractVector{<:Real}; labels::Union{Nothing, Vector{String}} = nothing,
+    left_closed::Bool = false, include_breaks::Bool = false,
+)
 
 """
     qcut(expr::Polars.Expr, probs::AbstractVector{<:Real}; labels::Union{Nothing,Vector{String}}=nothing,
-         left_closed::Bool=false, allow_duplicates::Bool=false)::Polars.Expr
+         left_closed::Bool=false, allow_duplicates::Bool=false, include_breaks::Bool=false)::Polars.Expr
     qcut(expr::Polars.Expr, n_bins::Integer; options...)::Polars.Expr
 
 Bin continuous values into discrete categories based on their quantiles. `probs` are quantile
@@ -460,24 +458,22 @@ with uniform quantile probabilities.
 `allow_duplicates`, if `true`, silently collapses repeated quantile breakpoints (which can occur
 even with distinct probabilities, depending on the data) instead of raising.
 
-Returns a `Categorical` column, which materializes as `String`. See [`cut`](@ref) for `labels`,
+Returns a `Categorical` column, which materializes as `String`. See [`cut`](@ref) for `labels` and `include_breaks`,
 and [`qcut_uniform`](@ref) for uniformly-spaced probabilities given as a bin count.
 """
 function qcut(
         expr::ExprLike, probs::AbstractVector{<:Real};
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false,
-        allow_duplicates::Bool = false
+        allow_duplicates::Bool = false, include_breaks::Bool = false
     )
     probs = Vector{Float64}(probs)
-    out = API.polars_expr_qcut(
-        expr, probs, length(probs), _cut_labels(labels)..., left_closed, allow_duplicates
-    )
-    return Expr(out)
+    f = include_breaks ? API.polars_expr_qcut_with_breaks : API.polars_expr_qcut
+    return Expr(f(expr, probs, length(probs), _cut_labels(labels)..., left_closed, allow_duplicates))
 end
 
 @curry qcut(
     probs::AbstractVector{<:Real}; labels::Union{Nothing, Vector{String}} = nothing,
-    left_closed::Bool = false, allow_duplicates::Bool = false,
+    left_closed::Bool = false, allow_duplicates::Bool = false, include_breaks::Bool = false,
 )
 
 qcut(expr::ExprLike, n_bins::Integer; options...) = qcut_uniform(expr, n_bins; options...)
@@ -487,7 +483,7 @@ export qcut
 
 """
     qcut_uniform(expr::Polars.Expr, n_bins::Integer; labels::Union{Nothing,Vector{String}}=nothing,
-                 left_closed::Bool=false, allow_duplicates::Bool=false)::Polars.Expr
+                 left_closed::Bool=false, allow_duplicates::Bool=false, include_breaks::Bool=false)::Polars.Expr
 
 Like [`qcut`](@ref), but with `n_bins` uniformly-spaced quantile probabilities instead of an
 explicit `probs` list.
@@ -495,14 +491,17 @@ explicit `probs` list.
 function qcut_uniform(
         expr::ExprLike, n_bins::Integer;
         labels::Union{Nothing, Vector{String}} = nothing, left_closed::Bool = false,
-        allow_duplicates::Bool = false
+        allow_duplicates::Bool = false, include_breaks::Bool = false
+    )
+    include_breaks && return Expr(
+        API.polars_expr_qcut_with_breaks(expr, C_NULL, n_bins, _cut_labels(labels)..., left_closed, allow_duplicates)
     )
     return Expr(API.polars_expr_qcut_uniform(expr, n_bins, _cut_labels(labels)..., left_closed, allow_duplicates))
 end
 
 @curry qcut_uniform(
     n_bins::Integer; labels::Union{Nothing, Vector{String}} = nothing,
-    left_closed::Bool = false, allow_duplicates::Bool = false,
+    left_closed::Bool = false, allow_duplicates::Bool = false, include_breaks::Bool = false,
 )
 
 export qcut_uniform

@@ -27,10 +27,13 @@ select(
 ## Field access and renaming
 
 ```@docs
+Polars.Structs.field
 Polars.Structs.field_by_name
 Polars.Structs.field_by_index
 Polars.Structs.rename_fields
 Polars.Structs.with_fields
+field
+Polars.Structs.unnest
 Polars.Structs.json_encode
 ```
 
@@ -42,6 +45,12 @@ select(
 )
 ```
 
-- `Structs.field_by_name`, `Structs.field_by_index`, `Structs.rename_fields`, and `Structs.with_fields` all provide curried forms for `|>` pipelines.
+`field` is a field of the struct that `Structs.with_fields` changes:
+
+```@example structs
+select(df, col("s") |> Structs.with_fields(; c = field("a") * 10))
+```
+
+- `Structs.field`, `Structs.field_by_name`, `Structs.field_by_index`, `Structs.rename_fields`, and `Structs.with_fields` all provide curried forms for `|>` pipelines.
 - To add a common prefix or suffix to all struct field names, see [`prefix_fields`](@ref) and [`suffix_fields`](@ref).
 - To unpack a `Struct` column into top-level dataframe columns, use [`unnest`](@ref).

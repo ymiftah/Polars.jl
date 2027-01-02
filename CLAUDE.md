@@ -21,10 +21,11 @@ path and get the eager one free. The Rust side does the minimum: unwrap, call po
 | `dataframe.jl`, `lazyframe.jl`, `series.jl`, `value.jl` | the types, display, reading values. `lazyframe.jl` also runs queries: `collect`, `explain` |
 | `batches.jl` | `collect_batches`, `sink_batches`: a result in parts, while the query runs |
 | `select.jl`, `sort.jl`, `group_by.jl`, `join.jl`, `reshape.jl`, `verbs.jl`, `describe.jl` | functions on frames. `verbs.jl` is for what fits nowhere else |
+| `query_options.jl`, `frame_functions.jl`, `series_functions.jl` | `QueryOptFlags`, `profile`; less common functions of frames; the functions of expressions for a `Series`, made for all of them at once |
 | `indexing.jl`, `hints.jl` | `df[rows, columns]`; "write this instead" for code as in Python or DataFrames.jl |
 | `expr/{expr,operators,cast,functions}.jl` | the type and most functions; `==`, `+`; `cast`; `when`, `fold`, `*_horizontal` |
 | `expr/{statistics,rolling,ranges,udf}.jl` | `mean`, `rank`, `ewm_*`; `rolling_*`; `datetime`, `date_range`; `map_batches`, `map_elements` |
-| `expr/{string,datetime,list,array,struct,categorical,selectors,meta}.jl` | `Strings`, `Dt`, `Lists`, `Arrays`, `Structs`, `Categoricals`, `Selectors`, `Polars.Meta` |
+| `expr/{string,datetime,list,array,struct,categorical,binary,selectors,meta}.jl` | `Strings`, `Dt`, `Lists`, `Arrays`, `Structs`, `Categoricals`, `Binaries`, `Selectors`, `Polars.Meta` |
 | `io/*.jl` | one file per format; `common.jl` has what they share, `overwrite.jl` puts files in place, `partition.jl` is `PartitionByKey`, `encoding.jl` is for CSV files not in UTF-8 |
 | `arrow/{write,read,schema}.jl` | Julia → polars (Arrow.jl), polars → Julia (our own reader), types |
 | `workload.jl` | what is precompiled |
@@ -65,7 +66,8 @@ as the old library stays loaded (with Kaimon: `manage_repl`, `command="restart"`
 1. See what Python does: signature, defaults, tests (skill `pypolars-test-parity`).
 2. Rust: `expr_fn!`, or `try_expr_fn!` if it can fail. Enable its Cargo feature. Regenerate.
 3. Julia: a macro of `macros.jl` in the file of its category, and export it unless `Base` or `Polars` has the
-   name. By hand, take `expr::ExprLike`, which accepts a `Selector` too. Add the piped form (`@curry`).
+   name. By hand, take `expr::ExprLike`, which accepts a `Selector` too. Add the piped form (`@curry`). The
+   method for a `Series` is made by itself: see the top of `series_functions.jl`.
 4. Try it live with nulls, NaN, empty frames, wrong types and every option, against Python. Then write tests.
 5. Reference page, `differences-from-python.md` if it differs, `CHANGELOG.md`.
 
@@ -93,8 +95,8 @@ for callers: no FFI, ownership or "why it is implemented so", which belongs in a
 - **Pass Julia values to a binding as they are.** Strings go through `_str(s)...` (pointer and length in bytes:
   `ncodeunits`, not `length`), several names through `_names(x)...`, optional numbers through `Nullable(x)`,
   lengths of time through `_str(_duration_string(x))...`. The table is in `arguments.jl`.
-- **Bindings throw a `PolarsError` by themselves.** Only those with a callback and four others return the
-  error, for `polars_error(err)`: see `check_errors` in `gen/generate.jl`.
+- **Bindings throw a `PolarsError` by themselves.** Only those with a callback, without an `out` or with a
+  second result return the error, for `polars_error(err)`: see `check_errors` in `gen/generate.jl`.
 - **Julia collects garbage during a call** (`gc_safe`): a pointer made by hand needs `GC.@preserve` until the
   call returns, and a hand-made `ccall` needs `gc_safe = true`, or it can hang.
 - **The macros check the number of arguments, not their order.** `log(base, x)` was reversed for a while. Test

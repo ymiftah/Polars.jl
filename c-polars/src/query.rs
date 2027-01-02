@@ -11,7 +11,9 @@ use polars::prelude::*;
 use polars_error::abort::{catch_polars_abort, polars_abort_ooc_out_of_disk};
 
 use crate::batches::{interrupt_all, Batches};
-use crate::lazyframe::{all_frames, collect_all, polars_lazy_frame_collect};
+use crate::lazyframe::{
+    all_frames, collect_all, polars_lazy_frame_collect, polars_lazy_frame_profile,
+};
 use crate::types::*;
 use crate::{guard_error, make_error, polars_error_t, Failed};
 
@@ -42,6 +44,8 @@ static INTERRUPTIONS: AtomicU64 = AtomicU64::new(0);
 enum QueryOut {
     One(*mut *mut polars_dataframe_t),
     All(usize, *mut *mut *mut polars_dataframe_t),
+    /// Two frames, the result and how long each step took.
+    Profile(*mut *mut *mut polars_dataframe_t),
     Batches,
 }
 
@@ -107,6 +111,7 @@ impl Query {
             match out {
                 QueryOut::One(out) => polars_lazy_frame_collect(&mut frame, engine, out),
                 QueryOut::All(n, out) => collect_all(&frame, n, engine, out),
+                QueryOut::Profile(out) => polars_lazy_frame_profile(&mut frame, out),
                 QueryOut::Batches => run_sink(frame, engine),
             }
         });
@@ -270,6 +275,36 @@ pub unsafe extern "C" fn polars_lazy_frame_collect_all_async(
             frame: all_frames(frames, n)?,
             engine,
             out: QueryOut::All(n, out),
+            caller: Caller::Waiting {
+                notify,
+                handle,
+                out_err,
+            },
+            interruptions: INTERRUPTIONS.load(SeqCst),
+        };
+        query.start()?;
+        Ok(())
+    })
+}
+
+/// [`polars_lazy_frame_profile`](crate::lazyframe::polars_lazy_frame_profile) on another thread, as
+/// [`polars_lazy_frame_collect_async`] is for a query that isn't measured.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_profile_async(
+    df: *mut polars_lazy_frame_t,
+    notify: CollectNotify,
+    handle: *mut c_void,
+    out: *mut *mut *mut polars_dataframe_t,
+    out_err: *mut *const polars_error_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let query = Query {
+            frame: polars_lazy_frame_t {
+                inner: (*df).inner.clone(),
+                sink: (*df).sink.clone(),
+            },
+            engine: polars_engine_t::PolarsEngineInMemory,
+            out: QueryOut::Profile(out),
             caller: Caller::Waiting {
                 notify,
                 handle,

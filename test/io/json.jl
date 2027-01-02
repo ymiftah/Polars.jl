@@ -200,3 +200,51 @@ end
 @testset "read_json of a directory" begin
     @test_throws "is a directory" read_json(mktempdir())
 end
+
+@testset "write_ndjson: compression" begin
+    df = DataFrame((; a = 1:100, b = fill("x", 100)))
+    plain = sprint(write_ndjson, df)
+    for (compression, magic) in (:gzip => UInt8[0x1f, 0x8b], "zstd" => UInt8[0x28, 0xb5, 0x2f, 0xfd]), compression_level in (nothing, 5)
+        io = IOBuffer()
+        write_ndjson(io, df; compression, compression_level)
+        bytes = take!(io)
+        @test bytes[1:length(magic)] == magic && length(bytes) < length(plain)
+        @test read_ndjson(bytes) == df
+        path = tempname()
+        write_ndjson(path, df; compression, compression_level)
+        @test read_ndjson(path) == df
+    end
+    @test_throws "unknown compression" write_ndjson(IOBuffer(), df; compression = :lz4)
+    dir = mktempdir()
+    sink_ndjson(df, PartitionByKey(dir; by = "b"); compression = :gzip)
+    @test read(joinpath(dir, "b=x", only(readdir(joinpath(dir, "b=x")))))[1:2] == [0x1f, 0x8b]
+end
+
+# py-polars: dataframe/test_from_dict.py and functions/test_json_normalize.py
+@testset "json_normalize" begin
+    data = [
+        (id = 1, name = (first = "Cole", last = "Volk"), x = 3),
+        (name = (given = "Mark", family = nothing),),
+        (id = 2, name = "Faye"),
+    ]
+    df = json_normalize(data)
+    @test isequal(
+        columns_of(df), (;
+            id = [1, missing, 2], x = [3, missing, missing], var"name.first" = ["Cole", missing, missing],
+            var"name.last" = ["Volk", missing, missing], var"name.given" = [missing, "Mark", missing],
+            var"name.family" = [missing, missing, missing], name = [missing, missing, "Faye"],
+        )
+    )
+    @test names(json_normalize(data[1]; separator = "/")) == ["id", "x", "name/first", "name/last"]
+    deep = Dict("f" => Dict("h" => 1, "w" => Dict("t" => "q\"\\\n\x01é", "l" => Any[1, nothing, 2.5, true])))
+    text = "{\"l\": [1, null, 2.5, true], \"t\": \"q\\\"\\\\\\n\\u0001é\"}"
+    @test columns_of(json_normalize(deep; max_level = 1)) == (; var"f.h" = [1], var"f.w" = [text])
+    @test read_json(IOBuffer("[$text]"))[1, "t"] == "q\"\\\n\x01é"
+    @test json_normalize(deep; max_level = 0)[1, "f"] == "{\"h\": 1, \"w\": $text}"
+    @test json_normalize(deep; max_level = 0, encoder = x -> "n$(length(x))")[1, "f"] == "n2"
+    out = json_normalize(data[1]; schema = ["name.last" => String, "id" => Int8, "zz" => Float64])
+    @test isequal(columns_of(out), (; var"name.last" = ["Volk"], id = Int8[1], zz = [missing]))
+    @test size(json_normalize([])) == (0, 0)
+    @test names(json_normalize([]; schema = ["a" => Int64])) == ["a"]
+    @test_throws "each row is a dictionary" json_normalize([1])
+end

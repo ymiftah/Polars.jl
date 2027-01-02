@@ -1,3 +1,4 @@
+use polars::io::mmap::MmapBytesReader;
 use polars::io::parquet::read::ParquetOptions;
 use polars_plan::dsl::DslBuilder;
 use polars_utils::compression::{BrotliLevel, GzipLevel, ZstdLevel};
@@ -329,6 +330,58 @@ pub unsafe extern "C" fn polars_lazy_frame_sink_parquet_partitioned(
             maintain_order,
             cloud_options,
         )?;
+        Ok(())
+    })
+}
+
+/// The pairs in the metadata of a Parquet file, as a frame with the columns `key` and `value`. The file is at `path`, or if that
+/// is null, it is the `datalen` bytes at `data`.
+#[no_mangle]
+pub unsafe extern "C" fn polars_read_parquet_metadata(
+    path: *const u8,
+    path_len: usize,
+    data: *const u8,
+    datalen: usize,
+    out: *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    fn pairs(file: impl MmapBytesReader) -> PolarsResult<DataFrame> {
+        let mut reader = ParquetReader::new(file);
+        let pairs = reader.get_metadata()?.key_value_metadata().clone();
+        let (keys, values): (Vec<_>, Vec<_>) = pairs
+            .unwrap_or_default()
+            .into_iter()
+            .map(|pair| (pair.key, pair.value))
+            .unzip();
+        df!("key" => keys, "value" => values)
+    }
+    guard_error(|| {
+        let df = match read_opt_str(path, path_len)? {
+            Some(path) => pairs(std::fs::File::open(path.as_str())?)?,
+            None if data.is_null() => pairs(std::io::Cursor::new(&[][..]))?,
+            None => pairs(std::io::Cursor::new(std::slice::from_raw_parts(
+                data, datalen,
+            )))?,
+        };
+        *out = make_dataframe(df);
+        Ok(())
+    })
+}
+
+/// Sets the columns that the files of `lf`, a scan of Parquet files, have. `schema` is a frame of which the rows don't matter.
+#[no_mangle]
+pub unsafe extern "C" fn polars_lazy_frame_scan_set_parquet_schema(
+    lf: *mut polars_lazy_frame_t,
+    schema: *const polars_dataframe_t,
+    out: *mut *mut polars_lazy_frame_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        *out = with_scan(&(*lf).inner, |_, scan| {
+            let FileScanDsl::Parquet { options } = scan else {
+                return Err("not a scan of Parquet files".into());
+            };
+            options.schema = read_schema(schema);
+            Ok(())
+        })?;
         Ok(())
     })
 }

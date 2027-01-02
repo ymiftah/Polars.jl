@@ -5,6 +5,7 @@
 ```@docs
 map_elements
 map_batches
+rolling_map
 ```
 
 ```@setup udfs

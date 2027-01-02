@@ -395,3 +395,61 @@ pub unsafe extern "C" fn polars_dataframe_estimated_size(
         Ok(())
     })
 }
+
+/// A frame with each column in a single chunk.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_rechunk(
+    df: *mut polars_dataframe_t,
+    out: *mut *mut polars_dataframe_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let mut df = (*df).inner.clone();
+        df.rechunk_mut_par();
+        *out = make_dataframe(df);
+        Ok(())
+    })
+}
+
+/// A hash of each row, as a series of `UInt64`.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_hash_rows(
+    df: *mut polars_dataframe_t,
+    k0: u64,
+    k1: u64,
+    k2: u64,
+    k3: u64,
+    out: *mut *mut polars_series_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        use std::hash::BuildHasher;
+        // As in Python polars.
+        let seed = PlFixedStateQuality::default().hash_one((k0, k1, k2, k3));
+        let state = PlSeedableRandomStateQuality::seed_from_u64(seed);
+        let mut df = (*df).inner.clone();
+        *out = make_series(df.hash_rows(Some(state))?.into_series());
+        Ok(())
+    })
+}
+
+/// The columns as one of structs, called `name`.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_to_struct(
+    df: *mut polars_dataframe_t,
+    name: *const u8,
+    len: usize,
+    out: *mut *mut polars_series_t,
+) -> *const polars_error_t {
+    guard_error(|| {
+        let name = PlSmallStr::from_str(read_str(name, len)?);
+        *out = make_series((*df).inner.clone().into_struct(name).into_series());
+        Ok(())
+    })
+}
+
+/// Another handle to the same columns.
+#[no_mangle]
+pub unsafe extern "C" fn polars_dataframe_clone(
+    df: *mut polars_dataframe_t,
+) -> *mut polars_dataframe_t {
+    make_dataframe((*df).inner.clone())
+}

@@ -150,3 +150,14 @@ end
         end
     end
 end
+
+@testset "cut, qcut and qcut_uniform: include_breaks" begin
+    df = DataFrame((; g = [0.5, missing, 1.0, 0.1]))
+    f(expr) = values_of(df, expr)
+    @test isequal(
+        f(col("g") |> Polars.cut([0.3, 0.6]; labels = ["a", "b", "c"], include_breaks = true)),
+        [(breakpoint = 0.6, category = "b"), (breakpoint = missing, category = missing), (breakpoint = Inf, category = "c"), (breakpoint = 0.3, category = "a")],
+    )
+    @test isequal([r.breakpoint for r in f(col("g") |> qcut([0.5]; include_breaks = true))], [0.5, missing, Inf, 0.5])
+    @test isequal([r.breakpoint for r in f(col("g") |> qcut_uniform(2; include_breaks = true))], [0.5, missing, Inf, 0.5])
+end

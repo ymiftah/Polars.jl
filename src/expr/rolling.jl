@@ -1,8 +1,8 @@
 # Functions over a window that moves along the rows: of a number of rows, or with `_by`, of a length of time.
 
 """
-    rolling_mean(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
-                 center::Bool=false)::Polars.Expr
+    rolling_mean(expr::Polars.Expr, window_size::Integer; weights=nothing,
+                 min_samples::Integer=window_size, center::Bool=false)::Polars.Expr
 
 Apply a rolling mean (moving average) over the values.
 
@@ -11,104 +11,183 @@ row itself and the `window_size - 1` elements before it. `min_samples` is the nu
 values required in the window before a result is computed (defaults to `window_size`, so the
 leading `min_samples - 1` rows are `null`). `center` labels each window's result at its middle
 row instead of its last.
+
+`weights` is a vector of `window_size` numbers, by which the values in the window are multiplied. The result of
+`rolling_mean` is then the sum of these divided by the sum of the weights.
+
+```julia
+with_columns(df, col("price") |> rolling_mean(3; weights = [0.25, 0.5, 0.25]) |> alias("smooth"))
+```
 """
-@wrap_expr_method rolling_mean(
-    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
-) polars_expr_rolling_mean curried = true
+function rolling_mean(
+        expr::ExprLike, window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        min_samples::Integer = window_size, center::Bool = false
+    )
+    weights === nothing || return _rolling_weighted(:mean, expr, window_size, weights, min_samples, center)
+    return Expr(API.polars_expr_rolling_mean(expr, window_size, min_samples, center))
+end
+
+@curry rolling_mean(
+    window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+    min_samples::Integer = window_size, center::Bool = false,
+)
 
 """
-    rolling_sum(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
-                center::Bool=false)::Polars.Expr
+    rolling_sum(expr::Polars.Expr, window_size::Integer; weights=nothing,
+                min_samples::Integer=window_size, center::Bool=false)::Polars.Expr
 
 Apply a rolling sum over the values. See [`rolling_mean`](@ref) for the meaning of `window_size`,
-`min_samples`, and `center`.
+`weights`, `min_samples`, and `center`.
 """
-@wrap_expr_method rolling_sum(
-    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
-) polars_expr_rolling_sum curried = true
+function rolling_sum(
+        expr::ExprLike, window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        min_samples::Integer = window_size, center::Bool = false
+    )
+    weights === nothing || return _rolling_weighted(:sum, expr, window_size, weights, min_samples, center)
+    return Expr(API.polars_expr_rolling_sum(expr, window_size, min_samples, center))
+end
+
+@curry rolling_sum(
+    window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+    min_samples::Integer = window_size, center::Bool = false,
+)
 
 """
-    rolling_min(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
-                center::Bool=false)::Polars.Expr
+    rolling_min(expr::Polars.Expr, window_size::Integer; weights=nothing,
+                min_samples::Integer=window_size, center::Bool=false)::Polars.Expr
 
 Apply a rolling minimum over the values. See [`rolling_mean`](@ref) for the meaning of
-`window_size`, `min_samples`, and `center`.
+`window_size`, `weights`, `min_samples`, and `center`.
 """
-@wrap_expr_method rolling_min(
-    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
-) polars_expr_rolling_min curried = true
+function rolling_min(
+        expr::ExprLike, window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        min_samples::Integer = window_size, center::Bool = false
+    )
+    weights === nothing || return _rolling_weighted(:min, expr, window_size, weights, min_samples, center)
+    return Expr(API.polars_expr_rolling_min(expr, window_size, min_samples, center))
+end
+
+@curry rolling_min(
+    window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+    min_samples::Integer = window_size, center::Bool = false,
+)
 
 """
-    rolling_max(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
-                center::Bool=false)::Polars.Expr
+    rolling_max(expr::Polars.Expr, window_size::Integer; weights=nothing,
+                min_samples::Integer=window_size, center::Bool=false)::Polars.Expr
 
 Apply a rolling maximum over the values. See [`rolling_mean`](@ref) for the meaning of
-`window_size`, `min_samples`, and `center`.
+`window_size`, `weights`, `min_samples`, and `center`.
 """
-@wrap_expr_method rolling_max(
-    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
-) polars_expr_rolling_max curried = true
+function rolling_max(
+        expr::ExprLike, window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        min_samples::Integer = window_size, center::Bool = false
+    )
+    weights === nothing || return _rolling_weighted(:max, expr, window_size, weights, min_samples, center)
+    return Expr(API.polars_expr_rolling_max(expr, window_size, min_samples, center))
+end
+
+@curry rolling_max(
+    window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+    min_samples::Integer = window_size, center::Bool = false,
+)
 
 """
-    rolling_std(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
-                center::Bool=false, ddof::Integer=1)::Polars.Expr
+    rolling_std(expr::Polars.Expr, window_size::Integer; weights=nothing,
+                min_samples::Integer=window_size, center::Bool=false, ddof::Integer=1)::Polars.Expr
 
 Compute a rolling standard deviation. See [`rolling_mean`](@ref) for the meaning of
-`window_size`, `min_samples`, and `center`. `ddof` is the "delta degrees of freedom": the divisor
+`window_size`, `weights`, `min_samples`, and `center`. `ddof` is the "delta degrees of freedom": the divisor
 used for a window of length `N` is `N - ddof`.
 """
-@wrap_expr_method rolling_std(
-    expr::Expr, window_size::Integer;
-    min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1
-) polars_expr_rolling_std curried = true
+function rolling_std(
+        expr::ExprLike, window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1
+    )
+    weights === nothing || return _rolling_weighted(:std, expr, window_size, weights, min_samples, center; ddof)
+    return Expr(API.polars_expr_rolling_std(expr, window_size, min_samples, center, ddof))
+end
+
+@curry rolling_std(
+    window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+    min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1,
+)
 
 """
-    rolling_var(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
-                center::Bool=false, ddof::Integer=1)::Polars.Expr
+    rolling_var(expr::Polars.Expr, window_size::Integer; weights=nothing,
+                min_samples::Integer=window_size, center::Bool=false, ddof::Integer=1)::Polars.Expr
 
 Compute a rolling variance. See [`rolling_mean`](@ref) for the meaning of `window_size`,
-`min_samples`, and `center`. `ddof` is the "delta degrees of freedom": the divisor used for a
+`weights`, `min_samples`, and `center`. `ddof` is the "delta degrees of freedom": the divisor used for a
 window of length `N` is `N - ddof`.
 """
-@wrap_expr_method rolling_var(
-    expr::Expr, window_size::Integer;
-    min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1
-) polars_expr_rolling_var curried = true
+function rolling_var(
+        expr::ExprLike, window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1
+    )
+    weights === nothing || return _rolling_weighted(:var, expr, window_size, weights, min_samples, center; ddof)
+    return Expr(API.polars_expr_rolling_var(expr, window_size, min_samples, center, ddof))
+end
+
+@curry rolling_var(
+    window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+    min_samples::Integer = window_size, center::Bool = false, ddof::Integer = 1,
+)
 
 """
-    rolling_median(expr::Polars.Expr, window_size::Integer; min_samples::Integer=window_size,
-                   center::Bool=false)::Polars.Expr
+    rolling_median(expr::Polars.Expr, window_size::Integer; weights=nothing,
+                   min_samples::Integer=window_size, center::Bool=false)::Polars.Expr
 
 Apply a rolling median. See [`rolling_mean`](@ref) for the meaning of `window_size`,
-`min_samples`, and `center`.
+`weights`, `min_samples`, and `center`.
 """
-@wrap_expr_method rolling_median(
-    expr::Expr, window_size::Integer; min_samples::Integer = window_size, center::Bool = false
-) polars_expr_rolling_median curried = true
+function rolling_median(
+        expr::ExprLike, window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        min_samples::Integer = window_size, center::Bool = false
+    )
+    weights === nothing || return _rolling_weighted(:median, expr, window_size, weights, min_samples, center)
+    return Expr(API.polars_expr_rolling_median(expr, window_size, min_samples, center))
+end
+
+@curry rolling_median(
+    window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+    min_samples::Integer = window_size, center::Bool = false,
+)
 
 """
-    rolling_quantile(expr::Polars.Expr, window_size::Integer, quantile::Real;
+    rolling_quantile(expr::Polars.Expr, window_size::Integer, quantile::Real; weights=nothing,
                      min_samples::Integer=window_size, center::Bool=false,
                      method::Symbol=:nearest)::Polars.Expr
 
-Apply a rolling quantile. See [`rolling_mean`](@ref) for the meaning of `window_size`,
+Apply a rolling quantile. See [`rolling_mean`](@ref) for the meaning of `window_size`, `weights`,
 `min_samples`, and `center`. `method` controls how a quantile that falls between two values is
 resolved -- one of `:nearest` (default), `:lower`, `:higher`, `:midpoint`, `:linear`,
 `:equiprobable` (see [`quantile`](@ref) for details). A `quantile` outside 0 to 1 is an
 `ArgumentError`.
 """
 function rolling_quantile(
-        expr::ExprLike, window_size::Integer, quantile::Real;
+        expr::ExprLike, window_size::Integer, quantile::Real; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
         min_samples::Integer = window_size, center::Bool = false, method::OptionName = :nearest
     )
     0 <= quantile <= 1 || throw(ArgumentError("quantile should be between 0.0 and 1.0, got $quantile"))
+    weights === nothing || return _rolling_weighted(:quantile, expr, window_size, weights, min_samples, center; quantile, method)
     return Expr(API.polars_expr_rolling_quantile(expr, window_size, min_samples, center, quantile, method))
 end
 
 @curry rolling_quantile(
-    window_size::Integer, quantile::Real; min_samples::Integer = window_size, center::Bool = false,
-    method::OptionName = :nearest,
+    window_size::Integer, quantile::Real; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+    min_samples::Integer = window_size, center::Bool = false, method::OptionName = :nearest,
 )
+
+function _rolling_weighted(
+        f::Symbol, expr, window_size, weights, min_samples, center;
+        ddof = 1, quantile = 0.5, method::OptionName = :nearest
+    )
+    length(weights) == window_size ||
+        throw(ArgumentError("`weights` needs a number for each of the $window_size rows of the window, but has $(length(weights))"))
+    weights = Vector{Float64}(weights)
+    return Expr(API.polars_expr_rolling_weighted(expr, f, window_size, weights, min_samples, center, ddof, quantile, method))
+end
 
 """
     rolling_rank(expr::Polars.Expr, window_size::Integer, method::Symbol=:average; seed=nothing,
@@ -402,3 +481,31 @@ rolling_quantile(expr::ExprLike, quantile::Real; window_size::Integer, options..
     rolling_quantile(expr, window_size, quantile; options...)
 rolling_quantile(quantile::Real; window_size::Integer, options...) =
     expr -> rolling_quantile(expr, window_size, quantile; options...)
+
+"""
+    rolling_rank_by(expr::Polars.Expr, by, window_size, method::Symbol=:average; seed=nothing,
+                    min_samples::Integer=1, closed::Symbol=:right)::Polars.Expr
+
+Compute a rolling rank based on another column: the rank of each value among those of its window. See
+[`rolling_mean_by`](@ref) for the meaning of `by`, `window_size`, `min_samples`, and `closed`, and
+[`rolling_rank`](@ref) for `method` and `seed`.
+
+Note: the rows should be sorted by `by`. As in Python, the ranks are wrong otherwise, and where rows with a null have the same time as
+others.
+"""
+function rolling_rank_by(
+        expr::ExprLike, by, window_size::DurationLike, how::OptionName = :average; method::OptionName = how,
+        seed::Union{Nothing, Integer} = nothing, min_samples::Integer = 1, closed::OptionName = :right
+    )
+    arguments = _rolling_by(by, window_size, min_samples, closed)
+    return Expr(API.polars_expr_rolling_rank_by(expr, arguments..., method, Nullable(seed)))
+end
+
+@curry rolling_rank_by(
+    by, window_size::DurationLike; method::OptionName = :average, seed::Union{Nothing, Integer} = nothing,
+    min_samples::Integer = 1, closed::OptionName = :right,
+)
+rolling_rank_by(by::ColId, window_size::DurationLike, method::OptionName; options...) =
+    expr -> rolling_rank_by(expr, by, window_size, method; options...)
+
+export rolling_rank_by

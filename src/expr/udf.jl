@@ -30,14 +30,35 @@ exception must not leave it, since that would unwind through Rust.
 function _call_udf(
         udf::Ptr{Cvoid}, inputs::Ptr{Ptr{polars_series_t}}, n::Csize_t, out::Ptr{Ptr{polars_series_t}}
     )::Ptr{polars_error_t}
-    return try
-        series = _own_inputs(inputs, n)
-        EXITING[] && error("Julia is exiting")
-        result = _nested() do
-            # The latest version of the function, in case it was redefined.
-            Base.invokelatest((unsafe_pointer_to_objref(udf)::UDF).f, series...)
-        end
+    return _returning_errors() do
+        result = _call_julia(udf, _own_inputs(inputs, n)...)
         unsafe_store!(out, _result_ptr(result))
+    end
+end
+
+"""The `FrameUdfCallback` of `c-polars/src/udf.rs`, for a function of a whole frame."""
+function _call_frame_udf(
+        udf::Ptr{Cvoid}, input::Ptr{polars_dataframe_t}, out::Ptr{Ptr{polars_dataframe_t}}
+    )::Ptr{polars_error_t}
+    return _returning_errors() do
+        result = _call_julia(udf, DataFrame(input))
+        result isa DataFrame || error("the function must return a DataFrame, got a $(typeof(result))")
+        unsafe_store!(out, polars_dataframe_clone(result))
+    end
+end
+
+function _call_julia(udf::Ptr{Cvoid}, arguments...)
+    EXITING[] && error("Julia is exiting")
+    return _nested() do
+        # The latest version of the function, in case it was redefined.
+        Base.invokelatest((unsafe_pointer_to_objref(udf)::UDF).f, arguments...)
+    end
+end
+
+"""Calls `f()`, and returns the error that it throws as one for Rust, or null."""
+function _returning_errors(f::F)::Ptr{polars_error_t} where {F}
+    return try
+        f()
         Ptr{polars_error_t}(C_NULL)
     catch err
         message = try
@@ -90,6 +111,32 @@ function _release_udf(udf::Ptr{Cvoid})::Cvoid
     @lock LIVE_UDFS_LOCK delete!(LIVE_UDFS, unsafe_pointer_to_objref(udf)::UDF)
     return nothing
 end
+
+"""
+    _give_to_rust(start, f, callback)
+
+`start(callback, release, user)`, which gives Rust these three pointers: `callback`, which calls `f` and is one of those below, what to
+call when `f` isn't needed anymore, and the `UDF` of `f`.
+"""
+function _give_to_rust(start::F, @nospecialize(f), callback::Ptr{Cvoid}) where {F}
+    udf = UDF(f)
+    # Not in a `const`, which would keep the addresses of another process when precompiled.
+    release = @cfunction(_release_udf, Cvoid, (Ptr{Cvoid},))
+    if ccall(:jl_generating_output, Cint, ()) == 1
+        # Precompiling a package never ends once a thread that Julia didn't start has run Julia code and
+        # lives on, as polars' threads do. With these, a query fails instead.
+        callback = release = C_NULL
+    else
+        @lock LIVE_UDFS_LOCK LIVE_UDFS[udf] = nothing
+    end
+    # From here on it is Rust that calls `release`, also if this fails.
+    return GC.@preserve udf start(callback, release, pointer_from_objref(udf))
+end
+_series_callback() = @cfunction(
+    _call_udf, Ptr{polars_error_t}, (Ptr{Cvoid}, Ptr{Ptr{polars_series_t}}, Csize_t, Ptr{Ptr{polars_series_t}})
+)
+_frame_callback() =
+    @cfunction(_call_frame_udf, Ptr{polars_error_t}, (Ptr{Cvoid}, Ptr{polars_dataframe_t}, Ptr{Ptr{polars_dataframe_t}}))
 
 """
     _result_ptr(result)
@@ -200,28 +247,14 @@ function _map_columns(
     # A column of `Millisecond`s is in microseconds, see `_wiretype`, also if `f` returns a `Series` in milliseconds.
     return_type !== nothing && nonmissingtype(return_type) === Dates.Millisecond && (f = _values_of_milliseconds ∘ f)
 
-    udf = UDF(f)
-    # Not in a `const`, which would keep the addresses of another process when precompiled.
-    call = @cfunction(
-        _call_udf, Ptr{polars_error_t},
-        (Ptr{Cvoid}, Ptr{Ptr{polars_series_t}}, Csize_t, Ptr{Ptr{polars_series_t}})
-    )
-    release = @cfunction(_release_udf, Cvoid, (Ptr{Cvoid},))
-    if ccall(:jl_generating_output, Cint, ()) == 1
-        # Precompiling a package never ends once a thread that Julia didn't start has run Julia code and
-        # lives on, as polars' threads do. With these, a query fails instead.
-        call = release = C_NULL
-    else
-        @lock LIVE_UDFS_LOCK LIVE_UDFS[udf] = nothing
-    end
-    # From here on it is Rust that calls `release`, also if this fails.
-    out = GC.@preserve exprs udf begin
-        polars_expr_map_columns(
-            expr_ptrs, length(expr_ptrs), call, release, pointer_from_objref(udf),
-            something(empty_result, C_NULL), elementwise, returns_scalar, expand
+    return _give_to_rust(f, _series_callback()) do call, release, user
+        GC.@preserve exprs Expr(
+            polars_expr_map_columns(
+                expr_ptrs, length(expr_ptrs), call, release, user,
+                something(empty_result, C_NULL), elementwise, returns_scalar, expand
+            )
         )
     end
-    return Expr(out)
 end
 
 # Bytes are one value, and not a number for each of them.
@@ -268,6 +301,199 @@ function fold(f, acc, exprs...; return_type::Union{_DType, Nothing} = nothing, r
 end
 
 export fold
+
+"""
+    Polars.reduce(f, exprs...; return_type=nothing, returns_scalar=false)::Polars.Expr
+
+Accumulate over multiple columns horizontally / row wise, starting with the first one: `f(f(column1, column2), column3)`, and so
+on. See [`fold`](@ref) for the arguments.
+
+Note: `reduce` without `Polars.` is the function of Julia. `reduce((a, b) -> a + b * 2, [col("x"), col("y")])` makes an expression
+of several, without calling Julia functions for the values.
+
+```julia
+df = DataFrame((; a = [1, 2, 3], b = [0, 1, 2]))
+select(df, Polars.reduce((acc, x) -> acc .+ x, col("*")) |> alias("sum"))
+```
+"""
+function reduce(f, exprs...; return_type::Union{_DType, Nothing} = nothing, returns_scalar::Bool = false)
+    isempty(exprs) && throw(ArgumentError("reduce needs at least one column"))
+    return _map_columns((columns...) -> foldl(f, columns), _expr_vector(exprs); return_type, returns_scalar, expand = true)
+end
+
+"""
+    cum_fold(f, acc, exprs...; include_init::Bool=false, returns_scalar=false)::Polars.Expr
+
+Cumulatively accumulate over multiple columns horizontally / row wise: what [`fold`](@ref) has after each column, as a
+[Struct](@ref expr-struct) with a field for each of them. With `include_init`, `acc` comes first.
+
+```julia
+df = DataFrame((; a = [1, 2, 3], b = [3, 4, 5], c = [5, 6, 7]))
+unnest(select(df, cum_fold((acc, x) -> acc .+ x, 1, col("*"))), "cum_fold")
+```
+"""
+function cum_fold(f, acc, exprs...; include_init::Bool = false, returns_scalar::Bool = false)
+    inputs = Expr[convert(Expr, acc); _expr_vector(exprs)]
+    cumulated(acc, columns...) = _accumulated(f, acc, columns, include_init)
+    return _map_columns(cumulated, inputs; returns_scalar, expand = true) |> alias("cum_fold")
+end
+
+"""
+    cum_reduce(f, exprs...; returns_scalar=false)::Polars.Expr
+
+Cumulatively accumulate over multiple columns horizontally / row wise, starting with the first one: what
+[`Polars.reduce`](@ref) has after each column, as a [Struct](@ref expr-struct) with a field for each of them.
+
+```julia
+df = DataFrame((; a = [1, 2, 3], b = [3, 4, 5], c = [5, 6, 7]))
+unnest(select(df, cum_reduce((acc, x) -> acc .+ x, col("*"))), "cum_reduce")
+```
+"""
+function cum_reduce(f, exprs...; returns_scalar::Bool = false)
+    isempty(exprs) && throw(ArgumentError("cum_reduce needs at least one column"))
+    cumulated(first, columns...) = _accumulated(f, first, columns, true)
+    return _map_columns(cumulated, _expr_vector(exprs); returns_scalar, expand = true) |> alias("cum_reduce")
+end
+
+"""A `Series` of structs with each step of `foldl(f, columns; init)`, named after the columns."""
+function _accumulated(f, init::Series, columns, include_init::Bool)
+    steps = Pair{String, Any}[]
+    include_init && push!(steps, name(init) => init)
+    acc = init
+    for column in columns
+        acc = f(acc, column)
+        push!(steps, name(column) => acc)
+    end
+    return to_struct(DataFrame(steps...))
+end
+
+export cum_fold, cum_reduce
+
+"""
+    rolling_map(f, expr, window_size::Integer; weights=nothing, min_samples::Integer=window_size,
+                center::Bool=false, return_type=nothing)::Polars.Expr
+
+Compute a custom rolling window function. `f` gets the values of each window as a [`Series`](@ref) and returns a single value.
+See [`rolling_mean`](@ref) for the meaning of `window_size`, `weights`, `min_samples`, and `center`.
+
+`rolling_map(f, window_size; kwargs...)` returns a function of the expression, for use with `|>`.
+
+- `return_type`: a Julia type such as `Float64`. If you leave it out, it is that of the values that `f` returns.
+
+Note: this is slow, as `f` is called for each row. Use [`rolling_mean`](@ref), [`rolling_sum`](@ref) and the like where
+they do the same, or `rolling_sum(expr, n) / ...` and other expressions of them. See also the notes of [`map_batches`](@ref).
+
+```julia
+with_columns(df, col("x") |> rolling_map(w -> maximum(w) - minimum(w), 3) |> alias("range"))
+```
+"""
+function rolling_map(
+        f, expr, window_size::Integer; weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        min_samples::Integer = window_size, center::Bool = false, return_type::Union{_DType, Nothing} = nothing
+    )
+    window_size > 0 || throw(ArgumentError("the size of the window has to be positive, got $window_size"))
+    weights === nothing || length(weights) == window_size ||
+        throw(ArgumentError("`weights` needs a number for each of the $window_size rows of the window, but has $(length(weights))"))
+    on_column(series) = _rolling_map(f, series, window_size, weights, min_samples, center)
+    return map_batches(on_column, expr; return_type)
+end
+rolling_map(f, window_size::Integer; options...) = expr -> rolling_map(f, expr, window_size; options...)
+rolling_map(expr::ExprLike, f::Base.Callable, window_size::Integer; options...) = rolling_map(f, expr, window_size; options...)
+
+function _rolling_map(f, series::Series, window_size, weights, min_samples, center)
+    n = length(series)
+    # How many rows of a window come after its own.
+    after = center ? (window_size + 1) ÷ 2 - 1 : 0
+    values = cumsum(Int[!ismissing(x) for x in series])
+    weighted = weights === nothing ? nothing : collect(series)
+    results = map(1:n) do row
+        first_row, last_row = max(row + after - window_size + 1, 1), min(row + after, n)
+        valid = values[last_row] - (first_row == 1 ? 0 : values[first_row - 1])
+        valid < min_samples && return missing
+        weighted === nothing && return f(series[first_row:last_row])
+        # The first weights belong to rows before the first one.
+        skipped = first_row - (row + after - window_size + 1)
+        return f(Series(name(series), weighted[first_row:last_row] .* view(weights, (1:(last_row - first_row + 1)) .+ skipped)))
+    end
+    all(ismissing, results) || return results
+    # So that the type is known also if no window has enough values, as when polars calls this on made-up data.
+    T = typeof(f(weighted === nothing ? series : Series(name(series), weighted .* 1.0)))
+    return Vector{Union{Missing, T}}(missing, n)
+end
+
+export rolling_map
+
+"""
+    inspect(expr::Polars.Expr, text="{}"; io::IO=stdout)::Polars.Expr
+    inspect(lf::LazyFrame, text="{}"; io::IO=stdout)::LazyFrame
+
+Print the value that this expression evaluates to and pass on the value, or the rows of a query at this point. `{}` in `text` stands
+for the value.
+
+Note: a query is optimized as without this, so that it can print fewer rows and columns, if the steps after it need no more.
+
+`inspect(text="{}"; io)` returns a function of the expression or the query, for use with `|>`.
+
+```julia
+select(df, col("x") |> cum_sum |> inspect("the sums: {}") |> alias("y"))
+```
+"""
+function inspect(expr::ExprLike, text::AbstractString = "{}"; io::IO = stdout)
+    show_it(series) = (_print_value(io, text, series); series)
+    return _give_to_rust(show_it, _series_callback()) do call, release, user
+        Expr(polars_expr_inspect(expr, call, release, user))
+    end
+end
+inspect(lf::LazyFrame, text::AbstractString = "{}"; io::IO = stdout) =
+    map_batches(df -> (_print_value(io, text, df); df), lf; predicate_pushdown = true, projection_pushdown = true)
+inspect(text::AbstractString = "{}"; options...) = x -> inspect(x, text; options...)
+
+function _print_value(io::IO, text, value)
+    shown = sprint(show, MIME("text/plain"), value; context = :limit => true)
+    # At once, as several threads can do this.
+    return print(io, replace(text, "{}" => shown) * "\n")
+end
+
+export inspect
+
+"""
+    map_name(f, expr)::Polars.Expr
+
+Define an alias by mapping a function over the original root column name: `f` gets it as a `String` and returns the new one. This is
+`name.map` of polars.
+
+`map_name(f)` returns a function of the expression, for use with `|>`.
+
+```julia
+select(df, col("*") |> map_name(name -> replace(name, "_" => "-")))
+```
+"""
+map_name(f, expr::ExprLike) = _map_name(f, expr, false)
+map_name(f) = Base.Fix1(map_name, f)
+map_name(expr::ExprLike, f::Base.Callable) = map_name(f, expr)
+
+"""
+    map_fields(f, expr)::Polars.Expr
+
+Rename fields of a struct by mapping a function over the field name(s). See [`map_name`](@ref) for the arguments. This is
+`name.map_fields` of polars.
+
+```julia
+select(df, col("person") |> map_fields(uppercase))
+```
+"""
+map_fields(f, expr::ExprLike) = _map_name(f, expr, true)
+map_fields(f) = Base.Fix1(map_fields, f)
+map_fields(expr::ExprLike, f::Base.Callable) = map_fields(f, expr)
+
+function _map_name(f, expr, fields::Bool)
+    renamed(name) = Series("name", String[String(f(only(name)))])
+    return _give_to_rust(renamed, _series_callback()) do call, release, user
+        Expr(polars_expr_name_map(expr, fields, call, release, user))
+    end
+end
+
+export map_name, map_fields
 
 """
     map_elements(f, expr; return_type=nothing, skip_nulls=true)::Polars.Expr
@@ -329,7 +555,7 @@ function _map_series(f, series, ::Nothing, skip_nulls)
     isempty(series) && return Missing[]
     blocks = [_map_values(f, collect(series[rows]), skip_nulls) for rows in _blocks(series)]
     # The type of a block depends on what `f` returned there. This is the type of all results together.
-    return allequal(eltype.(blocks)) ? reduce(vcat, blocks) : [value for block in blocks for value in block]
+    return allequal(eltype.(blocks)) ? Base.reduce(vcat, blocks) : [value for block in blocks for value in block]
 end
 
 _map_series(f, series, type::Datetime, skip_nulls) =
@@ -363,3 +589,38 @@ function _map_value(f::F, value, skip_nulls) where {F}
 end
 
 export map_elements
+
+"""
+    map_batches(f, lf::LazyFrame; schema=nothing, validate_output_schema::Bool=true, predicate_pushdown::Bool=false,
+                projection_pushdown::Bool=false, slice_pushdown::Bool=false)::LazyFrame
+
+Apply a function/closure on the whole frame once the logical plan gets executed. `f` gets a [`DataFrame`](@ref) and returns
+another one.
+
+- `schema`: the names and types of the columns that `f` returns, as for [`DataFrame`](@ref): `["a" => Int64, "b" => String]`.
+  Without it, they have to be the columns of `lf`.
+- `validate_output_schema`: whether it is an error if `f` returns other columns than that.
+- `predicate_pushdown`, `projection_pushdown`, `slice_pushdown`: whether polars may filter the rows, select the columns or take the
+  first rows before it calls `f`. The result is only right if `f` doesn't need what these leave out.
+
+Note: `f` gets all the rows at once, so they have to fit into memory. See also the notes of `map_batches(f, expr)`.
+
+```julia
+map_batches(lazy(df); schema = ["n" => Int64]) do df
+    DataFrame((; n = [size(df, 1)]))
+end
+```
+"""
+function map_batches(
+        f, lf::LazyFrame; schema = nothing, validate_output_schema::Bool = true, predicate_pushdown::Bool = false,
+        projection_pushdown::Bool = false, slice_pushdown::Bool = false
+    )
+    schema = something(_schema_frame(schema, "schema"), C_NULL)
+    return _give_to_rust(f, _frame_callback()) do call, release, user
+        out = polars_lazy_frame_map_batches(
+            lf, call, release, user, schema, validate_output_schema, predicate_pushdown, projection_pushdown, slice_pushdown
+        )
+        LazyFrame(out)
+    end
+end
+map_batches(lf::LazyFrame, f::Base.Callable; options...) = map_batches(f, lf; options...)

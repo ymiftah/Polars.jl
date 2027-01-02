@@ -20,6 +20,32 @@ module Structs
     @wrap_expr_method field_by_index(expr::Expr, index::Integer) polars_expr_struct_field_by_index curried = true
 
     """
+        field(expr::Polars.Expr, names...)::Polars.Expr
+        field(names...)::Base.Callable
+
+    Retrieve one or multiple struct fields, each as a new column, in the order that they have in the struct. A name that starts with `^` and ends with `\$` is a regular
+    expression, and `"*"` is all of the fields.
+
+    ```julia
+    select(df, col("address") |> Structs.field("street", "city"))
+    ```
+    """
+    field(expr::ExprLike, name::ColId, names::ColId...) = field(expr, ColId[name, names...])
+    function field(expr::ExprLike, names::AbstractVector{<:ColId})
+        isempty(names) && throw(ArgumentError("field needs the name of a field"))
+        return Expr(API.polars_expr_struct_field_by_names(expr, _names(names)...))
+    end
+    field(name::ColId, names::ColId...) = expr -> field(expr, name, names...)
+    field(names::AbstractVector{<:ColId}) = expr -> field(expr, names)
+
+    """
+        unnest(expr::Polars.Expr)::Polars.Expr
+
+    Expand the struct into its individual fields: a column for each of them. This is `field(expr, "*")`.
+    """
+    unnest(expr::ExprLike) = field(expr, ["*"])
+
+    """
         rename_fields(expr::Polars.Expr, new_names::Vector{String})::Polars.Expr
         rename_fields(new_names::Vector{String})::Base.Fix2{typeof(rename_fields), Vector{String}}
 
@@ -33,13 +59,12 @@ module Structs
         with_fields(expr::Polars.Expr, fields::Polars.Expr...; named_fields...)::Polars.Expr
         with_fields(; named_fields...)::Base.Callable
 
-    Adds or overwrites fields of the struct in `expr` with each (aliased) expression in `fields`
-    (referencing existing fields via `field_by_name`/`field_by_index` on the struct itself), leaving
-    any other fields untouched. If an entry's alias matches an existing field name, that field is
+    Adds or overwrites fields of the struct in `expr` with each (aliased) expression in `fields`, leaving
+    any other fields untouched. In `fields`, [`Polars.field`](@ref) is a field of the struct. If an entry's alias matches an existing field name, that field is
     overwritten in place (count/order unchanged); an alias with no matching field is appended as a
     new field instead.
 
-    A keyword gives its name to a field: `x |> with_fields(; double = (x |> field_by_name("a")) * 2)`.
+    A keyword gives its name to a field: `x |> Structs.with_fields(; double = Polars.field("a") * 2)`.
 
     Note: with `|>`, there are only keywords. What comes first in `with_fields(x, y)` is the struct.
     """
@@ -56,7 +81,7 @@ module Structs
     """
     @wrap_expr_method json_encode(expr::Expr) polars_expr_struct_json_encode
 
-    export field_by_name, field_by_index, rename_fields, with_fields, json_encode
+    export field, field_by_name, field_by_index, rename_fields, with_fields, json_encode
 
 end # module Structs
 

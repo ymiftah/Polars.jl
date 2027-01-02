@@ -1,3 +1,5 @@
+use polars::chunked_array::cast::CastOptions;
+
 use super::*;
 
 try_expr_fn!(polars_expr_cast(expr: Expr, dtype: polars_value_type_t) => {
@@ -16,6 +18,13 @@ try_expr_fn!(
     polars_expr_strict_cast(expr: Expr, dtype: polars_value_type_t) => {
         let dtype = dtype.to_dtype()?;
         expr.strict_cast(dtype)
+    }
+);
+
+try_expr_fn!(
+    /// A cast between numbers that wraps around, as `%` does in Julia, where `polars_expr_cast` gives a null.
+    polars_expr_cast_wrapping(expr: Expr, dtype: polars_value_type_t) => {
+        expr.cast_with_options(dtype.to_dtype()?, CastOptions::Overflowing)
     }
 );
 

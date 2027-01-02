@@ -127,7 +127,7 @@ Base.filter(df::Union{DataFrame, LazyFrame}, first, second, rest...) = filter(df
 function _all_of(exprs; name = "filter")
     isempty(exprs) && throw(ArgumentError("$name needs at least one expression"))
     foreach(expr -> _check_not_mask(expr; name), exprs)
-    return reduce(&, _expr_vector(exprs))
+    return Base.reduce(&, _expr_vector(exprs))
 end
 
 """A condition that is a value or a mask, not an expression, would end as a `MethodError` for a `Bool`."""

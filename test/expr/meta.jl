@@ -152,3 +152,21 @@ end
     @test startswith(repr(Selectors.numeric()), "Selector: cs.numeric()")
     @test contains(repr(col("a") |> map_batches(identity)), "col(\"a\")")
 end
+
+@testset "Meta: comparisons, parts and kinds of expressions" begin
+    a, b = col("a"), col("b")
+    @test Polars.Meta.eq(a + 1, col("a") + 1) && !Polars.Meta.eq(a, b)
+    @test Polars.Meta.ne(a, b) && !Polars.Meta.ne(a, a)
+    @test map(string, Polars.Meta.pop(a + (b |> sum))) == [string(b |> sum), string(a)]
+    @test Polars.Meta.pop(a) == []
+    @test Polars.Meta.is_regex_projection(col("^a\$")) && !Polars.Meta.is_regex_projection(a)
+    @test Polars.Meta.is_column_selection(a) && Polars.Meta.is_column_selection(Selectors.numeric())
+    @test !Polars.Meta.is_column_selection(a |> alias("b")) && Polars.Meta.is_column_selection(a |> alias("b"); allow_aliasing = true)
+    @test !Polars.Meta.is_column_selection(a + 1)
+    df = DataFrame((; a = [1], b = ["x"]))
+    @test names(select(df, Polars.Meta.as_selector(a) | Selectors.string())) == ["a", "b"]
+    @test_throws PolarsError Polars.Meta.as_selector(a + 1)
+    @test Selectors.is_selector(Selectors.all()) && !Selectors.is_selector(a)
+    @test Selectors.expand_selector(df, Selectors.numeric()) == ["a"]
+    @test Selectors.expand_selector(lazy(df), Selectors.string()) == ["b"]
+end

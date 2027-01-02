@@ -1055,3 +1055,19 @@ end
     @test isequal(string.(collect(out)), ["40.12", "3420.13", "-0.56", "missing", "missing", "1000.00"])
     @test_throws PolarsError select(df, Strings.to_decimal(col("s"); scale = 39))
 end
+
+@testset "Strings: patterns and literal text" begin
+    df = DataFrame((; t = ["b1", "Aé-2", missing]))
+    f(expr) = values_of(df, expr)
+    @test isequal(f(col("t") |> Strings.split("[0-9é]"; literal = false)), [["b", ""], ["A", "-", ""], missing])
+    @test isequal(f(col("t") |> Strings.split("[0-9é]"; literal = false, inclusive = true)), [["b1"], ["Aé", "-2"], missing])
+    @test_throws PolarsError f(col("t") |> Strings.split("[0-"; literal = false))
+    @test isequal(f(col("t") |> Strings.split("[0-"; literal = false, strict = false)), [missing, missing, missing])
+    @test isequal(f(col("t") |> Strings.split_exact("-", 1; inclusive = true))[2], (field_0 = "Aé-", field_1 = "2"))
+    @test isequal(f(col("t") |> Strings.find("[0-9]")), [1, 4, missing])
+    @test isequal(f(col("t") |> Strings.find("[0-9]"; literal = true)), [missing, missing, missing])
+    @test isequal(f(col("t") |> Strings.find("-"; literal = true)), [missing, 3, missing])
+    @test isequal(f(col("t") |> Strings.find("[0-"; strict = false)), [missing, missing, missing])
+    text = "a.b*c[1]\$#&-~ x\\+?(){}^|"
+    @test values_of(DataFrame((; t = [text])), col("t") |> Strings.contains("^" * escape_regex(text) * "\$")) == [true]
+end

@@ -167,3 +167,11 @@ end
         @test_throws PolarsError select(DataFrame((; a = [v])), cast_categorical(col("a")))
     end
 end
+
+@testset "cast: wrap_numerical" begin
+    df = DataFrame((; i = [100, 300, -1, missing], f = [1.5, 300.0, -1.0, missing]))
+    @test isequal(values_of(df, col("i") |> cast(Int8; wrap_numerical = true)), [100, 44, -1, missing])
+    @test isequal(values_of(df, col("i") |> cast(UInt8; wrap_numerical = true)), [100, 44, 255, missing])
+    @test isequal(values_of(df, col("i") |> cast(Float32; wrap_numerical = true)), [100, 300, -1, missing])
+    @test isequal(values_of(df, col("i") |> cast(String; wrap_numerical = true)), ["100", "300", "-1", missing]) # does nothing here
+end

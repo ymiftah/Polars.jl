@@ -50,7 +50,7 @@ function lazy(df::DataFrame)
 end
 
 """
-    collect(lf::LazyFrame; engine=:default)::DataFrame
+    collect(lf::LazyFrame; engine=:default, optimizations=nothing)::DataFrame
 
 Execute all the lazy operations and collect them into a [`DataFrame`](@ref). The query is
 optimized prior to execution.
@@ -64,9 +64,11 @@ the rows in another order, and a few operations give another result: see the lim
 documentation. Setting the environment variable
 `POLARS_FORCE_STREAMING` to `1` makes every query use the streaming engine, including the eager
 `DataFrame` operations and those that ask for `:in_memory`.
+
+`optimizations` is a [`QueryOptFlags`](@ref), which can turn off some of the optimizations.
 """
-function Base.collect(df::LazyFrame; engine::OptionName = :default)
-    return _collect(df, Symbol(engine), _can_wait_as_task())
+function Base.collect(df::LazyFrame; engine::OptionName = :default, optimizations = nothing)
+    return _collect(_optimized(df, optimizations), Symbol(engine), _can_wait_as_task())
 end
 
 """
@@ -90,27 +92,31 @@ function _collect(lf::LazyFrame, engine::Symbol, waiting::Bool)
 end
 
 """
-    collect_all(lazy_frames::AbstractVector{LazyFrame}; engine::Symbol=:default)::Vector{DataFrame}
+    collect_all(lazy_frames::AbstractVector{LazyFrame}; engine::Symbol=:default, optimizations=nothing)::Vector{DataFrame}
 
 Collect multiple `LazyFrame`s at the same time.
 
 This can run all the computation graphs in parallel or combined. Common Subplan Elimination is applied
 on the combined plan, meaning that diverging queries will run only once.
 
-`engine` is that of [`collect`](@ref). The frames come back in the order of `lazy_frames`.
-
+`engine` and `optimizations` are those of [`collect`](@ref). The frames come back in the order of `lazy_frames`.
 """
-function collect_all(lazy_frames::AbstractVector; engine::OptionName = :default)
-    frames = LazyFrame[]
-    for frame in lazy_frames
-        frame isa LazyFrame || throw(ArgumentError("collect_all takes LazyFrames, got a $(typeof(frame)): use `lazy(df)`"))
-        push!(frames, frame)
-    end
+function collect_all(lazy_frames::AbstractVector; engine::OptionName = :default, optimizations = nothing)
+    frames = _lazy_frames("collect_all", lazy_frames, optimizations)
     array = _can_wait_as_task() ? _collect_waiting(frames, Symbol(engine)) :
         polars_lazy_frame_collect_all(frames, length(frames), engine)
     result = _take_frames(array, length(frames))
     _collect_garbage_if_memory_grew()
     return result
+end
+
+function _lazy_frames(f, lazy_frames, optimizations)
+    frames = LazyFrame[]
+    for frame in lazy_frames
+        frame isa LazyFrame || throw(ArgumentError("$f takes LazyFrames, got a $(typeof(frame)): use `lazy(df)`"))
+        push!(frames, _optimized(frame, optimizations))
+    end
+    return frames
 end
 
 """The `n` frames of an array that Rust made, which is freed."""
@@ -166,14 +172,20 @@ _column_names(df::LazyFrame) = first(_names_and_types(df))
 _names_and_types(df::LazyFrame) = load_dataframe_schema(polars_lazy_frame_collect_schema(df))
 
 """
-    explain(df::LazyFrame; optimized::Bool=true)::String
+    explain(df::LazyFrame; format::Symbol=:plain, optimized::Bool=true, optimizations=nothing)::String
 
 Return a `String` describing `df`'s logical plan. If `optimized` is `true` (the default), explains
 the optimized plan — after predicate/projection pushdown and the other optimizer passes. If
 `optimized` is `false`, explains the naive, un-optimized plan.
+
+`format` is `:plain`, or `:tree` for a drawing of the plan. `optimizations` is a [`QueryOptFlags`](@ref), which can turn off some of
+the optimizations.
 """
-function explain(df::LazyFrame; optimized::Bool = true)
-    return String(_written_bytes((user, callback) -> API.polars_lazy_frame_explain(df, optimized, user, callback)))
+function explain(df::LazyFrame; format::OptionName = :plain, optimized::Bool = true, optimizations = nothing)
+    Symbol(format) in (:plain, :tree) || throw(ArgumentError("`format` must be :plain or :tree, got $(repr(format))"))
+    df = _optimized(df, optimizations)
+    f = Symbol(format) === :tree ? API.polars_lazy_frame_explain_tree : API.polars_lazy_frame_explain
+    return String(_written_bytes((user, callback) -> f(df, optimized, user, callback)))
 end
 
 """

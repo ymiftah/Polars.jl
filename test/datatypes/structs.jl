@@ -223,3 +223,14 @@ end
 
 # py-polars: operations/namespaces/test_struct.py::test_prefix_suffix_fields
 # is covered by the "prefix_fields / suffix_fields" testset above.
+
+@testset "Structs: several fields, and fields in with_fields" begin
+    df = DataFrame((; s = [(x = 1, y = "a"), (x = missing, y = "b")]))
+    @test names(select(df, col("s") |> Structs.field("y", "x"))) == ["x", "y"]
+    @test names(select(df, col("s") |> Structs.field("*"))) == ["x", "y"]
+    @test names(select(df, col("s") |> Structs.field("^x.*\$"))) == ["x"]
+    @test same_frame(select(df, col("s") |> Structs.unnest), unnest(df, "s"))
+    @test_throws PolarsError select(df, col("s") |> Structs.field("nope"))
+    @test isequal(values_of(df, col("s") |> Structs.with_fields(; z = field("x") + 1)), [(x = 1, y = "a", z = 2), (x = missing, y = "b", z = missing)])
+    @test_throws PolarsError select(df, field("x"))
+end

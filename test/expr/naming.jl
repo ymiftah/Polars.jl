@@ -38,3 +38,16 @@ end
     @test schema(r) ==
         ["ColX" => Int32, "ColY" => String, "#ColX" => Int32, "#ColY" => String, "ColX!!" => Int32, "ColY!!" => String]
 end
+
+# py-polars: operations/namespaces/test_name.py
+@testset "map_name, replace_name, map_fields" begin
+    df = DataFrame((; aa = [1], ab = [2], s = [(x = 1, y = 2)]))
+    f(expr) = names(select(df, expr))
+    @test f(col("aa", "ab") |> map_name(uppercase)) == ["AA", "AB"]
+    @test f(col("aa") + col("ab") |> alias("z") |> map_name(c -> c * "!")) == ["z!"]
+    @test_throws "no luck" f(col("aa") |> map_name(c -> error("no luck")))
+    @test f(col("aa", "ab") |> replace_name("^(.)", "\${1}_")) == ["a_a", "a_b"]
+    @test f(col("aa") |> replace_name(".", "x"; literal = true)) == ["aa"]
+    @test f(col("aa") |> replace_name("a", "x"; literal = true)) == ["xx"]
+    @test names(unnest(select(df, col("s") |> map_fields(uppercase)), "s")) == ["X", "Y"]
+end

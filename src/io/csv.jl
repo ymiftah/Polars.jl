@@ -280,7 +280,7 @@ end
 function _in_order_of_file(lf::LazyFrame, columns)
     all(column -> column isa Union{Integer, ColId}, columns) && !isempty(columns) || return _only_columns(lf, columns)
     selectors = [column isa Integer ? Selectors.by_index(column) : Selectors._selector(column) for column in columns]
-    return select(lf, reduce(|, selectors))
+    return select(lf, Base.reduce(|, selectors))
 end
 
 """
@@ -296,7 +296,10 @@ end
               time_format::Union{Nothing,AbstractString}=nothing,
               datetime_format::Union{Nothing,AbstractString}=nothing,
               float_precision::Union{Nothing,Integer}=nothing,
-              decimal_comma::Bool=false)
+              float_scientific::Union{Nothing,Bool}=nothing,
+              decimal_comma::Bool=false,
+              compression::Symbol=:uncompressed,
+              compression_level::Union{Nothing,Integer}=nothing)
     write_csv(path::AbstractString, df::DataFrame; kwargs...)
 
 Writes a dataframe to a CSV file, or to an `IO`. The frame can also come first, as in `write_csv(df, path)`.
@@ -310,9 +313,13 @@ Writes a dataframe to a CSV file, or to an `IO`. The frame can also come first, 
 - `date_format`/`time_format`/`datetime_format`: `chrono`-style format strings for those dtypes
   (default: `chrono`'s own default formatting).
 - `float_precision`: number of digits after the decimal point for floats.
+- `float_scientific`: whether to always (`true`) or never (`false`) write floats in scientific notation, as in `1.5e0`.
+  Without it, only very large and very small ones are.
 - `decimal_comma`: use a comma as the decimal separator instead of a period.
+- `compression`: one of `:uncompressed` (default), `:gzip`, `:zstd`. `compression_level` tunes the
+  chosen algorithm (gzip/zstd only).
 
-The `path::AbstractString` method is the same as [`sink_csv`](@ref), and has all of its keywords (including `compression`,
+The `path::AbstractString` method is the same as [`sink_csv`](@ref), and has all of its keywords (including
 `storage_options` and `mkdir`). The path can also be one in cloud storage, like `"s3://bucket/out.csv"`.
 """
 function write_csv(
@@ -328,8 +335,18 @@ function write_csv(
         time_format::Union{Nothing, AbstractString} = nothing,
         datetime_format::Union{Nothing, AbstractString} = nothing,
         float_precision::Union{Nothing, Integer} = nothing,
-        decimal_comma::Bool = false
+        float_scientific::Union{Nothing, Bool} = nothing,
+        decimal_comma::Bool = false,
+        compression::OptionName = :uncompressed,
+        compression_level::Union{Nothing, Integer} = nothing
     )
+    if float_scientific !== nothing || Symbol(compression) !== :uncompressed || compression_level !== nothing
+        return _sink_to_io(
+            sink_csv, io, df; include_header, include_bom, separator, quote_char, null_value, line_terminator, quote_style,
+            date_format, time_format, datetime_format, float_precision, float_scientific, decimal_comma, compression,
+            compression_level
+        )
+    end
     return _write_through(io) do user, callback
         polars_dataframe_write_csv(
             df, user, callback, include_header, include_bom, _csv_byte(separator, :separator),
@@ -343,23 +360,21 @@ write_csv(path::AbstractString, df::DataFrame; kwargs...) = _write_file(write_cs
 write_csv(df::DataFrame, target::Union{IO, AbstractString}; options...) = write_csv(target, df; options...) # as in Python
 
 """
-    sink_csv(lf::LazyFrame, path::AbstractString; kwargs..., compression::Symbol=:uncompressed,
-             compression_level::Union{Nothing,Integer}=nothing, mkdir::Bool=false,
-             maintain_order::Bool=true)
+    sink_csv(lf::LazyFrame, path::AbstractString; kwargs..., mkdir::Bool=false, maintain_order::Bool=true,
+             storage_options=nothing, optimizations=nothing)
     sink_csv(df::DataFrame, path::AbstractString; kwargs...)
 
 Executes the query and writes the result directly to a CSV file via the streaming engine, without
 materializing the full result in memory.
 
-Accepts the same formatting keywords as [`write_csv`](@ref), plus:
-- `compression`: one of `:uncompressed` (default), `:gzip`, `:zstd`. `compression_level` tunes the
-  chosen algorithm (gzip/zstd only).
+Accepts the same keywords as [`write_csv`](@ref) to an `IO`, plus:
 - `mkdir`: create missing parent directories (default `false`).
 - `maintain_order`: preserve row order through the streaming pipeline (default `true`).
 - `storage_options`: a `Dict` of cloud object-store configuration keys/values (e.g.
   `"aws_access_key_id"`, `"aws_endpoint_url"`, `"aws_region"`) for accessing cloud paths
   (`s3://`, `gs://`, `az://`, ...). Omitting it (`nothing`, the default) falls back to the
   provider's standard environment variables / config files (e.g. `~/.aws/credentials`).
+- `optimizations`: a [`QueryOptFlags`](@ref) with the optimizations of the query.
 
 Note: a file that already exists at `path` is replaced only once the query has succeeded, so it can
 also be one that the query reads.
@@ -378,16 +393,18 @@ function sink_csv(
         time_format::Union{Nothing, AbstractString} = nothing,
         datetime_format::Union{Nothing, AbstractString} = nothing,
         float_precision::Union{Nothing, Integer} = nothing,
+        float_scientific::Union{Nothing, Bool} = nothing,
         decimal_comma::Bool = false,
         compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         mkdir::Bool = false,
         maintain_order::Bool = true,
-        storage_options::StorageOptions = nothing
+        storage_options::StorageOptions = nothing,
+        optimizations::Union{Nothing, QueryOptFlags} = nothing
     )
-    return _sink_file(path, storage_options) do path, cloud_options
+    return _sink_file(path, storage_options; float_scientific) do path, cloud_options
         polars_lazy_frame_sink_csv(
-            lf, _str(path)..., include_header, include_bom, _csv_byte(separator, :separator),
+            _optimized(lf, optimizations), _str(path)..., include_header, include_bom, _csv_byte(separator, :separator),
             _csv_byte(quote_char, :quote_char), _str(null_value)..., _str(line_terminator)..., quote_style,
             _str(date_format)..., _str(time_format)..., _str(datetime_format)..., Nullable(float_precision),
             decimal_comma, compression, Nullable(compression_level), mkdir, maintain_order, cloud_options
@@ -422,15 +439,17 @@ function sink_csv(
         time_format::Union{Nothing, AbstractString} = nothing,
         datetime_format::Union{Nothing, AbstractString} = nothing,
         float_precision::Union{Nothing, Integer} = nothing,
+        float_scientific::Union{Nothing, Bool} = nothing,
         decimal_comma::Bool = false,
         compression::OptionName = :uncompressed,
         compression_level::Union{Nothing, Integer} = nothing,
         maintain_order::Bool = true,
-        storage_options::StorageOptions = nothing
+        storage_options::StorageOptions = nothing,
+        optimizations::Union{Nothing, QueryOptFlags} = nothing
     )
-    return _sink_partitions(target, storage_options) do partitions, cloud_options
+    return _sink_partitions(target, storage_options; float_scientific) do partitions, cloud_options
         polars_lazy_frame_sink_csv_partitioned(
-            lf, partitions..., include_header, include_bom, _csv_byte(separator, :separator),
+            _optimized(lf, optimizations), partitions..., include_header, include_bom, _csv_byte(separator, :separator),
             _csv_byte(quote_char, :quote_char), _str(null_value)..., _str(line_terminator)..., quote_style,
             _str(date_format)..., _str(time_format)..., _str(datetime_format)..., Nullable(float_precision),
             decimal_comma, compression, Nullable(compression_level), maintain_order, cloud_options

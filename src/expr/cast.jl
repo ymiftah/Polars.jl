@@ -51,7 +51,8 @@ end
 
 """
     cast(expr::Polars.Expr, dtype::Type; time_unit::Symbol=:us,
-         time_zone::Union{Nothing,AbstractString}=nothing, strict::Bool=true)::Polars.Expr
+         time_zone::Union{Nothing,AbstractString}=nothing, strict::Bool=true,
+         wrap_numerical::Bool=false)::Polars.Expr
     cast(dtype::Type; kwargs...)::Base.Callable
 
 Casts the series represented by the expression to the provided `dtype`.
@@ -72,12 +73,19 @@ of them:
 
 `strict`: if `true` (default), a value that can't be cast, such as `300` to `UInt8` or `"x"` to `Int64`,
 raises a `PolarsError` when the query is run. If `false`, it becomes `missing`.
+
+`wrap_numerical`: if `true`, an integer that is out of the range of an integer `dtype` wraps around, as with `%` in
+Julia: `300` becomes `44` as a `UInt8`.
 """
 function cast(
         expr, dtype;
         time_unit::OptionName = :us, time_zone::Union{Nothing, AbstractString} = nothing,
-        strict::Bool = true
+        strict::Bool = true, wrap_numerical::Bool = false
     )
+    if wrap_numerical && dtype isa Type && nonmissingtype(dtype) <: Union{Base.BitInteger, Float16, Float32, Float64}
+        nonmissingtype(dtype) <: Union{Int128, UInt128} && throw(ArgumentError("`wrap_numerical` is for integers of up to 64 bits"))
+        return Expr(API.polars_expr_cast_wrapping(expr, _plain_value_type_code(nonmissingtype(dtype))))
+    end
     if dtype isa Datetime
         return cast_datetime(expr; dtype.time_unit, dtype.time_zone, strict)
     elseif dtype == DateTime
@@ -281,7 +289,7 @@ function _fractions(column::Expr, @nospecialize(own), @nospecialize(target))
     elseif own <: AbstractVector && target <: AbstractVector
         return _fractions(explode(column), eltype(own), eltype(target))
     elseif own <: NamedTuple && target <: NamedTuple
-        return reduce(
+        return Base.reduce(
             vcat, (
                 _fractions(Structs.field_by_name(column, String(field)), fieldtype(own, field), fieldtype(target, field))
                     for field in fieldnames(own) if hasfield(target, field)

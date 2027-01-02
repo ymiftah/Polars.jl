@@ -4,7 +4,7 @@
 
 const _NAMESPACES = (
     str = "Strings", dt = "Dt", list = "Lists", var"struct" = "Structs", meta = "Polars.Meta", name = nothing,
-    arr = "Arrays", cat = "Categoricals", bin = nothing,
+    arr = "Arrays", cat = "Categoricals", bin = "Binaries",
 )
 
 const _FRAME_PROPERTIES = (
@@ -14,22 +14,22 @@ const _FRAME_PROPERTIES = (
 
 # What to write for the methods of Python that have no function of their name here.
 const _INSTEAD = (
-    pipe = "`f(x)` or `x |> f`, for a function `f`",
+    pipe = "`f(x)` or `x |> f`, for a function `f`", pipe_with_schema = "`f(lf, collect_schema(lf))`",
     eq = "`a == b`", ne = "`a != b`", lt = "`a < b`", le = "`a <= b`", gt = "`a > b`", ge = "`a >= b`",
     and_ = "`a & b`", or_ = "`a | b`", not_ = "`~a`", neg = "`-a`", truediv = "`a / b`", floordiv = "`fld(a, b)`",
-    is_not_nan = "`~is_nan(expr)`", product = "`prod(expr)`", where = "`filter(expr, condition)`", append = "`concat([a, b])`",
+    is_not_nan = "`~is_nan(expr)`", product = "`prod(expr)`", where = "`filter(expr, condition)`",
     map_rows = "`select(df, as_struct(col(\"*\")) |> map_elements(f))`", map_columns = "`with_columns(df, col(\"a\") |> map_batches(f))`",
-    melt = "`unpivot(df, columns; index)`", with_row_count = "`with_row_index(df)`", equals = "`a == b`",
-    is_empty = "`size(df, 1) == 0`, or `isempty(series)`", clear = "`head(df, 0)`", extend = "`concat([a, b])`",
-    insert_column = "`with_columns(df, column)`, and `select` for the order of the columns", replace_column = "`with_columns(df, column)`",
+    melt = "`unpivot(df, columns; index)`", with_row_count = "`with_row_index(df)`", extend = "`append(a, b)` or `concat([a, b])`",
     drop_in_place = "`drop(df, name)`", get_columns = "`[df[name] for name in names(df)]`", iter_columns = "`[df[name] for name in names(df)]`",
-    get_column_index = "`findfirst(==(name), names(df))`", to_series = "`df[1]` or `df[name]`", to_frame = "`DataFrame(series)`",
-    to_struct = "`select(df, as_struct(col(\"*\")))`", to_list = "`collect(series)`", to_numpy = "`collect(series)`",
-    row = "`df[i, :]`", rows = "`Tables.rowtable(df)`", iter_rows = "`Tables.rows(df)`", to_dicts = "`Tables.rowtable(df)`",
-    to_dict = "`Tables.columntable(df)`", to_arrow = "`Arrow.Table` of a file by `write_ipc`", zip_with = "`when(mask, a, b)` in a query",
-    set = "`when(mask, value, col(\"a\"))` in a query", corr = "`select(df, cor(col(\"a\"), col(\"b\")))`",
+    get_column_index = "`findfirst(==(name), names(df))`", to_series = "`df[1]` or `df[name]`",
+    to_list = "`collect(series)`", to_numpy = "`collect(series)`",
+    row = "`df[i, :]`", rows = "`Tables.rowtable(df)`", iter_rows = "`Tables.rows(df)`",
+    to_dict = "`Tables.columntable(df)`", to_arrow = "`Arrow.Table` of a file by `write_ipc`",
+    to_pandas = "`DataFrames.DataFrame(df)`, or for a column `collect(series)`", corr = "`select(df, cor(col(\"a\"), col(\"b\")))`",
     with_columns_seq = "`with_columns`", select_seq = "`select`", show_graph = "`explain(lf)`",
-    collect_async = "`Threads.@spawn collect(lf)`",
+    collect_async = "`Threads.@spawn collect(lf)`", serialize = "`sink_ipc` or `write_ipc` for the data",
+    sql = "the functions of polars, or a query with DuckDB.jl", plot = "a package for plots, with `collect(series)` for its data",
+    shrink_to_fit = "`rechunk(x)`", agg_groups = "`row_index()` in `agg`",
 )
 
 """The error for a method of Python whose name isn't that of a function here, if it is one."""
@@ -39,20 +39,21 @@ function _no_function(name::Symbol)
     throw(ArgumentError("Polars.jl has no function `$name`. See \"Differences from Python\" in the documentation for what there is instead"))
 end
 
-@noinline function _no_property(x::Union{Expr, Selector}, name::Symbol)
+@noinline function _no_property(x::Union{Expr, Selector, Series}, name::Symbol)
+    x, an_x = x isa Series ? ("series", "a Series") : ("expr", "an expression")
     haskey(_NAMESPACES, name) && throw(
         ArgumentError(
             _NAMESPACES[name] === nothing ?
-                "Polars.jl has no `.$name` namespace. Those of its functions that there are, are plain functions, such " *
-                "as `prefix`, `suffix`, `keep_name`, `to_uppercase` and `to_lowercase` for `.name`" :
-                "Polars.jl has modules for the namespaces of polars: write `$(_NAMESPACES[name]).f(expr, ...)` " *
-                "or `expr |> $(_NAMESPACES[name]).f(...)` for `expr.$name.f(...)`"
+                "Polars.jl has no `.$name` namespace, but plain functions: `prefix`, `suffix`, `keep_name`, `map_name`, `replace_name`, " *
+                "`prefix_fields`, `suffix_fields`, `map_fields`, `to_uppercase` and `to_lowercase`" :
+                "Polars.jl has modules for the namespaces of polars: write `$(_NAMESPACES[name]).f($x, ...)` " *
+                "or `$x |> $(_NAMESPACES[name]).f(...)` for `$x.$name.f(...)`"
         )
     )
     _no_function(name)
     throw(
         ArgumentError(
-            "an expression has functions, not methods: write `$name(expr, ...)` or `expr |> $name` for `expr.$name(...)`. " *
+            "$an_x has functions, not methods: write `$name($x, ...)` or `$x |> $name` for `$x.$name(...)`. " *
                 "Some names differ from those of py-polars, see \"Differences from Python\" in the documentation"
         )
     )
@@ -77,16 +78,6 @@ end
 @noinline _no_property(::Union{GroupBy, LazyGroupBy}, name::Symbol) = throw(
     ArgumentError("a group-by has functions, not methods: write `$name(group_by(df, ...), ...)` for `df.group_by(...).$name(...)`")
 )
-
-@noinline function _no_property(::Series, name::Symbol)
-    _no_function(name)
-    throw(
-        ArgumentError(
-            "a Series has functions, not methods: write `$name(series, ...)` for `series.$name(...)`. " *
-                "Some names differ from those of py-polars, see \"Differences from Python\" in the documentation"
-        )
-    )
-end
 
 for T in (:Expr, :Selector, :DataFrame, :LazyFrame, :GroupBy, :LazyGroupBy, :Series)
     @eval @inline Base.getproperty(x::$T, name::Symbol) =
@@ -200,7 +191,7 @@ function _method_hint(io::IO, exc, argtypes, kwargs)
                 "`$name` has no piped form with these arguments. For an expression, write `$call`."
         )
     end
-    in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Selectors, Meta)
+    in_polars = f isa Function && parentmodule(f) in (Polars, Strings, Dt, Lists, Arrays, Structs, Categoricals, Binaries, Selectors, Meta)
     any(_is_polars_type, argtypes) || in_polars || return nothing
     hints = String[]
     for (keyword, _) in kwargs

@@ -303,6 +303,21 @@ alias(name::Symbol) = alias(String(name))
 @wrap_expr_method suffix_fields(expr::Expr, s::AbstractString) polars_expr_suffix_fields "Adds a suffix to every *field name* of a Struct-typed expression (contrast [`suffix`](@ref), which renames the expression's own output name, not its fields)." curried = true
 
 """
+    replace_name(expr::Polars.Expr, pattern::AbstractString, value::AbstractString; literal::Bool=false)::Polars.Expr
+
+Replace matching string pattern in the root column name with a new value. `pattern` is a regex, whose groups `value` can refer
+to as `\$1` or `\${name}`. With `literal`, it is the text itself. This is `name.replace` of polars.
+
+```julia
+select(df, col("*") |> replace_name("_usd\$", ""))
+```
+"""
+replace_name(expr::ExprLike, pattern::AbstractString, value::AbstractString; literal::Bool = false) =
+    Expr(API.polars_expr_name_replace(expr, _str(pattern)..., _str(value)..., literal))
+@curry replace_name(pattern::AbstractString, value::AbstractString; literal::Bool = false)
+export replace_name
+
+"""
     lit(x; dtype=nothing)::Polars.Expr
 
 Transforms a literal value as an expression which will broadcast when used with other
@@ -378,7 +393,6 @@ lit(v, dtype) = lit(v; dtype)
     gen_impl_expr!(polars_expr_drop_nans, Expr::drop_nans, "Removes `NaN` values from `expr`, shortening the column. Compare the frame-level `drop_nans` (see [DataFrame](@ref)), which drops whole rows instead of individual values.")
     gen_impl_expr!(polars_expr_drop_nulls, Expr::drop_nulls, "Removes `null` values from `expr`, shortening the column -- the expression-level counterpart to the frame-level `drop_nulls` (see [DataFrame](@ref)), which drops whole rows instead of individual values.")
 
-    gen_impl_expr!(polars_expr_implode, Expr::implode, "Collects every value of `expr` in the current context (or per group, inside `agg`) into a single `List` value (see [List](@ref expr-list)).")
     gen_impl_expr!(polars_expr_reverse, Expr::reverse, "Reverses the row order of `expr`'s values.")
 
     gen_impl_expr!(polars_expr_arg_unique, Expr::arg_unique, "The row indices of the first occurrence of each distinct value of `expr`, counting from 0, in order of first appearance.")
@@ -400,7 +414,6 @@ lit(v, dtype) = lit(v; dtype)
 
     gen_impl_expr_binary!(polars_expr_fill_null, Expr::fill_null, "Replaces every `null` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_null(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
     gen_impl_expr_binary!(polars_expr_fill_nan, Expr::fill_nan, "Replaces every `NaN` value in `a` with the corresponding value of `b`.\n\n!!! note \"Has a curried form\"\n    `fill_nan(value)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
-    gen_impl_expr_binary!(polars_expr_is_in, Expr::is_in, "Row-wise boolean flag: `true` where the value of `a` appears in `b`, a `Vector` or `Set` of values or a `List` expression.\n\n!!! note \"Has a curried form\"\n    `is_in(values)` -- see [Curried forms for pipe-based composition](@ref)."; curried = true)
 
     gen_impl_expr_binary!(polars_expr_arctan2, Expr::arctan2, "Two-argument inverse tangent: `arctan2(y, x)` is the angle in radians between the positive x-axis and the point `(x, y)`, using both signs to pick the correct quadrant. Note the `y`-then-`x` argument order, matching upstream polars and C's `atan2`."; curried = true)
     gen_impl_expr_binary!(polars_expr_dot, Expr::dot, "The dot product of two columns: the sum of their elementwise product, as a single row.")
@@ -425,7 +438,7 @@ Base.last(expr::ExprLike; ignore_nulls::Bool = false) =
     Expr(API.polars_expr_last(ignore_nulls ? drop_nulls(expr) : expr))
 
 # See `ColumnOrValue` in `src/macros.jl`.
-for f in (:is_in, :dot, :arctan2)
+for f in (:dot, :arctan2)
     @eval $f(a::ExprLike, b::ColId) = $f(a, _as_expr(b))
 end
 for f in (:sub, :mul, :pow, :and, :or) # as their operators
@@ -474,6 +487,14 @@ The Shannon entropy of `expr`'s value distribution, as a single row. `base` is t
 """
 @wrap_expr_method entropy(expr::Expr; base::Real = ℯ, normalize::Bool = true) polars_expr_entropy curried = true
 
+@wrap_expr_method append(expr::Expr, other::ColumnOrValue; upcast::Bool = true) polars_expr_append "Append expressions: the values of `expr`, and then those of `other`. With `upcast` (default), both get a type that holds the values of the other. Without it, they have to be of the same type." curried = true
+
+@wrap_expr_method rechunk(expr::Expr) polars_expr_rechunk "Collect all chunks into a single chunk before continuing. This changes how the values are kept in memory, not the values."
+
+@wrap_expr_method is_empty(expr::Expr; ignore_nulls::Bool = false) polars_expr_is_empty "Returns whether the column is empty: a single `true` or `false`. If `ignore_nulls` is `true`, a column with nothing but nulls is empty too." curried = true
+
+export append, rechunk, is_empty
+
 """
     extend_constant(expr::Polars.Expr, value, n)::Polars.Expr
 
@@ -519,6 +540,17 @@ more optimization but does not guarantee any particular order.
 """
 Base.unique(expr::ExprLike; maintain_order::Bool = false) =
     Expr(maintain_order ? API.polars_expr_unique_stable(expr) : API.polars_expr_unique(expr))
+
+"""
+    implode(expr::Polars.Expr; maintain_order::Bool=true)::Polars.Expr
+
+Collects every value of `expr` in the current context (or per group, inside `agg`) into a single `List` value
+(see [List](@ref expr-list)). With `maintain_order = false`, the values can come in any order, which can be faster.
+"""
+implode(expr::ExprLike; maintain_order::Bool = true) =
+    Expr((maintain_order ? API.polars_expr_implode : API.polars_expr_implode_in_any_order)(expr))
+@curry implode(; maintain_order::Bool = true)
+export implode
 
 @wrap_expr_method flatten(expr::Expr; empty_as_null::Bool = true, keep_nulls::Bool = true) polars_expr_flatten "Explodes a `List`-typed `expr` back into one row per element -- the expression-level inverse of [`implode`](@ref). `empty_as_null`: an empty list produces one `null` row when `true` (default), rather than disappearing. `keep_nulls`: a `null` list entry produces one `null` row when `true` (default), rather than disappearing." curried = true
 export flatten
@@ -613,11 +645,32 @@ a `group_by`).
 has_nulls(expr::ExprLike) = null_count(expr) > 0
 export has_nulls
 
-# `is_in` checks against a list, so a vector becomes a single one. `convert(Expr, ::AbstractVector)` has a row
-# for each value instead.
-is_in(expr::ExprLike, other::AbstractVector) = is_in(expr, implode(convert(Expr, other)))
-is_in(other::AbstractSet) = is_in(collect(other))
-is_in(expr::ExprLike, other::AbstractSet) = is_in(expr, collect(other))
+"""
+    is_in(expr::Polars.Expr, values; nulls_equal::Bool=false)::Polars.Expr
+    is_in(values; nulls_equal::Bool=false)::Base.Callable
+
+Row-wise boolean flag: `true` where the value of `expr` appears in `values`, a `Vector`, `Set` or [`Series`](@ref) of values,
+or an expression, the name of a column or a `Series` of lists, one for each row.
+
+A `null` in `expr` stays `null`. With `nulls_equal`, it is a value like any other: `true` if there is a `null` in `values`,
+and `false` if not.
+"""
+function is_in(expr::ExprLike, values; nulls_equal::Bool = false)
+    f = nulls_equal ? API.polars_expr_is_in_nulls_equal : API.polars_expr_is_in
+    return Expr(f(expr, _list_of(values)))
+end
+is_in(values; nulls_equal::Bool = false) = expr -> is_in(expr, values; nulls_equal)
+
+"""Whether a series has a list for each row, and not a value."""
+_has_lists(series::Series) = startswith(series.fmt, r"\+[lLw]")
+
+# A vector is a single list. `convert(Expr, ::AbstractVector)` has a row for each value instead.
+_list_of(values::AbstractVector) = implode(convert(Expr, values))
+_list_of(values::Series) = _has_lists(values) ? convert(Expr, values) : implode(convert(Expr, values))
+_list_of(values::AbstractSet) = _list_of(collect(values))
+_list_of(values::ColId) = _as_expr(values)
+_list_of(values) = convert(Expr, values)
+export is_in
 
 # `log`/`rem` (and, elsewhere, `replace`/`diff`/`round`) deliberately get no curry at all. It isn't
 # a dispatch-ambiguity concern, Julia always prefers Base's own concrete-type methods (e.g.
@@ -955,7 +1008,7 @@ Only accepts column names (`String`s, `Symbol`s, or `Vector`s of them), not `Exp
 with `sort_by`'s own `expr` argument and always resolves to that instead); for expression-valued
 by-keys, call `sort_by(expr, by...; kwargs...)` directly.
 """
-sort_by(by::Vararg{Union{ColId, AbstractVector{<:ColId}}}; options...) = expr -> sort_by(expr, by...; options...)
+sort_by(by::Vararg{Union{ColId, Vector{<:ColId}}}; options...) = expr -> sort_by(expr, by...; options...)
 
 export sort_by
 
@@ -1239,7 +1292,7 @@ function _k_by(f::F, expr, k, by, rev) where {F}
     return Expr(f(expr, _column_or_value(k), by, length(by), _flags(rev, length(by))))
 end
 top_k_by(k::Integer, by...; options...) = expr -> top_k_by(expr, k, by...; options...)
-top_k_by(by::Union{ColId, AbstractVector{<:ColId}}, k::Integer = 5; options...) = top_k_by(k, by; options...)
+top_k_by(by::Union{ColId, Vector{<:ColId}}, k::Integer = 5; options...) = top_k_by(k, by; options...)
 
 export top_k_by
 
@@ -1255,7 +1308,7 @@ complement of [`top_k_by`](@ref).
 bottom_k_by(expr::ExprLike, k, by...; rev = false, reverse = rev) = _k_by(API.polars_expr_bottom_k_by, expr, k, by, reverse)
 bottom_k_by(expr::ExprLike, by::_ByK, k::Integer = 5; options...) = bottom_k_by(expr, k, by; options...)
 bottom_k_by(k::Integer, by...; options...) = expr -> bottom_k_by(expr, k, by...; options...)
-bottom_k_by(by::Union{ColId, AbstractVector{<:ColId}}, k::Integer = 5; options...) = bottom_k_by(k, by; options...)
+bottom_k_by(by::Union{ColId, Vector{<:ColId}}, k::Integer = 5; options...) = bottom_k_by(k, by; options...)
 
 export bottom_k_by
 

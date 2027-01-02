@@ -38,6 +38,7 @@ Polars.Arrays.apply
 Polars.Arrays.agg
 Polars.Arrays.to_list
 Polars.Arrays.to_struct
+Polars.Arrays.explode
 ```
 
 ```@example arrays

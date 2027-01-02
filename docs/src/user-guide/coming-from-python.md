@@ -332,7 +332,7 @@ select(
     col("items") |> Lists.join(", "),
     col("prices") |> Lists.sum |> alias("total"),
     col("prices") |> Lists.apply(element() * 2) |> alias("doubled"),
-    col("address") |> Structs.field_by_name("city"),
+    col("address") |> Structs.field("city"),
 )
 ```
 
@@ -462,6 +462,35 @@ collect(query)
 ```
 
 For a result that doesn't fit into memory, `sink_parquet(query, "teas.parquet")` writes it while the query runs, and `collect(query; engine = "streaming")` uses the streaming engine.
+
+## One column by itself
+
+A `Series` has the same functions as an expression:
+
+```python
+price = orders["price"]
+price.cum_sum()
+price.fill_null(0).round(1)
+orders["day"].dt.month()
+price.is_between(2, 3).sum()
+```
+
+```@example py
+price = orders["price"]
+price |> cum_sum
+```
+
+```@example py
+round(price |> fill_null(0), 1)
+```
+
+```@example py
+orders["day"] |> Dt.month
+```
+
+```@example py
+price |> is_between(2, 3) |> sum
+```
 
 ## Convert to Julia values
 
