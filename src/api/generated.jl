@@ -600,6 +600,17 @@ function polars_dataframe_get(df, name, len)
 end
 
 """
+    polars_dataframe_hash_rows(df, k0, k1, k2, k3)
+
+The same with `k0` as the seed, the function that libpolars 0.18 has. Remove it once 0.19 is released.
+"""
+function polars_dataframe_hash_rows(df, k0, k1, k2, k3)
+    out = Ref{Ptr{polars_series_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_dataframe_hash_rows(df::Ptr{polars_dataframe_t}, k0::UInt64, k1::UInt64, k2::UInt64, k3::UInt64, out::Ptr{Ptr{polars_series_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
     polars_dataframe_hash_rows_with_seed(df, seed)
 
 A hash of each row, as a series of `UInt64`.
@@ -2938,129 +2949,129 @@ function polars_expr_rolling(expr, index_column, period, period_len, offset, off
     return out[]
 end
 
-function polars_expr_rolling_corr(a, b, window_size, min_samples, _ddof)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_corr(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, _ddof::UInt8)::Ptr{polars_expr_t}
+function polars_expr_rolling_corr(a, b, window_size, min_periods, ddof)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_corr(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, ddof::UInt8)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_cov(a, b, window_size, min_samples, ddof)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_cov(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, ddof::UInt8)::Ptr{polars_expr_t}
+function polars_expr_rolling_cov(a, b, window_size, min_periods, ddof)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_cov(a::Ptr{polars_expr_t}, b::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, ddof::UInt8)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_kurtosis(expr, window_size, min_samples, center, fisher, bias)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_kurtosis(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool, fisher::Bool, bias::Bool)::Ptr{polars_expr_t}
+function polars_expr_rolling_kurtosis(expr, window_size, min_periods, center, fisher, bias)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_kurtosis(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool, fisher::Bool, bias::Bool)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_max(expr, window_size, min_samples, center)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_max(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool)::Ptr{polars_expr_t}
+function polars_expr_rolling_max(expr, window_size, min_periods, center)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_max(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_max_by(expr, by, window_size, window_size_len, min_samples, closed)
+function polars_expr_rolling_max_by(expr, by, window_size, window_size_len, min_periods, closed)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_max_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_max_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
-function polars_expr_rolling_mean(expr, window_size, min_samples, center)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_mean(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool)::Ptr{polars_expr_t}
+function polars_expr_rolling_mean(expr, window_size, min_periods, center)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_mean(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_mean_by(expr, by, window_size, window_size_len, min_samples, closed)
+function polars_expr_rolling_mean_by(expr, by, window_size, window_size_len, min_periods, closed)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_mean_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_mean_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
-function polars_expr_rolling_median(expr, window_size, min_samples, center)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_median(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool)::Ptr{polars_expr_t}
+function polars_expr_rolling_median(expr, window_size, min_periods, center)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_median(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_median_by(expr, by, window_size, window_size_len, min_samples, closed)
+function polars_expr_rolling_median_by(expr, by, window_size, window_size_len, min_periods, closed)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_median_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_median_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
-function polars_expr_rolling_min(expr, window_size, min_samples, center)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_min(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool)::Ptr{polars_expr_t}
+function polars_expr_rolling_min(expr, window_size, min_periods, center)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_min(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_min_by(expr, by, window_size, window_size_len, min_samples, closed)
+function polars_expr_rolling_min_by(expr, by, window_size, window_size_len, min_periods, closed)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_min_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_min_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
-function polars_expr_rolling_quantile(expr, window_size, min_samples, center, quantile, method)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_quantile(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool, quantile::Cdouble, method::polars_quantile_method_t)::Ptr{polars_expr_t}
+function polars_expr_rolling_quantile(expr, window_size, min_periods, center, quantile, method)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_quantile(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool, quantile::Cdouble, method::polars_quantile_method_t)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_quantile_by(expr, by, window_size, window_size_len, min_samples, closed, quantile, method)
+function polars_expr_rolling_quantile_by(expr, by, window_size, window_size_len, min_periods, closed, quantile, method)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_quantile_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, quantile::Cdouble, method::polars_quantile_method_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_quantile_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, quantile::Cdouble, method::polars_quantile_method_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
 """
-    polars_expr_rolling_rank(expr, window_size, min_samples, center, method, seed)
+    polars_expr_rolling_rank(expr, window_size, min_periods, center, method, seed)
 
 `seed` is only used by the method `random`, and may be null.
 """
-function polars_expr_rolling_rank(expr, window_size, min_samples, center, method, seed)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_rank(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool, method::polars_rolling_rank_method_t, seed::Ptr{UInt64})::Ptr{polars_expr_t}
+function polars_expr_rolling_rank(expr, window_size, min_periods, center, method, seed)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_rank(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool, method::polars_rolling_rank_method_t, seed::Ptr{UInt64})::Ptr{polars_expr_t}
 end
 
 """
-    polars_expr_rolling_rank_by(expr, by, window_size, window_size_len, min_samples, closed, method, seed)
+    polars_expr_rolling_rank_by(expr, by, window_size, window_size_len, min_periods, closed, method, seed)
 
 `seed` is only used by the method `random`, and may be null.
 """
-function polars_expr_rolling_rank_by(expr, by, window_size, window_size_len, min_samples, closed, method, seed)
+function polars_expr_rolling_rank_by(expr, by, window_size, window_size_len, min_periods, closed, method, seed)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_rank_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, method::polars_rolling_rank_method_t, seed::Ptr{UInt64}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_rank_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, method::polars_rolling_rank_method_t, seed::Ptr{UInt64}, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
-function polars_expr_rolling_skew(expr, window_size, min_samples, center, bias)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_skew(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool, bias::Bool)::Ptr{polars_expr_t}
+function polars_expr_rolling_skew(expr, window_size, min_periods, center, bias)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_skew(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool, bias::Bool)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_std(expr, window_size, min_samples, center, ddof)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_std(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool, ddof::UInt8)::Ptr{polars_expr_t}
+function polars_expr_rolling_std(expr, window_size, min_periods, center, ddof)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_std(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool, ddof::UInt8)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_std_by(expr, by, window_size, window_size_len, min_samples, closed, ddof)
+function polars_expr_rolling_std_by(expr, by, window_size, window_size_len, min_periods, closed, ddof)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_std_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, ddof::UInt8, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_std_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, ddof::UInt8, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
-function polars_expr_rolling_sum(expr, window_size, min_samples, center)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_sum(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool)::Ptr{polars_expr_t}
+function polars_expr_rolling_sum(expr, window_size, min_periods, center)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_sum(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_sum_by(expr, by, window_size, window_size_len, min_samples, closed)
+function polars_expr_rolling_sum_by(expr, by, window_size, window_size_len, min_periods, closed)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_sum_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_sum_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
-function polars_expr_rolling_var(expr, window_size, min_samples, center, ddof)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_var(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_samples::Csize_t, center::Bool, ddof::UInt8)::Ptr{polars_expr_t}
+function polars_expr_rolling_var(expr, window_size, min_periods, center, ddof)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_var(expr::Ptr{polars_expr_t}, window_size::Csize_t, min_periods::Csize_t, center::Bool, ddof::UInt8)::Ptr{polars_expr_t}
 end
 
-function polars_expr_rolling_var_by(expr, by, window_size, window_size_len, min_samples, closed, ddof)
+function polars_expr_rolling_var_by(expr, by, window_size, window_size_len, min_periods, closed, ddof)
     out = Ref{Ptr{polars_expr_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_var_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_samples::Csize_t, closed::polars_closed_window_t, ddof::UInt8, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_expr_rolling_var_by(expr::Ptr{polars_expr_t}, by::Ptr{polars_expr_t}, window_size::Ptr{UInt8}, window_size_len::Csize_t, min_periods::Csize_t, closed::polars_closed_window_t, ddof::UInt8, out::Ptr{Ptr{polars_expr_t}})::Ptr{polars_error_t})
     return out[]
 end
 
 """
-    polars_expr_rolling_weighted(expr, _function, window_size, weights, min_samples, center, ddof, quantile, method)
+    polars_expr_rolling_weighted(expr, _function, window_size, weights, min_periods, center, ddof, quantile, method)
 
 [`polars_expr_rolling_mean`](@ref) and the like, where the values of a window are multiplied by its `window_size` weights. `ddof` is for the standard deviation and the variance, `quantile` and `method` are for the quantile.
 """
-function polars_expr_rolling_weighted(expr, _function, window_size, weights, min_samples, center, ddof, quantile, method)
-    return @ccall gc_safe = true libpolars.polars_expr_rolling_weighted(expr::Ptr{polars_expr_t}, _function::polars_rolling_function_t, window_size::Csize_t, weights::Ptr{Cdouble}, min_samples::Csize_t, center::Bool, ddof::UInt8, quantile::Cdouble, method::polars_quantile_method_t)::Ptr{polars_expr_t}
+function polars_expr_rolling_weighted(expr, _function, window_size, weights, min_periods, center, ddof, quantile, method)
+    return @ccall gc_safe = true libpolars.polars_expr_rolling_weighted(expr::Ptr{polars_expr_t}, _function::polars_rolling_function_t, window_size::Csize_t, weights::Ptr{Cdouble}, min_periods::Csize_t, center::Bool, ddof::UInt8, quantile::Cdouble, method::polars_quantile_method_t)::Ptr{polars_expr_t}
 end
 
 function polars_expr_round(expr, decimals, mode)
@@ -4060,13 +4071,13 @@ function polars_lazy_frame_join_asof_with_coalesce(a, b, on_a, on_b, by_a, by_a_
 end
 
 """
-    polars_lazy_frame_join_asof_with_tolerance(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, maintain_order)
+    polars_lazy_frame_join_where(a, b, predicates, n_predicates, suffix, suffix_len)
 
-The same with `coalesce: JoinSpecific`, the function that the released library has.
+The same with `how: Inner`, the function that libpolars 0.18 has. Remove it once 0.19 is released.
 """
-function polars_lazy_frame_join_asof_with_tolerance(a, b, on_a, on_b, by_a, by_a_lens, by_a_len, by_b, by_b_lens, by_b_len, strategy, tolerance, tolerance_len, tolerance_int, tolerance_float, allow_eq, check_sortedness, suffix, suffix_len, nulls_equal, maintain_order)
+function polars_lazy_frame_join_where(a, b, predicates, n_predicates, suffix, suffix_len)
     out = Ref{Ptr{polars_lazy_frame_t}}()
-    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_join_asof_with_tolerance(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, on_a::Ptr{polars_expr_t}, on_b::Ptr{polars_expr_t}, by_a::Ptr{Ptr{UInt8}}, by_a_lens::Ptr{Csize_t}, by_a_len::Csize_t, by_b::Ptr{Ptr{UInt8}}, by_b_lens::Ptr{Csize_t}, by_b_len::Csize_t, strategy::polars_asof_strategy_t, tolerance::Ptr{UInt8}, tolerance_len::Csize_t, tolerance_int::Ptr{Int64}, tolerance_float::Ptr{Cdouble}, allow_eq::Bool, check_sortedness::Bool, suffix::Ptr{UInt8}, suffix_len::Csize_t, nulls_equal::Bool, maintain_order::polars_maintain_order_join_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_join_where(a::Ptr{polars_lazy_frame_t}, b::Ptr{polars_lazy_frame_t}, predicates::Ptr{Ptr{polars_expr_t}}, n_predicates::Csize_t, suffix::Ptr{UInt8}, suffix_len::Csize_t, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 
@@ -4168,6 +4179,17 @@ end
 function polars_lazy_frame_rolling(df, index_expr, group_by_exprs, n_group_by, period, period_len, offset, offset_len, closed_window)
     out = Ref{Ptr{polars_lazy_group_by_t}}()
     polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_rolling(df::Ptr{polars_lazy_frame_t}, index_expr::Ptr{polars_expr_t}, group_by_exprs::Ptr{Ptr{polars_expr_t}}, n_group_by::Csize_t, period::Ptr{UInt8}, period_len::Csize_t, offset::Ptr{UInt8}, offset_len::Csize_t, closed_window::polars_closed_window_t, out::Ptr{Ptr{polars_lazy_group_by_t}})::Ptr{polars_error_t})
+    return out[]
+end
+
+"""
+    polars_lazy_frame_scan_csv_with_format(paths, path_lens, n_paths, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, new_columns, new_column_lens, n_new_columns, encoding, skip_lines, eol_char, decimal_comma, raise_if_empty, null_values, null_value_lens, n_null_values, null_value_columns, null_value_column_lens, n_null_value_columns, schema, cloud_options)
+
+The same without the options that came with 0.19, the function that libpolars 0.18 has. Remove it once 0.19 is released.
+"""
+function polars_lazy_frame_scan_csv_with_format(paths, path_lens, n_paths, data, datalen, n_rows, row_index_name, row_index_name_len, row_index_offset, has_header, separator, quote_char, comment_prefix, comment_prefix_len, skip_rows, skip_rows_after_header, null_value, null_value_len, missing_is_null, truncate_ragged_lines, try_parse_dates, infer_schema_length, ignore_errors, low_memory, rechunk, cache, glob, include_file_paths, include_file_paths_len, allow_missing_columns, schema_overrides, new_columns, new_column_lens, n_new_columns, encoding, skip_lines, eol_char, decimal_comma, raise_if_empty, null_values, null_value_lens, n_null_values, null_value_columns, null_value_column_lens, n_null_value_columns, schema, cloud_options)
+    out = Ref{Ptr{polars_lazy_frame_t}}()
+    polars_error(@ccall gc_safe = true libpolars.polars_lazy_frame_scan_csv_with_format(paths::Ptr{Ptr{UInt8}}, path_lens::Ptr{Csize_t}, n_paths::Csize_t, data::Ptr{UInt8}, datalen::Csize_t, n_rows::Ptr{Csize_t}, row_index_name::Ptr{UInt8}, row_index_name_len::Csize_t, row_index_offset::UInt32, has_header::Bool, separator::UInt8, quote_char::Ptr{UInt8}, comment_prefix::Ptr{UInt8}, comment_prefix_len::Csize_t, skip_rows::Csize_t, skip_rows_after_header::Csize_t, null_value::Ptr{UInt8}, null_value_len::Csize_t, missing_is_null::Bool, truncate_ragged_lines::Bool, try_parse_dates::Bool, infer_schema_length::Ptr{Csize_t}, ignore_errors::Bool, low_memory::Bool, rechunk::Bool, cache::Bool, glob::Bool, include_file_paths::Ptr{UInt8}, include_file_paths_len::Csize_t, allow_missing_columns::Bool, schema_overrides::Ptr{polars_dataframe_t}, new_columns::Ptr{Ptr{UInt8}}, new_column_lens::Ptr{Csize_t}, n_new_columns::Csize_t, encoding::polars_csv_encoding_t, skip_lines::Csize_t, eol_char::UInt8, decimal_comma::Bool, raise_if_empty::Bool, null_values::Ptr{Ptr{UInt8}}, null_value_lens::Ptr{Csize_t}, n_null_values::Csize_t, null_value_columns::Ptr{Ptr{UInt8}}, null_value_column_lens::Ptr{Csize_t}, n_null_value_columns::Csize_t, schema::Ptr{polars_dataframe_t}, cloud_options::Ptr{polars_cloud_options_t}, out::Ptr{Ptr{polars_lazy_frame_t}})::Ptr{polars_error_t})
     return out[]
 end
 

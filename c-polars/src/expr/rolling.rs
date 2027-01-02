@@ -11,12 +11,12 @@ use crate::Failed;
 /// `fn_params` for `ddof`.
 fn read_rolling_options(
     window_size: usize,
-    min_samples: usize,
+    min_periods: usize,
     center: bool,
 ) -> RollingOptionsFixedWindow {
     RollingOptionsFixedWindow {
         window_size,
-        min_samples,
+        min_samples: min_periods,
         weights: None,
         center,
         fn_params: None,
@@ -25,8 +25,8 @@ fn read_rolling_options(
 
 macro_rules! gen_rolling {
     ($n:ident, $f:ident) => {
-        expr_fn!($n(expr: Expr, window_size: usize, min_samples: usize, center: bool) => {
-            expr.$f(read_rolling_options(window_size, min_samples, center))
+        expr_fn!($n(expr: Expr, window_size: usize, min_periods: usize, center: bool) => {
+            expr.$f(read_rolling_options(window_size, min_periods, center))
         });
     };
 }
@@ -41,11 +41,11 @@ macro_rules! gen_rolling_var {
         expr_fn!($n(
             expr: Expr,
             window_size: usize,
-            min_samples: usize,
+            min_periods: usize,
             center: bool,
             ddof: u8,
         ) => {
-            let mut options = read_rolling_options(window_size, min_samples, center);
+            let mut options = read_rolling_options(window_size, min_periods, center);
             options.fn_params = Some(RollingFnParams::Var(RollingVarParams { ddof }));
             expr.$f(options)
         });
@@ -60,12 +60,12 @@ gen_rolling!(polars_expr_rolling_median, rolling_median);
 expr_fn!(polars_expr_rolling_quantile(
     expr: Expr,
     window_size: usize,
-    min_samples: usize,
+    min_periods: usize,
     center: bool,
     quantile: f64,
     method: polars_quantile_method_t,
 ) => {
-    let options = read_rolling_options(window_size, min_samples, center);
+    let options = read_rolling_options(window_size, min_periods, center);
     expr.rolling_quantile(method.to_quantile_method(), quantile, options)
 });
 
@@ -91,14 +91,14 @@ expr_fn!(
         function: polars_rolling_function_t,
         window_size: usize,
         weights: *const f64,
-        min_samples: usize,
+        min_periods: usize,
         center: bool,
         ddof: u8,
         quantile: f64,
         method: polars_quantile_method_t,
     ) => {
         use polars_rolling_function_t::*;
-        let mut options = read_rolling_options(window_size, min_samples, center);
+        let mut options = read_rolling_options(window_size, min_periods, center);
         options.weights = Some(read_f64_array(weights, window_size));
         match function {
             PolarsRollingFunctionMean => expr.rolling_mean(options),
@@ -125,13 +125,13 @@ expr_fn!(
 unsafe fn read_rolling_by_options(
     window_size: *const u8,
     window_size_len: usize,
-    min_samples: usize,
+    min_periods: usize,
     closed: polars_closed_window_t,
     fn_params: Option<RollingFnParams>,
 ) -> Result<RollingOptionsDynamicWindow, Failed> {
     Ok(RollingOptionsDynamicWindow {
         window_size: read_duration(window_size, window_size_len)?,
-        min_samples,
+        min_samples: min_periods,
         closed_window: closed.to_closed_window(),
         fn_params,
     })
@@ -144,11 +144,11 @@ macro_rules! gen_rolling_by {
             by: Expr,
             window_size: *const u8,
             window_size_len: usize,
-            min_samples: usize,
+            min_periods: usize,
             closed: polars_closed_window_t,
         ) => {
             let options =
-                read_rolling_by_options(window_size, window_size_len, min_samples, closed, None)?;
+                read_rolling_by_options(window_size, window_size_len, min_periods, closed, None)?;
             expr.$f(by, options)
         });
     };
@@ -167,13 +167,13 @@ macro_rules! gen_rolling_var_by {
             by: Expr,
             window_size: *const u8,
             window_size_len: usize,
-            min_samples: usize,
+            min_periods: usize,
             closed: polars_closed_window_t,
             ddof: u8,
         ) => {
             let params = RollingFnParams::Var(RollingVarParams { ddof });
             let options = read_rolling_by_options(
-                window_size, window_size_len, min_samples, closed, Some(params),
+                window_size, window_size_len, min_periods, closed, Some(params),
             )?;
             expr.$f(by, options)
         });
@@ -188,13 +188,13 @@ try_expr_fn!(polars_expr_rolling_quantile_by(
     by: Expr,
     window_size: *const u8,
     window_size_len: usize,
-    min_samples: usize,
+    min_periods: usize,
     closed: polars_closed_window_t,
     quantile: f64,
     method: polars_quantile_method_t,
 ) => {
     let options =
-        read_rolling_by_options(window_size, window_size_len, min_samples, closed, None)?;
+        read_rolling_by_options(window_size, window_size_len, min_periods, closed, None)?;
     expr.rolling_quantile_by(by, method.to_quantile_method(), quantile, options)
 });
 
@@ -217,10 +217,10 @@ try_expr_fn!(
 
 macro_rules! gen_rolling_cov {
     ($n:ident, $f:path, |$ddof:ident| $value:expr) => {
-        expr_fn!($n(a: Expr, b: Expr, window_size: usize, min_samples: usize, $ddof: u8) => {
+        expr_fn!($n(a: Expr, b: Expr, window_size: usize, min_periods: usize, $ddof: u8) => {
             let options = RollingCovOptions {
                 window_size: row_count(window_size),
-                min_samples: row_count(min_samples),
+                min_samples: row_count(min_periods),
                 ddof: $value,
             };
             $f(a, b, options)
@@ -229,7 +229,10 @@ macro_rules! gen_rolling_cov {
 }
 
 // A correlation has no use for `ddof` anymore, which polars used to ignore.
-gen_rolling_cov!(polars_expr_rolling_corr, rolling_corr, |_ddof| None);
+gen_rolling_cov!(polars_expr_rolling_corr, rolling_corr, |ddof| {
+    let _ = ddof;
+    None
+});
 gen_rolling_cov!(polars_expr_rolling_cov, rolling_cov, |ddof| Some(ddof));
 
 c_enum! {
@@ -249,7 +252,7 @@ try_expr_fn!(
         by: Expr,
         window_size: *const u8,
         window_size_len: usize,
-        min_samples: usize,
+        min_periods: usize,
         closed: polars_closed_window_t,
         method: polars_rolling_rank_method_t,
         seed: *const u64,
@@ -258,7 +261,7 @@ try_expr_fn!(
             method: method.to_rolling_rank_method(),
             seed: seed.as_ref().copied(),
         };
-        let options = read_rolling_by_options(window_size, window_size_len, min_samples, closed, Some(params))?;
+        let options = read_rolling_by_options(window_size, window_size_len, min_periods, closed, Some(params))?;
         expr.rolling_rank_by(by, options)
     }
 );
@@ -310,12 +313,12 @@ expr_fn!(
     polars_expr_rolling_rank(
         expr: Expr,
         window_size: usize,
-        min_samples: usize,
+        min_periods: usize,
         center: bool,
         method: polars_rolling_rank_method_t,
         seed: *const u64,
     ) => {
-        let mut options = read_rolling_options(window_size, min_samples, center);
+        let mut options = read_rolling_options(window_size, min_periods, center);
         options.fn_params = Some(RollingFnParams::Rank {
             method: method.to_rolling_rank_method(),
             seed: seed.as_ref().copied(),
@@ -332,11 +335,11 @@ expr_fn!(
 expr_fn!(polars_expr_rolling_skew(
     expr: Expr,
     window_size: usize,
-    min_samples: usize,
+    min_periods: usize,
     center: bool,
     bias: bool,
 ) => {
-    let mut options = read_rolling_options(window_size, min_samples, center);
+    let mut options = read_rolling_options(window_size, min_periods, center);
     options.fn_params = Some(RollingFnParams::Skew { bias });
     expr.rolling_skew(options)
 });
@@ -344,12 +347,12 @@ expr_fn!(polars_expr_rolling_skew(
 expr_fn!(polars_expr_rolling_kurtosis(
     expr: Expr,
     window_size: usize,
-    min_samples: usize,
+    min_periods: usize,
     center: bool,
     fisher: bool,
     bias: bool,
 ) => {
-    let mut options = read_rolling_options(window_size, min_samples, center);
+    let mut options = read_rolling_options(window_size, min_periods, center);
     options.fn_params = Some(RollingFnParams::Kurtosis { fisher, bias });
     expr.rolling_kurtosis(options)
 });

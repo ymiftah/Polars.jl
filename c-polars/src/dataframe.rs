@@ -425,6 +425,20 @@ pub unsafe extern "C" fn polars_dataframe_hash_rows_with_seed(
     })
 }
 
+/// The same with `k0` as the seed, the function that libpolars 0.18 has. Remove it once 0.19 is released.
+#[no_mangle]
+#[allow(unused_variables)]
+pub unsafe extern "C" fn polars_dataframe_hash_rows(
+    df: *mut polars_dataframe_t,
+    k0: u64,
+    k1: u64,
+    k2: u64,
+    k3: u64,
+    out: *mut *mut polars_series_t,
+) -> *const polars_error_t {
+    polars_dataframe_hash_rows_with_seed(df, k0, out)
+}
+
 /// The columns as one of structs, called `name`.
 #[no_mangle]
 pub unsafe extern "C" fn polars_dataframe_to_struct(

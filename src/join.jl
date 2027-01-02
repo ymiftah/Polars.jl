@@ -150,6 +150,8 @@ function join_where(
     isempty(predicates) && throw(
         ArgumentError("join_where needs at least one predicate, such as `col(\"a\") < col(\"b\")`")
     )
+    # libpolars 0.18 has this function only. Remove it once 0.19 is released.
+    Symbol(how) === :inner && return LazyFrame(polars_lazy_frame_join_where(a, b, predicates, length(predicates), _str(suffix)...))
     return LazyFrame(polars_lazy_frame_join_where_with_type(a, b, predicates, length(predicates), type, _str(suffix)...))
 end
 

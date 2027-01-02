@@ -145,7 +145,9 @@ Hash and combine the rows in this `DataFrame`: a [`Series`](@ref) of `UInt64`.
 
 Note: polars doesn't guarantee that the hashes stay the same from one version to the next.
 """
-hash_rows(df::DataFrame, seed::Integer = 0) = Series(polars_dataframe_hash_rows_with_seed(df, seed))
+# libpolars 0.18 has the first function only. Remove it once 0.19 is released.
+hash_rows(df::DataFrame, seed::Integer = 0) =
+    Series(seed == 0 ? polars_dataframe_hash_rows(df, 0, 0, 0, 0) : polars_dataframe_hash_rows_with_seed(df, seed))
 
 """
     rechunk(df::DataFrame)::DataFrame

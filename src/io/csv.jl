@@ -206,7 +206,17 @@ function scan_csv(
     null_for_all, nulls... = _null_values(something(null_value, Some(null_values)))
     utf8 = _encoding(encoding)
     utf8 isa Symbol || throw(ArgumentError("a scan can only read files in UTF-8: use `read_csv` for other encodings"))
+    scan_as_before(cloud_options) = polars_lazy_frame_scan_csv_with_format(
+        _sources(data)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
+        _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
+        _str(comment_prefix)..., skip_rows, skip_rows_after_header, _str(null_for_all)..., empty_string_is_null,
+        truncate_ragged_lines, try_parse_dates, rows_to_infer, ignore_errors, low_memory,
+        false, true, glob, _str(include_file_paths)..., _inserts_missing(missing_columns), overrides, new_names..., utf8,
+        skip_lines, _csv_byte(eol_char, :eol_char), decimal_comma, raise_if_empty, nulls..., types, cloud_options,
+    )
     out = _with_cloud_options(storage_options) do cloud_options
+        # libpolars 0.18 has this function only. Remove it once 0.19 is released.
+        infer_schema_files == 10 && !by_position && !ignore_extra && return scan_as_before(cloud_options)
         polars_lazy_frame_scan_csv_with_schema(
             _sources(data)..., Nullable(n_rows), _str(row_index_name)..., row_index_offset, has_header,
             _csv_byte(separator, :separator), Nullable(_csv_byte(quote_char, :quote_char)),
